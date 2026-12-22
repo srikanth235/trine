@@ -268,3 +268,36 @@ fn mcp_mistakes_are_told_so_that_a_model_can_correct_them() {
     assert_eq!(unknown["error"]["code"], -32601);
     mcp.end();
 }
+
+#[test]
+fn doctor_looks_without_rights_and_without_a_token() {
+    let folder = Folder::new();
+    let socket = folder.0.join("nobody-listens");
+    let (_, out, err) = said(
+        trine(&socket, "")
+            .args(["doctor", "--json"])
+            .output()
+            .unwrap(),
+    );
+    assert_eq!(err, "");
+    let checks = serde_json::from_str::<Value>(&out).unwrap()["checks"].clone();
+    for name in ["system", "kvm", "memory", "disk", "socket", "web", "names"] {
+        let found = checks.as_array().unwrap().iter().any(|c| c["name"] == name);
+        assert!(found, "{name}: {out}");
+    }
+}
+#[test]
+fn the_skill_goes_where_the_agent_looks() {
+    let folder = Folder::new();
+    let socket = folder.0.join("nobody-listens");
+    let (exit, out, _) = said(
+        trine(&socket, "")
+            .env_remove("CLAUDE_CONFIG_DIR")
+            .args(["skill", "install", "claude"])
+            .output()
+            .unwrap(),
+    );
+    assert_eq!(exit, 0, "{out}");
+    let skill = folder.0.join(".claude/skills/trine");
+    assert!(skill.join("SKILL.md").is_file() && skill.join("references/fixing.md").is_file());
+}

@@ -352,7 +352,7 @@ async function flows() {
     const token = /echo '(\S+)'/.exec(await page.locator(".command pre").first().textContent())[1];
     assert.equal((await send(token, { op: "status" })).you.name, "kitchen-pi");
     await button("OpenCode").click();
-    await page.getByText("~/.config/opencode/skills").waitFor();
+    await page.getByText("trine skill install opencode").waitFor();
     await button("Done").click();
     assert(!(await page.content()).includes(token));
     await button("Remove kitchen-pi").click();

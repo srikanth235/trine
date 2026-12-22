@@ -2,7 +2,7 @@
 //! runs `trine` can't do it for them.
 use crate::{
     args::{Args, Command},
-    client::{Client, internal, token_file, unexpected},
+    client::{Client, dashboard, internal, token_file, unexpected},
     commands::{Problem, Result, follow, follow_for, print, print_json},
     show,
 };
@@ -26,7 +26,8 @@ pub fn run(command: &Command, args: &Args) -> Result {
         let code = trine_engine::setup_code(&Paths::default())
             .map_err(|e| internal(format!("{e} Run this as root: sudo trine setup-code")))?;
         print(&format!(
-            "{code}\n\nGive it to `trine set-up` or the dashboard. It works once."
+            "{code}\n\nOpen {}/set-up#{code} and choose your password.\nOr run `trine set-up` and type the code. It works once.",
+            dashboard()
         ));
         return Ok(ExitCode::SUCCESS);
     }
