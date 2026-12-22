@@ -68,7 +68,6 @@ export function Agents() {
       {data && !made && (
         <>
           <Here first={!data.accounts.length} />
-          <Phone />
           <Elsewhere added={setMade} />
         </>
       )}
@@ -111,138 +110,14 @@ function Here({ first }: { first: boolean }) {
         </li>
         <li>
           <h3>Say hello</h3>
-          <p className="mute">Start your agent again, and ask it something. This works from its phone app too.</p>
+          <p className="mute">
+            Start your agent again, and ask it something. This works from its phone app too. When it wants something that needs you, it asks you there. Erasing
+            for good and typing secrets stay in this dashboard.
+          </p>
           <Tell>How is my Trine server doing?</Tell>
         </li>
       </ol>
     </section>
-  );
-}
-/** The address is as good as the owner's approval, so it only shows on request. */
-function Phone() {
-  const { data, error } = useAsk("messages", {});
-  const { show, say } = useTrine();
-  const [seen, setSeen] = useState<"" | "asked" | "new">("");
-  const change = (title: string, body: string, word: string, to: "new" | "nowhere", said: string) =>
-    show(
-      <Question
-        title={title}
-        body={body}
-        word={word}
-        danger={to === "nowhere"}
-        run={async () => {
-          await ask("send_messages", { to });
-          setSeen(to === "new" ? "new" : "");
-          refresh();
-          say(said);
-        }}
-      />,
-    );
-  const url = data?.url;
-  const topic = url?.startsWith("https://ntfy.sh/") ? url.slice("https://ntfy.sh/".length) : null;
-  return (
-    <section className="narrow" aria-label="Messages on your phone">
-      <h2>Messages on your phone</h2>
-      <p className="mute">
-        Trine tells you when something needs you. When an agent asks to do something, the message has a code. Give the agent that code in your chat, and it’s
-        approved.
-      </p>
-      {error && (
-        <p>
-          <Says>{error.message}</Says>
-        </p>
-      )}
-      {url && !seen && (
-        <div className="actions">
-          <Button kind="outline" onClick={() => setSeen("asked")}>
-            Show the address
-          </Button>
-        </div>
-      )}
-      {url && seen && (
-        <>
-          <p>
-            Install the free app <strong>ntfy</strong> on your phone and subscribe to {topic ? "this topic" : "this address"}.
-            {seen === "new" && " A first message is on its way."}
-          </p>
-          <div className="command">
-            <pre tabIndex={0}>{topic ?? url}</pre>
-            <CopyButton text={topic ?? url} label="Copy the address" />
-          </div>
-          <p className="mute">Keep it to yourself, and never give it to an agent. Whoever knows it can read the codes.</p>
-        </>
-      )}
-      {data && !url && <OwnAddress done={() => setSeen("new")} />}
-      {url && (
-        <div className="actions">
-          <Button
-            kind="outline"
-            onClick={() =>
-              change(
-                "Make a new address?",
-                "The old one gets no more messages, and its codes stop working.",
-                "Make a new one",
-                "new",
-                "There is a new address.",
-              )
-            }
-          >
-            New address
-          </Button>
-          <Button
-            kind="danger"
-            className="outline"
-            onClick={() => change("Turn messages off?", "You’ll decide in this dashboard only.", "Turn off", "nowhere", "Messages are off.")}
-          >
-            Turn off
-          </Button>
-        </div>
-      )}
-    </section>
-  );
-}
-function OwnAddress({ done }: { done: () => void }) {
-  const [url, setUrl] = useState("");
-  const [error, setError] = useState("");
-  const start = async (to: "new" | { url: string }) => {
-    setError("");
-    try {
-      await ask("send_messages", { to });
-      done();
-      refresh();
-    } catch (e) {
-      setError((e as Error).message);
-    }
-  };
-  return (
-    <>
-      <div className="actions">
-        <Button kind="primary" onClick={() => start("new")}>
-          Turn on
-        </Button>
-      </div>
-      <p className="mute">The messages go through ntfy.sh, a free public service, at an address that nobody can guess.</p>
-      <details>
-        <summary>Use my own ntfy server</summary>
-        <form
-          className="stack tight slender"
-          onSubmit={(e) => {
-            e.preventDefault();
-            start({ url });
-          }}
-        >
-          <Field label="Address" hint="With a topic that nobody can guess.">
-            <Input type="url" required placeholder="https://ntfy.example.org/topic" value={url} onChange={(e) => setUrl(e.target.value)} />
-          </Field>
-          <div>
-            <Button type="submit" kind="outline" disabled={!url}>
-              Use this address
-            </Button>
-          </div>
-        </form>
-      </details>
-      <Problem>{error}</Problem>
-    </>
   );
 }
 function Elsewhere({ added }: { added: (made: { name: string; token: string }) => void }) {

@@ -83,7 +83,7 @@ const looks: [RegExp, Look][] = [
   [/jellyfin|plex|film|movie|tube/, film],
   [/navidrome|music|audio/, music],
   [/kuma|uptime|gatus|monitor/, pulse],
-  [/ntfy|gotify|notif/, bell],
+  [/gotify|notif/, bell],
   [/home/, home],
   [/cloud|files|sync|drive/, cloud],
   [/mealie|recipe|tandoor|food/, pot],

@@ -262,13 +262,6 @@ pub fn status(s: &Status) -> String {
             }
         }
     }
-    if let Some(why) = &s.notify_failed {
-        let _ = writeln!(
-            out,
-            "\nA message to the owner couldn't be sent. {}",
-            clean(why)
-        );
-    }
     if !s.waiting.is_empty() {
         out.push_str("\nWaiting for the owner\n");
         out.push_str(&changes(&s.waiting));

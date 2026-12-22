@@ -86,10 +86,9 @@ fn run(command: &'static Command, rest: &[String]) -> ExitCode {
                     if let Some(name) = args.get("as") {
                         client::call_me(name);
                     }
-                    mcp::serve().map_err(Problem::Failed)
+                    mcp::serve(args.has("approve")).map_err(Problem::Failed)
                 }
                 "connect-agents" => agents::connect(&args),
-                "approve" if args.get("code").is_some() => commands::run(command, &args),
                 "doctor" => Ok(doctor::run(json)),
                 "skill" => install_skill(&args),
                 "connect" => connect_box(&args),

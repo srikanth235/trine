@@ -1545,7 +1545,6 @@ dependencies = [
  "sha2",
  "trine-core",
  "trine-host",
- "ureq",
 ]
 
 [[package]]

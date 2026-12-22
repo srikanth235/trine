@@ -105,14 +105,6 @@ export function Home() {
           <Meter label="Disk" use={status.disk} />
         </div>
         <Backup />
-        {status.notify_failed && (
-          <p className="backup warn">
-            <Glyph d={glyphs.alert} />
-            <span>
-              A message to you couldn’t be sent. <Says>{status.notify_failed}</Says>
-            </span>
-          </p>
-        )}
       </section>
     </>
   );

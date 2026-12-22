@@ -143,11 +143,12 @@ own app or website. Otherwise there are two ways.
 as, run `trine connect-agents` once, which lets that user in. Then on the laptop:
 
 ```sh
-claude mcp add --scope user trine -- ssh you@box trine mcp --as laptop
+claude mcp add --scope user trine -- ssh you@box trine mcp --as laptop --approve
 ```
 
-Codex, OpenCode and Pi have the same `mcp add trine -- …`. This needs an SSH key, because there is
-nowhere to type a password.
+Codex has the same `mcp add trine -- …`. So have OpenCode and Pi, but leave out `--approve` there: they
+run tools without asking you, and then you decide in the dashboard. This needs an SSH key, because
+there is nowhere to type a password.
 
 **`trine` on the laptop** (Linux), over the tunnel or any of the addresses above. Trine can't tell who
 runs it there, so this needs a token:
@@ -155,7 +156,7 @@ runs it there, so this needs a token:
 ```sh
 export TRINE_URL=http://localhost:7474    # your `url`, if not the tunnel
 trine agent add laptop --save             # asks your password
-claude mcp add --scope user trine -- env TRINE_URL=$TRINE_URL trine mcp
+claude mcp add --scope user trine -- env TRINE_URL=$TRINE_URL trine mcp --approve
 ```
 
 Everything that runs as you on the laptop can read the token.

@@ -171,7 +171,8 @@ fn command(
             command
                 .args(["-p", "--no-session", "--no-approve"])
                 .args(["--no-context-files", "--no-skills", "--no-prompt-templates"])
-                .arg("-e")
+                // Nor Trine's own, which `connect-agents` made for when someone is there.
+                .args(["--no-extensions", "-e", "builtin:mcp", "-e"])
                 .arg(extension)
                 // Only the tools of this server.
                 .args(["--tools", "mcp__trine__*"])

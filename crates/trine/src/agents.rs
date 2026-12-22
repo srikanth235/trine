@@ -1,5 +1,5 @@
 //! `trine connect-agents`: finds the agents of whoever runs it, and adds Trine to each as an MCP
-//! server with the agent's own command. Its files are never edited here.
+//! server. Files that aren't Trine's own are never edited here.
 use crate::{
     args::Args,
     client::{Client, how_to_get_in, internal},
@@ -9,6 +9,7 @@ use crate::{
 use std::{
     env,
     ffi::OsString,
+    fs,
     io::IsTerminal,
     path::{Path, PathBuf},
     process::{Command, ExitCode, Stdio},
@@ -19,36 +20,60 @@ struct Agent {
     /// The program, and what it is called in Trine's record.
     id: &'static str,
     name: &'static str,
-    /// Its command that adds an MCP server for this user. The server's command follows `--`.
-    add: &'static [&'static str],
-    /// First, for one that doesn't replace a server that is there.
-    remove: &'static [&'static str],
+    how: How,
+}
+enum How {
+    /// It asks its user before a tool that can do harm runs, so that they approve changes there.
+    Command {
+        /// Adds an MCP server for this user. The server's command follows `--`.
+        add: &'static [&'static str],
+        /// First, for one that doesn't replace a server that is there.
+        remove: &'static [&'static str],
+    },
+    /// It runs all tools without a question. A file of Trine's in its folder adds the server, and
+    /// has it ask before the tool that approves. As one file, so that it never has only the first.
+    AddOn {
+        /// The variable for the folder of its settings, where that is in the home folder, and the
+        /// file in there.
+        folder: (&'static str, &'static str),
+        file: &'static str,
+        text: &'static str,
+    },
 }
 const AGENTS: [Agent; 4] = [
     Agent {
         id: "claude",
         name: "Claude Code",
-        add: &["mcp", "add", "--scope", "user", "trine"],
-        remove: &["mcp", "remove", "--scope", "user", "trine"],
+        how: How::Command {
+            add: &["mcp", "add", "--scope", "user", "trine"],
+            remove: &["mcp", "remove", "--scope", "user", "trine"],
+        },
     },
     Agent {
         id: "codex",
         name: "Codex",
-        add: &["mcp", "add", "trine"],
-        remove: &[],
+        how: How::Command {
+            add: &["mcp", "add", "trine"],
+            remove: &[],
+        },
     },
     Agent {
         id: "opencode",
         name: "OpenCode",
-        add: &["mcp", "add", "trine"],
-        remove: &[],
+        how: How::AddOn {
+            folder: ("XDG_CONFIG_HOME", ".config"),
+            file: "opencode/plugin/trine.js",
+            text: include_str!("addons/opencode.js"),
+        },
     },
     Agent {
         id: "pi",
         name: "Pi",
-        // Its tools as tools, and not as functions for code it writes.
-        add: &["mcp", "add", "trine", "--exposure", "direct"],
-        remove: &[],
+        how: How::AddOn {
+            folder: ("PI_CODING_AGENT_DIR", ".pi/agent"),
+            file: "extensions/trine.js",
+            text: include_str!("addons/pi.js"),
+        },
     },
 ];
 
@@ -140,7 +165,7 @@ fn let_in() -> Result<()> {
     Ok(())
 }
 
-/// The command an agent starts, without what tells the agents apart.
+/// The command an agent starts, without its name.
 fn server() -> Result<Vec<OsString>> {
     let trine = env::current_exe().map_err(|e| internal(format!("Where is `trine`: {e}")))?;
     Ok(match env::var_os("TRINE_SOCKET") {
@@ -159,6 +184,24 @@ fn add(
     path: &OsString,
     server: &[OsString],
 ) -> std::result::Result<(), String> {
+    let own = ["--as", agent.id, "--approve"].map(OsString::from);
+    let server = [server, &own].concat();
+    let (add, remove) = match &agent.how {
+        How::Command { add, remove } => (*add, *remove),
+        How::AddOn { folder, file, text } => {
+            let set = |name| env::var_os(name).filter(|v| !v.is_empty());
+            let dir = match set(folder.0) {
+                Some(dir) => PathBuf::from(dir),
+                None => PathBuf::from(set("HOME").ok_or("HOME isn't set.")?).join(folder.1),
+            };
+            let file = dir.join(file);
+            let server: Vec<_> = server.iter().map(|s| s.to_string_lossy()).collect();
+            let text = text.replace("SERVER", &serde_json::json!(server).to_string());
+            return fs::create_dir_all(file.parent().expect("it has a folder"))
+                .and_then(|()| fs::write(&file, text))
+                .map_err(|e| format!("Can't write {}: {e}.", file.display()));
+        }
+    };
     let run = |args: &[&str], server: &[OsString]| {
         let mut command = Command::new(program);
         command
@@ -168,15 +211,15 @@ fn add(
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         if !server.is_empty() {
-            command.arg("--").args(server).args(["--as", agent.id]);
+            command.arg("--").args(server);
         }
         command.output().map_err(|e| e.to_string())
     };
-    if !agent.remove.is_empty() {
+    if !remove.is_empty() {
         // It fails when there is none, which is fine.
-        let _ = run(agent.remove, &[]);
+        let _ = run(remove, &[]);
     }
-    let out = run(agent.add, server)?;
+    let out = run(add, &server)?;
     if out.status.success() {
         return Ok(());
     }
@@ -185,7 +228,7 @@ fn add(
     Err(format!(
         "`{} {}` said: {}",
         agent.id,
-        agent.add.join(" "),
+        add.join(" "),
         crate::show::clean(said.trim())
     ))
 }

@@ -1,6 +1,7 @@
 //! Tests of the whole engine on the simulated machine.
+mod accounts;
 mod backup;
-mod codes;
+mod chat;
 mod crash;
 mod policy;
 mod rules;
@@ -75,9 +76,6 @@ fn quick() -> Timing {
         patience: Duration::from_millis(150),
         settled: Duration::from_millis(200),
         pause: Duration::from_millis(200),
-        grace: Duration::from_millis(50),
-        quiet: Duration::from_millis(400),
-        resend: Duration::from_millis(20),
     }
 }
 fn new_dir() -> PathBuf {
@@ -308,6 +306,11 @@ fn approve(id: u64, secrets: &[(&str, &str)]) -> Request {
 pub fn apply(file: &str) -> Action {
     Action::Apply { file: file.into() }
 }
+/// An app that reaches this host, which is for the owner to allow.
+fn online(host: &str) -> Action {
+    let network = format!("[network]\noutbound = [\"{host}:443\"]\n[secrets]");
+    apply(&swap(NOTES, "[secrets]", &network))
+}
 fn swap(file: &str, from: &str, to: &str) -> String {
     assert!(file.contains(from), "{from}");
     file.replacen(from, to, 1)
@@ -321,8 +324,8 @@ fn a_day_with_an_agent_through_the_socket() {
     std::fs::create_dir_all(&paths.apps).unwrap();
     std::fs::write(paths.apps.join("notes.toml"), NOTES).unwrap();
     std::fs::write(paths.apps.join("broken.toml"), "name = 1").unwrap();
-    let access = crate::prepare_dev(&paths, None).unwrap();
-    let again = crate::prepare_dev(&paths, None).unwrap();
+    let access = crate::prepare_dev(&paths).unwrap();
+    let again = crate::prepare_dev(&paths).unwrap();
     assert_eq!(access.agent_token, again.agent_token);
 
     let host = Arc::new(Simulated::with_pace(&paths, 0.0));

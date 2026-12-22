@@ -10,6 +10,10 @@
 # http://miniflux.localhost:7474
 #url = "http://localhost:7474"
 
+# Your agent's app asks you before a change that needs you. To decide in the dashboard only, so that
+# not even a tricked agent can approve its own work:
+#approve = "dashboard"
+
 # A nightly backup, to a folder on another disk or to any restic address. See `trine backup --help`.
 # Credentials for an address are NAME=value lines in /etc/trine/backup.env, readable by root only.
 # For sftp:, root on this box needs the SSH key and the server in its known_hosts.
@@ -21,6 +25,3 @@
 #[wake]
 #user = "ana"       # an ordinary user, signed in to the tool. Never root
 #run = "claude"     # or "opencode" or "pi"
-
-# Messages on your phone aren't set up here, where every user can read the address, but on the
-# dashboard's Agents page or with `trine messages new`.

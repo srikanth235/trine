@@ -113,7 +113,7 @@ as_ana() { runuser -u ana -- env HOME=/home/ana "$@"; }
 trine() { as_ana trine "$@"; }
 no trine status
 as_ana python3 /home/ana/terminal.py "$password" trine connect-agents claude
-grep -qx "mcp add --scope user trine -- /usr/bin/trine mcp --as claude" /home/ana/asked
+grep -qx "mcp add --scope user trine -- /usr/bin/trine mcp --as claude --approve" /home/ana/asked
 trine status
 # Root isn't let in with ana, and neither is who asks over the network.
 no command trine status

@@ -13,10 +13,22 @@ pub struct Config {
     pub listen: SocketAddr,
     /// How people reach it, without a path. Apps are one name below: `http://miniflux.localhost:7474`.
     pub url: String,
+    pub approve: Approve,
     /// Without it nothing is backed up elsewhere.
     pub backup: Option<Backup>,
     /// The agent to start when something stays broken. None unless said.
     pub wake: Option<Wake>,
+}
+/// Where the owner approves changes.
+#[derive(Deserialize, Debug, Clone, Copy, PartialEq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum Approve {
+    /// In the app they chat with their agent in, or in the dashboard. Trine relies on that app to
+    /// ask them. What can't be undone, and secrets, are still for the dashboard.
+    #[default]
+    Chat,
+    /// Only where Trine itself knows them.
+    Dashboard,
 }
 /// `[backup]`. It is the owner's business where this is, so no agent can change it.
 #[derive(Deserialize, Debug, Clone, PartialEq)]
@@ -44,6 +56,7 @@ impl Default for Config {
         Self {
             listen: ([127, 0, 0, 1], 7474).into(),
             url: "http://localhost:7474".into(),
+            approve: Approve::Chat,
             backup: None,
             wake: None,
         }

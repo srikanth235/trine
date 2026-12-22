@@ -17,7 +17,7 @@ fn change(state: &str) -> Value {
         "action": {"do": "restart", "app": "notes"}, "reason": "It hangs",
         "preview": {"effects": ["Restarts notes."], "needs_approval": [], "undoable": false, "asks": {}},
         "before": null, "state": state, "steps": [{"at": 100, "text": "Stopped"}],
-        "created": 90, "finished": null, "undoes": null, "undone_by": null, "can_undo": false, "code": false,
+        "created": 90, "finished": null, "undoes": null, "undone_by": null, "can_undo": false, "allows": null,
     })
 }
 fn engine(answer: impl Fn(Value) -> Value + Send + 'static) -> (Folder, PathBuf) {
@@ -255,7 +255,7 @@ fn over_http_the_token_is_a_header() {
 #[test]
 fn mcp_speaks_with_old_and_new_clients() {
     let (_folder, socket) = engine(|_| json!({"reply": "done"}));
-    let mut mcp = Mcp::start(trine(&socket, "t"));
+    let mut mcp = Mcp::start(trine(&socket, "t"), &[]);
     for (wanted, given) in [("2025-06-18", "2025-06-18"), ("1999-01-01", "2025-11-25")] {
         let hello = mcp.ask("initialize", json!({"protocolVersion": wanted}));
         assert_eq!(hello["result"]["protocolVersion"], given);
@@ -281,7 +281,7 @@ fn mcp_mistakes_are_told_so_that_a_model_can_correct_them() {
         "propose" => change("waiting"),
         _ => json!({"reply": "error", "code": "not_found", "message": "There is no app x."}),
     });
-    let mut mcp = Mcp::start(trine(&socket, "t"));
+    let mut mcp = Mcp::start(trine(&socket, "t"), &[]);
     let (error, text, data) = mcp.call("app", json!({"app": "x"}));
     assert!(error && text == "There is no app x.");
     assert_eq!(data["code"], "not_found");
@@ -298,29 +298,42 @@ fn mcp_mistakes_are_told_so_that_a_model_can_correct_them() {
 }
 
 #[test]
-fn a_code_from_the_owner_approves_over_mcp_and_in_a_shell() {
+fn only_an_agent_that_asks_its_user_can_approve() {
     let (_folder, socket) = engine(|ask| {
         let request = &ask["request"];
         match request["op"].as_str().unwrap() {
             "propose" => {
                 let mut waiting = change("waiting");
-                waiting["code"] = true.into();
+                waiting["allows"] = "Trine change 7: stop x.".into();
                 waiting
             }
-            "approve_with_code" => {
-                assert_eq!(
-                    (&request["id"], &request["code"]),
-                    (&json!(7), &json!("482 913"))
-                );
+            "approve_in_chat" => {
+                assert_eq!(request["id"], 7);
+                assert_eq!(request["allows"], "Trine change 7: stop x.");
                 change("done")
             }
             _ => json!({"reply": "error", "code": "not_found", "message": "No."}),
         }
     });
-    let mut mcp = Mcp::start(trine(&socket, "t"));
-    let (_, text, _) = mcp.call("run", json!({"app": "x", "do": "stop", "why": "Asked"}));
+    let stop = json!({"app": "x", "do": "stop", "why": "Asked"});
+    let mut mcp = Mcp::start(trine(&socket, "t"), &["--approve"]);
+    let (_, text, data) = mcp.call("run", stop.clone());
     assert!(text.contains("`approve` with id 7"), "{text}");
-    let (error, _, data) = mcp.call("approve", json!({"id": 7, "code": "482 913"}));
+    assert!(text.contains("\nTrine change 7: stop x.\n"), "{text}");
+    // Claude Code shows its model only this.
+    assert!(
+        data["next"]
+            .as_str()
+            .unwrap()
+            .contains("`approve` with id 7")
+    );
+    let all = mcp.ask("tools/list", json!({}));
+    let tools = all["result"]["tools"].as_array().unwrap();
+    let approve = tools.iter().find(|t| t["name"] == "approve").unwrap();
+    // Codex asks because of this.
+    assert_eq!(approve["annotations"]["destructiveHint"], true);
+    let allows = "Trine change 7: stop x.";
+    let (error, _, data) = mcp.call("approve", json!({"id": 7, "allows": allows}));
     assert!(!error && data["state"] == "done");
     let (_, text, _) = mcp.call("guide", json!({"topic": "app_files"}));
     assert!(text.contains("[services."), "{text}");
@@ -328,8 +341,16 @@ fn a_code_from_the_owner_approves_over_mcp_and_in_a_shell() {
     mcp.end();
     let run = |args: &[&str]| said(trine(&socket, "t").args(args).output().unwrap());
     let (exit, out, _) = run(&["restart", "notes", "--why", "It hangs"]);
-    assert!(exit == 3 && out.contains("trine approve 7 --code"), "{out}");
-    assert_eq!(run(&["approve", "7", "--code", "482 913"]).0, 0);
+    assert!(exit == 3 && !out.contains("trine approve"), "{out}");
+
+    let mut mcp = Mcp::start(trine(&socket, "t"), &[]);
+    let (_, text, _) = mcp.call("run", stop);
+    assert!(!text.contains("`approve`"), "{text}");
+    let all = mcp.ask("tools/list", json!({}));
+    assert!(!all.to_string().contains("\"approve\""));
+    let unknown = mcp.ask("tools/call", json!({"name": "approve", "arguments": {}}));
+    assert_eq!(unknown["error"]["code"], -32602);
+    mcp.end();
 }
 #[test]
 fn connecting_agents_asks_once_and_uses_their_own_commands() {
@@ -379,9 +400,26 @@ fn connecting_agents_asks_once_and_uses_their_own_commands() {
     assert_eq!(
         fs::read_to_string(&log).unwrap(),
         format!(
-            "claude mcp remove --scope user trine\nclaude mcp add --scope user trine {server} claude\ncodex mcp add trine {server} codex\n"
+            "claude mcp remove --scope user trine\nclaude mcp add --scope user trine {server} claude --approve\ncodex mcp add trine {server} codex --approve\n"
         )
     );
+    // These run any tool without a question, so a file of Trine's has them ask.
+    program("opencode", "exit 1");
+    program("pi", "exit 1");
+    for (agent, file) in [
+        ("opencode", ".config/opencode/plugin/trine.js"),
+        ("pi", ".pi/agent/extensions/trine.js"),
+    ] {
+        let mut connect = connect(&[agent]);
+        connect.env_remove("XDG_CONFIG_HOME");
+        let (exit, _, err) = said(connect.output().unwrap());
+        assert_eq!(exit, 0, "{err}");
+        let text = fs::read_to_string(folder.0.join(file)).unwrap();
+        let command = format!("\"mcp\",\"--as\",\"{agent}\",\"--approve\"]");
+        assert!(text.contains(&command), "{text}");
+        assert!(text.contains("trine_approve") || text.contains("mcp__trine__approve"));
+    }
+    fs::remove_file(bin.join("pi")).unwrap();
     // Now it is let in, so this needs no owner. One that fails doesn't stop the others.
     program("claude", "echo broken >&2; exit 1");
     let (exit, out, err) = said(connect(&["claude", "codex"]).output().unwrap());

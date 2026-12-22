@@ -82,9 +82,10 @@ pub struct Mcp {
     next: u64,
 }
 impl Mcp {
-    pub fn start(mut command: Command) -> Self {
+    pub fn start(mut command: Command, args: &[&str]) -> Self {
         let mut child = command
             .arg("mcp")
+            .args(args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()

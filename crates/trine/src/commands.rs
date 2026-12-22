@@ -76,14 +76,6 @@ pub fn run(command: &Command, args: &Args) -> Result {
             let change = client.change(id(args)?)?;
             follow(json, &client, change)
         }
-        "approve" => {
-            let client = Client::agent()?;
-            let change = client.expect_change(Request::ApproveWithCode {
-                id: id(args)?,
-                code: args.get("code").unwrap_or_default().into(),
-            })?;
-            follow(json, &client, change)
-        }
         "undo" => {
             let request = Request::Undo {
                 id: id(args)?,
@@ -188,21 +180,14 @@ fn ending(client: &Client, change: &Change) -> String {
         State::Done => done(client, change),
         State::Waiting => {
             format!(
-                "Waiting for the owner (\"you\" below). Nothing has happened yet.\n{}Tell the owner what you want and why. {}Don't look for a way around it.\n",
+                "Waiting for the owner (\"you\" below). Nothing has happened yet.\n{}Tell the owner what you want and why. They decide at {}. Then: trine wait {id}\nDon't look for a way around it.\n",
                 change
                     .preview
                     .needs_approval
                     .iter()
                     .map(|w| format!("  {}\n", show::clean(w)))
                     .collect::<String>(),
-                if change.code {
-                    format!(
-                        "Trine is sending a code for this to their phone. Ask them for it, then: trine approve {id} --code CODE\nWithout the code they decide at {}. Then: trine wait {id}\n",
-                        dashboard()
-                    )
-                } else {
-                    format!("They decide at {}. Then: trine wait {id}\n", dashboard())
-                },
+                dashboard(),
             )
         }
         State::Running => format!("Still going. Follow it with: trine wait {id}\n"),

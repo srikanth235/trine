@@ -57,17 +57,16 @@ for good, with `--backup` from the backup too, and needs the owner. Only erase w
 ## When the owner has to decide
 
 Exit code 3 means that nothing has happened yet. Tell the owner in one message: what you want to do, why, what it
-allows, and how they decide. Trine's reasons say "you" and mean the owner. Then stop.
+allows, and how they decide. Trine's reasons say "you" and mean the owner.
 
-- Trine's answer says when it sent a code to their phone. They type it in the chat if they agree. Then run
-  `trine approve ID --code CODE`, for that change only.
-- Otherwise they decide in the dashboard. When they say that it is approved, run `trine wait ID`.
+- With Trine's MCP tools, the answer may tell you to call `approve`. Do that once, with its words exactly: your
+  app then asks the owner. If they say no, leave it.
+- Otherwise they decide in the dashboard. Stop there. When they say that it is approved, run `trine wait ID`.
 
 Either way:
 
 - Don't look for a way around it: no other image, no split changes, no `sudo`, no direct edits on the box.
-- Never guess a code, look for one, or ask where the messages go. Wrong ones shut this way for everyone.
-- Don't run `trine approve` without a code, `reject`, `agent`, `messages` or `set-up`. They are the owner's.
+- Don't run `trine approve`, `reject`, `agent` or `set-up`, or start `trine mcp` yourself. They are the owner's.
 - Never ask for a password, token or key in the chat, and never repeat one that you come across.
   Declare it as a secret with `about` and without `generate`: the dashboard then asks the owner.
 - To show the owner a generated password, point to the app's page in the dashboard. You can't see it.
@@ -78,7 +77,7 @@ Trine starts you when restarting didn't cure a problem. Nobody is watching, so d
 
 1. The message names the app and what is wrong. Look first: `status`, `app`, `logs`, `changes`.
 2. Make the smallest repair that can work. Don't update, tidy or improve anything else.
-3. If it needs the owner, propose it once, with a reason that stands on its own, and stop. They get told.
+3. If it needs the owner, propose it once, with a reason that stands on its own, and stop. They see it in the dashboard.
 4. Stop after two attempts that didn't work.
 5. End with one or two sentences for the owner: what was wrong, what you did, whether it works now.
    The owner reads them on the dashboard.

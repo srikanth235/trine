@@ -22,7 +22,6 @@ const USAGE: &str = "Usage: trine dev [--port N] [--dir FOLDER] [--pages FOLDER]
   --pages  the built dashboard, web/dist unless said
   --demo   begins with some apps, a change to decide on, a problem and a backup
   --wake   wakes a pretend agent when something stays broken, which repairs lack of memory
-  --notify URL  sends what the owner should hear about there
 
 Backups go to a folder inside, with the real restic.";
 
@@ -32,7 +31,6 @@ struct Options {
     pages: PathBuf,
     demo: bool,
     wake: bool,
-    notify: Option<String>,
 }
 fn options(args: &[String]) -> Result<Options, String> {
     let mut options = Options {
@@ -41,7 +39,6 @@ fn options(args: &[String]) -> Result<Options, String> {
         pages: "web/dist".into(),
         demo: false,
         wake: false,
-        notify: None,
     };
     let mut args = args.iter();
     while let Some(arg) = args.next() {
@@ -58,7 +55,6 @@ fn options(args: &[String]) -> Result<Options, String> {
             "--port" => options.port = value.parse().map_err(|_| USAGE)?,
             "--dir" => options.dir = Some(value.into()),
             "--pages" => options.pages = value.into(),
-            "--notify" => options.notify = Some(value.clone()),
             _ => return Err(USAGE.into()),
         }
     }
@@ -111,6 +107,7 @@ fn serve(dir: &Path, options: Options) -> Result<(), String> {
         None
     };
     let config = Config {
+        approve: trine_core::config::Approve::Chat,
         listen: ([127, 0, 0, 1], port).into(),
         url: format!("http://localhost:{port}"),
         wake: pretend,
@@ -120,7 +117,7 @@ fn serve(dir: &Path, options: Options) -> Result<(), String> {
         }),
     };
     let pages = options.pages;
-    let access = trine_engine::prepare_dev(&paths, options.notify.as_deref())?;
+    let access = trine_engine::prepare_dev(&paths)?;
 
     // Whatever comes first ends all of it: a signal, or a part that gives up.
     let (end, ended) = mpsc::channel();

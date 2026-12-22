@@ -60,11 +60,11 @@ pub enum Request {
         reason: String,
     },
 
-    /// Approves a waiting change with the code that Trine sent to the owner's phone. Whoever has
-    /// the code has it from the owner.
-    ApproveWithCode {
+    /// An agent passes on that the owner approved a waiting change in the agent's own app. `allows`
+    /// has to be that of the change, so that the owner saw Trine's words and not the agent's.
+    ApproveInChat {
         id: u64,
-        code: String,
+        allows: String,
     },
 
     // Only the owner may send the rest.
@@ -97,12 +97,6 @@ pub enum Request {
     /// No longer lets in what runs as this user of the box.
     RemoveAccount {
         user: String,
-    },
-    /// Where messages for the owner go. Replies [`Reply::Messages`].
-    Messages,
-    /// Changes that, and sends one there to try it.
-    SendMessages {
-        to: SendTo,
     },
     SignOut,
     /// What opens the backup on a new box. Replies [`Reply::Secret`].
@@ -141,15 +135,6 @@ pub enum Request {
 }
 fn lines() -> u32 {
     100
-}
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
-#[serde(rename_all = "snake_case")]
-pub enum SendTo {
-    Nowhere,
-    /// A new address on ntfy.sh that nobody can guess.
-    New,
-    /// Gets a plain POST, as ntfy takes it.
-    Url(String),
 }
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 #[serde(tag = "do", rename_all = "snake_case")]
@@ -237,10 +222,6 @@ pub enum Reply {
         agents: Vec<Agent>,
         accounts: Vec<Account>,
     },
-    /// Who knows the address reads the codes too, so it is never shown to an agent.
-    Messages {
-        url: Option<String>,
-    },
     Token {
         token: String,
     },
@@ -287,9 +268,6 @@ pub struct Status {
     /// Times Trine woke an agent, newest first.
     #[serde(default)]
     pub runs: Vec<Run>,
-    /// Why the last message to the owner couldn't be sent.
-    #[serde(default)]
-    pub notify_failed: Option<String>,
 }
 /// Once that Trine woke an agent.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -462,9 +440,10 @@ pub struct Change {
     pub undone_by: Option<u64>,
     /// Whether `Undo` works on it now.
     pub can_undo: bool,
-    /// The owner gets a code for it on their phone, which works in [`Request::ApproveWithCode`].
+    /// What the owner allows with it, for [`Request::ApproveInChat`]. Absent when only the owner's
+    /// own approval in the dashboard will do.
     #[serde(default)]
-    pub code: bool,
+    pub allows: Option<String>,
 }
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct Step {

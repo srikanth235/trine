@@ -15,7 +15,7 @@ use std::{
     time::Duration,
 };
 use trine_core::{
-    api::{Reply, Request, SendTo, State},
+    api::{Reply, Request, State},
     paths::Paths,
 };
 
@@ -41,7 +41,6 @@ pub fn run(command: &Command, args: &Args) -> Result {
     // Find mistakes before asking for the password.
     let request = match command.name {
         "agent" => Some(agent(args)?),
-        "messages" => Some(messages(args)?),
         "wake" if args.has("test") => Some(Request::WakeTest),
         "wake" => return Err(Problem::Usage("Add --test.".into())),
         "reject" => Some(Request::Reject {
@@ -86,24 +85,13 @@ fn agent(args: &Args) -> Result<Request> {
         )),
     }
 }
-fn messages(args: &Args) -> Result<Request> {
-    let words: Vec<_> = args.words.iter().map(String::as_str).collect();
-    let to = match words[..] {
-        [] => return Ok(Request::Messages),
-        ["new"] => SendTo::New,
-        ["to", url] => SendTo::Url(url.into()),
-        ["off"] => SendTo::Nowhere,
-        _ => return Err(Problem::Usage("Say `new`, `to URL` or `off`.".into())),
-    };
-    Ok(Request::SendMessages { to })
-}
 fn test(client: &Client, json: bool) -> Result {
     client.send(Request::WakeTest)?;
     if json {
         print_json(&Reply::Done);
     } else {
         print(
-            "Started. `trine status` shows what the agent says, and why a message didn't go out.\nIts whole output: journalctl -u trine-wake",
+            "Started. `trine status` shows what the agent says.\nIts whole output: journalctl -u trine-wake",
         );
     }
     Ok(ExitCode::SUCCESS)
@@ -121,13 +109,6 @@ fn send(client: &Client, request: Request, save: Option<File>, json: bool) -> Re
                 "{token}\n\nThis is the only time it is shown. Put it in ~/.config/trine/token on the computer the agent runs on, readable only by that user."
             ),
             Reply::Agents { agents, accounts } => show::agents(agents, accounts),
-            Reply::Messages { url: None } => {
-                "No messages are sent. To start: trine messages new".into()
-            }
-            Reply::Messages { url: Some(url) } => format!(
-                "{}\n\nMessages go here. In the ntfy app on your phone, subscribe to this topic and server.\nKeep it to yourself: whoever knows it can read the codes that approve changes.",
-                show::clean(url)
-            ),
             Reply::Change(change) => show::change(change),
             Reply::Done => "Done.".into(),
             _ => return Err(unexpected().into()),

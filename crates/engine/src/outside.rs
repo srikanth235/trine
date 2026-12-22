@@ -1,30 +1,18 @@
-//! What the engine does beyond the box's apps: it starts an agent and sends a message. Everything
-//! real is in this file. Tests use something else.
+//! What the engine does beyond the box's apps: it starts an agent. Everything real is in
+//! this file. Tests use something else.
 use std::{
     fs,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::Mutex,
-    time::Duration,
 };
 use trine_core::{paths::Paths, wake::Job};
-
-pub(crate) struct Message {
-    pub title: String,
-    pub body: String,
-    /// The dashboard's page about it.
-    pub link: String,
-}
 
 pub(crate) trait Outside: Send + Sync + 'static {
     /// Starts `trine woken` with the job, as `user`, with the token in the file `token`.
     fn start(&self, user: &str, job: &Job, token: &Path) -> Result<(), String>;
     /// Whether the last one started still runs.
     fn running(&self) -> bool;
-    /// An error says nothing of the address, which may be a secret.
-    fn send(&self, url: &str, message: &Message) -> Result<(), String> {
-        post(url, message)
-    }
 }
 
 const UNIT: &str = "trine-wake.service";
@@ -142,29 +130,5 @@ impl Outside for Process {
         child
             .as_mut()
             .is_some_and(|c| matches!(c.try_wait(), Ok(None)))
-    }
-}
-
-/// A plain POST, as ntfy takes it. Other services that take a webhook get the text as the body.
-fn post(url: &str, message: &Message) -> Result<(), String> {
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .timeout_global(Some(Duration::from_secs(15)))
-        .max_redirects(0)
-        .build()
-        .into();
-    let sent = agent
-        .post(url)
-        .header("Title", &message.title)
-        .header("Click", &message.link)
-        .header("Content-Type", "text/plain; charset=utf-8")
-        .send(message.body.as_str());
-    match sent {
-        // A redirect wasn't followed, so nothing arrived.
-        Ok(reply) if reply.status().is_success() => Ok(()),
-        Ok(reply) => Err(format!("The server answered {}.", reply.status().as_u16())),
-        Err(ureq::Error::StatusCode(code)) => Err(format!("The server answered {code}.")),
-        Err(_) => {
-            Err("There was no answer. Check the address for messages and the box's network.".into())
-        }
     }
 }

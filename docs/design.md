@@ -11,8 +11,8 @@ Trine has no chat and no agent of its own.
 1. **Everything that alters the box is a change.** It is proposed, approved if it has to be, saved
    against, applied, checked, and then kept or undone. It is on record with who did it and why.
 2. **An agent can't do harm that can't be undone.** What can be undone, it does by itself. What
-   can't, or what widens what an app can reach, the owner approves: in the dashboard, or with a
-   code from their phone. Both are outside the chat, so an agent can't approve its own work.
+   can't, or what widens what an app can reach, the owner approves: where the agent's app asks them,
+   or in the dashboard. What can't be undone at all, only in the dashboard.
 3. **Apps don't trust each other, and the box doesn't trust apps.** Each app is a microVM without a
    network card. It reaches only what its file lists.
 4. **Restarts and backups never need an AI.** Neither does undoing a change that didn't work. An
@@ -55,7 +55,7 @@ A person or an agent with root on the box can do anything; Trine's limits are fo
 | An agent elsewhere | A token of its own. Over SSH it needs none, because `trine mcp` then runs on the box |
 
 `trine connect-agents` asks the password, lets in the user who runs it, and adds `trine mcp --as NAME`
-to that user's agents with the agents' own `mcp add`. In the record they are `claude@ana` or
+to that user's agents. In the record they are `claude@ana` or
 `codex@ana`. The user is certain. The name before it is what the program says of itself, and earns it
 nothing: every program of a user who is let in may do what an agent may, and the limits on how much
 count for the user.
@@ -82,24 +82,36 @@ Agents are best run as a user without either.
 
 A change that needs approval waits; nothing of it happens before.
 
-### Approving from the chat
+### Approving in the chat
 
-The owner often isn't at the dashboard but in a chat, on their phone. When messages are on, the one
-about a waiting change says what it does, in Trine's words, and has a code of six digits. The owner
-types it in the chat, and the agent gives it to Trine (`approve`, or `trine approve ID --code CODE`).
-An agent that has the code has it from the owner, as long as only the owner can read the messages.
+The owner often isn't at the dashboard but in a chat, on their phone. The program they chat with, not
+the model, asks them before a tool runs that can do harm. Trine uses that: its MCP tool `approve` goes
+ahead with a waiting change, and is only offered when `trine mcp` was started with `--approve`, which
+says that the program asks.
 
-- A code is for one change, as it was described. When the change would do something else by now, it is
-  asked again with a new code.
-- It works once, for a day. After 5 wrong ones only the dashboard approves that change, and after 10
-  in a day any change.
-- There is none for a change that needs a typed secret, or whose effects are too long for a message.
-- Only the owner sees or sets the address, `trine messages` or the Agents page. A new address ends
-  all codes. The engine keeps it where only root reads.
+- The tool takes the change's number and `allows`: what the change does and why it needs the owner. That
+  has to be Trine's own text, word for word, or nothing happens. So the question shows what will be
+  done, and not what an agent says of it.
+- When the change would do something else by now, the text is another one, and it is asked again.
+- It isn't there for erasing, for a secret that has to be typed, for bringing the box back, or for a
+  change that takes more than some 1200 letters to describe. Those are for the dashboard.
+- An agent that Trine woke can't use it: nobody is there to ask.
+- The record says `claude@ana says the owner approved it in the chat`, because that is all Trine knows.
 
-What this doesn't stop: an agent that can read the messages can read the codes. That is so when it
-knows the address, or when the phone's notifications are also shown on the computer it runs on and it
-can see that screen. And a message is short. Who wants to see the whole file reads the dashboard.
+| Agent | Why it asks |
+|---|---|
+| Claude Code | It asks before any MCP tool that the user hasn't allowed |
+| Codex | It asks before a tool that is marked as destructive. It shows only the first words of `allows`, so those are what needs the owner |
+| OpenCode | It runs every tool. `~/.config/opencode/plugin/trine.js` adds Trine's tools and the rule `trine_approve: ask` |
+| Pi | It has no such question. `~/.pi/agent/extensions/trine.js` adds Trine's tools and asks |
+
+For the last two, the tools and the question come from one file, so that there is never only the first.
+
+**What this doesn't stop.** Trine can't see who answered. A program told to ask nothing, or whose owner
+chose "always allow", lets an agent approve its own changes. So does a shell on the box, for an agent
+that was talked into it: it can speak to `engine.sock` itself. What it gains is what an owner could
+allow in the chat, and that can be undone, except for data that an app sent out meanwhile. With
+`approve = "dashboard"` in `/etc/trine/config.toml`, which only root can change, there is none of this.
 
 No reply of Trine's gives an agent the value of a secret, and known values are cut out of logs and
 errors. That is no wall against what an agent decides to run. For an app without network access and
@@ -161,9 +173,8 @@ Restic runs with the lowest priority. The password reaches it through a pipe.
 ## When restarting doesn't help
 
 Trine restarts apps by itself, without AI. When that isn't enough, it can start the owner's own
-agent on the box, and it can send a message. Both are off until the owner turns them on: messages
-with `trine messages new` or on the dashboard, and the agent in `/etc/trine/config.toml`, which only
-root can change:
+agent on the box. This is off until the owner turns it on in `/etc/trine/config.toml`, which only root
+can change:
 
 ```toml
 [wake]
@@ -171,8 +182,7 @@ user = "ana"      # an ordinary user, signed in to the tool. Never root
 run = "claude"    # or "opencode", "pi", or command = ["program", "argument"]
 ```
 
-`trine wake --test` tries both. `trine dev --wake` has a pretend agent, and `--notify URL` sends its
-messages somewhere.
+`trine wake --test` tries it. `trine dev --wake` has a pretend agent.
 
 **When.** An app has been down or unwell for 3 minutes, or a change ended `failed`. Never for an app
 that someone stopped, during a change, or while a change about it waits for the owner. A problem is
@@ -190,7 +200,7 @@ agent. Its token is made for each run, handed over as a systemd credential, and 
 |---|---|
 | `claude` | `claude -p` with `--tools ""`, `--strict-mcp-config` with `trine mcp`, `--allowedTools mcp__trine`, `--permission-mode dontAsk` |
 | `opencode` | `opencode run --pure --agent trine-wake`, an agent that denies everything but `trine_*` |
-| `pi` | `pi -p --tools 'mcp__trine__*'`, with an extension that adds `trine mcp` |
+| `pi` | `pi -p --no-extensions --tools 'mcp__trine__*'`, with an extension that adds `trine mcp` |
 | `command` | The program as written, with the prompt as its last argument. What it may do is its own affair |
 
 The first three get Trine's tools and nothing else: no shell, no files. So whatever an app writes in
@@ -202,11 +212,8 @@ wrote. The Trine skill comes with it.
 its closing words, shown as the agent's and not Trine's. They are in the dashboard and in
 `trine status`.
 
-**Messages** are a plain POST, as ntfy takes it, with a title and a link to the dashboard. One for
-each of these: a change waits for the owner; the backup is overdue or damaged, for which no agent is
-woken, since it can't plug in a disk; something is wrong and neither restarting nor the agent
-cured it; it is well again after such a message. They hold no text from apps or agents. One that
-can't be sent is tried 4 times, and the failure is shown.
+Trine sends no messages. That would take a service of someone else's, and the owner sees all of it where
+they look anyway: the dashboard, and their agent's answer to "How is my server doing?".
 
 ## An app's VM
 

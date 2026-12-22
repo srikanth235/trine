@@ -2,9 +2,7 @@
 //! fine alone and wrong together.
 use crate::{
     auth::{self, Attempts},
-    catalog,
-    codes::{Codes, new_address, print_of},
-    now,
+    catalog, chat, now,
     outside::Outside,
     policy::{self, Past, Plan, Target, World},
     record::{App, Saved, copy_id},
@@ -15,13 +13,13 @@ use crate::{
 };
 use std::{
     collections::BTreeMap,
-    sync::{Arc, Mutex, MutexGuard, RwLock, atomic::AtomicBool},
+    sync::{Arc, Mutex, MutexGuard, RwLock},
     time::{Duration, Instant},
 };
 use trine_core::{
     api::{
         self, Action, Actor, AppDetail, CatalogEntry, Change, Code, Envelope, Failure, Health,
-        LogLine, Reply, Request, SendTo, State, Status, Step,
+        LogLine, Reply, Request, State, Status, Step,
     },
     config::Config,
     config::is_address,
@@ -54,18 +52,12 @@ pub(crate) struct Timing {
     pub catch_up: Duration,
     /// How long a backup waits for an app that is being changed.
     pub lock_wait: Duration,
-    /// How long a problem lasts before an agent or the owner hears of it.
+    /// How long a problem lasts before an agent is woken for it.
     pub patience: Duration,
     /// How long an app has to be well for its problem to be over.
     pub settled: Duration,
     /// Between two runs of an agent for one problem.
     pub pause: Duration,
-    /// After a run, before saying that it didn't help.
-    pub grace: Duration,
-    /// After a problem that was told of, before the same app's next is.
-    pub quiet: Duration,
-    /// Before a message that didn't go out is sent again. Then longer.
-    pub resend: Duration,
 }
 impl Default for Timing {
     fn default() -> Self {
@@ -81,9 +73,6 @@ impl Default for Timing {
             patience: Duration::from_secs(180),
             settled: Duration::from_secs(300),
             pause: Duration::from_secs(1800),
-            grace: Duration::from_secs(60),
-            quiet: Duration::from_secs(3600),
-            resend: Duration::from_secs(60),
         }
     }
 }
@@ -102,9 +91,6 @@ impl Timing {
             patience: Duration::from_secs(8),
             settled: Duration::from_secs(10),
             pause: Duration::from_secs(30),
-            grace: Duration::from_secs(5),
-            quiet: Duration::from_secs(30),
-            resend: Duration::from_secs(5),
         }
     }
 }
@@ -126,10 +112,6 @@ pub(crate) struct Engine {
     pub(crate) outside: Arc<dyn Outside>,
     /// What `wake` remembers.
     pub(crate) memory: Mutex<Memory>,
-    /// Nothing else is locked while this is, so it can be taken at any time.
-    pub(crate) codes: Mutex<Codes>,
-    /// Whether messages are being sent.
-    pub(crate) sending: AtomicBool,
 }
 #[derive(Default)]
 struct Work {
@@ -188,8 +170,6 @@ impl Engine {
     ) -> Arc<Self> {
         Arc::new(Self {
             memory: Mutex::new(Memory::load(&store)),
-            codes: Mutex::new(Codes::load(&store)),
-            sending: AtomicBool::new(false),
             outside,
             store,
             host,
@@ -245,8 +225,6 @@ impl Engine {
                 | Request::RemoveAgent { .. }
                 | Request::LetIn
                 | Request::RemoveAccount { .. }
-                | Request::Messages
-                | Request::SendMessages { .. }
                 | Request::SignOut
                 | Request::BackupPassword
                 | Request::SavedBackupPassword
@@ -280,10 +258,15 @@ impl Engine {
             Request::Propose { action, reason } => self.propose(you, action, &reason),
             Request::Undo { id, reason } => self.undo(you, id, &reason),
             Request::Approve { id, secrets } => self.approve(id, secrets, None),
-            Request::ApproveWithCode { id, code } => {
-                self.waiting(id)?;
-                let seen = self.check_code(id, &code)?;
-                self.approve(id, BTreeMap::new(), Some(&seen))
+            Request::ApproveInChat { id, allows } => {
+                let agent = match you {
+                    // Nobody is there to ask.
+                    Actor::Agent { name } if name != AGENT => name,
+                    _ => {
+                        return fail(Code::OwnerOnly, "The owner decides this in the dashboard.");
+                    }
+                };
+                self.approve(id, BTreeMap::new(), Some((&agent, &allows)))
             }
             Request::Reject { id, reason } => self.reject(id, &reason),
             Request::Reveal { app, secret } => self.reveal(&app, &secret),
@@ -301,11 +284,6 @@ impl Engine {
             ),
             Request::LetIn => self.let_in(from),
             Request::RemoveAccount { user } => self.remove_account(&user),
-            Request::Messages => {
-                let url = self.address().map_err(internal)?;
-                Ok(Reply::Messages { url })
-            }
-            Request::SendMessages { to } => self.send_messages_to(to),
             Request::SignOut => {
                 self.store
                     .end_session(&auth::hash(&token))
@@ -468,31 +446,6 @@ impl Engine {
         }
         self.turn_down_all_of(&format!("@{user}"))
     }
-    fn send_messages_to(self: &Arc<Self>, to: SendTo) -> Answer {
-        let url = match to {
-            SendTo::Nowhere => None,
-            SendTo::New => Some(new_address().map_err(internal)?),
-            SendTo::Url(url) => {
-                let url = url.trim().to_owned();
-                let host = url
-                    .strip_prefix("https://")
-                    .or_else(|| url.strip_prefix("http://"));
-                if host.is_none_or(|h| h.is_empty() || h.starts_with('/'))
-                    || url.len() > 1000
-                    || !url.bytes().all(|b| b.is_ascii_graphic())
-                {
-                    return fail(
-                        Code::Invalid,
-                        "The address must look like https://ntfy.sh/a-long-name-nobody-guesses.",
-                    );
-                }
-                Some(url)
-            }
-        };
-        self.change_address(url.as_deref()).map_err(internal)?;
-        Ok(Reply::Messages { url })
-    }
-
     // What is there.
 
     fn present(&self, name: &str) -> Result<App, Failure> {
@@ -510,10 +463,8 @@ impl Engine {
         let waiting = self.store.changes_in(State::Waiting)?;
         let mut problems = self.problems(&apps, facts.disk);
         problems.extend(self.backup_problems(&apps)?);
-        let (runs, notify_failed) = self.runs()?;
         Ok(Reply::Status(Status {
-            runs,
-            notify_failed,
+            runs: self.runs()?,
             host: facts.name,
             version: env!("CARGO_PKG_VERSION").into(),
             simulated: self.simulated,
@@ -683,7 +634,7 @@ impl Engine {
         for change in &mut changes {
             let app = change.app.as_ref().and_then(|name| apps.get(name));
             change.can_undo = can_undo(change, app);
-            change.code = self.takes_code(change)?;
+            change.allows = self.allows(change);
         }
         Ok(changes)
     }
@@ -935,7 +886,7 @@ impl Engine {
             undoes,
             undone_by: None,
             can_undo: false,
-            code: false,
+            allows: None,
         };
         let replaced = if waits {
             self.make_room(&change)?
@@ -1052,20 +1003,32 @@ impl Engine {
     }
     /// Begins a waiting change, if it still does what the owner saw. Otherwise it is updated and
     /// goes on waiting.
-    /// With a code, `seen` is what the change was in the message.
+    /// `in_chat` is the agent that passes the approval on, and what it says the owner allowed.
     fn approve(
         self: &Arc<Self>,
         id: u64,
         given: BTreeMap<String, String>,
-        seen: Option<&str>,
+        in_chat: Option<(&str, &str)>,
     ) -> Answer {
         let mut busy = lock(&self.busy);
         let (change, hidden) = self.waiting(id)?;
-        if seen.is_some_and(|seen| *seen != print_of(&change)) {
-            return fail(
-                Code::Invalid,
-                "The change isn't what it was when the owner got that code. They get a new message about it.",
-            );
+        if let Some((_, allows)) = in_chat {
+            let Some(right) = self.allows(&change) else {
+                return fail(
+                    Code::OwnerOnly,
+                    format!(
+                        "Change {id} can't be approved in the chat. The owner decides it in the dashboard."
+                    ),
+                );
+            };
+            if !chat::same(allows, &right) {
+                return fail(
+                    Code::Invalid,
+                    format!(
+                        "Nothing was approved. `allows` must be these words, for the owner to see: {right}"
+                    ),
+                );
+            }
         }
         free(&busy, change.app.as_deref().unwrap_or_default())?;
         let mut plan = match change.undoes {
@@ -1139,7 +1102,9 @@ impl Engine {
                 target.secrets.insert(name.clone(), held);
             }
         }
-        let step = seen.map(|_| self.step("The owner approved it with the code from their phone."));
+        let step = in_chat.map(|(agent, _)| {
+            self.step(&format!("{agent} says the owner approved it in the chat."))
+        });
         self.store
             .edit_change(id, |change, hidden| {
                 change.steps.extend(step);

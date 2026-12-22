@@ -15,8 +15,8 @@ upgrade. Don't keep data on it that you can't lose.
 - An app has no network card. It reaches only what its file lists.
 - Every change is on record, with who did it and why. An app that is unwell after a change is put
   back, data included.
-- What can't be undone, or lets an app reach further than before, waits until you approve it in the
-  dashboard, or with a code from your phone. An agent can't approve its own work.
+- What can't be undone, or lets an app reach further than before, waits until you approve it. Your
+  agent's own app asks you, in Trine's words, or you decide in Trine's dashboard.
 - Your agents get Trine's tools over MCP, with one command and no token. So you can also ask from
   the phone app of the agent you use.
 
@@ -31,8 +31,12 @@ It does not protect against:
 
 - **An agent with root.** If your agent runs on the box as a user who can `sudo` without a password,
   or as root, it can do anything, and none of the above holds. Give it a user without that.
-- **Anyone who knows your password**, or the address your messages go to. Don't tell either to an
-  agent or type them in a chat.
+- **An agent that you let run without asking.** Trine can't see who pressed "Allow" in the agent's app.
+  If you switch those questions off, or choose "always allow" for Trine's `approve`, the agent approves
+  its own changes. So can one that was tricked and has a shell on the box. To rule that out, set
+  `approve = "dashboard"` in `/etc/trine/config.toml`. Deleting data for good and typing secrets are
+  always in the dashboard.
+- **Anyone who knows your password.** Don't tell it to an agent or type it in a chat.
 - **A flaw** in Linux, KVM or Trine itself that lets an app out of its virtual machine.
 - **What you allow.** An app you let reach the internet can send your data there.
 - **An agent reading an app's own data.** An agent chooses what an app without network access runs,
@@ -89,16 +93,18 @@ This finds Claude Code, Codex, OpenCode and Pi, asks your Trine password once, a
 as an MCP server. There is no token to keep: Trine knows agents on the box by the user they run as.
 Start the agent again, and ask it something.
 
-Another agent that speaks MCP can run `trine mcp --as NAME`. For one on another computer, see
+Another agent that speaks MCP can run `trine mcp --as NAME`. Add `--approve` if it asks you before it
+runs a tool. For one on another computer, see
 [docs/access.md](docs/access.md#agents-on-another-computer).
 
 **From your phone.** Use the agent's own way to reach it from there, such as Remote Control in Claude
 Code. Trine itself stays on the box.
 
-**Approve from the chat.** Turn on messages on the dashboard's Agents page, or with
-`trine messages new`, and subscribe to the address in the [ntfy](https://ntfy.sh) app. When an agent
-wants something that needs you, your phone shows what, with a code for that one change. Type the code
-in the chat, and it goes ahead. Secrets are still typed in the dashboard only.
+**Approve in the chat.** When the agent wants something that needs you, its app asks whether it may run
+Trine's `approve`, and shows what that allows. Say yes, and it goes ahead. Take "once", not "always":
+always means that it is never asked again. Claude Code and Codex ask by themselves. OpenCode and Pi
+run every tool without asking, so `trine connect-agents` puts a small file in their settings folder that
+makes them ask for this one.
 
 ## Try it without a server
 

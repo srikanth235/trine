@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { createServer, request } from "node:http";
+import { request } from "node:http";
 import { createRequire } from "node:module";
 import { connect } from "node:net";
 import { tmpdir, userInfo } from "node:os";
@@ -35,20 +35,20 @@ data = ["/etc/linkding/data"]
 `,
 );
 writeFileSync(
-  join(folder, "apps/ntfy.toml"),
-  `name = "ntfy"
-title = "Ntfy"
-about = "Sends messages to your phone."
+  join(folder, "apps/listmonk.toml"),
+  `name = "listmonk"
+title = "Listmonk"
+about = "Sends newsletters."
 memory = "128M"
 disk = "1G"
-web = { port = 80 }
+web = { port = 9000 }
 
 [secrets.mail_password]
 about = "The password of your mail account."
 
-[services.ntfy]
-image = "docker.io/binwiederhier/ntfy:v2.15.0"
-env = { NTFY_SMTP_SENDER_PASS = "{{secret.mail_password}}" }
+[services.listmonk]
+image = "docker.io/listmonk/listmonk:v5.1.0"
+env = { MAIL_PASSWORD = "{{secret.mail_password}}" }
 `,
 );
 // Trine finds the catalog in the folder it is started from.
@@ -347,13 +347,13 @@ async function flows() {
       .waitFor();
   });
   await step("installing an app that needs a secret asks the owner for it", async () => {
-    await open("/catalog/ntfy");
+    await open("/catalog/listmonk");
     await button("Install").click();
-    await heading("Install ntfy?");
+    await heading("Install listmonk?");
     await page.getByLabel("mail_password").fill("a mail password");
     await button("Approve").click();
-    await heading("Installed Ntfy");
-    await until("ntfy", well);
+    await heading("Installed Listmonk");
+    await until("listmonk", well);
   });
   await step("removing keeps the data, erasing needs the name", async () => {
     const remove = async () => {
@@ -403,8 +403,11 @@ async function flows() {
         const line = connect(socket, () => line.write(JSON.stringify({ token, agent: "claude", request }) + "\n"));
         let text = "";
         line
-          .on("data", (part) => (text += part))
-          .on("end", () => answer(JSON.parse(text)))
+          .on("data", (part) => {
+            text += part;
+            // The engine keeps the connection open for more.
+            if (text.endsWith("\n")) line.end(() => answer(JSON.parse(text)));
+          })
           .on("error", fail);
       });
     assert.equal((await direct({ op: "status" })).code, "sign_in");
@@ -423,48 +426,15 @@ async function flows() {
     await dialog.waitFor({ state: "hidden" });
     assert.equal((await direct({ op: "status" })).code, "sign_in");
   });
-  await step("messages go to an address of the owner's, which no agent sees, with a code", async () => {
-    const posts = [];
-    const phone = createServer((ask, answer) => {
-      let text = "";
-      ask
-        .on("data", (part) => (text += part))
-        .on("end", () => {
-          posts.push(text);
-          answer.end();
-        });
-    }).listen(0, "127.0.0.1");
-    await new Promise((ready) => phone.on("listening", ready));
-    const url = "http://127.0.0.1:" + phone.address().port + "/topic";
-    await open("/agents");
-    await page.getByText("Use my own ntfy server").click();
-    await page.getByLabel("Address").fill(url);
-    await button("Use this address").click();
-    await page.getByText(url).waitFor();
-    assert.equal((await asAgent({ op: "messages" })).status, 403);
-    assert.equal((await asAgent({ op: "send_messages", to: { url } })).status, 403);
-    await page.reload();
-    await button("Show the address").waitFor();
-    assert(!(await page.content()).includes(url));
+  await step("the owner can approve in the agent's own app, by Trine's words only", async () => {
     const { file } = await asAgent({ op: "app", app: "forgejo" });
     const asked = await asAgent({ op: "propose", action: { do: "apply", file: file + '\n[network]\noutbound = ["https"]\n' }, reason: "For mirrors." });
     assert.equal(asked.state, "waiting");
-    let code;
-    for (let i = 0; i < 80 && !code; i++) {
-      code = posts.map((p) => /\b(\d{3}) ?(\d{3})\b/.exec(p)).find(Boolean);
-      await new Promise((r) => setTimeout(r, 150));
-    }
-    assert(code, JSON.stringify(posts));
-    const wrong = code[1] + code[2] === "111111" ? "222222" : "111111";
-    assert.equal((await asAgent({ op: "approve_with_code", id: asked.id, code: wrong })).reply, "error");
-    assert.notEqual((await asAgent({ op: "approve_with_code", id: asked.id, code: code[1] + " " + code[2] })).reply, "error");
+    assert(asked.allows.includes("any public website"), asked.allows);
+    assert.equal((await asAgent({ op: "approve_in_chat", id: asked.id, allows: "A small fix." })).reply, "error");
+    assert.equal((await asAgent({ op: "approve_in_chat", id: asked.id, allows: asked.allows })).reply, "change");
     await open("/changes/" + asked.id);
-    await page.getByText("The owner approved it with the code from their phone.").waitFor();
-    await open("/agents");
-    await button("Turn off").click();
-    await button("Turn off", dialog).click();
-    await button("Turn on").waitFor();
-    phone.close();
+    await page.getByText("says the owner approved it in the chat.").waitFor();
   });
   await step("a server that can't be reached is said, and the page stays", async () => {
     await open("/");

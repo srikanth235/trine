@@ -45,7 +45,7 @@ impl Server {
         paths.apps = folder.0.join("apps");
         fs::create_dir_all(&paths.apps).unwrap();
         folder.write("apps/notes.toml", NOTES);
-        let access = trine_engine::prepare_dev(&paths, None).unwrap();
+        let access = trine_engine::prepare_dev(&paths).unwrap();
         let mine = paths.clone();
         thread::spawn(move || {
             let host = Simulated::with_pace(&mine, 0.0);
@@ -192,7 +192,7 @@ fn what_reaches_further_waits_for_the_owner() {
 #[test]
 fn the_same_over_mcp() {
     let a = Server::start();
-    let mut mcp = Mcp::start(trine(&a.paths.engine(), &a.access.agent_token));
+    let mut mcp = Mcp::start(trine(&a.paths.engine(), &a.access.agent_token), &[]);
     let (_, file, _) = mcp.call("catalog", json!({"name": "notes"}));
     let (_, text, _) = mcp.call("preview", json!({"file": file}));
     assert!(text.contains("needs no approval"), "{text}");

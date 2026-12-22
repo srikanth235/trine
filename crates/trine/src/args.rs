@@ -216,15 +216,12 @@ Example: trine undo 12 --why \"Feeds stopped refreshing after the update\"",
 pub const OWNER: &[Command] = &[
     Command {
         name: "approve",
-        usage: "ID [--code CODE]",
+        usage: "ID",
         about: "Shows a waiting change and asks whether to go ahead",
-        more: "--code CODE  the code for it that Trine sent to the owner's phone. An agent that got it from the
-             owner may use it. It asks for no password then
-
-Example: trine approve 12",
+        more: "Example: trine approve 12",
         words: (1, 1),
         switches: &[],
-        values: &["code"],
+        values: &[],
     },
     Command {
         name: "reject",
@@ -267,7 +264,7 @@ Example: sudo trine restore-box",
     Command {
         name: "wake",
         usage: "--test",
-        about: "Tries the agent that Trine wakes, and the messages to you",
+        about: "Tries the agent that Trine wakes",
         more: "Trine wakes your agent when restarting doesn't cure a problem, if /etc/trine/config.toml says
 who and how:
 
@@ -275,31 +272,11 @@ who and how:
 user = \"ana\"      # an ordinary user, signed in to the tool. Never root
 run = \"claude\"    # or \"opencode\", \"pi\", or command = [\"program\", \"argument\"]
 
---test  starts the agent once, which only looks, and sends a message if `trine messages` says where
+--test  starts the agent once, which only looks
 
 Example: trine wake --test",
         words: (0, 0),
         switches: &["test"],
-        values: &[],
-    },
-    Command {
-        name: "messages",
-        usage: "[new | to URL | off]",
-        about: "Messages on your phone, with codes to approve changes from the chat",
-        more: "Trine tells you when a change waits for you, when something stays broken and when backups fail.
-A message about a change has a code. Type it in the chat with your agent to allow that change.
-
-new     makes an address on ntfy.sh. Subscribe to it in the ntfy app on your phone
-to URL  sends to an address of yours, as a plain POST
-off     sends nothing any more
-        With none of these, shows the address
-
-Keep the address to yourself. An agent that knows it could read the codes, and approve its own
-changes. So don't do this where an agent sees the screen.
-
-Example: trine messages new",
-        words: (0, 2),
-        switches: &[],
         values: &[],
     },
     Command {
@@ -327,8 +304,9 @@ pub const RUN: &[Command] = &[
         usage: "[claude|codex|opencode|pi]…",
         about: "Gives your agents on this computer Trine's tools",
         more: "Run it as the user your agents run as, without sudo. It finds Claude Code, Codex, OpenCode and Pi
-and adds Trine to each as an MCP server. The first time it asks for your Trine password, to let in
-what runs as this user. No agent gets a password or token.
+and adds Trine to each as an MCP server. They ask you before they approve a change. The first time
+this asks for your Trine password, to let in what runs as this user. No agent gets a password or
+token.
 
 Example: trine connect-agents",
         words: (0, 4),
@@ -337,16 +315,18 @@ Example: trine connect-agents",
     },
     Command {
         name: "mcp",
-        usage: "[--as NAME]",
+        usage: "[--as NAME] [--approve]",
         about: "Serves an agent Trine's tools, on standard input and output",
         more: "`trine connect-agents` sets this up. For another agent that speaks MCP over standard input and
 output, give it this command.
 
 --as NAME  what the agent is called in Trine's record
+--approve  adds the tool `approve`, for changes that wait for you. Only for an agent that asks you
+           before it runs that tool. Trine can't tell whether it did
 
-Example: trine mcp --as claude",
+Example: trine mcp --as cursor",
         words: (0, 0),
-        switches: &[],
+        switches: &["approve"],
         values: &["as"],
     },
     Command {
