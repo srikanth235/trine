@@ -1,6 +1,7 @@
 //! Tests of the whole engine on the simulated machine.
 mod crash;
 mod policy;
+mod rules;
 
 use crate::{
     auth,
