@@ -2,9 +2,12 @@
 #![allow(dead_code)] // Each test file uses a part of this.
 use serde_json::{Value, json};
 use std::{
-    fs,
-    io::{BufRead, BufReader, Write},
-    os::unix::net::UnixListener,
+    fs::{self, File},
+    io::{BufRead, BufReader, Read, Write},
+    os::{
+        fd::FromRawFd,
+        unix::{net::UnixListener, process::CommandExt},
+    },
     path::{Path, PathBuf},
     process::{Child, ChildStdin, ChildStdout, Command, Output, Stdio},
     sync::atomic::{AtomicU32, Ordering},
@@ -125,4 +128,51 @@ impl Mcp {
         drop(self.write);
         assert!(self.child.wait().unwrap().success());
     }
+}
+
+/// Runs a command in a terminal of its own and types each answer when its question shows.
+/// Gives the exit code and all that was on the screen.
+pub fn in_terminal(mut command: Command, answers: &[(&str, &str)]) -> (i32, String) {
+    let (mut near, mut far) = (0, 0);
+    let none = std::ptr::null_mut();
+    // SAFETY: openpty fills in the two numbers. Each is then owned by one `File`.
+    let (mut near, far) = unsafe {
+        assert_eq!(
+            libc::openpty(&mut near, &mut far, none, none.cast(), none.cast()),
+            0
+        );
+        (File::from_raw_fd(near), File::from_raw_fd(far))
+    };
+    command
+        .stdin(far.try_clone().unwrap())
+        .stdout(far.try_clone().unwrap())
+        .stderr(far);
+    // SAFETY: both calls are allowed between fork and exec.
+    unsafe {
+        command.pre_exec(|| {
+            libc::setsid();
+            libc::ioctl(0, libc::TIOCSCTTY, 0);
+            Ok(())
+        });
+    }
+    let mut child = command.spawn().unwrap();
+    // It holds the far end too, and reading only ends when nobody does.
+    drop(command);
+    let mut screen = String::new();
+    let mut answers = answers.iter();
+    let mut next = answers.next();
+    let mut seen = 0;
+    let mut buffer = [0; 1024];
+    while let Ok(n @ 1..) = near.read(&mut buffer) {
+        screen.push_str(&String::from_utf8_lossy(&buffer[..n]));
+        if let Some((question, answer)) = next
+            && let Some(at) = screen[seen..].find(question)
+        {
+            seen += at + question.len();
+            writeln!(near, "{answer}").unwrap();
+            next = answers.next();
+        }
+    }
+    assert!(next.is_none(), "never asked {next:?}: {screen}");
+    (child.wait().unwrap().code().unwrap(), screen)
 }

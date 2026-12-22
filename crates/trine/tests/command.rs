@@ -1,6 +1,6 @@
 //! How the command and the MCP server behave towards any engine, with a fake one.
 mod common;
-use common::{Folder, Mcp, fake, said, trine};
+use common::{Folder, Mcp, fake, in_terminal, said, trine};
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -108,6 +108,70 @@ fn owner_commands_refuse_without_a_terminal() {
         assert_eq!(exit, 1);
         assert!(err.contains("Only the owner"), "{err}");
     }
+}
+#[test]
+fn the_owner_approves_with_a_password_and_types_what_is_asked() {
+    let (_folder, socket) = engine(|ask| {
+        let request = &ask["request"];
+        match request["op"].as_str().unwrap() {
+            "sign_in" if request["password"] == "correct horse" => {
+                json!({"reply": "token", "token": "owner"})
+            }
+            "sign_in" => json!({"reply": "error", "code": "sign_in", "message": "Wrong password."}),
+            "sign_out" => json!({"reply": "done"}),
+            _ if ask["token"] != "owner" => panic!("{ask}"),
+            "approve" => {
+                assert_eq!(request["secrets"], json!({"mail": "s3cret"}));
+                change("done")
+            }
+            "change" => {
+                let mut waiting = change("waiting");
+                waiting["preview"]["asks"] = json!({"mail": "Password of the mail account"});
+                waiting
+            }
+            _ => json!({"reply": "error", "code": "not_found", "message": "No."}),
+        }
+    });
+    let approve = |answers: &[(&str, &str)]| {
+        let mut command = trine(&socket, "agent");
+        command.args(["approve", "7"]);
+        in_terminal(command, answers)
+    };
+    let (exit, screen) = approve(&[
+        ("password: ", "correct horse"),
+        ("Go ahead? [y/N] ", "y"),
+        ("mail account: ", "s3cret"),
+    ]);
+    assert_eq!(exit, 0, "{screen}");
+    assert!(screen.contains("Restarts notes.") && screen.contains("Done."));
+    assert!(!screen.contains("correct horse") && !screen.contains("s3cret"));
+    let (exit, screen) = approve(&[("password: ", "correct horse"), ("[y/N] ", "")]);
+    assert!(exit == 1 && screen.contains("still waits"), "{screen}");
+    let (exit, screen) = approve(&[("password: ", "guess")]);
+    assert!(exit == 1 && screen.contains("Wrong password."), "{screen}");
+    assert!(!screen.contains("agent add"), "{screen}");
+}
+#[test]
+fn a_new_agent_token_is_saved_for_this_user_only() {
+    let (folder, socket) = engine(|ask| match ask["request"]["op"].as_str().unwrap() {
+        "sign_in" | "add_agent" => json!({"reply": "token", "token": "abc"}),
+        _ => json!({"reply": "done"}),
+    });
+    let add = || {
+        let mut command = trine(&socket, "");
+        command.args(["agent", "add", "claude", "--save"]);
+        command
+    };
+    let (exit, screen) = in_terminal(add(), &[("password: ", "x")]);
+    assert!(exit == 0 && !screen.contains("abc"), "{screen}");
+    let path = folder.0.join(".config/trine/token");
+    assert_eq!(fs::read_to_string(&path).unwrap(), "abc\n");
+    assert_eq!(
+        fs::metadata(path).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    let (exit, screen) = in_terminal(add(), &[]);
+    assert!(exit == 1 && screen.contains("already"), "{screen}");
 }
 #[test]
 fn the_token_comes_from_a_file_that_others_should_not_read() {

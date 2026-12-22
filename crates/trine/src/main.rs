@@ -67,6 +67,7 @@ fn main() -> ExitCode {
 
 fn run(command: &'static Command, rest: &[String]) -> ExitCode {
     let mut json = false;
+    let for_owner = args::OWNER.iter().any(|c| c.name == command.name);
     let result = command
         .parse(rest)
         .map_err(Problem::Usage)
@@ -74,7 +75,7 @@ fn run(command: &'static Command, rest: &[String]) -> ExitCode {
             json = args.has("json");
             if command.name == "mcp" {
                 mcp::serve().map_err(Problem::Failed)
-            } else if args::OWNER.iter().any(|c| c.name == command.name) {
+            } else if for_owner {
                 owner::run(command, &args)
             } else {
                 commands::run(command, &args)
@@ -91,7 +92,7 @@ fn run(command: &'static Command, rest: &[String]) -> ExitCode {
                 commands::print_json(&Reply::Error(failure));
             } else {
                 eprintln!("{}", failure.message);
-                if failure.code == Code::SignIn {
+                if failure.code == Code::SignIn && !for_owner {
                     eprintln!("{}", client::NO_TOKEN);
                 }
             }
