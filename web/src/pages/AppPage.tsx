@@ -455,7 +455,7 @@ function Copies({ app, copies }: { app: App; copies: Copy[] }) {
             <span>
               <strong>{capital(when(c.at))}</strong>
               <small>
-                {c.change === null ? "Nightly copy" : why(data?.changes.find((x) => x.id === c.change))}, version {c.version}
+                {c.kept === "backup" ? "In your backup" : why(data?.changes.find((x) => x.id === c.change))}, version {c.version}
               </small>
             </span>
             <Button

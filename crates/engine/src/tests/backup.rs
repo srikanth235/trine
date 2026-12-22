@@ -1,0 +1,561 @@
+//! Backups on the simulated machine, with a real restic repository in its folder.
+use super::{
+    Home, NOTES, apply,
+    crash::{How, Mortal},
+    error, new_dir, propose, swap,
+};
+use crate::{engine::Engine, simulated::Simulated, store::Store};
+use std::{
+    fs,
+    path::Path,
+    sync::{Arc, atomic::Ordering},
+    time::{Duration, Instant},
+};
+use trine_core::{
+    api::{Action, BackupState, Change, Code, Health, Kept, Problem, Reply, Request, State},
+    config::{Backup, Config},
+    host::{Facts, Fetched, Host, Launch, Repository, Result, Running, Snapshot},
+    paths::Paths,
+};
+
+fn config(to: &Path) -> Config {
+    Config {
+        backup: Some(Backup {
+            to: to.to_str().unwrap().into(),
+            credentials: None,
+        }),
+        ..Config::default()
+    }
+}
+fn home() -> Home {
+    let dir = new_dir();
+    let host = Simulated::with_pace(&Paths::inside(&dir), 0.0);
+    let config = config(&dir.join("backup"));
+    Home::configured(dir, Arc::new(host), config)
+}
+const OTHER: &str = r#"
+name = "other"
+title = "Other"
+about = "Keeps other things."
+memory = "128M"
+disk = "1G"
+[web]
+port = 80
+[services.app]
+image = "docker.io/example/other:1.0"
+data = ["/data"]
+"#;
+
+impl Home {
+    fn back_up(&self) -> Change {
+        self.owner_does(Action::Backup)
+    }
+    fn backed_up(&self) -> Change {
+        let change = self.back_up();
+        assert_eq!(change.state, State::Done, "{change:#?}");
+        change
+    }
+    fn state_of_backup(&self) -> BackupState {
+        self.status().backup.expect("it is set up")
+    }
+    fn problems(&self) -> Vec<Problem> {
+        self.status().problems
+    }
+    fn password(&self) -> String {
+        match self.owner(Request::BackupPassword) {
+            Reply::Secret { value } => value,
+            other => panic!("{other:?}"),
+        }
+    }
+    /// The ids of the app's copies that are kept there.
+    fn kept(&self, app: &str, kept: Kept) -> Vec<String> {
+        let copies = self.app(app).copies.into_iter();
+        copies.filter(|c| c.kept == kept).map(|c| c.id).collect()
+    }
+    /// Another engine on the same folder, which looks for an overdue backup this soon.
+    fn restart_with(&mut self, host: Arc<dyn Host>, catch_up: Duration) {
+        let paths = Paths::inside(&self.dir);
+        let mut timing = super::quick();
+        timing.catch_up = catch_up;
+        let store = Store::open(&paths).unwrap();
+        self.engine = Engine::new(store, &paths, &self.config, host, true, timing);
+        self.engine.wake().unwrap();
+    }
+    fn restore_box(&self, to: &str, password: &str) -> Reply {
+        self.owner(Request::RestoreBox {
+            to: to.into(),
+            password: password.into(),
+        })
+    }
+}
+
+#[test]
+fn a_backup_can_be_restored_and_the_restore_undone() {
+    let home = home();
+    home.agent_does(apply(NOTES));
+    home.visit("notes");
+    let run = home.backed_up();
+    assert_eq!(run.app, None);
+    assert!(
+        run.steps.iter().any(|s| s.text == "Copying notes."),
+        "{run:#?}"
+    );
+    assert_eq!(home.visit("notes"), 2, "it runs again, with what it had");
+    assert!(home.state_of_backup().last_good.is_some());
+    assert!(!home.engine.host.has_copy("notes", "backup"));
+
+    let copies = home.kept("notes", Kept::Backup);
+    assert_eq!(copies.len(), 1);
+    assert_eq!(home.kept("notes", Kept::Here), Vec::<String>::new());
+    let restore = Action::Restore {
+        app: "notes".into(),
+        copy: copies[0].clone(),
+    };
+    let restored = home.agent_does(restore);
+    assert_eq!(restored.state, State::Done, "{restored:#?}");
+    assert!(
+        restored
+            .preview
+            .effects
+            .iter()
+            .any(|e| e.contains("from your backup"))
+    );
+    assert_eq!(
+        home.visit("notes"),
+        2,
+        "the data from the backup, and this visit"
+    );
+    assert_eq!(
+        home.kept("notes", Kept::Here).len(),
+        1,
+        "the present data was copied"
+    );
+
+    let undone = home.agent_undoes(restored.id);
+    assert_eq!(undone.state, State::Done, "{undone:#?}");
+    assert_eq!(home.visit("notes"), 3, "what it had before the restore");
+}
+
+#[test]
+fn what_the_owner_alone_may_see_and_say() {
+    let home = home();
+    assert!(!home.state_of_backup().password_saved);
+    let password = home.password();
+    assert_eq!(password.len(), 29, "{password}");
+    assert_eq!(
+        error(home.agent(Request::BackupPassword)).0,
+        Code::OwnerOnly
+    );
+    assert_eq!(
+        error(home.agent(Request::SavedBackupPassword)).0,
+        Code::OwnerOnly
+    );
+    let restore = Request::RestoreBox {
+        to: "/x".into(),
+        password: password.clone(),
+    };
+    assert_eq!(error(home.agent(restore)).0, Code::OwnerOnly);
+    let (code, _) = error(home.agent(propose(Action::RestoreBox)));
+    assert_eq!(code, Code::Invalid);
+    assert_eq!(home.owner(Request::SavedBackupPassword), Reply::Done);
+    assert!(home.state_of_backup().password_saved);
+    assert_eq!(home.password(), password, "it stays the same");
+}
+
+#[test]
+fn one_broken_app_doesnt_stop_the_others_and_keeps_its_older_backups() {
+    let dir = new_dir();
+    let host = Arc::new(Picky {
+        machine: Simulated::with_pace(&Paths::inside(&dir), 0.0),
+        broken: false.into(),
+        pruned: Default::default(),
+    });
+    let config = config(&dir.join("backup"));
+    let home = Home::configured(dir, host.clone(), config);
+    home.agent_does(apply(NOTES));
+    home.agent_does(apply(OTHER));
+    home.backed_up();
+    assert_eq!(
+        *host.pruned.lock().unwrap(),
+        [None, Some("notes".into()), Some("other".into())]
+    );
+
+    host.broken.store(true, Ordering::SeqCst);
+    let run = home.backed_up();
+    assert!(
+        run.steps.last().unwrap().text.contains("Left out: notes"),
+        "{run:#?}"
+    );
+    let skipped = home.state_of_backup().skipped;
+    assert_eq!(skipped.keys().collect::<Vec<_>>(), ["notes"]);
+    assert!(skipped["notes"].contains("can't be read"), "{skipped:?}");
+    assert_eq!(*host.pruned.lock().unwrap(), [None, Some("other".into())]);
+    assert_eq!(home.kept("notes", Kept::Backup).len(), 1);
+    assert_eq!(home.kept("other", Kept::Backup).len(), 2);
+    home.wait_for("notes", Health::Healthy);
+    assert_eq!(home.problems(), [], "not two days yet");
+
+    let mut ledger = home.engine.ledger().unwrap();
+    ledger.skipped.get_mut("notes").unwrap().since -= 3 * 86400;
+    home.engine.save_ledger(&ledger).unwrap();
+    let problems = home.problems();
+    assert_eq!(problems[0].app.as_deref(), Some("notes"));
+    assert!(
+        problems[0].text.contains("backed up for 3 days"),
+        "{problems:?}"
+    );
+}
+
+#[test]
+fn a_place_that_is_gone_or_refuses_the_password_is_said_and_then_overdue() {
+    let dir = new_dir();
+    let host = Simulated::with_pace(&Paths::inside(&dir), 0.0);
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("file"), "").unwrap();
+    let config = config(&dir.join("file/backup"));
+    let home = Home::configured(dir, Arc::new(host), config);
+    home.agent_does(apply(NOTES));
+    let run = home.back_up();
+    assert_eq!(run.state, State::Failed);
+    let state = home.state_of_backup();
+    assert!(state.failed.unwrap().contains("can't be used"));
+    assert_eq!(state.last_good, None);
+    let next = state.next.unwrap() - crate::now();
+    assert!(
+        next > 0 && next <= 4 * 3600,
+        "it tries again later, in {next} s"
+    );
+    home.wait_for("notes", Health::Healthy);
+    assert_eq!(home.problems(), []);
+
+    let mut ledger = home.engine.ledger().unwrap();
+    ledger.since -= 3 * 86400;
+    home.engine.save_ledger(&ledger).unwrap();
+    let problems = home.problems();
+    assert!(
+        problems[0]
+            .text
+            .starts_with("Nothing was backed up for 3 days."),
+        "{problems:?}"
+    );
+}
+
+#[test]
+fn a_changed_password_stops_the_backup_and_a_damaged_one_is_said() {
+    let home = home();
+    home.agent_does(apply(NOTES));
+    home.backed_up();
+
+    let password = home.password();
+    home.engine
+        .store
+        .set("backup_password", Some("not it"))
+        .unwrap();
+    let run = home.back_up();
+    assert_eq!(run.state, State::Failed, "{run:#?}");
+    assert_eq!(
+        home.state_of_backup().failed.as_deref(),
+        Some("The password doesn't open this backup.")
+    );
+    home.engine
+        .store
+        .set("backup_password", Some(&password))
+        .unwrap();
+
+    // Lose a part of the repository.
+    let data = home.dir.join("backup/data");
+    let pack = fs::read_dir(&data)
+        .unwrap()
+        .flat_map(|folder| fs::read_dir(folder.unwrap().path()).unwrap())
+        .map(|file| file.unwrap().path())
+        .next()
+        .unwrap();
+    fs::remove_file(pack).unwrap();
+    let mut ledger = home.engine.ledger().unwrap();
+    ledger.checked = 0;
+    home.engine.save_ledger(&ledger).unwrap();
+    home.back_up();
+    let problems = home.problems();
+    assert!(
+        problems
+            .iter()
+            .any(|p| p.text.starts_with("The backup failed its check")),
+        "{problems:?}"
+    );
+}
+
+#[test]
+fn only_one_backup_at_a_time_and_an_agent_once_an_hour() {
+    let home = home();
+    home.agent_does(apply(NOTES));
+    let first = home.agent(propose(Action::Backup));
+    let (code, message) = error(home.owner(propose(Action::Backup)));
+    assert_eq!(code, Code::Busy, "{message}");
+    home.follow(first);
+    let (code, message) = error(home.agent(propose(Action::Backup)));
+    assert_eq!(code, Code::Invalid);
+    assert!(message.contains("within the last hour"), "{message}");
+    home.backed_up();
+}
+
+#[test]
+fn an_overdue_backup_runs_by_itself() {
+    let home = home();
+    home.agent_does(apply(NOTES));
+    let mut engine = home;
+    // As after a night when the box was off.
+    let mut ledger = engine.engine.ledger().unwrap();
+    ledger.next = crate::now() - 86400;
+    engine.engine.save_ledger(&ledger).unwrap();
+    let host = Arc::new(Simulated::with_pace(&Paths::inside(&engine.dir), 0.0));
+    engine.restart_with(host, Duration::ZERO);
+    let start = Instant::now();
+    while engine.state_of_backup().last_good.is_none() {
+        assert!(start.elapsed() < Duration::from_secs(60));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let change = engine
+        .engine
+        .store
+        .changes(None, None, 1)
+        .unwrap()
+        .remove(0);
+    assert_eq!(change.by, trine_core::api::Actor::Trine);
+    let next = engine.state_of_backup().next.unwrap() - crate::now();
+    assert!(
+        (3600..48 * 3600).contains(&next),
+        "the next night, in {next} s"
+    );
+}
+
+#[test]
+fn a_new_box_gets_every_app_back() {
+    const MAIL: &str = r#"
+name = "mail"
+title = "Mail"
+about = "Sends mail."
+memory = "128M"
+disk = "1G"
+[network.provides]
+smtp = 25
+[services.app]
+image = "docker.io/example/mail:2.0"
+data = ["/var/mail"]
+"#;
+    let old = home();
+    old.owner_does(apply(MAIL));
+    old.owner_does(apply(&swap(
+        NOTES,
+        "[secrets]",
+        "[network]\nuses = [\"smtp\"]\n[secrets]",
+    )));
+    old.owner_does(apply(OTHER));
+    old.owner_does(Action::Remove {
+        app: "other".into(),
+    });
+    old.visit("notes");
+    old.visit("notes");
+    old.backed_up();
+    let key = old.engine.store.app("notes").unwrap().unwrap().secrets["session"]
+        .value
+        .clone();
+    let (to, password) = (old.dir.join("backup"), old.password());
+    let to = to.to_str().unwrap();
+
+    let new = {
+        let dir = new_dir();
+        let host = Simulated::with_pace(&Paths::inside(&dir), 0.0);
+        Home::with(dir, Arc::new(host))
+    };
+    let wrong = new.follow(new.restore_box(to, "not the password"));
+    assert_eq!(wrong.state, State::Failed);
+    assert_eq!(new.status().apps, []);
+
+    let restored = new.follow(new.restore_box(to, &password));
+    assert_eq!(restored.state, State::Done, "{restored:#?}");
+    assert_eq!(
+        restored.steps.last().unwrap().text,
+        "Brought back 3 of 3 apps."
+    );
+    assert_eq!(new.visit("notes"), 3, "with what it had");
+    let apps = new.engine.store.apps().unwrap();
+    assert_eq!(apps["notes"].secrets["session"].value, key);
+    assert!(apps["other"].removed);
+    assert!(
+        new.engine
+            .launch(&apps["notes"])
+            .unwrap()
+            .uses
+            .contains_key("smtp")
+    );
+    assert_eq!(new.password(), password);
+    // Numbers of changes are not used again, so apps stay apart.
+    let next = new.owner_does(apply(&swap(NOTES, "256M", "300M")));
+    assert!(next.id > apps["notes"].born, "{}", next.id);
+
+    let (code, message) = error(new.restore_box(to, &password));
+    assert_eq!(code, Code::Invalid, "{message}");
+}
+
+#[test]
+fn an_app_that_has_no_backup_is_named_and_can_be_tried_again() {
+    let dir = new_dir();
+    let host = Arc::new(Picky {
+        machine: Simulated::with_pace(&Paths::inside(&dir), 0.0),
+        broken: true.into(),
+        pruned: Default::default(),
+    });
+    let config = config(&dir.join("backup"));
+    let old = Home::configured(dir, host, config);
+    old.agent_does(apply(NOTES));
+    old.agent_does(apply(OTHER));
+    old.backed_up();
+    let (to, password) = (old.dir.join("backup"), old.password());
+
+    let new = Home::new();
+    let run = new.follow(new.restore_box(to.to_str().unwrap(), &password));
+    assert_eq!(run.state, State::Failed, "{run:#?}");
+    let said = &run.steps.last().unwrap().text;
+    assert!(said.starts_with("Brought back 1 of 2 apps."), "{said}");
+    assert!(
+        said.contains("notes: there is no backup of its data"),
+        "{said}"
+    );
+    assert_eq!(new.status().apps.len(), 1);
+    // It may be run again for what is missing.
+    let again = new.follow(new.restore_box(to.to_str().unwrap(), &password));
+    assert!(
+        again
+            .steps
+            .last()
+            .unwrap()
+            .text
+            .starts_with("Brought back 0 of 1 apps.")
+    );
+}
+
+/// A machine that can't copy `notes` when told so, and remembers what was pruned.
+struct Picky {
+    machine: Simulated,
+    broken: std::sync::atomic::AtomicBool,
+    pruned: std::sync::Mutex<Vec<Option<String>>>,
+}
+impl Host for Picky {
+    fn copy(&self, app: &str, id: &str) -> Result {
+        if app == "notes" && self.broken.load(Ordering::SeqCst) {
+            return Err("Its disk can't be read.".into());
+        }
+        self.machine.copy(app, id)
+    }
+    fn prune_backups(&self, to: &Repository, apps: &[Option<String>]) -> Result {
+        *self.pruned.lock().unwrap() = apps.to_vec();
+        self.machine.prune_backups(to, apps)
+    }
+    fn facts(&self) -> Result<Facts> {
+        self.machine.facts()
+    }
+    fn fetch(&self, image: &trine_core::manifest::Image, p: &dyn Fn(&str)) -> Result<Fetched> {
+        self.machine.fetch(image, p)
+    }
+    fn keep_images(&self, keep: &[String]) -> Result {
+        self.machine.keep_images(keep)
+    }
+    fn start(&self, launch: &Launch) -> Result {
+        self.machine.start(launch)
+    }
+    fn stop(&self, app: &str) -> Result {
+        self.machine.stop(app)
+    }
+    fn state(&self, app: &str) -> Result<Running> {
+        self.machine.state(app)
+    }
+    fn answers(&self, app: &str, port: u16, path: &str) -> bool {
+        self.machine.answers(app, port, path)
+    }
+    fn logs(&self, app: &str, lines: u32) -> Result<Vec<trine_core::api::LogLine>> {
+        self.machine.logs(app, lines)
+    }
+    fn restore(&self, app: &str, id: &str) -> Result {
+        self.machine.restore(app, id)
+    }
+    fn has_copy(&self, app: &str, id: &str) -> bool {
+        self.machine.has_copy(app, id)
+    }
+    fn delete_copy(&self, app: &str, id: &str) -> Result {
+        self.machine.delete_copy(app, id)
+    }
+    fn erase(&self, app: &str) -> Result {
+        self.machine.erase(app)
+    }
+    fn open_backup(&self, to: &Repository) -> Result {
+        self.machine.open_backup(to)
+    }
+    fn back_up(
+        &self,
+        to: &Repository,
+        disk: Option<(&str, &str)>,
+        record: &str,
+        progress: &dyn Fn(&str),
+    ) -> Result<String> {
+        self.machine.back_up(to, disk, record, progress)
+    }
+    fn backups(&self, to: &Repository) -> Result<Vec<Snapshot>> {
+        self.machine.backups(to)
+    }
+    fn backup_record(&self, to: &Repository, id: &str) -> Result<String> {
+        self.machine.backup_record(to, id)
+    }
+    fn fetch_back(&self, to: &Repository, id: &str, app: &str, copy: &str) -> Result {
+        self.machine.fetch_back(to, id, app, copy)
+    }
+    fn check_backup(&self, to: &Repository) -> Result {
+        self.machine.check_backup(to)
+    }
+}
+
+/// Killed around each thing a backup does to the machine. The app must be running again, no copy may
+/// be left over, and the change must have ended.
+#[test]
+fn killed_during_a_backup() {
+    for moment in 0.. {
+        {
+            let how = How::KilledAfter;
+            let at = format!("killed after step {moment}");
+            let dir = new_dir();
+            let config = config(&dir.join("backup"));
+            let first = Mortal::new(&dir, i64::MAX, how);
+            let mut home = Home::configured(dir, first.clone(), config);
+            home.agent_does(apply(NOTES));
+            home.visit("notes");
+
+            first.dead.store(true, Ordering::SeqCst);
+            // Waking up does two things: it tidies up images and deletes a left-over copy.
+            let mortal = Mortal::new(&home.dir, moment + 2, how);
+            home.restart(mortal.clone());
+            let id = super::change(home.owner(propose(Action::Backup))).id;
+            loop {
+                let ended = home.change(id).state.is_final() && !home.engine.is_busy("");
+                if ended || mortal.dead.load(Ordering::SeqCst) {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            let happened = mortal.happened();
+
+            mortal.dead.store(true, Ordering::SeqCst);
+            let last = Mortal::new(&home.dir, i64::MAX, how);
+            home.restart(last.clone());
+            let change = home.follow(home.owner(Request::Change { id }));
+            assert!(change.state.is_final(), "{at}: {change:#?}");
+            home.wait_for("notes", Health::Healthy);
+            assert!(!home.engine.host.has_copy("notes", "backup"), "{at}");
+            assert_eq!(home.visit("notes"), 2, "{at}");
+            if !happened {
+                // The next one works too.
+                home.backed_up();
+                return;
+            }
+            last.dead.store(true, Ordering::SeqCst);
+        }
+    }
+}

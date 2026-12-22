@@ -147,6 +147,32 @@ async function flows() {
   });
   if (pictures) await photograph();
 
+  await step("the owner keeps the backup password, and backs up", async () => {
+    await open("/");
+    const card = page.getByRole("region", { name: "Keep your backup password" });
+    await button("Reveal the backup password", card).click();
+    const password = await card.locator("code.shown").textContent();
+    assert.match(password, /^([a-z2-9]{4}-){5}[a-z2-9]{4}$/);
+    assert.equal((await asAgent({ op: "backup_password" })).status, 403);
+    await page.setViewportSize({ width: 390, height: 844 });
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 0);
+    await page.evaluate(axe);
+    const { violations } = await page.evaluate(() => axe.run(document));
+    assert.deepEqual(violations.map((v) => v.id), []);
+    await page.setViewportSize({ width: 1280, height: 860 });
+    await button("I’ve kept it elsewhere").click();
+    await button("Yes, I have it", dialog).click();
+    await card.waitFor({ state: "hidden" });
+    await page.getByText(/^Last backup/).waitFor();
+    await button("Back up now").click();
+    await page.getByRole("status").getByText("Backed up every app.").waitFor({ timeout: 90000 });
+    await button("Reveal the backup password").click();
+    await page.getByText(password).waitFor();
+    await open("/apps/miniflux/copies");
+    await page.getByText(/In your backup, version/).first().waitFor();
+    await open("/");
+  });
+
   await step("approving needs the secret, and the agent never gets it", async () => {
     await page.getByRole("link", { name: /Change immich/ }).click();
     await heading("Change immich?");

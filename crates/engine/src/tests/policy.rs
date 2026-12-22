@@ -301,6 +301,7 @@ fn a_restore_is_judged_like_an_apply() {
         at: 0,
         change: Some(1),
         app: home.apps["notes"].clone(),
+        from: None,
     };
     home.owner_does(&apply(NOTES));
     home.owner_does(&set_secret("notes", "session", Some("typed by the owner")));

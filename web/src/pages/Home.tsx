@@ -1,17 +1,19 @@
 import { useAsk, useTrine } from "../state";
 import type { App, Change } from "../api";
-import { glyphs } from "../art";
-import { AppIcon, By, Glyph, HealthWord, Meter, OpenApp, Tell, appLink, Says } from "../ui";
-import { capital, count, headline, list, titleOf, when } from "../words";
+import { AppIcon, By, HealthWord, Meter, OpenApp, Tell, appLink, Says } from "../ui";
+import { capital, count, headline, titleOf, when } from "../words";
 import { link } from "../route";
 import { ChangeList } from "./Activity";
+import { Backup, KeepPassword } from "./Backup";
 
 export function Home() {
   const { status } = useTrine();
   const { waiting, problems } = status;
   const apps = status.apps.filter((a) => a.health !== "removed");
-  const { data } = useAsk("changes", { limit: 8 });
-  const recent = data?.changes.filter((c) => c.state !== "waiting").slice(0, 6) ?? [];
+  const { data } = useAsk("changes", { limit: 20 });
+  // A backup that worked is no news. The server section says when it was.
+  const news = (c: Change) => c.state !== "waiting" && !(c.by.is === "trine" && c.action.do === "backup" && c.state === "done");
+  const recent = data?.changes.filter(news).slice(0, 6) ?? [];
   return (
     <>
       <section className="title">
@@ -20,6 +22,7 @@ export function Home() {
           <p>{summary(apps)}</p>
         </div>
       </section>
+      <KeepPassword />
       {waiting.length > 0 && (
         <section>
           <h2>Waiting for you</h2>
@@ -139,19 +142,5 @@ function AppLine({ app }: { app: App }) {
       </a>
       <OpenApp app={app} />
     </div>
-  );
-}
-function Backup() {
-  const { backup, apps } = useTrine().status;
-  if (!backup) return <p className="mute">Copies of your apps are kept on this server only. They don’t help if its disk breaks.</p>;
-  const skipped = Object.entries(backup.skipped).map(([name, why]) => (apps.find((a) => a.name === name)?.title ?? name) + ": " + why);
-  return (
-    <p className={"backup " + (skipped.length ? "warn" : "mute")}>
-      <Glyph d={skipped.length ? glyphs.alert : glyphs.clock} />
-      <span>
-        {backup.last_good ? "Last backup " + when(backup.last_good) + "." : "No backup yet."} {backup.next && "The next one is " + when(backup.next) + "."}
-        {skipped.length > 0 && " Left out: " + list(skipped)}
-      </span>
-    </p>
   );
 }

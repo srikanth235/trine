@@ -1,5 +1,5 @@
-//! Keeps apps running without an AI. The next stage also makes nightly copies here, and wakes an
-//! agent when starting an app again doesn't help.
+//! Keeps apps running without an AI, and starts the nightly backup. The next stage wakes an agent
+//! when starting an app again doesn't help.
 use crate::{
     engine::{Engine, lock},
     now,
@@ -57,6 +57,9 @@ pub fn watch(engine: &Weak<Engine>) {
     while let Some(engine) = engine.upgrade() {
         if let Err(e) = engine.look_after_all() {
             eprintln!("{e}");
+        }
+        if let Err(e) = guarded(|| engine.backup_if_due()) {
+            eprintln!("The backup: {}", engine.cut(&e));
         }
         let pause = engine.timing.watch;
         drop(engine);
@@ -154,6 +157,11 @@ impl Engine {
             lock(&self.seen).insert(name.into(), seen);
         }
         Ok(())
+    }
+
+    /// Until the next look, it counts as starting.
+    pub(crate) fn forget_seen(&self, app: &str) {
+        lock(&self.seen).remove(app);
     }
 
     /// What is wrong now, in sentences.
