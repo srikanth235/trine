@@ -136,7 +136,8 @@ fn approve(terminal: &mut Terminal, client: &Client, id: u64, json: bool) -> Res
     }
     let mut secrets = BTreeMap::new();
     for (name, about) in &change.preview.asks {
-        let value = terminal.ask_hidden(&format!("{}: ", show::clean(about)))?;
+        let value =
+            terminal.ask_hidden(&format!("{}: ", show::clean(about).trim_end_matches('.')))?;
         secrets.insert(name.clone(), value);
     }
     let change = client.expect_change(Request::Approve { id, secrets })?;
