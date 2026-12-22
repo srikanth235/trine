@@ -57,7 +57,8 @@ impl Clock {
             .ok_or(ErrorKind::TimedOut.into())
     }
 }
-/// Returns `Ok` only at a real end of input. Errors and idleness are both `Err`.
+/// Returns `Ok` at a real end of input, or when `to` takes no more. Other errors and idleness are
+/// `Err`.
 fn pump(from: &mut impl Socket, to: &mut impl Socket, clock: &Clock) -> io::Result<()> {
     let waiting = |e: &io::Error| {
         matches!(
@@ -85,6 +86,12 @@ fn pump(from: &mut impl Socket, to: &mut impl Socket, clock: &Clock) -> io::Resu
                     rest = &rest[n..]
                 }
                 Err(e) if waiting(&e) => (),
+                // It wants no more, but may have answered already. The other direction finds out.
+                Err(e)
+                    if matches!(e.kind(), ErrorKind::BrokenPipe | ErrorKind::ConnectionReset) =>
+                {
+                    return from.close(Shutdown::Read);
+                }
                 Err(e) => return Err(e),
             }
         }
@@ -171,6 +178,20 @@ mod tests {
         client.read_to_string(&mut text).unwrap();
         assert_eq!(text, "answer");
         relay.join().unwrap().unwrap();
+    }
+    #[test]
+    fn an_answer_before_the_end_of_the_question_arrives() {
+        for _ in 0..200 {
+            let (mut client, mut server, relay) = relayed();
+            server.write_all(b"too long").unwrap();
+            drop(server);
+            let _ = client.write_all(&[0; 1000]);
+            let mut text = String::new();
+            client.read_to_string(&mut text).unwrap();
+            assert_eq!(text, "too long");
+            drop(client);
+            let _ = relay.join().unwrap();
+        }
     }
     #[test]
     fn idle_closes_both_ends() {

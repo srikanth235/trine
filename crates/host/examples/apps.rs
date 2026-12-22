@@ -24,6 +24,7 @@ type Result<T = ()> = std::result::Result<T, String>;
 
 /// Stands in for a server on the internet. The box's `/etc/hosts` gives it a name.
 const STAND_IN: IpAddr = IpAddr::V4(std::net::Ipv4Addr::new(127, 0, 0, 9));
+const LONG_ANSWER: usize = 6_000_000;
 const REFS: &str = "refs.json";
 /// Everything is slow in an emulated box.
 const LONG: u64 = 120;
@@ -206,6 +207,8 @@ image = "mirror.gcr.io/library/nginx:1.28-alpine"
 command = ["sh", "-c", """
 get() { echo "$1: $(wget -T 20 -qO- http://$1/ 2>&1 | tr '\n' ' ' | cut -c1-60)"; }
 get outside.example.org:8080
+echo "long answer: $(wget -T 20 -qO- http://outside.example.org:8080/long | wc -c)"
+echo "long question: $(head -c 6000000 /dev/zero | nc outside.example.org 8082)"
 get inside.example.org:8080
 get outside.example.org:8081
 get unlisted.example.org:8080
@@ -219,11 +222,26 @@ sleep 1000
 "#;
 
 fn stand_in() -> Result {
-    let listener = TcpListener::bind((STAND_IN, 8080)).map_err(|e| e.to_string())?;
+    let bind = |port: u16| TcpListener::bind((STAND_IN, port)).map_err(|e| e.to_string());
+    let (web, counter) = (bind(8080)?, bind(8082)?);
     thread::spawn(move || {
-        for mut stream in listener.incoming().flatten() {
-            let _ = stream.read(&mut [0; 4096]);
-            let _ = stream.write_all(b"HTTP/1.0 200 OK\r\n\r\nhello from outside");
+        for mut stream in web.incoming().flatten() {
+            let mut asked = [0; 4096];
+            let n = stream.read(&mut asked).unwrap_or(0);
+            let _ = stream.write_all(b"HTTP/1.0 200 OK\r\n\r\n");
+            let _ = if asked[..n].starts_with(b"GET /long") {
+                stream.write_all(&vec![b'x'; LONG_ANSWER])
+            } else {
+                stream.write_all(b"hello from outside")
+            };
+        }
+    });
+    // Answers only when the other side has said that it is done.
+    thread::spawn(move || {
+        for mut stream in counter.incoming().flatten() {
+            let mut all = vec![];
+            let _ = stream.read_to_end(&mut all);
+            let _ = writeln!(stream, "heard {}", all.len());
         }
     });
     let hosts = "127.0.0.1 localhost\n127.0.0.9 outside.example.org\n\
@@ -240,7 +258,7 @@ fn web() -> Result {
         )
     };
     let network = r#"[network]
-outbound = ["outside.example.org:8080", "inside.example.org:8080"]
+outbound = ["outside.example.org:8080", "outside.example.org:8082", "inside.example.org:8080"]
 uses = ["page"]"#;
     let open = on.launch(&probe("open", network), &[("page", "front", 80)])?;
     let shut = on.launch(&probe("shut", ""), &[])?;
@@ -290,6 +308,14 @@ uses = ["page"]"#;
     check(
         !got("open", "inside.example.org:8080", "hello"),
         "a private address isn't",
+    )?;
+    check(
+        got("open", "long answer", "6000000"),
+        "a long answer arrives whole",
+    )?;
+    check(
+        got("open", "long question", "heard 6000000"),
+        "a question's end is passed on",
     )?;
     let private = "It has no public address";
     let log = on.host.logs("open", 1000)?;
@@ -354,6 +380,24 @@ uses = ["page"]"#;
             .iter()
             .any(|l| l.text == "trine: stopped"),
         "its disk was unmounted",
+    )?;
+    // Each run of this service writes one more x.
+    let runs = || -> Vec<usize> {
+        let lines = on.said("front", "other").into_iter();
+        let runs = lines.filter(|l| l.starts_with("run"));
+        runs.map(|l| l.matches('x').count()).collect()
+    };
+    let before = runs();
+    let mut bigger = front.clone();
+    bigger.manifest.disk.mib = 256;
+    on.start(&bigger)?;
+    on.healthy(&bigger)?;
+    let vitals = on.host.state("front")?.vitals.ok_or("no vitals")?;
+    check(vitals.disk_total_mib > 200, "its disk has grown")?;
+    wait("its other service runs", 30, || runs().len() > before.len())?;
+    check(
+        runs()[before.len()] > before[before.len() - 1],
+        "what it wrote before is there",
     )?;
     on.host.erase("front")?;
     check(

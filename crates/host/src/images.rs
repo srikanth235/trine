@@ -287,4 +287,122 @@ mod tests {
         assert!(images.keep(&["../x".into()]).is_err());
         fs::remove_dir_all(dir).unwrap();
     }
+
+    /// What someone looking at a folder sees: every path with its kind, permissions, owner, time,
+    /// contents, link target, capabilities and how many names it has.
+    fn seen(root: &Path) -> std::collections::BTreeMap<PathBuf, String> {
+        use std::os::unix::{ffi::OsStrExt, fs::MetadataExt};
+        let mut all = std::collections::BTreeMap::new();
+        let mut folders = vec![root.to_path_buf()];
+        while let Some(folder) = folders.pop() {
+            for entry in fs::read_dir(folder).unwrap() {
+                let path = entry.unwrap().path();
+                let about = fs::symlink_metadata(&path).unwrap();
+                let kind = about.file_type();
+                let c_path = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
+                let mut value = [0u8; 64];
+                let len = unsafe {
+                    let name = c"security.capability".as_ptr();
+                    libc::lgetxattr(
+                        c_path.as_ptr(),
+                        name,
+                        value.as_mut_ptr().cast(),
+                        value.len(),
+                    )
+                };
+                let owner = format!("{:o} {}:{}", about.mode(), about.uid(), about.gid());
+                let rest = if kind.is_dir() {
+                    folders.push(path.clone());
+                    String::new()
+                } else if kind.is_symlink() {
+                    fs::read_link(&path).unwrap().display().to_string()
+                } else if kind.is_file() {
+                    let digest = registry::digest(&fs::read(&path).unwrap());
+                    let value = &value[..len.max(0) as usize];
+                    format!("{} {} {digest} {value:?}", about.mtime(), about.nlink())
+                } else {
+                    continue;
+                };
+                all.insert(
+                    path.strip_prefix(root).unwrap().into(),
+                    format!("{owner} {rest}"),
+                );
+            }
+        }
+        all
+    }
+    /// Unpacks the layers one by one with tar and rm, inside the folder, as a reference.
+    fn unpack(layers: &[PathBuf], to: &Path) {
+        fs::create_dir_all(to).unwrap();
+        for layer in layers {
+            let script = r#"
+                set -e; cd "$2"
+                list=$(mktemp)
+                tar -tf "$1" | sed 's|^\./||' | grep -E '(^|/)\.wh\.' >"$list" || :
+                while read -r gone; do
+                    dir=$(dirname "$gone") name=$(basename "$gone")
+                    [ -d "$dir" ] || continue
+                    if [ "$name" = .wh..wh..opq ]; then find "$dir" -mindepth 1 -delete
+                    else rm -rf "$dir/${name#.wh.}"; fi
+                done <"$list"
+                rm "$list"
+                tar -xpf "$1" --numeric-owner --xattrs --xattrs-include=security.capability --exclude='.wh.*'
+            "#;
+            let status = Command::new("sh")
+                .args(["-c", script, "sh"])
+                .arg(layer)
+                .arg(to)
+                .status();
+            assert!(status.unwrap().success());
+        }
+    }
+    #[test]
+    #[ignore = "needs root, internet and minutes"]
+    fn real_images_come_out_as_when_unpacked() {
+        let names = std::env::var("IMAGES")
+            .unwrap_or("mirror.gcr.io/library/postgres:17 ghcr.io/miniflux/miniflux:2.2.5".into());
+        for name in names.split(' ') {
+            let dir = std::env::temp_dir().join(format!("trine-real-{}", std::process::id()));
+            fs::create_dir_all(&dir).unwrap();
+            let image = Image::parse(name).unwrap();
+            let mut source = Source::new(&image);
+            let (_, contents) = source.manifest(&image.tag).unwrap();
+            let mut layers = vec![];
+            for (n, layer) in contents.layers.iter().enumerate() {
+                layers.push(dir.join(n.to_string()));
+                source.layer(layer, &layers[n], &mut |_| {}).unwrap();
+            }
+            pack(&layers, &dir.join("image")).unwrap();
+            let out = dir.join("ours");
+            let args = [&"-q", &"-n", &"-d", &out as &dyn AsRef<std::ffi::OsStr>];
+            let mut unsquashfs = Command::new("unsquashfs");
+            let status = unsquashfs
+                .args(args.map(|a| a.as_ref()))
+                .arg(dir.join("image"))
+                .status();
+            assert!(status.unwrap().success());
+            unpack(&layers, &dir.join("theirs"));
+            let (ours, theirs) = (seen(&out), seen(&dir.join("theirs")));
+            // A careful tar saves links that lead outside the folder as files that hold the target.
+            let saved = |path: &PathBuf| {
+                let target = fs::read_link(out.join(path)).ok()?;
+                let digest = registry::digest(target.as_os_str().as_encoded_bytes());
+                Some(theirs.get(path)?.contains(&digest))
+            };
+            let mut wrong = vec![];
+            for path in ours.keys().chain(theirs.keys()) {
+                if ours.get(path) != theirs.get(path) && saved(path) != Some(true) {
+                    wrong.push((path, ours.get(path), theirs.get(path)));
+                }
+            }
+            fs::remove_dir_all(dir).unwrap();
+            println!("{name}: {} layers, {} files", layers.len(), ours.len());
+            assert!(
+                wrong.is_empty(),
+                "{} differ: {:#?}",
+                wrong.len(),
+                &wrong[..wrong.len().min(12)]
+            );
+        }
+    }
 }
