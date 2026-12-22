@@ -170,11 +170,13 @@ Example: trine restore miniflux 2026-12-01-1 --why \"The database is damaged sin
     },
     Command {
         name: "erase",
-        usage: "NAME --why \"…\"",
+        usage: "NAME [--backup] --why \"…\"",
         about: "Deletes a removed app's data for good, if the owner approves",
-        more: "Example: trine erase miniflux --why \"The owner wants the space back\"",
+        more: "  --backup  deletes what the backup has of it too, also when it was erased before
+
+Example: trine erase miniflux --why \"The owner wants the space back\"",
         words: (1, 1),
-        switches: PROPOSE,
+        switches: &["preview", "no-wait", "backup"],
         values: WHY,
     },
     Command {

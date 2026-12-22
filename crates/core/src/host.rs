@@ -64,6 +64,8 @@ pub trait Host: Send + Sync + 'static {
     /// Keeps 7 daily, 4 weekly and 6 monthly backups of each of these apps, and `None` the box's own
     /// record. Those of other apps stay as they are.
     fn prune_backups(&self, to: &Repository, apps: &[Option<String>]) -> Result;
+    /// Deletes every backup of an app of that name. That there is none is fine.
+    fn forget_backups(&self, to: &Repository, app: &str) -> Result;
     /// Reads part of the backup back, to know that it is sound.
     fn check_backup(&self, to: &Repository) -> Result;
 

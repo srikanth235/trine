@@ -420,6 +420,9 @@ impl Host for Simulated {
     fn prune_backups(&self, to: &Repository, apps: &[Option<String>]) -> Result {
         self.restic(to).prune(apps)
     }
+    fn forget_backups(&self, to: &Repository, app: &str) -> Result {
+        self.restic(to).forget_app(app)
+    }
     fn check_backup(&self, to: &Repository) -> Result {
         self.restic(to).check()
     }

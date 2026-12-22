@@ -154,6 +154,9 @@ pub enum Action {
     /// Deletes a removed app's data for good, with its copies.
     Erase {
         app: String,
+        /// Also what the backup has of it. This works for an app that was erased before, too.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        backup: bool,
     },
     /// Copies every app to the backup store now.
     Backup,

@@ -102,7 +102,10 @@ fn an_approval_to_erase_is_for_the_data_there_was() {
     let home = Home::new();
     home.agent_does(apply(NOTES));
     let removed = home.agent_does(Action::Remove { app: app() });
-    let erase = home.agent_does(Action::Erase { app: app() });
+    let erase = home.agent_does(Action::Erase {
+        app: app(),
+        backup: false,
+    });
     assert_eq!(erase.state, State::Waiting);
     home.agent_undoes(removed.id);
     let (code, message) = error(home.owner(approve(erase.id, &[])));
@@ -499,6 +502,9 @@ impl Host for Buggy {
     }
     fn prune_backups(&self, to: &Repository, apps: &[Option<String>]) -> trine_core::host::Result {
         self.0.prune_backups(to, apps)
+    }
+    fn forget_backups(&self, to: &Repository, app: &str) -> trine_core::host::Result {
+        self.0.forget_backups(to, app)
     }
     fn check_backup(&self, to: &Repository) -> trine_core::host::Result {
         self.0.check_backup(to)

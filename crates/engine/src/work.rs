@@ -61,7 +61,7 @@ impl Engine {
             let _images = self.images.read().unwrap_or_else(|e| e.into_inner());
             let done = guarded(|| match plan.target.clone() {
                 Target::App(target) => self.attempt(id, &plan, *target),
-                Target::Erased => self.erase(id, &app),
+                Target::Erased => self.erase(id, &app, &plan.action),
                 Target::Backup | Target::RestoreBox(_) => unreachable!("they ran above"),
             });
             if let Err(why) = &done {
@@ -499,7 +499,14 @@ impl Engine {
         }
     }
 
-    fn erase(&self, id: u64, app: &str) -> Result {
+    fn erase(&self, id: u64, app: &str, action: &Action) -> Result {
+        // First, as it can fail: the disk may be unplugged. Then nothing here is gone yet.
+        if matches!(action, Action::Erase { backup: true, .. }) {
+            self.note(id, "Deleting its backups.");
+            let to = self.repository()?.ok_or("Backups aren't set up.")?;
+            self.host.open_backup(&to)?;
+            self.host.forget_backups(&to, app)?;
+        }
         self.store
             .edit_change(id, |_, hidden| hidden.touched = true)?;
         self.note(id, "Deleting its data and copies.");
@@ -591,7 +598,7 @@ impl Engine {
                 "Not every app may be back. Run `sudo trine restore-box` again.",
             ),
             Action::Erase { .. } => {
-                if let Err(why) = guarded(|| self.erase(id, app)) {
+                if let Err(why) = guarded(|| self.erase(id, app, &change.action)) {
                     self.note(id, &why);
                     self.settle(id, app, &change.action);
                 }

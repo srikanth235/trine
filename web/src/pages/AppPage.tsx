@@ -75,7 +75,7 @@ export function AppPage({ name }: { name: string }) {
         ))}
       </nav>
       {app.change !== null && <Progress id={app.change} />}
-      {tab === "" && (removed ? <Removed app={app} /> : data && <Overview detail={data} app={app} />)}
+      {tab === "" && (removed ? <Removed app={app} copies={data?.copies ?? []} /> : data && <Overview detail={data} app={app} />)}
       {tab === "logs" && <Logs name={name} />}
       {tab === "copies" && data && <Copies app={app} copies={data.copies} />}
       {tab === "history" && <History name={name} />}
@@ -345,7 +345,7 @@ function SetSecret({ app, name, run }: { app: string; name: string; run: (value:
   );
 }
 
-function Removed({ app }: { app: App }) {
+function Removed({ app, copies }: { app: App; copies: Copy[] }) {
   const { show } = useTrine();
   const { data } = useAsk("changes", { app: app.name, limit: 50 });
   const removal = data?.changes.find((c) => c.action.do === "remove" && c.state === "done" && c.can_undo);
@@ -359,16 +359,17 @@ function Removed({ app }: { app: App }) {
             Bring it back
           </Button>
         )}
-        <Button kind="danger" className="outline" disabled={app.change !== null} onClick={() => show(<Erase app={app} />)}>
+        <Button kind="danger" className="outline" disabled={app.change !== null} onClick={() => show(<Erase app={app} backedUp={copies.some((c) => c.kept === "backup")} />)}>
           Erase for good
         </Button>
       </div>
     </section>
   );
 }
-function Erase({ app }: { app: App }) {
+function Erase({ app, backedUp }: { app: App; backedUp: boolean }) {
   const { change } = useTrine();
   const [typed, setTyped] = useState("");
+  const [backup, setBackup] = useState(false);
   return (
     <Question
       title={"Erase " + called(app) + " for good?"}
@@ -377,7 +378,7 @@ function Erase({ app }: { app: App }) {
       word="Erase"
       danger
       ready={typed.trim() === app.name}
-      run={() => change({ do: "erase", app: app.name })}
+      run={() => change({ do: "erase", app: app.name, backup })}
     >
       <Field
         label={
@@ -388,6 +389,12 @@ function Erase({ app }: { app: App }) {
       >
         <Input autoFocus value={typed} onChange={(e) => setTyped(e.target.value)} />
       </Field>
+      {backedUp && (
+        <label className="tick">
+          <input type="checkbox" checked={backup} onChange={(e) => setBackup(e.target.checked)} />
+          Also delete what the backup has of it
+        </label>
+      )}
     </Question>
   );
 }

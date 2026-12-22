@@ -261,9 +261,9 @@ fn tools() -> Value {
         ),
         tool(
             "remove",
-            "Takes an app away and keeps its data, so it can be undone. With `erase`, deletes a removed app's data for good, if the owner approves.",
+            "Takes an app away and keeps its data, so it can be undone. With `erase`, deletes a removed app's data for good, if the owner approves. With `backup` as well, also what the backup has of it.",
             &harsh,
-            json!({"app": app, "erase": {"type": "boolean", "default": false}, "why": why}),
+            json!({"app": app, "erase": {"type": "boolean", "default": false}, "backup": {"type": "boolean", "default": false}, "why": why}),
             &["app", "why"]
         ),
         tool(
@@ -386,7 +386,10 @@ fn call(name: &str, args: &Arguments) -> Result<(Value, String)> {
             app: app()?,
             copy: args.text("copy")?,
         },
-        "remove" if args.get("erase") == Some(&Value::Bool(true)) => Action::Erase { app: app()? },
+        "remove" if args.get("erase") == Some(&Value::Bool(true)) => Action::Erase {
+            app: app()?,
+            backup: args.get("backup") == Some(&Value::Bool(true)),
+        },
         "remove" => Action::Remove { app: app()? },
         _ => unreachable!("unknown tools are refused earlier"),
     };

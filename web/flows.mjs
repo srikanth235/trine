@@ -347,15 +347,21 @@ async function flows() {
     await button("Bring it back").click();
     await button("Undo", dialog).click();
     await until("linkding", well);
+    await open("/");
+    await button("Back up now").click();
+    await page.getByRole("status").getByText("Backed up every app.").waitFor({ timeout: 90000 });
     await remove();
     await until("linkding", (a) => a.change === null);
     await button("Erase for good").click();
+    await dialog.getByLabel("Also delete what the backup has of it").check();
     await dialog.getByRole("textbox").fill("linkdin");
     assert(await button("Erase", dialog).isDisabled());
     await dialog.getByRole("textbox").fill("linkding");
     await button("Erase", dialog).click();
     await heading("No app is called linkding");
     assert.equal(await app("linkding"), undefined);
+    const { changes } = await asAgent({ op: "changes", app: "linkding", limit: 1 });
+    assert.equal(changes[0].preview.effects[0], "Deletes the data of `linkding` and every copy of it on this box and in the backup, for good.");
   });
   await step("adding an agent shows its token once, and removing it ends the token", async () => {
     await open("/agents");

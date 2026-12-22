@@ -133,6 +133,9 @@ impl Host for Mortal {
     fn prune_backups(&self, to: &Repository, apps: &[Option<String>]) -> Result {
         self.act(|| self.machine.prune_backups(to, apps))
     }
+    fn forget_backups(&self, to: &Repository, app: &str) -> Result {
+        self.act(|| self.machine.forget_backups(to, app))
+    }
     fn check_backup(&self, to: &Repository) -> Result {
         self.act(|| self.machine.check_backup(to))
     }
@@ -307,7 +310,12 @@ fn during_an_erasure() {
             updated(home);
             home.agent_does(Action::Remove { app: app() });
         },
-        |_| propose(Action::Erase { app: app() }),
+        |_| {
+            propose(Action::Erase {
+                app: app(),
+                backup: false,
+            })
+        },
     );
 }
 #[test]

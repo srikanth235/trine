@@ -52,7 +52,7 @@ copies in the backup too, and `trine restore` takes one like any other. When sta
 elsewhere, or the owner hasn't kept the backup password, tell them. Both are theirs to do, not yours.
 
 **Remove.** `trine remove NAME --why "…"` keeps the data. `trine erase NAME --why "…"` then deletes it from the box
-for good, not from the backup, and needs the owner. Only erase when the owner asked for exactly that.
+for good, with `--backup` from the backup too, and needs the owner. Only erase when the owner asked for exactly that.
 
 ## When the owner has to decide
 

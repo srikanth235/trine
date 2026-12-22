@@ -2,7 +2,8 @@
 export type Actor = { is: "owner" } | { is: "agent"; name: string } | { is: "trine" };
 export type Action =
   | { do: "apply"; file: string }
-  | { do: "start" | "stop" | "restart" | "remove" | "erase"; app: string }
+  | { do: "start" | "stop" | "restart" | "remove"; app: string }
+  | { do: "erase"; app: string; backup?: boolean }
   | { do: "set_secret"; app: string; secret: string; value?: string }
   | { do: "restore"; app: string; copy: string }
   | { do: "backup" | "restore_box" };

@@ -103,7 +103,10 @@ fn action(name: &str, args: &Args) -> Result<Action> {
         "stop" => Action::Stop { app },
         "restart" => Action::Restart { app },
         "remove" => Action::Remove { app },
-        "erase" => Action::Erase { app },
+        "erase" => Action::Erase {
+            app,
+            backup: args.has("backup"),
+        },
         "restore" => Action::Restore {
             app,
             copy: args.words[1].clone(),

@@ -614,7 +614,7 @@ impl Engine {
             | Action::SetSecret { app, .. }
             | Action::Restore { app, .. }
             | Action::Remove { app }
-            | Action::Erase { app } => app.clone(),
+            | Action::Erase { app, .. } => app.clone(),
             Action::Backup => return self.plan_backup(by),
             Action::RestoreBox => String::new(),
         };
@@ -635,9 +635,16 @@ impl Engine {
             apps: &apps,
             coming: &coming(busy),
             copy: copy.as_ref(),
+            in_backup: self.config.backup.is_some()
+                && !self.store.remote(&name).map_err(internal)?.is_empty(),
             recent: self.recent(&name)?,
         };
-        policy::plan(&world, action, by)
+        let plan = policy::plan(&world, action, by)?;
+        // A running backup may just be sending it there.
+        if matches!(action, Action::Erase { backup: true, .. }) {
+            free(busy, "")?;
+        }
+        Ok(plan)
     }
     fn plan_backup(&self, by: &Actor) -> Result<Plan, Failure> {
         if self.config.backup.is_none() {
@@ -658,6 +665,7 @@ impl Engine {
             apps: &apps,
             coming: &BTreeMap::new(),
             copy: None,
+            in_backup: false,
             recent: 0,
         };
         policy::plan(&world, &Action::Backup, by)
@@ -735,6 +743,7 @@ impl Engine {
             apps: &apps,
             coming: &coming(busy),
             copy: None,
+            in_backup: false,
             recent: self.recent(&name)?,
         };
         policy::plan_undo(&world, &past, by)

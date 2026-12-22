@@ -181,6 +181,21 @@ impl Restic<'_> {
             .map_err(|e| e.say(self))
     }
 
+    pub fn forget_app(&self, app: &str) -> Result {
+        let all = self.list()?;
+        let ids: Vec<_> = all
+            .iter()
+            .filter(|s| s.app.as_deref() == Some(app))
+            .map(|s| s.id.as_str())
+            .collect();
+        // Without an id it would go by other rules.
+        if ids.is_empty() {
+            return Ok(());
+        }
+        let args = [&["forget", "--prune"], &ids[..]].concat();
+        self.run(&args, &|_| {}).map(drop).map_err(|e| e.say(self))
+    }
+
     pub fn check(&self) -> Result {
         self.run(&["check", "--read-data-subset=5%"], &|_| {})
             .map(drop)
