@@ -5,7 +5,7 @@ export type Action =
   | { do: "start" | "stop" | "restart" | "remove" | "erase"; app: string }
   | { do: "set_secret"; app: string; secret: string; value?: string }
   | { do: "restore"; app: string; copy: string }
-  | { do: "backup" };
+  | { do: "backup" | "restore_box" };
 export type State = "waiting" | "running" | "done" | "rolled_back" | "failed" | "rejected";
 export type Preview = {
   effects: string[];
@@ -52,7 +52,14 @@ export type Status = {
   apps: App[];
   waiting: Change[];
   problems: { app: string | null; text: string; since: number }[];
-  backup: { last_good: number | null; next: number | null; skipped: Record<string, string> } | null;
+  backup: {
+    to: string;
+    last_good: number | null;
+    next: number | null;
+    skipped: Record<string, string>;
+    failed: string | null;
+    password_saved: boolean;
+  } | null;
 };
 export type Manifest = {
   name: string;
@@ -68,7 +75,7 @@ export type Manifest = {
   secrets?: Record<string, { generate?: number; about?: string }>;
   services: Record<string, { image: string; data?: string[] }>;
 };
-export type Copy = { id: string; at: number; change: number | null; version: string };
+export type Copy = { id: string; at: number; change: number | null; version: string; kept: "here" | "backup" };
 export type AppDetail = {
   app: App;
   file: string;
@@ -99,6 +106,8 @@ type Api = {
   add_agent: [{ name: string }, { token: string }];
   remove_agent: [{ name: string }, unknown];
   sign_out: [{}, unknown];
+  backup_password: [{}, { value: string }];
+  saved_backup_password: [{}, unknown];
   sign_in: [{ password: string }, { token: string }];
   set_up: [{ code: string; password: string }, { token: string }];
 };

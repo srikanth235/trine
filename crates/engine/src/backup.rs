@@ -483,10 +483,11 @@ impl Engine {
         let mut back = vec![];
         let mut lost = vec![];
         for (name, born) in &missing {
+            if present.contains_key(name) {
+                lost.push(format!("{name}: there is another app with that name here"));
+                continue;
+            }
             match self.newest_of(to, &found, name, *born) {
-                _ if present.contains_key(name) => {
-                    lost.push(format!("{name}: there is another app with that name here"));
-                }
                 Ok((snapshot, app)) => back.push((name.clone(), snapshot, app)),
                 Err(why) => lost.push(format!("{name}: {why}")),
             }
@@ -509,10 +510,11 @@ impl Engine {
         self.store.reserve_changes(highest.max().unwrap_or(0))?;
 
         let mut unwell = vec![];
-        let count = ordered.len();
+        let mut brought = 0;
         for (name, snapshot, app) in ordered {
             match guarded(|| self.restore_app(id, to, &name, &snapshot, app)) {
                 Ok(healthy) => {
+                    brought += 1;
                     ledger.owed.remove(&name);
                     self.save_ledger(&ledger)?;
                     if let Err(why) = healthy {
@@ -524,10 +526,7 @@ impl Engine {
         }
         self.list_backups(to)?;
 
-        let mut text = format!(
-            "Brought back {} of {count} apps.",
-            count - ledger.owed.len().min(count)
-        );
+        let mut text = format!("Brought back {brought} of {} apps.", missing.len());
         if !unwell.is_empty() {
             text.push_str(&format!(" Not healthy yet: {}.", unwell.join("; ")));
         }

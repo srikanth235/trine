@@ -397,6 +397,43 @@ data = ["/var/mail"]
     assert_eq!(code, Code::Invalid, "{message}");
 }
 
+#[test]
+fn an_app_that_has_no_backup_is_named_and_can_be_tried_again() {
+    let dir = new_dir();
+    let host = Arc::new(Picky {
+        machine: Simulated::with_pace(&Paths::inside(&dir), 0.0),
+        broken: true.into(),
+        pruned: Default::default(),
+    });
+    let config = config(&dir.join("backup"));
+    let old = Home::configured(dir, host, config);
+    old.agent_does(apply(NOTES));
+    old.agent_does(apply(OTHER));
+    old.backed_up();
+    let (to, password) = (old.dir.join("backup"), old.password());
+
+    let new = Home::new();
+    let run = new.follow(new.restore_box(to.to_str().unwrap(), &password));
+    assert_eq!(run.state, State::Failed, "{run:#?}");
+    let said = &run.steps.last().unwrap().text;
+    assert!(said.starts_with("Brought back 1 of 2 apps."), "{said}");
+    assert!(
+        said.contains("notes: there is no backup of its data"),
+        "{said}"
+    );
+    assert_eq!(new.status().apps.len(), 1);
+    // It may be run again for what is missing.
+    let again = new.follow(new.restore_box(to.to_str().unwrap(), &password));
+    assert!(
+        again
+            .steps
+            .last()
+            .unwrap()
+            .text
+            .starts_with("Brought back 0 of 1 apps.")
+    );
+}
+
 /// A machine that can't copy `notes` when told so, and remembers what was pruned.
 struct Picky {
     machine: Simulated,
