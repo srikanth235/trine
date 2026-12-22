@@ -66,6 +66,20 @@ pub enum Request {
         id: u64,
         allows: String,
     },
+    /// The same for what isn't a change to an app: showing a secret, and who is let in. Without
+    /// `allows`, does nothing and replies what to pass there, as [`Reply::Allows`].
+    InChat {
+        action: Action,
+        #[serde(default)]
+        allows: Option<String>,
+    },
+    /// An agent may turn down what agents asked for.
+    Reject {
+        id: u64,
+        #[serde(default)]
+        reason: String,
+    },
+    Agents,
 
     // Only the owner may send the rest.
     Approve {
@@ -74,17 +88,11 @@ pub enum Request {
         #[serde(default)]
         secrets: BTreeMap<String, String>,
     },
-    Reject {
-        id: u64,
-        #[serde(default)]
-        reason: String,
-    },
     /// Replies [`Reply::Secret`].
     Reveal {
         app: String,
         secret: String,
     },
-    Agents,
     /// Replies [`Reply::Token`], the only time the token is shown.
     AddAgent {
         name: String,
@@ -180,6 +188,24 @@ pub enum Action {
     Backup,
     /// Brings every app back from a backup. Only [`Request::RestoreBox`] makes one.
     RestoreBox,
+
+    // Only [`Request::InChat`] makes the rest, so that they are on record.
+    /// Tells an agent a secret that Trine made.
+    ShowSecret {
+        app: String,
+        secret: String,
+    },
+    ShowBackupPassword,
+    /// The owner has kept the backup password somewhere else.
+    KeptBackupPassword,
+    /// Makes a token for another agent.
+    AddAgent {
+        name: String,
+    },
+    /// `@ana` for all agents of that user of the box.
+    RemoveAgent {
+        name: String,
+    },
 }
 impl Action {
     pub fn kind(&self) -> &'static str {
@@ -194,6 +220,11 @@ impl Action {
             Self::Erase { .. } => "erase",
             Self::Backup => "backup",
             Self::RestoreBox => "restore_box",
+            Self::ShowSecret { .. } => "show_secret",
+            Self::ShowBackupPassword => "show_backup_password",
+            Self::KeptBackupPassword => "kept_backup_password",
+            Self::AddAgent { .. } => "add_agent",
+            Self::RemoveAgent { .. } => "remove_agent",
         }
     }
 }
@@ -215,6 +246,10 @@ pub enum Reply {
     },
     Change(Change),
     Preview(Preview),
+    /// What the owner allows, in Trine's words.
+    Allows {
+        allows: String,
+    },
     Secret {
         value: String,
     },

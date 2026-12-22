@@ -45,7 +45,7 @@ fn only_a_user_that_the_owner_let_in_needs_no_token() {
     assert_eq!(error(wrong).0, Code::SignIn);
     // It is an agent, and can't pass for another.
     assert_eq!(
-        error(home.as_user(ROOT, "claude", Request::Agents)).0,
+        error(home.as_user(ROOT, "claude", Request::BackupPassword)).0,
         Code::OwnerOnly
     );
     for name in ["helper@x", "Owner", "", "a\nb"] {

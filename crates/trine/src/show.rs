@@ -190,6 +190,11 @@ pub fn what(change: &Change) -> String {
         Action::Restore { app, copy } => format!("restore {app} to {copy}"),
         Action::Backup => "back up every app".into(),
         Action::RestoreBox => "bring every app back from a backup".into(),
+        Action::ShowSecret { app, secret } => format!("show the secret {secret} of {app}"),
+        Action::ShowBackupPassword => "show the backup password".into(),
+        Action::KeptBackupPassword => "note that the backup password is kept elsewhere".into(),
+        Action::AddAgent { name } => format!("let in the agent {name}"),
+        Action::RemoveAgent { name } => format!("shut out the agent {name}"),
         action => format!("{} {app}", action.kind()),
     }
 }

@@ -96,6 +96,13 @@ pub fn plan(world: &World, action: &Action, by: &Actor) -> Result<Plan> {
         Action::RestoreBox => {
             return invalid("Run `sudo trine restore-box` on the server for that.");
         }
+        Action::ShowSecret { .. }
+        | Action::ShowBackupPassword
+        | Action::KeptBackupPassword
+        | Action::AddAgent { .. }
+        | Action::RemoveAgent { .. } => {
+            return invalid("This isn't a change to an app. Ask the owner with `in_chat`.");
+        }
     };
     let current = world.apps.get(&name);
     if let Action::Erase { backup, .. } = action {

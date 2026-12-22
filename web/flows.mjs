@@ -435,6 +435,11 @@ async function flows() {
     assert.equal((await asAgent({ op: "approve_in_chat", id: asked.id, allows: asked.allows })).reply, "change");
     await open("/changes/" + asked.id);
     await page.getByText("says the owner approved it in the chat.").waitFor();
+    const add = { op: "in_chat", action: { do: "add_agent", name: "laptop" } };
+    const { allows } = await asAgent(add);
+    assert.equal((await asAgent({ ...add, allows })).reply, "token");
+    await open("/activity");
+    await page.getByText("Let in the agent laptop").waitFor();
   });
   await step("a server that can't be reached is said, and the page stays", async () => {
     await open("/");

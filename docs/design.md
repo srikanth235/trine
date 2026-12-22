@@ -10,9 +10,9 @@ Trine has no chat and no agent of its own.
 
 1. **Everything that alters the box is a change.** It is proposed, approved if it has to be, saved
    against, applied, checked, and then kept or undone. It is on record with who did it and why.
-2. **An agent can't do harm that can't be undone.** What can be undone, it does by itself. What
+2. **An agent alone can't do harm that can't be undone.** What can be undone, it does by itself. What
    can't, or what widens what an app can reach, the owner approves: where the agent's app asks them,
-   or in the dashboard. What can't be undone at all, only in the dashboard.
+   or in the dashboard. All that the dashboard does can be asked for in the chat, except typing a secret.
 3. **Apps don't trust each other, and the box doesn't trust apps.** Each app is a microVM without a
    network card. It reaches only what its file lists.
 4. **Restarts and backups never need an AI.** Neither does undoing a change that didn't work. An
@@ -76,6 +76,7 @@ Agents are best run as a user without either.
 | Command, environment, files | The same, when the app has network access or a secret the owner typed |
 | Start, stop, restart, a new generated secret | Setting a secret's value; a secret the owner has to type |
 | Remove, which keeps the data | Erase |
+| See who is let in | Letting in an agent or shutting one out; showing a secret that Trine made |
 | Undo, and restore a copy or a backup (the present data is copied first) | An undo or restore that gives back reach or a typed secret, or undoes what the owner did |
 | Up to 6 changes an hour to one app | More than that |
 | Back up now, once an hour | |
@@ -93,8 +94,14 @@ says that the program asks.
   has to be Trine's own text, word for word, or nothing happens. So the question shows what will be
   done, and not what an agent says of it.
 - When the change would do something else by now, the text is another one, and it is asked again.
-- It isn't there for erasing, for a secret that has to be typed, for bringing the box back, or for a
-  change that takes more than some 1200 letters to describe. Those are for the dashboard.
+- It isn't there for a change that takes more than some 1200 letters to describe, or for a secret that
+  has to be typed. That would be in the chat, and so with whoever runs the model. The agent gives the
+  owner the link to the page where they type it.
+- What isn't a change to an app goes the same way, and is on record too: showing a secret that Trine made
+  or the backup password, noting that the owner kept that, letting in an agent and shutting one out. The
+  tool `ask_owner` gets Trine's words for it, and `approve` does it. A secret that the owner typed is never
+  shown to an agent.
+- Turning a waiting change down takes no approval, since nothing happens then.
 - An agent that Trine woke can't use it: nobody is there to ask.
 - The record says `claude@ana says the owner approved it in the chat`, because that is all Trine knows.
 
@@ -109,9 +116,9 @@ For the last two, the tools and the question come from one file, so that there i
 
 **What this doesn't stop.** Trine can't see who answered. A program told to ask nothing, or whose owner
 chose "always allow", lets an agent approve its own changes. So does a shell on the box, for an agent
-that was talked into it: it can speak to `engine.sock` itself. What it gains is what an owner could
-allow in the chat, and that can be undone, except for data that an app sent out meanwhile. With
-`approve = "dashboard"` in `/etc/trine/config.toml`, which only root can change, there is none of this.
+that was talked into it: it can speak to `engine.sock` itself. It gains all that an owner could allow in
+the chat, and that includes erasing apps and their backup. A disk that isn't connected, or a backup store
+that keeps old versions by itself, is out of its reach. With `approve = "dashboard"` in `/etc/trine/config.toml`, which only root can change, there is none of this.
 
 No reply of Trine's gives an agent the value of a secret, and known values are cut out of logs and
 errors. That is no wall against what an agent decides to run. For an app without network access and

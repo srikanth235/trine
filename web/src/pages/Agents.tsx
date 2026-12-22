@@ -111,8 +111,8 @@ function Here({ first }: { first: boolean }) {
         <li>
           <h3>Say hello</h3>
           <p className="mute">
-            Start your agent again, and ask it something. This works from its phone app too. When it wants something that needs you, it asks you there. Erasing
-            for good and typing secrets stay in this dashboard.
+            Start your agent again, and ask it something. This works from its phone app too. When something needs your OK, it
+            asks you there. Only passwords that you type stay in this dashboard.
           </p>
           <Tell>How is my Trine server doing?</Tell>
         </li>

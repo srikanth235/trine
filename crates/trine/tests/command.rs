@@ -290,7 +290,7 @@ fn mcp_mistakes_are_told_so_that_a_model_can_correct_them() {
     let (error, text, data) = mcp.call("run", json!({"app": "x", "do": "stop", "why": "Asked"}));
     assert!(!error && text.contains("`wait` with id 7"), "{text}");
     assert_eq!(data["state"], "waiting");
-    let unknown = mcp.ask("tools/call", json!({"name": "reject", "arguments": {}}));
+    let unknown = mcp.ask("tools/call", json!({"name": "reveal", "arguments": {}}));
     assert_eq!(unknown["error"]["code"], -32602);
     let unknown = mcp.ask("resources/list", json!({}));
     assert_eq!(unknown["error"]["code"], -32601);
@@ -311,6 +311,17 @@ fn only_an_agent_that_asks_its_user_can_approve() {
                 assert_eq!(request["id"], 7);
                 assert_eq!(request["allows"], "Trine change 7: stop x.");
                 change("done")
+            }
+            "in_chat" => {
+                let show = json!({"do": "show_secret", "app": "x", "secret": "admin"});
+                assert_eq!(request["action"], show);
+                match request["allows"].as_str() {
+                    None => json!({"reply": "allows", "allows": "Trine: show it."}),
+                    Some(allows) => {
+                        assert_eq!(allows, "Trine: show it.");
+                        json!({"reply": "secret", "value": "hunter2"})
+                    }
+                }
             }
             _ => json!({"reply": "error", "code": "not_found", "message": "No."}),
         }
@@ -335,6 +346,12 @@ fn only_an_agent_that_asks_its_user_can_approve() {
     let allows = "Trine change 7: stop x.";
     let (error, _, data) = mcp.call("approve", json!({"id": 7, "allows": allows}));
     assert!(!error && data["state"] == "done");
+    let mut show = json!({"do": "show_secret", "app": "x", "secret": "admin"});
+    let (_, text, _) = mcp.call("ask_owner", show.clone());
+    assert!(text.starts_with("Trine: show it.\n"), "{text}");
+    show["allows"] = "Trine: show it.".into();
+    let (error, _, data) = mcp.call("approve", show);
+    assert!(!error && data["value"] == "hunter2");
     let (_, text, _) = mcp.call("guide", json!({"topic": "app_files"}));
     assert!(text.contains("[services."), "{text}");
     assert!(mcp.call("guide", json!({"topic": "x"})).0);
@@ -347,7 +364,7 @@ fn only_an_agent_that_asks_its_user_can_approve() {
     let (_, text, _) = mcp.call("run", stop);
     assert!(!text.contains("`approve`"), "{text}");
     let all = mcp.ask("tools/list", json!({}));
-    assert!(!all.to_string().contains("\"approve\""));
+    assert!(!all.to_string().contains("\"approve\"") && !all.to_string().contains("ask_owner"));
     let unknown = mcp.ask("tools/call", json!({"name": "approve", "arguments": {}}));
     assert_eq!(unknown["error"]["code"], -32602);
     mcp.end();

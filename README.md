@@ -33,9 +33,10 @@ It does not protect against:
   or as root, it can do anything, and none of the above holds. Give it a user without that.
 - **An agent that you let run without asking.** Trine can't see who pressed "Allow" in the agent's app.
   If you switch those questions off, or choose "always allow" for Trine's `approve`, the agent approves
-  its own changes. So can one that was tricked and has a shell on the box. To rule that out, set
-  `approve = "dashboard"` in `/etc/trine/config.toml`. Deleting data for good and typing secrets are
-  always in the dashboard.
+  its own changes, also erasing an app and its backup for good. So can one that was tricked and has a
+  shell on the box. To rule that out, set `approve = "dashboard"` in `/etc/trine/config.toml`.
+- **What you have shown in the chat.** An agent can tell you a password that Trine made, if you allow it.
+  Whoever runs the AI model then has it too. The dashboard shows the same without that.
 - **Anyone who knows your password.** Don't tell it to an agent or type it in a chat.
 - **A flaw** in Linux, KVM or Trine itself that lets an app out of its virtual machine.
 - **What you allow.** An app you let reach the internet can send your data there.
@@ -99,6 +100,11 @@ runs a tool. For one on another computer, see
 
 **From your phone.** Use the agent's own way to reach it from there, such as Remote Control in Claude
 Code. Trine itself stays on the box.
+
+**All of it in the chat.** What you can do in the dashboard, you can ask your agent for: also to erase an
+app, turn a change down, tell you a password that Trine made, or let in another agent. Only a secret
+that you type yourself, such as your mail password, has to go into the dashboard, so that no AI model
+ever sees it. The agent gives you the link.
 
 **Approve in the chat.** When the agent wants something that needs you, its app asks whether it may run
 Trine's `approve`, and shows what that allows. Say yes, and it goes ahead. Take "once", not "always":

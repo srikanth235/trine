@@ -60,7 +60,8 @@ Exit code 3 means that nothing has happened yet. Tell the owner in one message: 
 allows, and how they decide. Trine's reasons say "you" and mean the owner.
 
 - With Trine's MCP tools, the answer may tell you to call `approve`. Do that once, with its words exactly: your
-  app then asks the owner. If they say no, leave it.
+  app then asks the owner. If they say no, `reject` it.
+- When it needs a secret that they type, give them the link from the answer. Never take a secret in the chat.
 - Otherwise they decide in the dashboard. Stop there. When they say that it is approved, run `trine wait ID`.
 
 Either way:
@@ -69,7 +70,9 @@ Either way:
 - Don't run `trine approve`, `reject`, `agent` or `set-up`, or start `trine mcp` yourself. They are the owner's.
 - Never ask for a password, token or key in the chat, and never repeat one that you come across.
   Declare it as a secret with `about` and without `generate`: the dashboard then asks the owner.
-- To show the owner a generated password, point to the app's page in the dashboard. You can't see it.
+- To show the owner a generated password, point to the app's page in the dashboard. If they want it in the chat,
+  the MCP tool `ask_owner` has `show_secret`: they then allow it. Say it once, and never use it yourself.
+- `ask_owner` also has the backup password, and adding or removing an agent. Only when they asked for that.
 
 ## When Trine woke you
 

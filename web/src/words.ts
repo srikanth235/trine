@@ -54,6 +54,12 @@ const verbs: Record<Action["do"], [now: string, doing: string, did: string]> = {
   erase: ["Erase", "Erasing", "Erased"],
   backup: ["Back up", "Backing up", "Backed up"],
   restore_box: ["Bring back", "Bringing back", "Brought back"],
+  // These are done at once, so only the last is ever seen.
+  show_secret: ["Show", "Showing", "Told an agent"],
+  show_backup_password: ["Show", "Showing", "Told an agent"],
+  kept_backup_password: ["Note", "Noting", "Noted"],
+  add_agent: ["Let in", "Letting in", "Let in"],
+  remove_agent: ["Shut out", "Shutting out", "Shut out"],
 };
 /**
  * What a change is, in a few words. `name` is what to call the app. A title comes from the app
@@ -72,6 +78,10 @@ export function headline(c: Change, name: string) {
     }
   }
   if (action.do === "backup" || action.do === "restore_box") name = "every app";
+  if (action.do === "show_secret") name = `the secret ${action.secret} of ${action.app}`;
+  if (action.do === "show_backup_password") name = "the backup password";
+  if (action.do === "kept_backup_password") name = "that you keep the backup password";
+  if (action.do === "add_agent" || action.do === "remove_agent") name = "the agent " + action.name;
   if (c.undoes) {
     verb = ["Undo a change to", "Undoing a change to", "Undid a change to"];
     rest = "";

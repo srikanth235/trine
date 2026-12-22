@@ -6,7 +6,9 @@ export type Action =
   | { do: "erase"; app: string; backup?: boolean }
   | { do: "set_secret"; app: string; secret: string; value?: string }
   | { do: "restore"; app: string; copy: string }
-  | { do: "backup" | "restore_box" };
+  | { do: "backup" | "restore_box" | "show_backup_password" | "kept_backup_password" }
+  | { do: "show_secret"; app: string; secret: string }
+  | { do: "add_agent" | "remove_agent"; name: string };
 export type State = "waiting" | "running" | "done" | "rolled_back" | "failed" | "rejected";
 export type Preview = {
   effects: string[];

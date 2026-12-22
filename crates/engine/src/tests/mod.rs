@@ -370,7 +370,10 @@ fn a_day_with_an_agent_through_the_socket() {
     };
     let agent = access.agent_token.as_str();
     assert_eq!(error(ask("wrong", Request::Status)).0, Code::SignIn);
-    assert_eq!(error(ask(agent, Request::Agents)).0, Code::OwnerOnly);
+    assert_eq!(
+        error(ask(agent, Request::BackupPassword)).0,
+        Code::OwnerOnly
+    );
     match ask(agent, Request::Catalog) {
         Reply::Catalog { apps } => {
             assert_eq!(apps.len(), 1);

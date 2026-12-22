@@ -24,7 +24,7 @@ pub struct Config {
 #[serde(rename_all = "snake_case")]
 pub enum Approve {
     /// In the app they chat with their agent in, or in the dashboard. Trine relies on that app to
-    /// ask them. What can't be undone, and secrets, are still for the dashboard.
+    /// ask them. Secrets that they have to type are still for the dashboard.
     #[default]
     Chat,
     /// Only where Trine itself knows them.

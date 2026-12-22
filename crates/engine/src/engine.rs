@@ -140,15 +140,15 @@ pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-type Answer = Result<Reply, Failure>;
+pub(crate) type Answer = Result<Reply, Failure>;
 
-fn fail<T>(code: Code, message: impl Into<String>) -> Result<T, Failure> {
+pub(crate) fn fail<T>(code: Code, message: impl Into<String>) -> Result<T, Failure> {
     Err(Failure {
         code,
         message: message.into(),
     })
 }
-fn internal(message: String) -> Failure {
+pub(crate) fn internal(message: String) -> Failure {
     Failure {
         code: Code::Internal,
         message,
@@ -218,9 +218,7 @@ impl Engine {
         let owners = matches!(
             request,
             Request::Approve { .. }
-                | Request::Reject { .. }
                 | Request::Reveal { .. }
-                | Request::Agents
                 | Request::AddAgent { .. }
                 | Request::RemoveAgent { .. }
                 | Request::LetIn
@@ -259,16 +257,11 @@ impl Engine {
             Request::Undo { id, reason } => self.undo(you, id, &reason),
             Request::Approve { id, secrets } => self.approve(id, secrets, None),
             Request::ApproveInChat { id, allows } => {
-                let agent = match you {
-                    // Nobody is there to ask.
-                    Actor::Agent { name } if name != AGENT => name,
-                    _ => {
-                        return fail(Code::OwnerOnly, "The owner decides this in the dashboard.");
-                    }
-                };
-                self.approve(id, BTreeMap::new(), Some((&agent, &allows)))
+                let agent = chat::asker(&you)?;
+                self.approve(id, BTreeMap::new(), Some((agent, &allows)))
             }
-            Request::Reject { id, reason } => self.reject(id, &reason),
+            Request::InChat { action, allows } => self.in_chat(&you, action, allows.as_deref()),
+            Request::Reject { id, reason } => self.reject(&you, id, &reason),
             Request::Reveal { app, secret } => self.reveal(&app, &secret),
             Request::Agents => {
                 let agents = self.store.agents().map_err(internal)?;
@@ -374,7 +367,7 @@ impl Engine {
         let token = auth::new_session(&self.store).map_err(internal)?;
         Ok(Reply::Token { token })
     }
-    fn add_agent(&self, name: &str) -> Answer {
+    pub(crate) fn may_add(&self, name: &str) -> Result<(), Failure> {
         if name == AGENT {
             return fail(
                 Code::Invalid,
@@ -396,13 +389,17 @@ impl Engine {
                 ),
             );
         }
+        Ok(())
+    }
+    pub(crate) fn add_agent(&self, name: &str) -> Answer {
+        self.may_add(name)?;
         let token = auth::new_token().map_err(internal)?;
         self.store
             .put_agent(name, &auth::hash(&token), now())
             .map_err(internal)?;
         Ok(Reply::Token { token })
     }
-    fn remove_agent(&self, name: &str) -> Answer {
+    pub(crate) fn remove_agent(&self, name: &str) -> Answer {
         let _busy = lock(&self.busy);
         if !self.store.remove_agent(name).map_err(internal)? {
             return fail(
@@ -436,7 +433,7 @@ impl Engine {
             .map_err(internal)?;
         Ok(Reply::Done)
     }
-    fn remove_account(&self, user: &str) -> Answer {
+    pub(crate) fn remove_account(&self, user: &str) -> Answer {
         let _busy = lock(&self.busy);
         if !self.store.remove_account(user).map_err(internal)? {
             return fail(
@@ -448,7 +445,7 @@ impl Engine {
     }
     // What is there.
 
-    fn present(&self, name: &str) -> Result<App, Failure> {
+    pub(crate) fn present(&self, name: &str) -> Result<App, Failure> {
         match self.store.app(name).map_err(internal)? {
             Some(app) => Ok(app),
             None => fail(
@@ -602,7 +599,7 @@ impl Engine {
             .collect();
         Ok(Reply::Catalog { apps })
     }
-    fn reveal(&self, app: &str, secret: &str) -> Answer {
+    pub(crate) fn reveal(&self, app: &str, secret: &str) -> Answer {
         match self.present(app)?.secrets.get(secret) {
             Some(held) => Ok(Reply::Secret {
                 value: held.value.clone(),
@@ -657,7 +654,13 @@ impl Engine {
             | Action::Remove { app }
             | Action::Erase { app, .. } => app.clone(),
             Action::Backup => return self.plan_backup(by),
-            Action::RestoreBox => String::new(),
+            // They are refused.
+            Action::RestoreBox
+            | Action::ShowSecret { .. }
+            | Action::ShowBackupPassword
+            | Action::KeptBackupPassword
+            | Action::AddAgent { .. }
+            | Action::RemoveAgent { .. } => String::new(),
         };
         let copy = match action {
             Action::Restore { copy, .. } => {
@@ -1022,12 +1025,7 @@ impl Engine {
                 );
             };
             if !chat::same(allows, &right) {
-                return fail(
-                    Code::Invalid,
-                    format!(
-                        "Nothing was approved. `allows` must be these words, for the owner to see: {right}"
-                    ),
-                );
+                return chat::wrong(&right);
             }
         }
         free(&busy, change.app.as_deref().unwrap_or_default())?;
@@ -1102,9 +1100,7 @@ impl Engine {
                 target.secrets.insert(name.clone(), held);
             }
         }
-        let step = in_chat.map(|(agent, _)| {
-            self.step(&format!("{agent} says the owner approved it in the chat."))
-        });
+        let step = in_chat.map(|(agent, _)| self.step(&chat::approved_by(agent)));
         self.store
             .edit_change(id, |change, hidden| {
                 change.steps.extend(step);
@@ -1117,14 +1113,22 @@ impl Engine {
         drop(busy);
         self.begin(id, Some(ready))
     }
-    fn reject(&self, id: u64, reason: &str) -> Answer {
+    fn reject(&self, you: &Actor, id: u64, reason: &str) -> Answer {
         let _busy = lock(&self.busy);
-        self.waiting(id)?;
-        let reason = clean(reason, 300);
+        let (change, _) = self.waiting(id)?;
+        let who = match you {
+            Actor::Owner => "The owner",
+            // What waits is for the owner to see, and not for an agent that nobody watches.
+            _ if !matches!(change.by, Actor::Agent { .. }) => {
+                return fail(Code::OwnerOnly, "Only the owner can turn this down.");
+            }
+            _ => chat::asker(you)?,
+        };
+        let reason = self.cut(&clean(reason, 300));
         let why = if reason.is_empty() {
-            "The owner turned it down.".into()
+            format!("{who} turned it down.")
         } else {
-            format!("The owner turned it down: {reason}")
+            format!("{who} turned it down: {reason}")
         };
         self.turn_down(id, &why).map_err(internal)?;
         self.change(id)

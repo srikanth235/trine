@@ -284,6 +284,20 @@ fn tools() -> Value {
             &["app", "why"]
         ),
         tool(
+            "reject",
+            "Turns down a change that waits for the owner, when they don't want it. Then nothing of it happens.",
+            &safe,
+            json!({"id": id, "why": why}),
+            &["id"]
+        ),
+        tool(
+            "agents",
+            "Who is let in: agents of this server's users, as `@USER`, and agents with a token.",
+            &look,
+            json!({}),
+            &[]
+        ),
+        tool(
             "wait",
             "Follows a change for up to 45 seconds, until it is finished or waits for the owner.",
             &look,
@@ -294,12 +308,29 @@ fn tools() -> Value {
     if ASKS.load(Relaxed)
         && let Some(all) = all.as_array_mut()
     {
+        let what = json!({
+            "type": "string",
+            "enum": ["show_secret", "show_backup_password", "kept_backup_password", "add_agent", "remove_agent"],
+        });
+        let secret =
+            json!({"type": "string", "description": "For show_secret: its name, as in `app`"});
+        let name = json!({"type": "string", "description": "For add_agent and remove_agent, as in `agents`"});
+        all.push(tool(
+            "ask_owner",
+            "For what the owner wants besides changes to apps: to see a password that Trine made (`show_secret`) or the backup password, to note that they keep the backup password elsewhere, or to add or remove an agent. Only when they asked for it. Does nothing yet: it answers with the words for `approve`.",
+            &look,
+            json!({"do": what, "app": app, "secret": secret, "name": name}),
+            &["do"],
+        ));
         all.push(tool(
             "approve",
-            "Goes ahead with a change that waits for the owner. Calling it asks them: they see `allows` and say yes or no. Only for a change whose answer told you to call this, and once, unless they ask again.",
+            "Goes ahead with a change that waits for the owner, or with what `ask_owner` told you. Calling it asks them: they see `allows` and say yes or no. Only when an answer told you to call this, and once, unless they ask again.",
             &harsh,
-            json!({"id": id, "allows": {"type": "string", "description": "What the owner allows: the change's `allows`, word for word"}}),
-            &["id", "allows"],
+            json!({
+                "allows": {"type": "string", "description": "What the owner allows, word for word as you got it"},
+                "id": id, "do": what, "app": app, "secret": secret, "name": name,
+            }),
+            &["allows"],
         ));
     }
     all
@@ -407,12 +438,23 @@ fn call(name: &str, args: &Arguments) -> Result<(Value, String)> {
             return follow(&client, client.expect_change(request)?);
         }
         "approve" => {
-            let request = Request::ApproveInChat {
+            let allows = args.text("allows")?;
+            if args.get("do").is_some() {
+                return in_chat(&client, args, Some(allows));
+            }
+            let id = args.id()?;
+            let request = Request::ApproveInChat { id, allows };
+            return follow(&client, client.expect_change(request)?);
+        }
+        "ask_owner" => return in_chat(&client, args, None),
+        "reject" => {
+            let request = Request::Reject {
                 id: args.id()?,
-                allows: args.text("allows")?,
+                reason: args.maybe("why")?.unwrap_or_default(),
             };
             return follow(&client, client.expect_change(request)?);
         }
+        "agents" => return look(&client, Request::Agents),
         "backup" => Action::Backup,
         "apply" => Action::Apply {
             file: args.text("file")?,
@@ -452,6 +494,7 @@ fn both(reply: Reply) -> Result<(Value, String)> {
         Reply::Changes { changes } => show::changes(changes),
         Reply::Change(change) => show::change(change),
         Reply::Preview(preview) => show::preview(preview),
+        Reply::Agents { agents, accounts } => show::agents(agents, accounts),
         _ => return Err(unexpected()),
     };
     let mut data = json!(reply);
@@ -465,6 +508,44 @@ fn both(reply: Reply) -> Result<(Value, String)> {
         }
     }
     Ok((data, text))
+}
+/// What the owner wants besides changes. Without `allows`, only the words for it.
+fn in_chat(client: &Client, args: &Arguments, allows: Option<String>) -> Result<(Value, String)> {
+    let action = match args.text("do")?.as_str() {
+        "show_secret" => Action::ShowSecret {
+            app: args.text("app")?,
+            secret: args.text("secret")?,
+        },
+        "show_backup_password" => Action::ShowBackupPassword,
+        "kept_backup_password" => Action::KeptBackupPassword,
+        "add_agent" => Action::AddAgent {
+            name: args.text("name")?,
+        },
+        "remove_agent" => Action::RemoveAgent {
+            name: args.text("name")?,
+        },
+        other => return Err(invalid(format!("`do` can't be \"{other}\"."))),
+    };
+    let reply = client.send(Request::InChat { action, allows })?;
+    let (value, next) = match &reply {
+        Reply::Allows { allows } => (
+            allows.clone(),
+            "Nothing has happened yet. Call `approve` with the same `do` and names, and these words, exactly, as `allows`. That asks the owner. If they say no, leave it.",
+        ),
+        Reply::Secret { value } => (
+            value.clone(),
+            "Tell it to the owner once. Don't repeat it, use it or write it anywhere.",
+        ),
+        Reply::Token { token } => (
+            token.clone(),
+            "Tell it to the owner once: it isn't shown again. On the other computer it goes into ~/.config/trine/token, readable only by the user the agent runs as.",
+        ),
+        Reply::Done => (String::new(), "Done."),
+        _ => return Err(unexpected()),
+    };
+    let mut data = json!(reply);
+    data["next"] = next.into();
+    Ok((data, format!("{value}\n{next}\n")))
 }
 fn catalog(client: &Client, name: Option<String>) -> Result<(Value, String)> {
     let Reply::Catalog { apps } = client.send(Request::Catalog)? else {
@@ -493,12 +574,16 @@ fn follow(client: &Client, change: Change) -> Result<(Value, String)> {
     let next = match change.state {
         State::Done => done(client, &change).trim_end().into(),
         State::Waiting if ASKS.load(Relaxed) && change.allows.is_some() => format!(
-            "Nothing has happened yet. Tell the owner what you want and why. Then call `approve` with id {id} and these words, exactly, as `allows`. That asks the owner:\n{}\nThey can also decide at {}. If they say no, leave it.",
+            "Nothing has happened yet. Tell the owner what you want and why. Then call `approve` with id {id} and these words, exactly, as `allows`. That asks the owner:\n{}\nThey can also decide at {}/changes/{id}. If they say no, call `reject`.",
             show::clean(change.allows.as_deref().unwrap_or_default()),
             dashboard()
         ),
+        State::Waiting if !change.preview.asks.is_empty() => format!(
+            "Nothing has happened yet. The owner has to type a secret for this, and that never goes through the chat. Give them this link, where they type it and approve: {}/changes/{id}\nThen call `wait` with id {id}.",
+            dashboard()
+        ),
         State::Waiting => format!(
-            "Nothing has happened yet. Tell the owner what you want and why, and to decide at {}. Don't look for a way around it. Then call `wait` with id {id}.",
+            "Nothing has happened yet. Tell the owner what you want and why, and to decide at {}/changes/{id}. Don't look for a way around it. Then call `wait` with id {id}.",
             dashboard()
         ),
         State::Running => format!("Still going. Call `wait` with id {id}."),
