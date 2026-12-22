@@ -1,7 +1,7 @@
 //! `trine dev`: all of Trine on a pretend machine, for trying it and for tests.
+use crate::client::{Client, unexpected};
 use std::{
     fs,
-    io::{BufRead, BufReader, Write},
     os::unix::net::UnixStream,
     path::{Path, PathBuf},
     process, ptr,
@@ -10,7 +10,7 @@ use std::{
     time::{Duration, Instant},
 };
 use trine_core::{
-    api::{Action, Change, Envelope, Fault, Reply, Request, State},
+    api::{Action, Failure, Fault, Reply, Request},
     config::{Backup, Config, Wake},
     paths::Paths,
 };
@@ -24,6 +24,9 @@ const USAGE: &str = "Usage: trine dev [--port N] [--dir FOLDER] [--pages FOLDER]
   --wake   wakes a pretend agent when something stays broken, which repairs lack of memory
 
 Backups go to a folder inside, with the real restic.";
+
+/// More than anything on a pretend machine takes.
+const PATIENCE: Duration = Duration::from_secs(120);
 
 struct Options {
     port: u16,
@@ -155,7 +158,7 @@ fn serve(dir: &Path, options: Options) -> Result<(), String> {
                 token = access.agent_token,
             );
             if demo {
-                seed(&paths, &access.password)?;
+                seed(&paths, &access.password).map_err(|e| e.message)?;
                 host.set_pace(1.0);
                 println!("The demo is ready.");
             }
@@ -193,77 +196,29 @@ fn wait_for(paths: &Paths, config: &Config) -> Result<(), String> {
     Ok(())
 }
 
-/// Asks the engine the way every front end does.
-struct Caller<'a> {
-    paths: &'a Paths,
-    token: String,
-}
-impl Caller<'_> {
-    fn ask(&self, request: Request) -> Result<Reply, String> {
-        let envelope = Envelope {
-            token: self.token.clone(),
-            agent: None,
-            request,
-        };
-        let mut line = serde_json::to_string(&envelope).map_err(|e| e.to_string())?;
-        line.push('\n');
-        let mut reply = String::new();
-        UnixStream::connect(self.paths.engine())
-            .and_then(|mut stream| {
-                stream.write_all(line.as_bytes())?;
-                BufReader::new(stream).read_line(&mut reply)
-            })
-            .map_err(|e| format!("The engine doesn't answer: {e}"))?;
-        match serde_json::from_str(&reply).map_err(|e| e.to_string())? {
-            Reply::Error(failure) => Err(failure.message),
-            reply => Ok(reply),
-        }
-    }
-    fn token(&self, request: Request) -> Result<String, String> {
-        match self.ask(request)? {
-            Reply::Token { token } => Ok(token),
-            _ => Err("The engine gave no token.".into()),
-        }
-    }
-    /// Proposes a change and waits until it is done, or waits for the owner.
-    fn change(&self, action: Action, reason: &str) -> Result<Change, String> {
-        let mut request = Request::Propose {
+/// A box that an agent has looked after for a while. All of it goes through the API.
+fn seed(paths: &Paths, password: &str) -> Result<(), Failure> {
+    let as_token = |token| Client::at(paths.engine()).with(token);
+    let password = password.to_owned();
+    let Reply::Token { token } = as_token(String::new()).send(Request::SignIn { password })? else {
+        return Err(unexpected());
+    };
+    let owner = as_token(token);
+    let does = |who: &Client, action, reason: &str| {
+        let change = who.expect_change(Request::Propose {
             action,
             reason: reason.into(),
             secrets: Default::default(),
-        };
-        loop {
-            let Reply::Change(change) = self.ask(request)? else {
-                return Err("The engine gave no change.".into());
-            };
-            if change.state != State::Running {
-                return Ok(change);
-            }
-            thread::sleep(Duration::from_millis(150));
-            request = Request::Change { id: change.id };
-        }
-    }
-}
-
-/// A box that an agent has looked after for a while. All of it goes through the API.
-fn seed(paths: &Paths, password: &str) -> Result<(), String> {
-    let nobody = Caller {
-        paths,
-        token: String::new(),
+        })?;
+        who.follow(change, PATIENCE, |_| {})
     };
-    let password = password.to_owned();
-    let owner = Caller {
-        paths,
-        token: nobody.token(Request::SignIn { password })?,
-    };
-    if matches!(owner.ask(Request::Status)?, Reply::Status(status) if !status.apps.is_empty()) {
+    if matches!(owner.send(Request::Status)?, Reply::Status(status) if !status.apps.is_empty()) {
         return Ok(()); // It was seeded in an earlier run.
     }
     let name = "study-laptop".into();
-    let added = owner.change(Action::AddAgent { name }, "From the dashboard.")?;
-    let token = added.told.ok_or("The engine gave no token.")?;
-    let agent = Caller { paths, token };
-    let apply = |file: String, reason: &str| agent.change(Action::Apply { file }, reason);
+    let added = does(&owner, Action::AddAgent { name }, "From the dashboard.")?;
+    let agent = as_token(added.told.ok_or_else(unexpected)?);
+    let apply = |file: String, reason: &str| does(&agent, Action::Apply { file }, reason);
 
     let feeds = "docker.io/miniflux/miniflux:2.2.12";
     let git = "codeberg.org/forgejo/forgejo:13.0.2-rootless";
@@ -284,13 +239,13 @@ fn seed(paths: &Paths, password: &str) -> Result<(), String> {
             scope.spawn(|| {
                 apply(app(VAULT, vault), "You want to share passwords with your family.")?;
                 let app = "vaultwarden".into();
-                owner.change(Action::Restart { app }, "From the dashboard.")
+                does(&owner, Action::Restart { app }, "From the dashboard.")
             }),
             scope.spawn(|| {
                 apply(app(RECIPES, recipes), "You picked this one of the three recipe apps.")?;
                 let fault = |fault| {
                     let app = "mealie".into();
-                    owner.ask(Request::Fault { app, fault })
+                    owner.send(Request::Fault { app, fault })
                 };
                 fault(Fault::BadUpdate)?;
                 let newer = app(RECIPES, "ghcr.io/mealie-recipes/mealie:v3.5.0");
@@ -314,7 +269,7 @@ fn seed(paths: &Paths, password: &str) -> Result<(), String> {
         apps.into_iter()
             .try_for_each(|app| app.join().expect("seeding doesn't panic").map(|_| ()))
     })?;
-    owner.change(Action::Backup, "From the dashboard.")?;
+    does(&owner, Action::Backup, "From the dashboard.")?;
     Ok(())
 }
 fn app(file: &str, image: &str) -> String {

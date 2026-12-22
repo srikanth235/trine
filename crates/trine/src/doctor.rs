@@ -1,19 +1,18 @@
 //! `trine doctor`: what is wrong with this box, in plain words, and how to mend it. It only looks,
 //! and needs no rights.
-use crate::commands::print;
+use crate::{client::Client, commands::print};
 use serde::Serialize;
 use std::{
     ffi::CString,
     fs,
-    io::{BufRead, BufReader, Write},
     net::{IpAddr, SocketAddr, ToSocketAddrs},
-    os::unix::{fs::MetadataExt, net::UnixStream},
+    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     process::{Command, ExitCode},
     time::Duration,
 };
 use trine_core::{
-    api::{Envelope, Request},
+    api::{Code, Request},
     config::Config,
     paths::Paths,
 };
@@ -360,29 +359,16 @@ fn units() -> Vec<Check> {
     checks
 }
 fn engine(socket: &Path) -> Check {
-    let answer = || -> std::io::Result<bool> {
-        let mut stream = UnixStream::connect(socket)?;
-        stream.set_read_timeout(Some(Duration::from_secs(10)))?;
-        let ask = Envelope {
-            token: String::new(),
-            agent: None,
-            request: Request::Status,
-        };
-        writeln!(stream, "{}", serde_json::to_string(&ask)?)?;
-        let mut line = String::new();
-        BufReader::new(stream).read_line(&mut line)?;
-        // Without a token it refuses, which shows that it is there.
-        Ok(line.contains("\"reply\""))
-    };
-    match answer() {
-        Ok(true) => good("socket", "The engine answers on its socket."),
-        _ => bad(
+    // Without a token it refuses, which shows that it is there.
+    match Client::at(socket.into()).send(Request::Status) {
+        Err(failure) if failure.code == Code::Internal => bad(
             "socket",
             format!(
                 "The engine doesn't answer on {}. `journalctl -u trine-engine -n 50` says why.",
                 socket.display()
             ),
         ),
+        _ => good("socket", "The engine answers on its socket."),
     }
 }
 

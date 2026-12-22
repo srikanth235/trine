@@ -47,14 +47,19 @@ fn set(name: &str) -> Option<String> {
 impl Client {
     /// Without a token, for signing in.
     pub fn nobody() -> Self {
-        let way = match set("TRINE_URL") {
-            Some(url) => Way::Http(url.trim_end_matches('/').into()),
-            None => Way::Socket(
-                set("TRINE_SOCKET").map_or_else(|| Paths::default().engine(), PathBuf::from),
-            ),
+        let Some(url) = set("TRINE_URL") else {
+            let socket = set("TRINE_SOCKET").map(PathBuf::from);
+            return Self::at(socket.unwrap_or_else(|| Paths::default().engine()));
         };
         Self {
-            way,
+            way: Way::Http(url.trim_end_matches('/').into()),
+            token: String::new(),
+            is_agent: false,
+        }
+    }
+    pub fn at(socket: PathBuf) -> Self {
+        Self {
+            way: Way::Socket(socket),
             token: String::new(),
             is_agent: false,
         }

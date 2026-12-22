@@ -135,12 +135,12 @@ that was talked into it: it can speak to `engine.sock` itself. It gains all that
 the chat, and that includes erasing apps and their backup. A disk that isn't connected, or a backup store
 that keeps old versions by itself, is out of its reach. With `approve = "dashboard"` in `/etc/trine/config.toml`, which only root can change, there is none of this.
 
-No reply of Trine's gives an agent the value of a secret, and known values are cut out of logs and
-errors. That is no wall against what an agent decides to run. For an app without network access and
-without a secret that the owner typed, an agent may change the command, environment and files by
-itself, and so have the app print a generated secret in a form that isn't recognised, or show it on
-its page. Changing how an app runs needs the owner once it has a typed secret, or another app is
-connected to it.
+Unless the owner approves it in the chat, no reply of Trine's gives an agent the value of a secret, and
+known values are cut out of logs and errors. That is no wall against what an agent decides to run. For
+an app without network access and without a secret that the owner typed, an agent may change the
+command, environment and files by itself, and so have the app print a generated secret in a form that
+isn't recognised, or show it on its page. Changing how an app runs needs the owner once it has a typed
+secret, or another app is connected to it.
 
 ## A change
 
