@@ -30,6 +30,13 @@ pub fn mem() -> io::Result<(u64, u64)> {
     let get = |key| read_kib(&text, key).ok_or(io::Error::other("missing memory counter"));
     Ok((get("MemTotal:")?, get("MemAvailable:")?))
 }
+/// Identifies this boot, so work left behind by a power cut can be told apart from live work.
+pub fn boot_id() -> io::Result<String> {
+    Ok(fs::read_to_string("/proc/sys/kernel/random/boot_id")?
+        .trim()
+        .to_owned())
+}
+pub const JOB_BOOT: &str = "/var/lib/trine-control/job-boot";
 pub fn valid(id: u8) -> bool {
     (1..=16).contains(&id)
 }

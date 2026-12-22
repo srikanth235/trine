@@ -7,7 +7,7 @@ use std::{
     thread,
     time::Duration,
 };
-use trine_control::{listener, manifest::Manifest, mem, read_kib, valid};
+use trine_control::{JOB_BOOT, boot_id, listener, manifest::Manifest, mem, read_kib, valid};
 
 fn unit(i: u8) -> String {
     format!("trine-vm@{i}.service")
@@ -175,11 +175,66 @@ fn exclusive() -> io::Result<fs::File> {
         .map_err(|_| io::Error::other("A maintenance task is running. Try again later."))?;
     Ok(lock)
 }
+/// A power cut leaves a queued job or a running backup on record with nothing working on it.
+/// Checked once per broker start, before the first state report or job.
+fn clear_interrupted() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        if let Err(e) = interrupted_job().and_then(|_| interrupted_backup()) {
+            eprintln!("Interrupted work: {e}");
+        }
+    });
+}
+fn interrupted_job() -> io::Result<()> {
+    if !std::path::Path::new("/var/lib/trine-control/working").try_exists()?
+        || fs::read_to_string(JOB_BOOT).ok() == Some(boot_id()?)
+    {
+        return Ok(());
+    }
+    // The job sees that it belongs to another boot, stops, and its cleanup releases the lock.
+    command(
+        "/usr/bin/systemctl",
+        &["start", "--no-block", "trine-job.service"],
+    )?;
+    Ok(())
+}
+fn interrupted_backup() -> io::Result<()> {
+    let path = "/var/lib/trine-control/status.json";
+    let Some(mut status) = fs::read(path)
+        .ok()
+        .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+    else {
+        return Ok(());
+    };
+    if status["phase"] != "running" {
+        return Ok(());
+    }
+    let state = command(
+        "/usr/bin/systemctl",
+        &[
+            "show",
+            "-p",
+            "ActiveState",
+            "--value",
+            "trine-backup.service",
+        ],
+    )?;
+    if !matches!(state.trim(), "inactive" | "failed") {
+        return Ok(());
+    }
+    status["phase"] = json!("failed");
+    let next = format!("{path}.next");
+    fs::write(&next, status.to_string())?;
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(&next, fs::Permissions::from_mode(0o644))?;
+    fs::rename(next, path)
+}
 fn handle(input: &str) -> io::Result<Value> {
     if input == "settings" {
         return trine_control::settings::public(&trine_control::environment::read()?);
     }
     if input == "state" {
+        clear_interrupted();
         return status();
     }
     if let Some(raw) = input.strip_prefix("job ") {
@@ -188,6 +243,7 @@ fn handle(input: &str) -> io::Result<Value> {
         if !job.validate() {
             return Err(io::Error::other("Invalid parameters"));
         }
+        clear_interrupted();
         let _lock = exclusive()?;
         match &job {
             trine_control::jobs::Job::Settings { revision, edit } => {
@@ -209,6 +265,10 @@ fn handle(input: &str) -> io::Result<Value> {
             _ => {}
         }
         use std::os::unix::fs::OpenOptionsExt;
+        if std::path::Path::new("/var/lib/trine-control/working").try_exists()? {
+            return Err(io::Error::other("An operation is pending."));
+        }
+        fs::write(JOB_BOOT, boot_id()?)?;
         let encrypted = trine_control::vault::Record::Job.seal(raw.as_bytes())?;
         let path = "/var/lib/trine-control/working";
         let mut f = fs::OpenOptions::new()

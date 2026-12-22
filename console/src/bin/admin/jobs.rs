@@ -2,6 +2,7 @@ use super::*;
 use std::os::unix::fs::chown;
 use trine_control::jobs::Job;
 use trine_control::vault::Record;
+use trine_control::{JOB_BOOT, boot_id};
 const WORK: &str = "/var/lib/trine-control/working";
 const RECORD: &str = "/var/lib/trine-control/job.json";
 const UNDO: &str = "/var/lib/private/trine-undo";
@@ -329,19 +330,68 @@ fn download(id: u8, snap: &str, dest: &str, size: u32) -> Result {
     chown(dest, Some(65534), Some(65534))?;
     Ok(())
 }
+/// Finishes or discards a restore that was cut short. `swap` holds the inode of the disk being
+/// swapped in, so a live disk with that inode means the staged file is now the previous disk.
+/// Returns true when the previous disk was kept for undo.
+fn settle_files(staged: &str, saved: &str, swap: &str, live: u64) -> Result<bool> {
+    let mut kept = false;
+    if Path::new(staged).try_exists()? {
+        match fs::read_to_string(swap) {
+            Ok(inode) if inode == live.to_string() => {
+                fs::rename(staged, saved)?;
+                kept = true;
+            }
+            Ok(_) => fs::remove_file(staged)?,
+            // Left by a release that kept no record. It may be the only previous disk.
+            Err(_) => fs::rename(staged, format!("{staged}.unknown"))?,
+        }
+    }
+    match fs::remove_file(swap) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e.into()),
+        _ => Ok(kept),
+    }
+}
+fn settle(id: u8) -> Result {
+    let kept = settle_files(
+        &format!("{UNDO}/{id}.next"),
+        &format!("{UNDO}/{id}.ext4"),
+        &format!("{UNDO}/{id}.swap"),
+        fs::symlink_metadata(disk(id))?.ino(),
+    )?;
+    if kept {
+        mark_undo(id)?;
+    }
+    Ok(())
+}
+fn mark_undo(id: u8) -> Result {
+    atomic(
+        &format!("{STATE}/undo-{id}"),
+        now().to_string().as_bytes(),
+        0o644,
+    )
+}
+fn paused(id: u8) -> bool {
+    Path::new(&format!("{STATE}/paused/{id}")).exists()
+}
 fn restore(id: u8, snap: Option<&str>) -> Result<String> {
     let m = Manifest::load()?;
     let app = m.app(id).ok_or("Unknown VM")?;
-    require_active(id)?;
+    if app.archived {
+        return Err("Reattach this app before restoring it".into());
+    }
     check_disk(id, app.disk_mib)?;
     if matches!(id, 3 | 4) && super::link::connected()? {
         return Err("Revoke the active route before restoring its endpoints".into());
     }
+    // A failed app is started again on its restored disk. A stopped one stays stopped.
+    let prior = active(id)?;
+    let start = prior != "inactive" && !paused(id);
     fs::create_dir_all(UNDO)?;
     fs::set_permissions(UNDO, fs::Permissions::from_mode(0o700))?;
+    settle(id)?;
     let saved = format!("{UNDO}/{id}.ext4");
     let staged = format!("{UNDO}/{id}.next");
-    let marker = format!("{STATE}/undo-{id}");
+    let swap = format!("{UNDO}/{id}.swap");
     let source = if let Some(snapshot) = snap {
         let available = run("/usr/bin/df", &["--output=avail", "-B1", UNDO])?
             .split_whitespace()
@@ -351,11 +401,9 @@ fn restore(id: u8, snap: Option<&str>) -> Result<String> {
         if available < (u64::from(app.disk_mib) + u64::from(m.backups.reserve_mib)) * MIB {
             return Err("Insufficient space for restore".into());
         }
-        if Path::new(&staged).try_exists()? {
-            return Err("Previous restore needs inspection".into());
-        }
+        atomic(&swap, b"download", 0o600)?;
         if let Err(e) = download(id, snapshot, &staged, app.disk_mib) {
-            let _ = fs::remove_file(&staged);
+            settle(id)?;
             return Err(e);
         }
         &staged
@@ -367,41 +415,122 @@ fn restore(id: u8, snap: Option<&str>) -> Result<String> {
         return Err("Unsafe disk".into());
     }
     run("/usr/sbin/e2fsck", &["-fn", source])?;
-    atomic(PENDING, id.to_string().as_bytes(), 0o600)?;
-    stop(id)?;
-    let d = disk(id);
-    run("/usr/sbin/e2fsck", &["-fn", &d])?;
-    if let Err(e) = exchange(source, &d) {
-        if source == &staged {
-            let _ = fs::remove_file(source);
-        }
-        return Err(e);
+    if start {
+        atomic(PENDING, id.to_string().as_bytes(), 0o600)?;
     }
-    if let Err(e) = running(id) {
+    let d = disk(id);
+    if prior == "active" {
+        stop(id)?;
+        run("/usr/sbin/e2fsck", &["-fn", &d])?;
+    } else if prior != "inactive" {
+        // A damaged live disk may be why it failed, so it is replaced without a check.
+        ctl(&["stop", &unit(id)])?;
+        let _ = ctl(&["reset-failed", &unit(id)]);
+        if active(id)? != "inactive" {
+            return Err("Guest did not stop".into());
+        }
+    }
+    atomic(&swap, meta.ino().to_string().as_bytes(), 0o600)?;
+    exchange(source, &d)?;
+    if start && let Err(e) = running(id) {
         ctl(&["stop", &unit(id)])?;
         exchange(source, &d)?;
-        if source == &staged {
-            fs::remove_file(source)?;
-        }
+        settle(id)?;
         let _ = ctl(&["reset-failed", &unit(id)]);
-        running(id)?;
+        if prior == "active" {
+            running(id)?;
+        }
+        fs::remove_file(PENDING)?;
         return Err(e);
     }
-    if source == &staged {
-        fs::rename(&staged, &saved)?
+    settle(id)?;
+    mark_undo(id)?;
+    if start {
+        fs::remove_file(PENDING)?;
+        Ok(format!(
+            "VM {id} is healthy. Its previous disk is available for undo."
+        ))
+    } else {
+        Ok(format!(
+            "VM {id} has the restored disk and is still stopped. Its previous disk is available for undo."
+        ))
     }
-    atomic(&marker, now().to_string().as_bytes(), 0o644)?;
-    fs::remove_file(PENDING)?;
-    Ok(format!(
-        "VM {id} is healthy. Its previous disk is available for undo."
-    ))
 }
-fn write_result(state: &str, message: &str) -> Result {
+/// What a job did and to which app, for the activity list.
+fn subject(job: &Job) -> (&'static str, Option<u8>) {
+    use trine_control::settings::Edit;
+    match job {
+        Job::Install { .. } => ("install", None),
+        Job::Clone { .. } => ("clone", None),
+        Job::Settings { edit, .. } => match edit {
+            Edit::SaveFile { .. } | Edit::DeleteFile { .. } => ("files", Some(6)),
+            Edit::Grant { id, .. } => ("grant", Some(*id)),
+            Edit::Revoke { id, .. } => ("revoke", Some(*id)),
+            _ => ("secrets", None),
+        },
+        Job::Environment { id, .. } => ("environment", Some(*id)),
+        Job::Configure { id, .. } => ("configure", Some(*id)),
+        Job::Archive { id, archived } => {
+            (if *archived { "archive" } else { "reattach" }, Some(*id))
+        }
+        Job::Update { id, .. } => ("update", Some(*id)),
+        Job::Restore { id, .. } => ("restore", Some(*id)),
+        Job::Undo { id } => ("undo", Some(*id)),
+        Job::Connect {} => ("connect", Some(3)),
+        Job::Disconnect {} => ("disconnect", Some(3)),
+        Job::Rotate {} => ("rotate", Some(3)),
+        Job::Probe {} => ("probe", Some(3)),
+    }
+}
+fn write_result(state: &str, message: &str, (kind, id): (&str, Option<u8>)) -> Result {
     atomic(
         RECORD,
-        &serde_json::to_vec(&json!({"phase":state,"message":message,"at":now()}))?,
+        &serde_json::to_vec(
+            &json!({"phase":state,"message":message,"at":now(),"kind":kind,"id":id}),
+        )?,
         0o644,
     )
+}
+fn queued() -> Result<Job> {
+    Ok(serde_json::from_slice(&Record::Job.read(WORK)?)?)
+}
+fn resume() -> Result {
+    let id = fs::read_to_string(PENDING)?.parse::<u8>()?;
+    if Manifest::load()?.app(id).is_some_and(|a| !a.archived) {
+        if Path::new(UNDO).try_exists()? {
+            settle(id)?;
+        }
+        if !paused(id) {
+            running(id)?;
+        }
+    }
+    Ok(())
+}
+#[test]
+fn interrupted_restore() -> Result {
+    let dir = env::temp_dir().join(format!("trine-settle-{}", std::process::id()));
+    fs::create_dir_all(&dir)?;
+    let at = |name: &str| dir.join(name).to_str().unwrap().to_owned();
+    let (staged, saved, swap) = (at("3.next"), at("3.ext4"), at("3.swap"));
+    // Cut short while downloading: the partial copy goes, the undo disk stays.
+    fs::write(&staged, "partial")?;
+    fs::write(&saved, "undo")?;
+    fs::write(&swap, "download")?;
+    assert!(!settle_files(&staged, &saved, &swap, 7)?);
+    assert!(!Path::new(&staged).exists() && !Path::new(&swap).exists());
+    assert_eq!(fs::read_to_string(&saved)?, "undo");
+    // Cut short after the swap: the staged file is the previous disk and becomes the undo disk.
+    fs::write(&staged, "previous")?;
+    fs::write(&swap, "7")?;
+    assert!(settle_files(&staged, &saved, &swap, 7)?);
+    assert_eq!(fs::read_to_string(&saved)?, "previous");
+    // Without a record, nothing is thrown away.
+    fs::write(&staged, "legacy")?;
+    assert!(!settle_files(&staged, &saved, &swap, 7)?);
+    assert_eq!(fs::read_to_string(at("3.next.unknown"))?, "legacy");
+    assert_eq!(fs::read_to_string(&saved)?, "previous");
+    fs::remove_dir_all(dir)?;
+    Ok(())
 }
 
 const ROLLBACK: &str = "/etc/trine/settings-rollback.enc";
@@ -496,26 +625,46 @@ fn apply_settings(job: &Job) -> Result<String> {
 }
 pub fn execute(post: bool) -> Result {
     if post {
-        rollback_settings()?;
-        super::link::finish_setup()?;
+        // Every step runs, and the lock is always released. A step that fails keeps its own
+        // record and is tried again after the next job.
+        let mut failure = None;
+        for step in [rollback_settings, super::link::finish_setup] {
+            if let Err(e) = step() {
+                eprintln!("Recovery: {e}");
+                failure = Some(e);
+            }
+        }
         if Path::new(PENDING).try_exists()? {
-            let id = fs::read_to_string(PENDING)?.parse::<u8>()?;
-            if Manifest::load()?.app(id).is_some() {
-                running(id)?;
+            if let Err(e) = resume() {
+                eprintln!("Recovery: {e}");
+                failure = Some(e);
             }
             fs::remove_file(PENDING)?;
         }
         if Path::new(WORK).try_exists()? {
-            write_result("failed", "Maintenance interrupted. Check the Pi journal.")?;
+            let about = queued().map_or(("change", None), |job| subject(&job));
+            write_result(
+                "failed",
+                "This change was interrupted. Check the app, then try again.",
+                about,
+            )?;
             fs::remove_file(WORK)?;
         }
-        return Ok(());
+        return failure.map_or(Ok(()), Err);
     }
-    let job: Job = serde_json::from_slice(&Record::Job.read(WORK)?)?;
+    if fs::read_to_string(JOB_BOOT).ok() != Some(boot_id()?) {
+        return Err("The Pi restarted before this job finished".into());
+    }
+    let job = queued()?;
     if !job.validate() {
         return Err("Invalid operation".into());
     }
-    write_result("running", "Maintenance in progress")?;
+    let (kind, mut id) = subject(&job);
+    write_result("running", "Maintenance in progress", (kind, id))?;
+    let created = match &job {
+        Job::Install { name, .. } | Job::Clone { name, .. } => Some(name.clone()),
+        _ => None,
+    };
     let result = match job {
         Job::Environment { .. } | Job::Settings { .. } => apply_settings(&job),
         Job::Install {
@@ -535,11 +684,19 @@ pub fn execute(post: bool) -> Result {
         Job::Undo { id } => restore(id, None),
         other => super::link::change(other),
     };
+    if let (Ok(_), Some(name)) = (&result, created) {
+        id = Manifest::load()?
+            .apps
+            .iter()
+            .find(|a| a.name == name)
+            .map(|a| a.id);
+    }
     match &result {
-        Ok(text) => write_result("complete", text)?,
+        Ok(text) => write_result("complete", text, (kind, id))?,
         Err(_) => write_result(
             "failed",
-            "Operation failed. Check the maintenance journal before retrying.",
+            "The change failed and was undone where possible. Check the maintenance journal before you retry.",
+            (kind, id),
         )?,
     }
     fs::remove_file(WORK)?;
