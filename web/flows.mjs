@@ -99,7 +99,7 @@ const step = async (name, run) => {
     console.log("ok   " + name + " (" + ((Date.now() - begin) / 1000).toFixed(1) + " s)");
   } catch (e) {
     console.log("FAIL " + name);
-    if (pictures) await page.screenshot({ path: join(pictures, "failed.png") });
+    if (pictures) await page.screenshot({ path: join(pictures, "failed.png") }).catch(() => {});
     throw e;
   }
 };
