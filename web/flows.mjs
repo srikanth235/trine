@@ -124,10 +124,13 @@ const step = async (name, run) => {
 };
 
 try {
+  // On a server of its own, so it needn't wait for the rest.
+  const other = woken();
+  other.catch(() => {});
   await flows();
   await borders();
   await layouts();
-  await woken();
+  await other;
   assert.deepEqual(errors, []);
   console.log("All passed.");
 } finally {

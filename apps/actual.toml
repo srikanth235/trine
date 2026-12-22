@@ -2,7 +2,7 @@ name = "actual"
 title = "Actual Budget"
 about = "Budgeting with envelopes, in the browser."
 website = "https://actualbudget.org"
-first_use = "The password is under Secrets on this page. Enter it, then create your budget."
+first_use = "The password is under Secrets on the app's page. Enter it, then create your budget."
 memory = "512M"
 disk = "2G"
 

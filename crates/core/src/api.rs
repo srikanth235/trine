@@ -525,6 +525,9 @@ pub struct Change {
     /// What it is, in a few words that fit its state.
     #[serde(default)]
     pub title: String,
+    /// Its page in the dashboard, where the owner decides.
+    #[serde(default)]
+    pub link: String,
     pub by: Actor,
     pub action: Action,
     pub reason: String,

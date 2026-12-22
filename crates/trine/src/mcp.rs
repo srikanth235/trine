@@ -22,7 +22,7 @@ use std::{
     time::Duration,
 };
 use trine_core::{
-    api::{Action, Change, Reply, Request},
+    api::{Action, Change, Reply, Request, State},
     manifest::Manifest,
 };
 
@@ -213,6 +213,9 @@ fn call(tool: &Tool, given: Map<String, Value>) -> Result<(Value, String)> {
     };
     match (client.send(request)?, tool.destructive) {
         (Reply::Change(change), Some(_)) => follow(&client, change),
+        (Reply::Change(change), None) if change.state == State::Waiting => {
+            Ok(with_next(&client, change))
+        }
         (reply, _) => both(reply),
     }
 }
@@ -262,14 +265,18 @@ fn both(reply: Reply) -> Result<(Value, String)> {
 }
 fn follow(client: &Client, change: Change) -> Result<(Value, String)> {
     let change = client.follow(change, FOLLOW, |_| {})?;
+    let (mut data, text) = with_next(client, change);
+    without_files(&mut data);
+    Ok((data, text))
+}
+fn with_next(client: &Client, change: Change) -> (Value, String) {
     let asks = ASKS.load(Relaxed);
     let next = next(client, &change, Way::Tools { asks });
     let text = format!("{}{next}\n", show::change(&change));
     let mut data = json!(Reply::Change(change));
-    without_files(&mut data);
     // Claude Code shows its model only the data.
     data["next"] = next.into();
-    Ok((data, text))
+    (data, text)
 }
 /// An app file for each change in a list would bury the rest. `change` has them.
 fn without_files(change: &mut Value) {

@@ -13,7 +13,7 @@ use std::{
 
 fn change(state: &str) -> Value {
     json!({
-        "reply": "change", "id": 7, "app": "notes", "title": "Restart notes", "by": {"is": "agent", "name": "claude"},
+        "reply": "change", "id": 7, "app": "notes", "title": "Restart notes", "link": "http://localhost:7474/changes/7", "by": {"is": "agent", "name": "claude"},
         "action": {"do": "restart", "app": "notes"}, "reason": "It hangs",
         "preview": {"effects": ["Restarts notes."], "needs_approval": [], "undoable": false, "asks": {}},
         "before": null, "state": state, "steps": [{"at": 100, "text": "Stopped"}],

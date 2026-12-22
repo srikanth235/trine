@@ -2,7 +2,7 @@
 use crate::{
     advice,
     args::{Args, Command},
-    client::{Client, dashboard, internal, token_file, unexpected},
+    client::{Client, internal, token_file, unexpected},
     owner::Owner,
     show,
 };
@@ -91,7 +91,14 @@ pub fn run(command: &Command, args: &Args) -> Result {
         }
         request => {
             let file = args.has("file") || matches!(request, Request::Catalog { name: Some(_) });
-            return answer(json, file, &client.send(request)?);
+            let reply = client.send(request)?;
+            answer(json, file, &reply)?;
+            if let (false, Reply::Change(change)) = (json, &reply)
+                && change.state == State::Waiting
+            {
+                print(&next(&client, change, Way::Shell));
+            }
+            return Ok(ExitCode::SUCCESS);
         }
     };
     if let Some(owner) = &mut owner
@@ -156,7 +163,7 @@ pub enum Way {
 pub fn next(client: &Client, change: &Change, way: Way) -> String {
     let id = change.id;
     let app = change.app.as_deref().unwrap_or("the app");
-    let link = format!("{}/changes/{id}", dashboard());
+    let link = &change.link;
     let (wait, status, logs) = match way {
         Way::Shell => (
             format!("`trine wait {id}`"),

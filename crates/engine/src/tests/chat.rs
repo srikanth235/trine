@@ -90,7 +90,10 @@ fn what_the_owner_types_is_never_in_the_chat() {
     assert_eq!(change.allows, None);
     let (code, said) = error(in_chat(&home, change.id, "Anything."));
     assert_eq!(code, Code::OwnerOnly);
-    assert!(said.contains("dashboard"), "{said}");
+    assert!(
+        said.contains("types a secret") && said.contains(&change.link),
+        "{said}"
+    );
     let typed = home.approve(change.id, &[("mail", "a mail password")]);
     assert_eq!(typed.state, State::Done, "{typed:#?}");
     let (code, said) = error(home.agent(propose(show("notes", "mail"))));
@@ -201,7 +204,10 @@ fn an_owner_can_have_all_of_it_in_the_dashboard() {
         std::sync::Arc::new(super::wake::Fake::default()),
     );
     assert_eq!(home.change(change.id).allows, None);
-    assert_eq!(error(in_chat(&home, change.id, &allows)).0, Code::OwnerOnly);
+    let (code, said) = error(in_chat(&home, change.id, &allows));
+    assert_eq!(code, Code::OwnerOnly);
+    assert!(said.contains(&change.link), "{said}");
+    assert_eq!(change.link, "http://localhost:7474/changes/2");
     let kept = waiting(&home, Action::KeptBackupPassword);
     assert_eq!(kept.allows, None);
     assert_eq!(home.approve(change.id, &[]).state, State::Done);

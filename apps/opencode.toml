@@ -2,7 +2,7 @@ name = "opencode"
 title = "OpenCode"
 about = "A coding agent in the browser. It has a shell, but no git or compilers."
 website = "https://opencode.ai"
-first_use = "Choose Use password and enter the password under Secrets on this page. Work in a folder under /root: the folder button below the prompt. Files elsewhere are lost at a restart. Connect a model provider at the bottom of the page."
+first_use = "Choose Use password and enter the password under Secrets on the app's page. Work in a folder under /root: the folder button below the prompt. Files elsewhere are lost at a restart. Connect a model provider at the bottom of the page."
 memory = "1G"
 disk = "10G"
 

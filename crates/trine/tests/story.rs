@@ -243,5 +243,8 @@ fn the_same_over_mcp() {
         data["state"] == "waiting" && text.contains("`wait` with id 3"),
         "{text}"
     );
+    // Whoever asks for it later learns the same: another agent may have proposed it.
+    let (_, later, _) = mcp.call("change", json!({"id": 3}));
+    assert_eq!(later.lines().last(), text.lines().last());
     mcp.end();
 }

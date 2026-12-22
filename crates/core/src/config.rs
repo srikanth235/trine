@@ -108,6 +108,10 @@ impl Config {
         let (scheme, host) = self.split().unwrap_or(("http", "localhost:7474"));
         format!("{scheme}://{app}.{host}")
     }
+    /// Where the owner decides about a change.
+    pub fn change_url(&self, id: u64) -> String {
+        format!("{}/changes/{id}", self.url)
+    }
 }
 /// Whether restic would take this as a place for backups.
 pub fn is_address(to: &str) -> bool {

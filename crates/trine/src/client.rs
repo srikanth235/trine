@@ -9,7 +9,6 @@ use std::{
 };
 use trine_core::{
     api::{Change, Code, Envelope, Failure, Reply, Request, State, Step},
-    config::Config,
     manifest::is_name,
     paths::Paths,
 };
@@ -189,15 +188,6 @@ impl Client {
             change = self.change(change.id)?;
         }
     }
-}
-
-/// Where people open the dashboard, as well as this command can know.
-pub fn dashboard() -> String {
-    set("TRINE_URL").unwrap_or_else(|| {
-        Config::load(&Paths::default().config)
-            .unwrap_or_default()
-            .url
-    })
 }
 
 pub fn token_file() -> Option<PathBuf> {

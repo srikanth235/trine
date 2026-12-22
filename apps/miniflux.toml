@@ -2,7 +2,7 @@ name = "miniflux"
 title = "Miniflux"
 about = "A quiet feed reader."
 website = "https://miniflux.app"
-first_use = "Sign in as admin. The password is under Secrets on this page."
+first_use = "Sign in as admin. The password is under Secrets on the app's page."
 memory = "512M"
 disk = "4G"
 

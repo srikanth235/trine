@@ -324,7 +324,7 @@ const FEEDS: &str = r#"name = "miniflux"
 title = "Miniflux"
 about = "A calm reader for news and blogs."
 website = "https://miniflux.app"
-first_use = "Sign in as admin. The password is the secret admin_password on this page."
+first_use = "Sign in as admin. The password is the secret admin_password on the app's page."
 memory = "512M"
 disk = "4G"
 

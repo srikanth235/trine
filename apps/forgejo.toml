@@ -2,7 +2,7 @@ name = "forgejo"
 title = "Forgejo"
 about = "Git repositories with issues and pull requests, like a small GitHub of your own."
 website = "https://forgejo.org"
-first_use = "Sign in as owner. The password is under Secrets on this page. Nobody else can sign up. Push and pull over http; SSH isn't reachable."
+first_use = "Sign in as owner. The password is under Secrets on the app's page. Nobody else can sign up. Push and pull over http; SSH isn't reachable."
 memory = "512M"
 disk = "10G"
 

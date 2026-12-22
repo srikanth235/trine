@@ -1,7 +1,7 @@
 //! The owner at the keyboard. They type their password on the terminal, so an agent that runs
 //! `trine` can't be them.
 use crate::{
-    client::{Client, dashboard, internal, unexpected},
+    client::{Client, internal, unexpected},
     commands::{Problem, Result, print, print_json},
     show,
 };
@@ -14,6 +14,7 @@ use std::{
 };
 use trine_core::{
     api::{Change, Reply, Request, State},
+    config::Config,
     paths::Paths,
 };
 
@@ -86,11 +87,12 @@ impl Owner {
 
 pub fn setup_code() -> Result {
     // Reading the engine's own database takes root, which is what makes this the owner's.
-    let code = trine_engine::setup_code(&Paths::default())
+    let paths = Paths::default();
+    let code = trine_engine::setup_code(&paths)
         .map_err(|e| internal(format!("{e} Run this as root: sudo trine setup-code")))?;
+    let url = Config::load(&paths.config).unwrap_or_default().url;
     print(&format!(
-        "{code}\n\nOpen {}/set-up#{code} and choose your password.\nOr run `trine set-up` and type the code. It works once.",
-        dashboard()
+        "{code}\n\nOpen {url}/set-up#{code} and choose your password.\nOr run `trine set-up` and type the code. It works once."
     ));
     Ok(ExitCode::SUCCESS)
 }

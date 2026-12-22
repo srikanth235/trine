@@ -2,7 +2,7 @@ name = "uptime-kuma"
 title = "Uptime Kuma"
 about = "Watches websites and services, and says when one is down."
 website = "https://uptimekuma.org"
-first_use = "Sign in as admin. The password is under Secrets on this page. It can watch public https sites; ping and addresses in your home network don't work."
+first_use = "Sign in as admin. The password is under Secrets on the app's page. It can watch public https sites; ping and addresses in your home network don't work."
 memory = "512M"
 disk = "4G"
 

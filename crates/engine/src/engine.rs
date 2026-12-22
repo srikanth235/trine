@@ -573,6 +573,7 @@ impl Engine {
                 (_, State::Waiting | State::Rejected) | (None, _) => change.title(name),
                 (Some(app), _) => change.title(app.called()),
             };
+            change.link = self.config.change_url(change.id);
             change.allows = self.allows(change);
         }
         Ok(changes)
@@ -807,6 +808,7 @@ impl Engine {
             id: 0,
             app,
             title: String::new(),
+            link: String::new(),
             by: by.clone(),
             before: match &plan.action {
                 Action::Apply { .. } => current.as_ref().map(|app| app.file.clone()),
@@ -977,10 +979,15 @@ impl Engine {
         let (change, hidden) = self.waiting(id)?;
         if agent.is_some() {
             let Some(right) = self.allows(&change) else {
+                let how = match change.preview.asks.is_empty() {
+                    true => "The owner decides it",
+                    false => "The owner types a secret for it",
+                };
+                let link = self.config.change_url(id);
                 return fail(
                     Code::OwnerOnly,
                     format!(
-                        "Change {id} can't be approved in the chat. The owner decides it in the dashboard."
+                        "Change {id} can't be approved in the chat. {how} at {link}. Give them that link."
                     ),
                 );
             };
