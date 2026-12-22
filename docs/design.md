@@ -15,7 +15,8 @@ Trine has no chat and no agent of its own.
    outside the chat, so an agent can't approve its own work.
 3. **Apps don't trust each other, and the box doesn't trust apps.** Each app is a microVM without a
    network card. It reaches only what its file lists.
-4. **Restarts and backups never need an AI.** Neither does undoing a change that didn't work.
+4. **Restarts and backups never need an AI.** Neither does undoing a change that didn't work. An
+   agent is woken only for what those can't cure.
 5. **One file describes an app.** `app.toml` is all there is to installing one, and an agent can
    write it.
 
@@ -106,6 +107,58 @@ the address and the password and brings every app back, with those that provide 
 Agents' tokens, the history of changes and the owner's password aren't in the backup.
 
 Restic runs with the lowest priority. The password reaches it through a pipe.
+
+## When restarting doesn't help
+
+Trine restarts apps by itself, without AI. When that isn't enough, it can start the owner's own
+agent on the box, and it can send a message. Both are off until `/etc/trine/config.toml` says so,
+which only root can change:
+
+```toml
+[wake]
+user = "ana"      # an ordinary user, signed in to the tool. Never root
+run = "claude"    # or "opencode", "pi", or command = ["program", "argument"]
+
+[notify]
+url = "https://ntfy.sh/a-long-name-nobody-guesses"
+```
+
+`trine wake --test` tries both. `trine dev --wake` has a pretend agent, and `--notify URL` sends its
+messages somewhere.
+
+**When.** An app has been down or unwell for 3 minutes, or a change ended `failed`. Never for an app
+that someone stopped, during a change, or while a change about it waits for the owner. A problem is
+over once its app has been well for 5 minutes, so an app that comes and goes stays one problem.
+
+**How much.** One run at a time. Two for one problem, half an hour apart, and the second only if
+something was changed since the first. Six in a day. A run ends after 15 minutes.
+
+**How it runs.** `systemd-run` starts `trine woken` as `trine-wake.service`, as that user, with their
+own HOME so that the tool's sign-in works, with limits on memory, CPU and time, without a way to
+`sudo`, and with its output in the journal. It is the agent `wake`, with no more rights than any
+agent. Its token is made for each run, handed over as a systemd credential, and dead afterwards.
+
+| `run` | How Trine starts it |
+|---|---|
+| `claude` | `claude -p` with `--tools ""`, `--strict-mcp-config` with `trine mcp`, `--allowedTools mcp__trine`, `--permission-mode dontAsk` |
+| `opencode` | `opencode run --pure --agent trine-wake`, an agent that denies everything but `trine_*` |
+| `pi` | `pi -p --tools 'mcp__trine__*'`, with an extension that adds `trine mcp` |
+| `command` | The program as written, with the prompt as its last argument. What it may do is its own affair |
+
+The first three get Trine's tools and nothing else: no shell, no files. So whatever an app writes in
+its log, the woken agent can do no more with it than Trine allows. The prompt is Trine's fixed text
+with the app's name, what is wrong and the change's number, never a log line or a reason that someone
+wrote. The Trine skill comes with it.
+
+**What the owner sees.** Every run is on record: when, why, how it ended, the changes it made, and
+its closing words, shown as the agent's and not Trine's. They are in the dashboard and in
+`trine status`.
+
+**Messages** are a plain POST, as ntfy takes it, with a title and a link to the dashboard. One for
+each of these: a change waits for the owner; the backup is overdue or damaged, for which no agent is
+woken, since it can't plug in a disk; something is wrong and neither restarting nor the agent
+cured it; it is well again after such a message. They hold no text from apps or agents. One that
+can't be sent is tried 4 times, and the failure is shown.
 
 ## An app's VM
 

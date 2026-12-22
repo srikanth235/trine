@@ -11,6 +11,8 @@ CONFIG_HYPERVISOR_GUEST=y
 CONFIG_PARAVIRT=y
 CONFIG_KVM_GUEST=y
 CONFIG_X86_MPPARSE=y
+# Signals between CPUs without memory-mapped registers, which a hypervisor has to emulate
+CONFIG_X86_X2APIC=y
 CONFIG_ACPI=n
 CONFIG_PCI=n
 CONFIG_HIGH_RES_TIMERS=y
@@ -90,3 +92,6 @@ CONFIG_INET=y
 CONFIG_IPV6=y
 CONFIG_VSOCKETS=y
 CONFIG_VIRTIO_VSOCKETS=y
+# The guest steers connections to made-up addresses to one listener, whatever the port
+CONFIG_BPF_SYSCALL=y
+CONFIG_BPF_UNPRIV_DEFAULT_OFF=y

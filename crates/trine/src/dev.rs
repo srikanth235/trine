@@ -11,7 +11,7 @@ use std::{
 };
 use trine_core::{
     api::{Action, Change, Envelope, Fault, Reply, Request, State},
-    config::{Backup, Config},
+    config::{Backup, Config, Notify, Wake},
     paths::Paths,
 };
 use trine_engine::simulated::Simulated;
@@ -21,6 +21,8 @@ const USAGE: &str = "Usage: trine dev [--port N] [--dir FOLDER] [--pages FOLDER]
   --dir    keeps everything in this folder, instead of one that is deleted at the end
   --pages  the built dashboard, web/dist unless said
   --demo   begins with some apps, a change to decide on, a problem and a backup
+  --wake   wakes a pretend agent when something stays broken, which repairs lack of memory
+  --notify URL  sends what the owner should hear about there
 
 Backups go to a folder inside, with the real restic.";
 
@@ -29,6 +31,8 @@ struct Options {
     dir: Option<PathBuf>,
     pages: PathBuf,
     demo: bool,
+    wake: bool,
+    notify: Option<String>,
 }
 fn options(args: &[String]) -> Result<Options, String> {
     let mut options = Options {
@@ -36,6 +40,8 @@ fn options(args: &[String]) -> Result<Options, String> {
         dir: None,
         pages: "web/dist".into(),
         demo: false,
+        wake: false,
+        notify: None,
     };
     let mut args = args.iter();
     while let Some(arg) = args.next() {
@@ -43,11 +49,16 @@ fn options(args: &[String]) -> Result<Options, String> {
             options.demo = true;
             continue;
         }
+        if arg == "--wake" {
+            options.wake = true;
+            continue;
+        }
         let value = args.next().ok_or(USAGE)?;
         match arg.as_str() {
             "--port" => options.port = value.parse().map_err(|_| USAGE)?,
             "--dir" => options.dir = Some(value.into()),
             "--pages" => options.pages = value.into(),
+            "--notify" => options.notify = Some(value.clone()),
             _ => return Err(USAGE.into()),
         }
     }
@@ -65,8 +76,9 @@ pub fn run(args: &[String]) -> Result<(), String> {
     let throwaway = options.dir.is_none();
     let dir = options
         .dir
+        .clone()
         .unwrap_or_else(|| std::env::temp_dir().join(format!("trine-dev-{}", process::id())));
-    let result = serve(&dir, options.port, options.pages, options.demo);
+    let result = serve(&dir, options);
     if throwaway {
         let _ = fs::remove_dir_all(&dir);
     }
@@ -76,7 +88,8 @@ pub fn run(args: &[String]) -> Result<(), String> {
 /// Linux allows no longer path for a socket, and an app's name takes up to 32 of it.
 const SOCKET_PATH: usize = 107;
 
-fn serve(dir: &Path, port: u16, pages: PathBuf, demo: bool) -> Result<(), String> {
+fn serve(dir: &Path, options: Options) -> Result<(), String> {
+    let (port, demo) = (options.port, options.demo);
     let paths = Paths::inside(dir);
     let longest = paths.web().join(format!("{}.sock", "a".repeat(32)));
     if longest.as_os_str().len() > SOCKET_PATH {
@@ -87,14 +100,27 @@ fn serve(dir: &Path, port: u16, pages: PathBuf, demo: bool) -> Result<(), String
     }
     // A folder on the same disk is no backup, but it is enough to try it all.
     let backup = std::path::absolute(dir.join("backup")).map_err(|e| e.to_string())?;
+    let pretend = if options.wake {
+        let program = std::env::current_exe().map_err(|e| format!("Where is `trine`: {e}"))?;
+        Some(Wake {
+            user: "pretend".into(),
+            run: None,
+            command: vec![program.display().to_string(), "pretend-agent".into()],
+        })
+    } else {
+        None
+    };
     let config = Config {
         listen: ([127, 0, 0, 1], port).into(),
         url: format!("http://localhost:{port}"),
+        wake: pretend,
+        notify: options.notify.map(|url| Notify { url }),
         backup: Some(Backup {
             to: backup.to_string_lossy().into_owned(),
             credentials: None,
         }),
     };
+    let pages = options.pages;
     let access = trine_engine::prepare_dev(&paths)?;
 
     // Whatever comes first ends all of it: a signal, or a part that gives up.

@@ -60,6 +60,18 @@ export type Status = {
     failed: string | null;
     password_saved: boolean;
   } | null;
+  runs: Run[];
+  notify_failed: string | null;
+};
+export type Run = {
+  id: number;
+  started: number;
+  ended: number | null;
+  app: string | null;
+  why: string;
+  outcome: string | null;
+  words: string | null;
+  changes: number[];
 };
 export type Manifest = {
   name: string;

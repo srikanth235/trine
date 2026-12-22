@@ -135,7 +135,7 @@ pub struct Provided {
 pub struct Running {
     /// The VM's process runs.
     pub up: bool,
-    /// It ended without being told to.
+    /// It ended by itself, and starting it again a few times didn't help.
     pub crashed: bool,
     /// What the VM says. Absent while it boots.
     pub vitals: Option<Vitals>,

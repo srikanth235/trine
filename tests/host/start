@@ -1,4 +1,11 @@
 #!/bin/bash
+# When the emulator is interrupted at the wrong moment, the kernel can't measure its clock. Every guest
+# would hang then, so `host.sh` starts over.
+if dmesg | grep -q 'Marking TSC unstable'; then
+    echo "test ended with again"
+    systemctl reboot --force --force
+    exit
+fi
 mkdir -p /share
 mount /dev/vdb /share
 cd /share

@@ -41,6 +41,8 @@ pub fn run(command: &Command, args: &Args) -> Result {
     // Find mistakes before asking for the password.
     let request = match command.name {
         "agent" => Some(agent(args)?),
+        "wake" if args.has("test") => Some(Request::WakeTest),
+        "wake" => return Err(Problem::Usage("Add --test.".into())),
         "reject" => Some(Request::Reject {
             id: id(args)?,
             reason: args.get("why").unwrap_or_default().into(),
@@ -54,6 +56,7 @@ pub fn run(command: &Command, args: &Args) -> Result {
     };
     let client = sign_in(&mut terminal)?;
     let result = match request {
+        Some(Request::WakeTest) => test(&client, json),
         Some(request) => send(&client, request, save, json),
         None => approve(&mut terminal, &client, id(args)?, json),
     };
@@ -78,6 +81,17 @@ fn agent(args: &Args) -> Result<Request> {
             "Say `add NAME`, `list` or `remove NAME`.".into(),
         )),
     }
+}
+fn test(client: &Client, json: bool) -> Result {
+    client.send(Request::WakeTest)?;
+    if json {
+        print_json(&Reply::Done);
+    } else {
+        print(
+            "Started. `trine status` shows what the agent says, and why a message didn't go out.\nIts whole output: journalctl -u trine-wake",
+        );
+    }
+    Ok(ExitCode::SUCCESS)
 }
 fn send(client: &Client, request: Request, save: Option<File>, json: bool) -> Result {
     let reply = client.send(request)?;

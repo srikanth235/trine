@@ -73,12 +73,20 @@ impl Home {
         copies.filter(|c| c.kept == kept).map(|c| c.id).collect()
     }
     /// Another engine on the same folder, which looks for an overdue backup this soon.
-    fn restart_with(&mut self, host: Arc<dyn Host>, catch_up: Duration) {
+    fn restart_soon(&mut self, host: Arc<dyn Host>, catch_up: Duration) {
         let paths = Paths::inside(&self.dir);
         let mut timing = super::quick();
         timing.catch_up = catch_up;
         let store = Store::open(&paths).unwrap();
-        self.engine = Engine::new(store, &paths, &self.config, host, true, timing);
+        self.engine = Engine::new(
+            store,
+            &paths,
+            &self.config,
+            host,
+            Arc::<super::wake::Fake>::default(),
+            true,
+            timing,
+        );
         self.engine.wake().unwrap();
     }
     fn restore_box(&self, to: &str, password: &str) -> Reply {
@@ -308,7 +316,7 @@ fn an_overdue_backup_runs_by_itself() {
     ledger.next = crate::now() - 86400;
     engine.engine.save_ledger(&ledger).unwrap();
     let host = Arc::new(Simulated::with_pace(&Paths::inside(&engine.dir), 0.0));
-    engine.restart_with(host, Duration::ZERO);
+    engine.restart_soon(host, Duration::ZERO);
     let start = Instant::now();
     while engine.state_of_backup().last_good.is_none() {
         assert!(start.elapsed() < Duration::from_secs(60));

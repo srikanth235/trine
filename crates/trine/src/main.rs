@@ -8,8 +8,10 @@ mod dev;
 mod doctor;
 mod mcp;
 mod owner;
+mod pretend;
 mod show;
 mod skill;
+mod woken;
 
 use args::Command;
 use commands::Problem;
@@ -32,6 +34,8 @@ fn main() -> ExitCode {
         "engine" => Some(engine()),
         "web" => Some(web()),
         "proxy" => Some(proxy()),
+        "woken" => Some(woken::run(rest)),
+        "pretend-agent" => Some(pretend::run(rest)),
         _ => None,
     };
     if let Some(result) = part {
@@ -129,7 +133,10 @@ fn connect_box(args: &args::Args) -> commands::Result {
 }
 
 fn engine() -> Result<(), String> {
-    Err("`trine engine` is not joined to the real machine yet.".into())
+    let paths = Paths::default();
+    let config = Config::load(&paths.config)?;
+    let host = trine_host::Machines::new(&paths)?;
+    trine_engine::run(&paths, &config, Box::new(host), false)
 }
 fn web() -> Result<(), String> {
     let paths = Paths::default();
@@ -137,5 +144,5 @@ fn web() -> Result<(), String> {
     trine_web::run(&paths, &config, Path::new("/usr/share/trine/web"))
 }
 fn proxy() -> Result<(), String> {
-    Err("`trine proxy` is not joined to the real machine yet.".into())
+    trine_host::proxy(&Paths::default())
 }

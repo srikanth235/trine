@@ -170,6 +170,11 @@ main .needs-you { gap: 8px; }
 .changes a { color: inherit; text-decoration: none; }
 .changes a:hover { background: color-mix(in srgb, var(--soft) 60%, transparent); }
 .changes small { display: flex !important; flex-wrap: wrap; gap: 0 12px; }
+.runs { list-style: none; padding: 0; display: grid; gap: 16px; max-width: 820px; }
+.runs li { display: flex; gap: 14px; align-items: flex-start; }
+.runs li > div { display: grid; gap: 4px; min-width: 0; overflow-wrap: anywhere; }
+.runs small a { margin-right: 12px; }
+.runs figcaption { color: var(--mute); font-size: 13px; }
 .event time { color: var(--mute); font-size: 14px; }
 .event > .glyph { color: var(--mute); }
 .state { display: inline-flex; align-items: center; gap: 6px; }

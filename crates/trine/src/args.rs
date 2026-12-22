@@ -258,6 +258,27 @@ Example: sudo trine restore-box",
         values: &[],
     },
     Command {
+        name: "wake",
+        usage: "--test",
+        about: "Tries the agent that Trine wakes, and the messages to you",
+        more: "Trine wakes your agent when restarting doesn't cure a problem, if /etc/trine/config.toml says
+who and how. It also sends messages, if it says where:
+
+[wake]
+user = \"ana\"      # an ordinary user, signed in to the tool. Never root
+run = \"claude\"    # or \"opencode\", \"pi\", or command = [\"program\", \"argument\"]
+
+[notify]
+url = \"https://ntfy.sh/a-long-name-nobody-guesses\"
+
+--test  starts the agent once, which only looks, and sends a test message
+
+Example: trine wake --test",
+        words: (0, 0),
+        switches: &["test"],
+        values: &[],
+    },
+    Command {
         name: "set-up",
         usage: "",
         about: "Sets the owner's password, with the code from the installer",

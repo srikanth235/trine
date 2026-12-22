@@ -15,3 +15,12 @@
 # For sftp:, root on this box needs the SSH key and the server in its known_hosts.
 #[backup]
 #to = "/mnt/usb/trine"
+
+# Start your agent when restarting doesn't cure a problem, and send yourself messages. Then try it:
+# trine wake --test. See `trine wake --help`.
+#[wake]
+#user = "ana"       # an ordinary user, signed in to the tool. Never root
+#run = "claude"     # or "opencode" or "pi"
+
+#[notify]
+#url = "https://ntfy.sh/a-long-name-nobody-guesses"

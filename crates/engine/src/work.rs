@@ -344,11 +344,17 @@ impl Engine {
             } else {
                 0
             };
+            // A service may end a few times while it waits for another.
+            let hopeless = running
+                .vitals
+                .iter()
+                .flat_map(|v| &v.services)
+                .any(|s| s.restarts >= 6);
             match look {
                 Ok(()) => good += 1,
                 Err(why) => {
                     good = 0;
-                    if start.elapsed() >= time || down >= 3 {
+                    if start.elapsed() >= time || down >= 3 || hopeless {
                         self.last_words(id, name);
                         return Err(format!("It isn't healthy. {why}"));
                     }

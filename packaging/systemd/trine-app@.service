@@ -1,0 +1,68 @@
+# One app: a process that holds its microVM. The engine starts these, also after a reboot.
+[Unit]
+Description=Trine app %i
+After=trine-proxy.service
+# Five endings in ten minutes are enough to know that starting again doesn't help.
+StartLimitIntervalSec=600
+StartLimitBurst=5
+
+[Service]
+Type=exec
+# It holds the app's secrets, so it is only ever a credential. systemd reads it as root.
+LoadCredential=machine:/run/trine/machines/%i
+ExecStartPre=+/usr/lib/trine/prepare-app %i
+ExecStart=/usr/lib/trine/trine-runner
+# Lets the services end in order, also when the box shuts down.
+ExecStop=/usr/lib/trine/trine-runner stop
+# At most 8 services with 10 seconds each.
+TimeoutStopSec=100
+# A guest that ends by itself is a crash, whatever it says.
+Restart=always
+RestartSec=2
+
+# A user of its own for each app, which exists while the app runs. The engine adds its name (User=)
+# and MemoryMax= in /run/systemd/system/trine-app@<app>.service.d. Without a name, all would share one.
+DynamicUser=yes
+SupplementaryGroups=kvm
+UMask=0007
+RuntimeDirectory=trine/apps/%i
+# Others can pass through to the folders that `prepare-app` opens for them.
+RuntimeDirectoryMode=0711
+
+# It sees the system's programs, the images, its own disk and its own sockets. Nothing else.
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+TemporaryFileSystem=/var:ro /run:ro /etc:ro /srv:ro /opt:ro /mnt:ro /media:ro
+# `prepare-app` has the same view, and looks up the groups it needs.
+BindReadOnlyPaths=/var/lib/trine/images /etc/group
+BindPaths=/var/lib/trine/apps/%i/disk /run/trine/apps/%i -/run/trine/proxy/%i
+DevicePolicy=closed
+DeviceAllow=/dev/kvm rw
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources @obsolete
+SystemCallErrorNumber=EPERM
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectProc=invisible
+ProcSubset=pid
+
+OOMPolicy=stop
+LimitCORE=0
+LimitNOFILE=4096
+TasksMax=256

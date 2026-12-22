@@ -3,15 +3,17 @@
 use crate::{
     auth::{self, Attempts},
     catalog, now,
+    outside::Outside,
     policy::{self, Past, Plan, Target, World},
     record::{App, Saved, copy_id},
     store::{Hidden, Store},
     text::{Redactor, clean},
+    wake::Memory,
     watch::Seen,
 };
 use std::{
     collections::BTreeMap,
-    sync::{Arc, Mutex, MutexGuard, RwLock},
+    sync::{Arc, Mutex, MutexGuard, RwLock, atomic::AtomicBool},
     time::{Duration, Instant},
 };
 use trine_core::{
@@ -24,6 +26,7 @@ use trine_core::{
     host::{Host, Launch, Provided},
     manifest::is_name,
     paths::Paths,
+    wake::AGENT,
 };
 
 /// Changes one agent may have waiting for the owner.
@@ -49,6 +52,18 @@ pub(crate) struct Timing {
     pub catch_up: Duration,
     /// How long a backup waits for an app that is being changed.
     pub lock_wait: Duration,
+    /// How long a problem lasts before an agent or the owner hears of it.
+    pub patience: Duration,
+    /// How long an app has to be well for its problem to be over.
+    pub settled: Duration,
+    /// Between two runs of an agent for one problem.
+    pub pause: Duration,
+    /// After a run, before saying that it didn't help.
+    pub grace: Duration,
+    /// After a problem that was told of, before the same app's next is.
+    pub quiet: Duration,
+    /// Before a message that didn't go out is sent again. Then longer.
+    pub resend: Duration,
 }
 impl Default for Timing {
     fn default() -> Self {
@@ -61,6 +76,12 @@ impl Default for Timing {
             retry_most: Duration::from_secs(900),
             catch_up: Duration::from_secs(300),
             lock_wait: Duration::from_secs(1800),
+            patience: Duration::from_secs(180),
+            settled: Duration::from_secs(300),
+            pause: Duration::from_secs(1800),
+            grace: Duration::from_secs(60),
+            quiet: Duration::from_secs(3600),
+            resend: Duration::from_secs(60),
         }
     }
 }
@@ -76,6 +97,12 @@ impl Timing {
             // The demo asks for one itself.
             catch_up: Duration::from_secs(3600),
             lock_wait: Duration::from_secs(60),
+            patience: Duration::from_secs(8),
+            settled: Duration::from_secs(10),
+            pause: Duration::from_secs(30),
+            grace: Duration::from_secs(5),
+            quiet: Duration::from_secs(30),
+            resend: Duration::from_secs(5),
         }
     }
 }
@@ -94,6 +121,11 @@ pub(crate) struct Engine {
     pub(crate) seen: Mutex<BTreeMap<String, Seen>>,
     /// Held for reading while a change needs images that no record names yet.
     pub(crate) images: RwLock<()>,
+    pub(crate) outside: Arc<dyn Outside>,
+    /// What `wake` remembers.
+    pub(crate) memory: Mutex<Memory>,
+    /// Whether messages are being sent.
+    pub(crate) sending: AtomicBool,
 }
 #[derive(Default)]
 struct Work {
@@ -146,10 +178,14 @@ impl Engine {
         paths: &Paths,
         config: &Config,
         host: Arc<dyn Host>,
+        outside: Arc<dyn Outside>,
         simulated: bool,
         timing: Timing,
     ) -> Arc<Self> {
         Arc::new(Self {
+            memory: Mutex::new(Memory::load(&store)),
+            sending: AtomicBool::new(false),
+            outside,
             store,
             host,
             config: config.clone(),
@@ -197,6 +233,7 @@ impl Engine {
                 | Request::BackupPassword
                 | Request::SavedBackupPassword
                 | Request::RestoreBox { .. }
+                | Request::WakeTest
         );
         if owners && you != Actor::Owner {
             return fail(
@@ -248,6 +285,20 @@ impl Engine {
                 Ok(Reply::Done)
             }
             Request::RestoreBox { to, password } => self.restore_box(you, &to, password.trim()),
+            Request::WakeTest => match self.wake_test().map_err(internal)? {
+                Ok(()) => Ok(Reply::Done),
+                Err(why) => fail(Code::Invalid, why),
+            },
+            Request::WakeReport { ok, words } => {
+                let woken = you == Actor::Agent { name: AGENT.into() };
+                if woken && self.wake_report(ok, &words).map_err(internal)? {
+                    return Ok(Reply::Done);
+                }
+                fail(
+                    Code::Invalid,
+                    "Only the agent that Trine woke reports, while it runs.",
+                )
+            }
             Request::Fault { app, fault } => {
                 if !self.simulated {
                     return fail(Code::Invalid, "Only `trine dev` can make things go wrong.");
@@ -310,6 +361,12 @@ impl Engine {
         Ok(Reply::Token { token })
     }
     fn add_agent(&self, name: &str) -> Answer {
+        if name == AGENT {
+            return fail(
+                Code::Invalid,
+                "`wake` is the agent that Trine starts itself. Choose another name.",
+            );
+        }
         if !is_name(name) {
             return fail(
                 Code::Invalid,
@@ -364,7 +421,10 @@ impl Engine {
         let waiting = self.store.changes_in(State::Waiting)?;
         let mut problems = self.problems(&apps, facts.disk);
         problems.extend(self.backup_problems(&apps)?);
+        let (runs, notify_failed) = self.runs()?;
         Ok(Reply::Status(Status {
+            runs,
+            notify_failed,
             host: facts.name,
             version: env!("CARGO_PKG_VERSION").into(),
             simulated: self.simulated,

@@ -1,6 +1,6 @@
 #!/bin/bash
 # Builds the guest kernel as OUTPUT. With more config files, builds one that adds those options.
-# Usage: kernel/build.sh OUTPUT [CONFIG...]
+# Usage: kernel/build.sh OUTPUT [CONFIG...]     PATCH=file changes the source first.
 set -euo pipefail
 version=6.18.70
 sha256=92226180b2aebb92a50e71842f84d94d032ac5bbca38adbb9fd975ddeba4c31c
@@ -16,6 +16,7 @@ if [ ! -d "linux-$version" ]; then
     curl -fsSL --retry 3 "https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-$version.tar.xz" -o linux.tar.xz
     echo "$sha256  linux.tar.xz" | sha256sum -c -
     tar xf linux.tar.xz
+    if [ -n "${PATCH:-}" ]; then patch -s -p1 -d "linux-$version" <"$PATCH"; fi
 fi
 cd "linux-$version"
 export KBUILD_BUILD_USER=trine KBUILD_BUILD_HOST=trine KBUILD_BUILD_TIMESTAMP='1970-01-01'
