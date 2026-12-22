@@ -47,6 +47,19 @@ fn an_image_that_isnt_there_stops_nothing() {
     assert_eq!(started(&home), 1);
 }
 #[test]
+fn stopping_an_app_needs_no_image() {
+    let home = Home::new();
+    home.agent_does(apply(NOTES));
+    home.engine.host.keep_images(&[]).unwrap();
+    let stop = home.agent_does(Action::Stop { app: app() });
+    assert_eq!(stop.state, State::Done);
+    let start = home.agent_does(Action::Start { app: app() });
+    assert_eq!(start.state, State::Done, "{start:#?}");
+    assert!(text(&start).contains("Getting docker.io/example/notes:1.0"));
+    let restart = home.agent_does(Action::Restart { app: app() });
+    assert!(!text(&restart).contains("Getting"), "{restart:#?}");
+}
+#[test]
 fn an_app_that_doesnt_fit_stops_nothing() {
     let home = Home::new();
     home.agent_does(apply(NOTES));
@@ -138,6 +151,19 @@ fn a_newer_wish_replaces_the_older_and_there_is_a_limit() {
     };
     assert_eq!(status.waiting, []);
     assert_eq!(error(home.agent(Request::Status)).0, Code::SignIn);
+}
+#[test]
+fn the_owner_types_secrets_for_their_own_changes_too() {
+    let home = Home::new();
+    let abandoned = home.owner_does(apply(MAIL));
+    assert_eq!(abandoned.state, State::Waiting);
+    assert_eq!(abandoned.preview.needs_approval, Vec::<String>::new());
+    let id = home.owner_does(apply(MAIL)).id;
+    assert_eq!(home.change(abandoned.id).state, State::Rejected);
+    assert_eq!(
+        home.approve(id, &[("password", "correct horse")]).state,
+        State::Done
+    );
 }
 #[test]
 fn the_seventh_change_in_an_hour_waits() {

@@ -4,8 +4,13 @@ use crate::{
     engine::{Engine, lock},
     now,
     record::App,
+    work::guarded,
 };
-use std::{collections::BTreeMap, sync::Arc, time::Instant};
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, Weak},
+    time::Instant,
+};
 use trine_core::{
     api::{Health, Problem, Usage},
     vm::Vitals,
@@ -47,24 +52,29 @@ impl Seen {
     }
 }
 
-impl Engine {
-    pub(crate) fn watch(self: Arc<Self>) {
-        loop {
-            match self.store.apps() {
-                Ok(apps) => {
-                    for (name, app) in apps.iter().filter(|(_, app)| !app.removed) {
-                        if self.is_busy(name) {
-                            continue;
-                        }
-                        if let Err(e) = self.look_after(name, app) {
-                            eprintln!("{name}: {}", self.cut(&e));
-                        }
-                    }
-                }
-                Err(e) => eprintln!("{e}"),
-            }
-            std::thread::sleep(self.timing.watch);
+/// Goes on for as long as there is an engine.
+pub fn watch(engine: &Weak<Engine>) {
+    while let Some(engine) = engine.upgrade() {
+        if let Err(e) = engine.look_after_all() {
+            eprintln!("{e}");
         }
+        let pause = engine.timing.watch;
+        drop(engine);
+        std::thread::sleep(pause);
+    }
+}
+
+impl Engine {
+    fn look_after_all(self: &Arc<Self>) -> Result<(), String> {
+        for (name, app) in self.store.apps()?.iter().filter(|(_, app)| !app.removed) {
+            if self.is_busy(name) {
+                continue;
+            }
+            if let Err(e) = guarded(|| self.look_after(name, app)) {
+                eprintln!("{name}: {}", self.cut(&e));
+            }
+        }
+        Ok(())
     }
     fn look_after(self: &Arc<Self>, name: &str, app: &App) -> Result<(), String> {
         let running = self.host.state(name)?;

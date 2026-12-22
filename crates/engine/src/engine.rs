@@ -315,7 +315,8 @@ impl Engine {
                 format!("There is no agent called \"{}\".", clean(name, 40)),
             );
         }
-        for change in self.waiting_of(name).map_err(internal)? {
+        let agent = Actor::Agent { name: name.into() };
+        for change in self.waiting_of(&agent).map_err(internal)? {
             self.turn_down(change.id, "Its agent was removed.")
                 .map_err(internal)?;
         }
@@ -640,9 +641,10 @@ impl Engine {
             undone_by: None,
             can_undo: false,
         };
-        let replaced = match &change.by {
-            Actor::Agent { name } if waits => self.make_room(name, &change)?,
-            _ => vec![],
+        let replaced = if waits {
+            self.make_room(&change)?
+        } else {
+            vec![]
         };
         let hidden = Hidden {
             before: current,
@@ -659,13 +661,14 @@ impl Engine {
         let ready = (!waits).then(|| self.ready(busy, change.id, plan));
         Ok((change.id, ready))
     }
-    /// The agent's waiting changes that a new one replaces. Refuses when too many are left.
-    fn make_room(&self, agent: &str, new: &Change) -> Result<Vec<u64>, Failure> {
-        let waiting = self.waiting_of(agent).map_err(internal)?;
+    /// Waiting changes by the same agent, or the owner, that a new one replaces. Refuses when an
+    /// agent has too many others.
+    fn make_room(&self, new: &Change) -> Result<Vec<u64>, Failure> {
+        let waiting = self.waiting_of(&new.by).map_err(internal)?;
         let (same, others): (Vec<_>, Vec<_>) = waiting
             .into_iter()
             .partition(|c| c.app == new.app && c.action.kind() == new.action.kind());
-        if others.len() >= WAITING_PER_AGENT {
+        if new.by != Actor::Owner && others.len() >= WAITING_PER_AGENT {
             return fail(
                 Code::Invalid,
                 format!(
@@ -675,9 +678,9 @@ impl Engine {
         }
         Ok(same.iter().map(|c| c.id).collect())
     }
-    fn waiting_of(&self, agent: &str) -> Result<Vec<Change>, String> {
+    fn waiting_of(&self, by: &Actor) -> Result<Vec<Change>, String> {
         let mut waiting = self.store.changes_in(State::Waiting)?;
-        waiting.retain(|c| matches!(&c.by, Actor::Agent { name } if name == agent));
+        waiting.retain(|c| c.by == *by);
         Ok(waiting)
     }
     fn turn_down(&self, id: u64, why: &str) -> Result<(), String> {

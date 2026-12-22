@@ -1,5 +1,6 @@
 //! The engine is killed right before and right after each thing it does to the machine, and
-//! started again. Whatever it was doing, the app must end up entirely as before or as wanted.
+//! started again. Or that thing fails. Whatever the engine was doing, the app must end up entirely
+//! as before or as wanted, or the change must say that it didn't.
 use super::{Home, NOTES, apply, new_dir, propose, swap, undo};
 use crate::{record::App, simulated::Simulated};
 use std::{
@@ -22,16 +23,21 @@ use trine_core::{
 struct Mortal {
     machine: Simulated,
     left: AtomicI64,
-    /// Whether the last thing still happens.
-    after: bool,
+    how: How,
     dead: AtomicBool,
 }
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum How {
+    KilledBefore,
+    KilledAfter,
+    Fails,
+}
 impl Mortal {
-    fn new(dir: &Path, left: i64, after: bool) -> Arc<Self> {
+    fn new(dir: &Path, left: i64, how: How) -> Arc<Self> {
         Arc::new(Self {
             machine: Simulated::with_pace(&Paths::inside(dir), 0.0),
             left: AtomicI64::new(left),
-            after,
+            how,
             dead: AtomicBool::new(false),
         })
     }
@@ -43,7 +49,8 @@ impl Mortal {
     fn act<T>(&self, act: impl FnOnce() -> T) -> T {
         self.die_if_dead();
         let last = self.left.fetch_sub(1, Ordering::SeqCst) == 0;
-        if last && !self.after {
+        assert!(!last || self.how != How::Fails, "this fails on purpose");
+        if last && self.how == How::KilledBefore {
             self.dead.store(true, Ordering::SeqCst);
             self.die_if_dead();
         }
@@ -117,16 +124,13 @@ fn on_disk(dir: &Path) -> Option<(u64, Vec<String>)> {
     Some((app["data"]["entries"].as_u64().unwrap(), copies))
 }
 
-/// Kills the engine at every moment of `request`, which `prepare` makes possible.
-fn killed_at_every_step(prepare: fn(&Home), request: fn(&Home) -> Request) {
+/// Hits the engine at every moment of `request`, which `prepare` makes possible.
+fn hit_at_every_step(prepare: fn(&Home), request: fn(&Home) -> Request) {
     for moment in 0.. {
-        for after in [false, true] {
-            let at = format!(
-                "killed {} step {moment}",
-                if after { "after" } else { "before" }
-            );
+        for how in [How::KilledBefore, How::KilledAfter, How::Fails] {
+            let at = format!("{how:?} at step {moment}");
             let dir = new_dir();
-            let first = Mortal::new(&dir, i64::MAX, false);
+            let first = Mortal::new(&dir, i64::MAX, how);
             let mut home = Home::with(dir, first.clone());
             prepare(&home);
             let request = request(&home);
@@ -136,7 +140,7 @@ fn killed_at_every_step(prepare: fn(&Home), request: fn(&Home) -> Request) {
 
             first.dead.store(true, Ordering::SeqCst);
             // `wake` itself does one thing: it tidies up images.
-            let mortal = Mortal::new(&home.dir, moment + 1, after);
+            let mortal = Mortal::new(&home.dir, moment + 1, how);
             home.restart(mortal.clone());
             let id = super::change(home.owner(request)).id;
             loop {
@@ -146,10 +150,10 @@ fn killed_at_every_step(prepare: fn(&Home), request: fn(&Home) -> Request) {
                 }
                 std::thread::sleep(Duration::from_millis(1));
             }
-            let died = mortal.dead.load(Ordering::SeqCst);
+            let happened = mortal.left.load(Ordering::SeqCst) < 0;
 
             mortal.dead.store(true, Ordering::SeqCst);
-            let last = Mortal::new(&home.dir, i64::MAX, false);
+            let last = Mortal::new(&home.dir, i64::MAX, how);
             home.restart(last.clone());
             let change = home.follow(home.owner(Request::Change { id }));
             home.settle();
@@ -167,6 +171,8 @@ fn killed_at_every_step(prepare: fn(&Home), request: fn(&Home) -> Request) {
                     let data = on_disk(&home.dir).map(|(entries, _)| entries);
                     assert_eq!(data, data_before, "{at}: {change:#?}");
                 }
+                // A restart has nothing to put back.
+                State::Failed if how == How::Fails => assert_eq!(now, before, "{at}: {change:#?}"),
                 state => panic!("{at}: {state:?} {change:#?}"),
             }
             let known: Vec<_> = home.engine.store.copies("notes").unwrap();
@@ -180,7 +186,7 @@ fn killed_at_every_step(prepare: fn(&Home), request: fn(&Home) -> Request) {
                 assert_eq!(next.state, State::Done, "{at}: {next:#?}");
             }
             last.dead.store(true, Ordering::SeqCst);
-            if !died {
+            if !happened {
                 return;
             }
         }
@@ -211,15 +217,15 @@ fn app() -> String {
 
 #[test]
 fn during_an_install() {
-    killed_at_every_step(|_| {}, |_| propose(apply(NOTES)));
+    hit_at_every_step(|_| {}, |_| propose(apply(NOTES)));
 }
 #[test]
 fn during_an_update() {
-    killed_at_every_step(installed, |_| propose(apply(&swap(NOTES, ":1.0", ":1.1"))));
+    hit_at_every_step(installed, |_| propose(apply(&swap(NOTES, ":1.0", ":1.1"))));
 }
 #[test]
 fn during_an_update_that_doesnt_work() {
-    killed_at_every_step(
+    hit_at_every_step(
         |home| {
             installed(home);
             home.fault("notes", Fault::BadUpdate);
@@ -229,18 +235,18 @@ fn during_an_update_that_doesnt_work() {
 }
 #[test]
 fn during_an_undo() {
-    killed_at_every_step(updated, |home| undo(home.newest()));
+    hit_at_every_step(updated, |home| undo(home.newest()));
 }
 #[test]
 fn during_a_restore() {
-    killed_at_every_step(updated, |home| {
+    hit_at_every_step(updated, |home| {
         let copy = home.app("notes").copies[0].id.clone();
         propose(Action::Restore { app: app(), copy })
     });
 }
 #[test]
 fn during_a_new_secret() {
-    killed_at_every_step(installed, |_| {
+    hit_at_every_step(installed, |_| {
         propose(Action::SetSecret {
             app: app(),
             secret: "session".into(),
@@ -250,8 +256,8 @@ fn during_a_new_secret() {
 }
 #[test]
 fn during_a_removal_and_its_undo() {
-    killed_at_every_step(installed, |_| propose(Action::Remove { app: app() }));
-    killed_at_every_step(
+    hit_at_every_step(installed, |_| propose(Action::Remove { app: app() }));
+    hit_at_every_step(
         |home| {
             installed(home);
             home.agent_does(Action::Remove { app: app() });
@@ -261,7 +267,7 @@ fn during_a_removal_and_its_undo() {
 }
 #[test]
 fn during_an_erasure() {
-    killed_at_every_step(
+    hit_at_every_step(
         |home| {
             updated(home);
             home.agent_does(Action::Remove { app: app() });
@@ -271,13 +277,13 @@ fn during_an_erasure() {
 }
 #[test]
 fn during_a_stop_a_start_and_a_restart() {
-    killed_at_every_step(installed, |_| propose(Action::Stop { app: app() }));
-    killed_at_every_step(
+    hit_at_every_step(installed, |_| propose(Action::Stop { app: app() }));
+    hit_at_every_step(
         |home| {
             installed(home);
             home.agent_does(Action::Stop { app: app() });
         },
         |_| propose(Action::Start { app: app() }),
     );
-    killed_at_every_step(installed, |_| propose(Action::Restart { app: app() }));
+    hit_at_every_step(installed, |_| propose(Action::Restart { app: app() }));
 }

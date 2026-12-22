@@ -374,7 +374,6 @@ impl Host for Simulated {
                 }
                 Fault::OutOfMemory => {
                     machine.trouble.memory_over = Some(manifest.memory.mib);
-                    machine.started = millis();
                 }
                 Fault::BadUpdate => {
                     let tags = manifest.services.iter().filter_map(|(name, service)| {
@@ -384,7 +383,7 @@ impl Host for Simulated {
                 }
                 Fault::DamagedData => {
                     machine.data.damaged = true;
-                    machine.started = millis();
+                    machine.write_trouble(&manifest);
                 }
             }
             machine.end_if_broken(pace);
@@ -462,8 +461,11 @@ impl Machine {
                 self.log_at(at, Some(name), &format!("listening on 0.0.0.0:{port}"));
             }
         }
+        self.write_trouble(&manifest);
+    }
+    fn write_trouble(&mut self, manifest: &Manifest) {
         if let Some(broken) = self.broken() {
-            let main = main_service(&manifest);
+            let main = main_service(manifest);
             let (service, lines): (&str, Vec<String>) = match &broken {
                 Broken::Memory => (
                     &main,
@@ -477,7 +479,7 @@ impl Machine {
                     ],
                 ),
                 Broken::Data => (
-                    data_service(&manifest).unwrap_or(&main),
+                    data_service(manifest).unwrap_or(&main),
                     vec![
                         "ERROR: invalid page in block 1187 of relation base/16384/2619".into(),
                         "PANIC: could not read the data: checksum mismatch".into(),
@@ -533,7 +535,11 @@ impl Machine {
                 name: name.into(),
                 running: !fails,
                 ready: !fails && elapsed >= ready_after(n, pace),
-                restarts: if fails { (elapsed / 2000) as u32 } else { 0 },
+                restarts: if fails {
+                    (elapsed / 2000).min(12) as u32
+                } else {
+                    0
+                },
                 exit: fails.then_some(1),
             });
             // Those that wait for it haven't started.
