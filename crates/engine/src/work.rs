@@ -27,6 +27,9 @@ use trine_core::{
 
 /// Copies that changes made and that are kept, for each app. The newest one is what an undo needs.
 const COPIES: usize = 5;
+/// The first copy of each day is kept this many seconds as well. Otherwise a few changes in a row,
+/// which an agent may make by itself, would push out the data from before them for good.
+const DAYS_KEPT: i64 = 7 * 86400;
 /// How often putting things back is tried, should the machine refuse.
 const PUT_BACK_TRIES: u32 = 3;
 /// Left free on the box after a copy.
@@ -510,8 +513,14 @@ impl Engine {
     /// Deletes copies and images that nothing needs any more.
     fn tidy(&self, app: &str) -> Result {
         let old = self.store.copies(app)?;
-        let by_changes = old.into_iter().filter(|copy| copy.change.is_some());
-        for copy in by_changes.skip(COPIES) {
+        // Newest first.
+        let by_changes: Vec<_> = old.into_iter().filter(|c| c.change.is_some()).collect();
+        for (i, copy) in by_changes.iter().enumerate().skip(COPIES) {
+            let older = by_changes.get(i + 1);
+            let first_of_its_day = older.is_none_or(|o| o.at / 86400 != copy.at / 86400);
+            if first_of_its_day && now() - copy.at < DAYS_KEPT {
+                continue;
+            }
             self.host.delete_copy(app, &copy.id)?;
             self.store.forget_copy(app, &copy.id)?;
         }

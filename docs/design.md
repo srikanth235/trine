@@ -77,6 +77,11 @@ An agent never sees the value of a secret. Known values are cut out of logs and 
 
 If the engine is killed at any point, it finishes or undoes what it was doing when it starts again.
 
+Of the copies that changes made, the 5 newest are kept for each app, and for a week also the first
+of each day (UTC). So a run of changes can't push out the data from before that day. What an app
+saved earlier on the same day can still be lost that way, and after a week so can the rest: copies
+are not a backup.
+
 ## Backups
 
 `[backup]` in `/etc/trine/config.toml` names a place: a folder on another disk, or any restic

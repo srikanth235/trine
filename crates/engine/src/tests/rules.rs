@@ -251,20 +251,26 @@ fn only_the_copies_and_images_that_are_needed_stay() {
         let update = home.owner_does(apply(&swap(NOTES, ":1.0", &format!(":1.{version}"))));
         assert_eq!(update.state, State::Done, "{update:#?}");
     }
-    let versions: Vec<_> = home
-        .app("notes")
-        .copies
-        .into_iter()
-        .map(|c| c.version)
-        .collect();
-    assert_eq!(versions, ["1.7", "1.6", "1.5", "1.4", "1.3"]);
+    let versions = |home: &Home| -> Vec<String> {
+        let copies = home.app("notes").copies;
+        copies.into_iter().map(|c| c.version).collect()
+    };
+    // The five newest, and the first of the day.
+    assert_eq!(versions(&home), ["1.7", "1.6", "1.5", "1.4", "1.3", "1.0"]);
     let file = Paths::inside(&home.dir).state.join("simulated.json");
     let world: serde_json::Value = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
-    assert_eq!(world["images"].as_array().unwrap().len(), 6);
+    assert_eq!(world["images"].as_array().unwrap().len(), 7);
     assert_eq!(
         world["apps"]["notes"]["copies"].as_object().unwrap().len(),
-        5
+        6
     );
+    // A week later the newest are all that stays.
+    for mut copy in home.engine.store.copies("notes").unwrap() {
+        copy.at -= 8 * 86400;
+        home.engine.store.put_copy("notes", &copy).unwrap();
+    }
+    home.owner_does(apply(&swap(NOTES, ":1.0", ":1.9")));
+    assert_eq!(versions(&home), ["1.8", "1.7", "1.6", "1.5", "1.4"]);
 }
 #[test]
 fn only_the_newest_change_can_be_undone() {
@@ -497,4 +503,20 @@ fn a_bug_in_the_middle_of_a_change_is_rolled_back() {
     let update = home.agent_does(apply(&swap(NOTES, ":1.0", ":1.1")));
     assert_eq!(update.state, State::RolledBack, "{update:#?}");
     assert_eq!(home.visit("notes"), 2);
+}
+
+#[test]
+fn an_agent_cant_push_out_the_copy_of_what_was_there_before_it() {
+    let home = Home::new();
+    home.owner_does(apply(NOTES));
+    home.visit("notes");
+    let update = home.agent_does(apply(&swap(NOTES, ":1.0", ":1.1")));
+    let before = format!("c{}", update.id);
+    // As many more as an agent may make by itself.
+    for memory in ["300M", "310M", "320M", "330M", "340M"] {
+        let file = swap(&swap(NOTES, ":1.0", ":1.1"), "256M", memory);
+        assert_eq!(home.agent_does(apply(&file)).state, State::Done);
+    }
+    let copies = home.app("notes").copies;
+    assert!(copies.iter().any(|c| c.id == before), "{copies:#?}");
 }
