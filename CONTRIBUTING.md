@@ -21,7 +21,7 @@ of Trine on a simulated one.
 ## Packages and real machines
 
 `packaging/build.sh` builds the kernel, the guest, the programs, the dashboard and then
-`build/packages/`. Besides the above it needs Go (or [nfpm](https://nfpm.goreleaser.com)) and:
+`build/packages/`. Besides the above it needs Go, for restic and [nfpm](https://nfpm.goreleaser.com), and:
 
 ```sh
 sudo apt-get install build-essential flex bison bc libelf-dev cpio curl xz-utils

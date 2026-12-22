@@ -253,6 +253,7 @@ fn files() -> Check {
         "/usr/lib/trine/trine-runner",
         "/usr/lib/trine/vmlinux",
         "/usr/lib/trine/initramfs",
+        "/usr/lib/trine/restic",
         "/usr/share/trine/web/index.html",
     ]
     .into_iter()
@@ -301,7 +302,6 @@ fn tools() -> Check {
         ("mkfs.ext4", "e2fsprogs"),
         ("e2fsck", "e2fsprogs"),
         ("resize2fs", "e2fsprogs"),
-        ("restic", "restic"),
     ];
     let missing: Vec<_> = needed
         .iter()
@@ -309,10 +309,7 @@ fn tools() -> Check {
         .map(|(tool, package)| format!("{tool} (package {package})"))
         .collect();
     if missing.is_empty() {
-        good(
-            "tools",
-            "squashfs-tools, e2fsprogs and restic are installed.",
-        )
+        good("tools", "squashfs-tools and e2fsprogs are installed.")
     } else {
         bad(
             "tools",

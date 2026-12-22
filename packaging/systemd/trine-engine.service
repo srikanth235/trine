@@ -10,6 +10,8 @@ StartLimitIntervalSec=0
 [Service]
 Type=exec
 ExecStart=/usr/bin/trine engine
+# The restic that came with Trine goes first. Debian's and Ubuntu's may be too old.
+Environment=PATH=/usr/lib/trine:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 Restart=always
 RestartSec=2
 StateDirectory=trine

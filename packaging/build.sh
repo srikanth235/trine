@@ -5,17 +5,19 @@
 # The packages need the glibc of the system they are built on, or newer. Releases are built on
 # Ubuntu 22.04 (glibc 2.35), so that they run on Debian 12+, Ubuntu 22.04+ and current Fedora.
 #
-# Needs: Rust with rustup, Node with pnpm, Go (or nfpm), and on Debian or Ubuntu:
+# Needs: Rust with rustup, Node with pnpm, Go, and on Debian or Ubuntu:
 #   apt-get install build-essential flex bison bc libelf-dev cpio curl xz-utils
 set -euo pipefail
 cd "$(dirname "$0")/.."
 nfpm_version=v2.49.2
+# Backups need 0.16 or newer, and Debian 12 and Ubuntu 22.04 have older ones. So the package
+# brings its own.
+restic_version=v0.19.1
 
 missing=()
-for tool in cargo rustup pnpm cc make flex bison bc cpio curl xz objdump; do
+for tool in cargo rustup pnpm go cc make flex bison bc cpio curl xz objdump; do
     command -v "$tool" >/dev/null || missing+=("$tool")
 done
-if ! command -v nfpm >/dev/null && ! command -v go >/dev/null; then missing+=("go or nfpm"); fi
 if [ ${#missing[@]} -gt 0 ]; then
     echo "Missing: ${missing[*]}. See the top of packaging/build.sh." >&2
     exit 1
@@ -32,6 +34,10 @@ packaging/initramfs.sh "$target/x86_64-unknown-linux-musl/release/trine-guest" b
 cargo build --locked --release -p trine -p trine-runner
 (cd web && pnpm install --frozen-lockfile && pnpm build)
 
+# Go checks what it downloads against its public checksum database.
+CGO_ENABLED=0 GOBIN=$PWD/build/bin go install -trimpath -ldflags="-s -w" \
+    "github.com/restic/restic/cmd/restic@$restic_version"
+
 if command -v nfpm >/dev/null; then
     nfpm=nfpm
 else
@@ -44,6 +50,19 @@ glibc=$(objdump -T "$target/release/trine" "$target/release/trine-runner" |
 
 rm -rf build/stage build/packages
 mkdir -p build/stage/apps build/packages
+# The licences of restic and of all that is built into it have to come with it.
+goroot=$(go env GOROOT)
+{
+    printf '== Go, which restic is built with\n\n'
+    cat "$goroot/LICENSE"
+    go version -m build/bin/restic | awk '$1 == "mod" || $1 == "dep" { print $2 "@" $3 }' |
+        while read -r module; do
+            dir=$(go mod download -json "$module" | sed -n 's/.*"Dir": "\(.*\)",/\1/p')
+            printf '\n== %s\n\n' "$module"
+            find "$dir" -maxdepth 1 -type f \( -iname 'licen[cs]e*' -o -iname 'copying*' -o -iname 'notice*' \) \
+                -exec cat {} +
+        done
+} >build/stage/restic-licenses
 # App files for the catalog, if the repository has any.
 find apps -name '*.toml' -exec cp {} build/stage/apps/ \; 2>/dev/null || :
 sed "s/@VERSION@/$version/; s/@GLIBC@/$glibc/; s|target/release|$target/release|" \
