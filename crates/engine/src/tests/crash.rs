@@ -1,6 +1,6 @@
 //! The engine is killed right before and right after each thing it does to the machine, and
 //! started again. Whatever it was doing, the app must end up entirely as before or as wanted.
-use super::{Home, NOTES, apply, propose, swap, undo};
+use super::{Home, NOTES, apply, new_dir, propose, swap, undo};
 use crate::{record::App, simulated::Simulated};
 use std::{
     path::Path,
@@ -27,6 +27,14 @@ struct Mortal {
     dead: AtomicBool,
 }
 impl Mortal {
+    fn new(dir: &Path, left: i64, after: bool) -> Arc<Self> {
+        Arc::new(Self {
+            machine: Simulated::with_pace(&Paths::inside(dir), 0.0),
+            left: AtomicI64::new(left),
+            after,
+            dead: AtomicBool::new(false),
+        })
+    }
     fn die_if_dead(&self) {
         while self.dead.load(Ordering::SeqCst) {
             std::thread::park();
@@ -117,24 +125,18 @@ fn killed_at_every_step(prepare: fn(&Home), request: fn(&Home) -> Request) {
                 "killed {} step {moment}",
                 if after { "after" } else { "before" }
             );
-            let mut home = Home::new();
+            let dir = new_dir();
+            let first = Mortal::new(&dir, i64::MAX, false);
+            let mut home = Home::with(dir, first.clone());
             prepare(&home);
             let request = request(&home);
             home.settle();
             let before = record(&home);
             let data_before = on_disk(&home.dir).map(|(entries, _)| entries);
 
-            let paths = Paths::inside(&home.dir);
-            let machine = |left, after| {
-                Arc::new(Mortal {
-                    machine: Simulated::with_pace(&paths, 0.0),
-                    left: AtomicI64::new(left),
-                    after,
-                    dead: AtomicBool::new(false),
-                })
-            };
+            first.dead.store(true, Ordering::SeqCst);
             // `wake` itself does one thing: it tidies up images.
-            let mortal = machine(moment + 1, after);
+            let mortal = Mortal::new(&home.dir, moment + 1, after);
             home.restart(mortal.clone());
             let id = super::change(home.owner(request)).id;
             loop {
@@ -146,7 +148,9 @@ fn killed_at_every_step(prepare: fn(&Home), request: fn(&Home) -> Request) {
             }
             let died = mortal.dead.load(Ordering::SeqCst);
 
-            home.restart(machine(i64::MAX, false));
+            mortal.dead.store(true, Ordering::SeqCst);
+            let last = Mortal::new(&home.dir, i64::MAX, false);
+            home.restart(last.clone());
             let change = home.follow(home.owner(Request::Change { id }));
             home.settle();
             let now = record(&home);
@@ -175,6 +179,7 @@ fn killed_at_every_step(prepare: fn(&Home), request: fn(&Home) -> Request) {
                 let next = home.owner_does(apply(&swap(NOTES, "256M", "300M")));
                 assert_eq!(next.state, State::Done, "{at}: {next:#?}");
             }
+            last.dead.store(true, Ordering::SeqCst);
             if !died {
                 return;
             }
