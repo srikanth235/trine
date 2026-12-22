@@ -53,6 +53,11 @@ a setting, the services), the data goes back too, to right before it. Otherwise 
 Tell the owner what is lost since before you do either. The state you leave is copied first, so both can be undone.
 Prefer going back to fixing forward when it worked before, the cause is a change or damaged data, and little was saved since.
 
+**Backups.** Trine backs up every night by itself. `trine status` says where to, when, and what was left out.
+`trine backup` runs one now, once an hour at most: do that before something risky. `trine app NAME` lists the
+copies in the backup too, and `trine restore` takes one like any other. When status says nothing is backed up
+elsewhere, or the owner hasn't kept the backup password, tell them. Both are theirs to do, not yours.
+
 **Remove.** `trine remove NAME` keeps the data. `trine erase NAME` deletes it for good and needs the owner.
 Only erase when the owner asked for exactly that.
 

@@ -31,8 +31,8 @@ It does not protect against:
 - **Anyone who knows your password.** Don't tell it to an agent or type it in a chat.
 - **A flaw** in Linux, KVM or Trine itself that lets an app out of its virtual machine.
 - **What you allow.** An app you let reach the internet can send your data there.
-- **Losing the disk.** The copies Trine makes before a change are on the same disk. They are not
-  backups.
+- **Losing the disk.** The copies Trine makes before a change are on the same disk. Set up
+  `[backup]` in `/etc/trine/config.toml`, to another disk or another place, and keep its password.
 - **Your network.** Trine listens only on the box itself unless you change that. Read
   [docs/access.md](docs/access.md) before you do.
 

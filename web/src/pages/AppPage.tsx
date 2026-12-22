@@ -19,10 +19,11 @@ import {
   Question,
   Quote,
   Tell,
+  Website,
   appLink,
   Says,
 } from "../ui";
-import { capital, headline, list, plainly, when, written } from "../words";
+import { called, capital, headline, list, plainly, when, written } from "../words";
 import { ChangeList } from "./Activity";
 import { Steps, Undo } from "./ChangePage";
 
@@ -61,12 +62,12 @@ export function AppPage({ name }: { name: string }) {
         <div>
           <h1>{app.title}</h1>
           <p>
-            <HealthWord app={app} /> <span>{app.about}</span>
+            <HealthWord app={app} /> {called(app) !== app.title && <code>{app.name}</code>} <span>“{app.about}”</span>
           </p>
         </div>
         <Controls app={app} />
       </section>
-      <nav className="tabs" aria-label={app.title}>
+      <nav className="tabs" aria-label={called(app)}>
         {tabs.map(([t, word]) => (
           <a key={t} href={appLink(name, t)} aria-current={t === tab ? "page" : undefined}>
             {word}
@@ -81,7 +82,7 @@ export function AppPage({ name }: { name: string }) {
       {tab === "file" && data && (
         <section>
           <p className="mute">This file is all Trine knows about the app. To change it, ask your agent.</p>
-          <FileText file={data.file} label={app.title + "’s file"} />
+          <FileText file={data.file} label={called(app) + "’s file"} />
         </section>
       )}
     </>
@@ -114,19 +115,19 @@ function Controls({ app }: { app: App }) {
       <Button
         kind="icon"
         title="Restart"
-        aria-label={"Restart " + app.title}
+        aria-label={"Restart " + called(app)}
         disabled={busy}
-        onClick={() => confirm("restart", "Restart " + app.title + "?", "It’s away for a moment. Its data stays as it is.")}
+        onClick={() => confirm("restart", "Restart " + called(app) + "?", "It’s away for a moment. Its data stays as it is.")}
       >
         <Glyph d={glyphs.restart} size={17} />
       </Button>
       <Button
         kind="icon"
         title="Stop"
-        aria-label={"Stop " + app.title}
+        aria-label={"Stop " + called(app)}
         disabled={busy}
         onClick={() =>
-          confirm("stop", "Stop " + app.title + "?", "It stays stopped until someone starts it, also after the server restarts. Its data is kept.")
+          confirm("stop", "Stop " + called(app) + "?", "It stays stopped until someone starts it, also after the server restarts. Its data is kept.")
         }
       >
         <Glyph d={glyphs.stop} size={17} />
@@ -228,16 +229,7 @@ function Overview({ detail, app }: { detail: AppDetail; app: App }) {
                 ["May reach", reaches.length ? list(reaches) : "Nothing outside itself"],
                 ...(Object.keys(provides).length ? ([["Offers to apps", list(Object.keys(provides))]] as [string, string][]) : []),
                 ["Limits", written(m.memory) + " of memory, " + written(m.disk) + " of disk"],
-                ...(m.website
-                  ? ([
-                      [
-                        "Website",
-                        <a href={m.website} target="_blank" rel="noopener noreferrer">
-                          {m.website.replace("https://", "")}
-                        </a>,
-                      ],
-                    ] as [string, React.ReactNode][])
-                  : []),
+                ...(m.website ? ([["Website", <Website address={m.website} />]] as [string, React.ReactNode][]) : []),
               ]}
             />
           </section>
@@ -274,7 +266,7 @@ function RemoveButton({ app }: { app: App }) {
       onClick={() =>
         show(
           <Question
-            title={"Remove " + app.title + "?"}
+            title={"Remove " + called(app) + "?"}
             icon={<AppIcon name={app.name} size={48} />}
             body="It stops, and nobody can open it any more. Its data is kept, so you can bring it back."
             word="Remove"
@@ -297,7 +289,7 @@ function Secret({ app, name, set, about }: { app: string; name: string; set: boo
     <div className="line secret">
       <span>
         <strong>{name}</strong>
-        {about && <small>{plainly(about)}</small>}
+        {about && <small>“{plainly(about)}”</small>}
         {value !== null && <code className="shown">{value}</code>}
         {error && (
           <small className="warn">
@@ -379,7 +371,7 @@ function Erase({ app }: { app: App }) {
   const [typed, setTyped] = useState("");
   return (
     <Question
-      title={"Erase " + app.title + " for good?"}
+      title={"Erase " + called(app) + " for good?"}
       icon={<AppIcon name={app.name} size={48} />}
       body="Its data and all copies on this server are deleted. This can’t be undone."
       word="Erase"
@@ -446,9 +438,9 @@ function Copies({ app, copies }: { app: App; copies: Copy[] }) {
   const why = (c: Change | undefined) =>
     c
       ? "Before: " +
-        headline({ ...c, state: "waiting" }, app.title)
+        headline({ ...c, state: "waiting" }, called(app))
           .toLowerCase()
-          .replace(app.title.toLowerCase(), app.title)
+          .replace(called(app).toLowerCase(), called(app))
       : "Before a change";
   return (
     <section className="narrow">
@@ -463,7 +455,7 @@ function Copies({ app, copies }: { app: App; copies: Copy[] }) {
             <span>
               <strong>{capital(when(c.at))}</strong>
               <small>
-                {c.change === null ? "Nightly copy" : why(data?.changes.find((x) => x.id === c.change))}, version {c.version}
+                {c.kept === "backup" ? "In your backup" : why(data?.changes.find((x) => x.id === c.change))}, version {c.version}
               </small>
             </span>
             <Button
@@ -472,7 +464,7 @@ function Copies({ app, copies }: { app: App; copies: Copy[] }) {
               onClick={() =>
                 show(
                   <Question
-                    title={"Restore " + app.title + "?"}
+                    title={"Restore " + called(app) + "?"}
                     icon={<AppIcon name={app.name} size={48} />}
                     body={"It goes back to how it was " + when(c.at) + ". What it saved since then is set aside in a new copy, so you can undo this."}
                     word="Restore"

@@ -20,11 +20,12 @@ use std::{
 use trine_core::{
     api::{Fault, LogLine, Usage},
     config::Config,
-    host::{Facts, Fetched, Host, Launch, Result, Running},
+    host::{Facts, Fetched, Host, Launch, Repository, Result, Running, Snapshot},
     manifest::{Image, Manifest},
     paths::Paths,
     vm::{Vital, Vitals},
 };
+use trine_host::backup::Restic;
 
 const LOG_LINES: usize = 400;
 
@@ -35,6 +36,8 @@ struct Inner {
     /// Everything is written here after each change, so that it survives a restart.
     file: PathBuf,
     web: PathBuf,
+    /// Restic's working folder.
+    work: PathBuf,
     /// 1 is believable, 0 is as fast as possible.
     pace: f64,
     world: Mutex<World>,
@@ -102,6 +105,7 @@ impl Simulated {
         let inner = Arc::new(Inner {
             file,
             web: paths.web(),
+            work: paths.state.join("backup-work"),
             pace,
             world: Mutex::new(world),
             pages: Mutex::default(),
@@ -120,6 +124,18 @@ impl Simulated {
             }
         }
         Self { inner }
+    }
+    fn restic<'a>(&'a self, to: &'a Repository) -> Restic<'a> {
+        Restic {
+            to,
+            work: &self.inner.work,
+            gentle: false,
+        }
+    }
+    /// The file that stands for a disk on its way to or from the backup.
+    fn disk_file(&self) -> Result<PathBuf> {
+        fs::create_dir_all(&self.inner.work).map_err(|e| e.to_string())?;
+        Ok(self.inner.work.join("disk"))
     }
     fn wait(&self, milliseconds: u64) {
         sleep(Duration::from_millis(milliseconds).mul_f64(self.inner.pace));
@@ -344,6 +360,68 @@ impl Host for Simulated {
         let mut world = guard(&self.inner.world);
         world.apps.remove(app);
         self.inner.save(&world)
+    }
+
+    // The disks are pretended. The backup is a real restic repository.
+
+    fn open_backup(&self, to: &Repository) -> Result {
+        // In `trine dev` it may well be on the same disk.
+        self.restic(to).open(None)
+    }
+    fn back_up(
+        &self,
+        to: &Repository,
+        disk: Option<(&str, &str)>,
+        record: &str,
+        progress: &dyn Fn(&str),
+    ) -> Result<String> {
+        let mut file = None;
+        if let Some((app, copy)) = disk {
+            let data = self.with(app, |machine| {
+                let copy = machine.copies.get(copy);
+                copy.cloned()
+                    .ok_or_else(|| format!("`{app}` has no such copy."))
+            })?;
+            let path = self.disk_file()?;
+            fs::write(&path, serde_json::to_vec(&data).map_err(|e| e.to_string())?)
+                .map_err(|e| e.to_string())?;
+            file = Some(path);
+        }
+        let saved = self.restic(to).save(
+            disk.map(|(app, _)| app),
+            now(),
+            file.as_deref(),
+            record,
+            progress,
+        );
+        if let Some(file) = file {
+            let _ = fs::remove_file(file);
+        }
+        saved
+    }
+    fn backups(&self, to: &Repository) -> Result<Vec<Snapshot>> {
+        self.restic(to).list()
+    }
+    fn backup_record(&self, to: &Repository, id: &str) -> Result<String> {
+        self.restic(to).record(id)
+    }
+    fn fetch_back(&self, to: &Repository, id: &str, app: &str, copy: &str) -> Result {
+        let file = self.disk_file()?;
+        self.restic(to).fetch(id, &file)?;
+        let data = fs::read(&file)
+            .map_err(|e| e.to_string())
+            .and_then(|bytes| serde_json::from_slice(&bytes).map_err(|e| e.to_string()));
+        let _ = fs::remove_file(&file);
+        let mut world = guard(&self.inner.world);
+        let machine = world.apps.entry(app.into()).or_default();
+        machine.copies.insert(copy.into(), data?);
+        self.inner.save(&world)
+    }
+    fn prune_backups(&self, to: &Repository, apps: &[Option<String>]) -> Result {
+        self.restic(to).prune(apps)
+    }
+    fn check_backup(&self, to: &Repository) -> Result {
+        self.restic(to).check()
     }
 
     fn fault(&self, app: &str, fault: Fault) -> Result {

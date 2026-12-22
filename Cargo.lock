@@ -1362,6 +1362,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "trine-core",
+ "trine-host",
 ]
 
 [[package]]
@@ -1378,6 +1379,7 @@ dependencies = [
 name = "trine-host"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "serde",
  "serde_json",
  "trine-core",

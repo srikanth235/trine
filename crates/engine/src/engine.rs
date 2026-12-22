@@ -4,7 +4,7 @@ use crate::{
     auth::{self, Attempts},
     catalog, now,
     policy::{self, Past, Plan, Target, World},
-    record::{App, copy_id},
+    record::{App, Saved, copy_id},
     store::{Hidden, Store},
     text::{Redactor, clean},
     watch::Seen,
@@ -12,7 +12,7 @@ use crate::{
 use std::{
     collections::BTreeMap,
     sync::{Arc, Mutex, MutexGuard, RwLock},
-    time::Duration,
+    time::{Duration, Instant},
 };
 use trine_core::{
     api::{
@@ -20,6 +20,7 @@ use trine_core::{
         LogLine, Reply, Request, State, Status, Step,
     },
     config::Config,
+    config::is_address,
     host::{Host, Launch, Provided},
     manifest::is_name,
     paths::Paths,
@@ -44,6 +45,10 @@ pub(crate) struct Timing {
     /// Before an app that is down is started again. It doubles each time, up to `retry_most`.
     pub retry: Duration,
     pub retry_most: Duration,
+    /// After the engine started, before an overdue backup runs.
+    pub catch_up: Duration,
+    /// How long a backup waits for an app that is being changed.
+    pub lock_wait: Duration,
 }
 impl Default for Timing {
     fn default() -> Self {
@@ -54,6 +59,8 @@ impl Default for Timing {
             watch: Duration::from_secs(5),
             retry: Duration::from_secs(10),
             retry_most: Duration::from_secs(900),
+            catch_up: Duration::from_secs(300),
+            lock_wait: Duration::from_secs(1800),
         }
     }
 }
@@ -66,6 +73,9 @@ impl Timing {
             watch: Duration::from_secs(1),
             retry: Duration::from_secs(4),
             retry_most: Duration::from_secs(60),
+            // The demo asks for one itself.
+            catch_up: Duration::from_secs(3600),
+            lock_wait: Duration::from_secs(60),
         }
     }
 }
@@ -73,8 +83,9 @@ impl Timing {
 pub(crate) struct Engine {
     pub(crate) store: Store,
     pub(crate) host: Arc<dyn Host>,
-    config: Config,
-    paths: Paths,
+    pub(crate) config: Config,
+    pub(crate) paths: Paths,
+    pub(crate) started: Instant,
     simulated: bool,
     pub(crate) timing: Timing,
     attempts: Attempts,
@@ -143,6 +154,7 @@ impl Engine {
             host,
             config: config.clone(),
             paths: paths.clone(),
+            started: Instant::now(),
             simulated,
             timing,
             attempts: Attempts::default(),
@@ -182,6 +194,9 @@ impl Engine {
                 | Request::AddAgent { .. }
                 | Request::RemoveAgent { .. }
                 | Request::SignOut
+                | Request::BackupPassword
+                | Request::SavedBackupPassword
+                | Request::RestoreBox { .. }
         );
         if owners && you != Actor::Owner {
             return fail(
@@ -224,6 +239,15 @@ impl Engine {
                     .map_err(internal)?;
                 Ok(Reply::Done)
             }
+            Request::BackupPassword => {
+                let value = self.backup_password().map_err(internal)?;
+                Ok(Reply::Secret { value })
+            }
+            Request::SavedBackupPassword => {
+                self.password_saved().map_err(internal)?;
+                Ok(Reply::Done)
+            }
+            Request::RestoreBox { to, password } => self.restore_box(you, &to, password.trim()),
             Request::Fault { app, fault } => {
                 if !self.simulated {
                     return fail(Code::Invalid, "Only `trine dev` can make things go wrong.");
@@ -338,6 +362,8 @@ impl Engine {
         let facts = self.host.facts()?;
         let apps = self.store.apps()?;
         let waiting = self.store.changes_in(State::Waiting)?;
+        let mut problems = self.problems(&apps, facts.disk);
+        problems.extend(self.backup_problems(&apps)?);
         Ok(Reply::Status(Status {
             host: facts.name,
             version: env!("CARGO_PKG_VERSION").into(),
@@ -346,9 +372,9 @@ impl Engine {
             memory: facts.memory,
             disk: facts.disk,
             waiting: self.shown(waiting)?,
-            problems: self.problems(&apps, facts.disk),
+            problems,
             apps: apps.values().map(|app| self.summary(app)).collect(),
-            backup: None,
+            backup: self.backup_state()?,
         }))
     }
     fn summary(&self, app: &App) -> api::App {
@@ -388,7 +414,9 @@ impl Engine {
     }
     fn app(&self, name: &str) -> Answer {
         let app = self.present(name)?;
-        let copies = self.store.copies(name).map_err(internal)?;
+        let mut copies = self.store.copies(name).map_err(internal)?;
+        copies.extend(self.in_backup(&app)?);
+        copies.sort_by_key(|copy| std::cmp::Reverse(copy.at));
         let seen = lock(&self.seen).get(name).cloned().unwrap_or_default();
         Ok(Reply::App(AppDetail {
             app: self.summary(&app),
@@ -410,11 +438,24 @@ impl Engine {
                     at: copy.at,
                     change: copy.change,
                     version: copy.app.version(),
+                    kept: match copy.from {
+                        None => api::Kept::Here,
+                        Some(_) => api::Kept::Backup,
+                    },
                 })
                 .collect(),
             file: app.file,
             manifest: app.manifest,
         }))
+    }
+    /// What the backup has of this app, and not of one that had its name before.
+    fn in_backup(&self, app: &App) -> Result<Vec<Saved>, Failure> {
+        if self.config.backup.is_none() {
+            return Ok(vec![]);
+        }
+        let mut copies = self.store.remote(&app.manifest.name).map_err(internal)?;
+        copies.retain(|copy| copy.app.born == app.born);
+        Ok(copies)
     }
     fn logs(&self, name: &str, lines: u32) -> Answer {
         self.present(name)?;
@@ -498,15 +539,20 @@ impl Engine {
             | Action::Restore { app, .. }
             | Action::Remove { app }
             | Action::Erase { app } => app.clone(),
-            Action::Backup => String::new(),
+            Action::Backup => return self.plan_backup(by),
+            Action::RestoreBox => String::new(),
         };
         let copy = match action {
-            Action::Restore { copy, .. } => self
-                .store
-                .copies(&name)
-                .map_err(internal)?
-                .into_iter()
-                .find(|c| c.id == *copy && self.host.has_copy(&name, copy)),
+            Action::Restore { copy, .. } => {
+                let here = self.store.copies(&name).map_err(internal)?;
+                let here = here
+                    .into_iter()
+                    .find(|c| c.id == *copy && self.host.has_copy(&name, copy));
+                match (here, apps.get(&name)) {
+                    (None, Some(app)) => self.in_backup(app)?.into_iter().find(|c| c.id == *copy),
+                    (here, _) => here,
+                }
+            }
             _ => None,
         };
         let world = World {
@@ -516,6 +562,60 @@ impl Engine {
             recent: self.recent(&name)?,
         };
         policy::plan(&world, action, by)
+    }
+    fn plan_backup(&self, by: &Actor) -> Result<Plan, Failure> {
+        if self.config.backup.is_none() {
+            return fail(
+                Code::Invalid,
+                "Backups aren't set up. The owner adds `[backup]` with `to` to /etc/trine/config.toml.",
+            );
+        }
+        let recent = self.store.count_agent_backups(now() - 3600);
+        if matches!(by, Actor::Agent { .. }) && recent.map_err(internal)? > 0 {
+            return fail(
+                Code::Invalid,
+                "An agent asked for a backup within the last hour. Wait a while, then ask again.",
+            );
+        }
+        let apps = BTreeMap::new();
+        let world = World {
+            apps: &apps,
+            coming: &BTreeMap::new(),
+            copy: None,
+            recent: 0,
+        };
+        policy::plan(&world, &Action::Backup, by)
+    }
+    fn restore_box(self: &Arc<Self>, you: Actor, to: &str, password: &str) -> Answer {
+        if !is_address(to) {
+            return fail(
+                Code::Invalid,
+                "The backup is a full path such as /mnt/usb/trine, or an address such as sftp:user@host:/backups.",
+            );
+        }
+        if password.is_empty() {
+            return fail(Code::Invalid, "Type the backup password.");
+        }
+        let repository = self
+            .repository_at(to, password.into())
+            .or_else(|e| fail(Code::Invalid, e))?;
+        let mut busy = lock(&self.busy);
+        let empty = self.store.apps().map_err(internal)?.is_empty();
+        if !empty && self.ledger().map_err(internal)?.owed.is_empty() {
+            return fail(
+                Code::Invalid,
+                "This only works on a server without apps. Single apps are restored from their page.",
+            );
+        }
+        let plan = policy::plain(
+            Action::RestoreBox,
+            Target::RestoreBox(Box::new(repository)),
+            "Brings back every app from the backup.",
+        );
+        let why = "Bringing the apps back from a backup.";
+        let (id, ready) = self.record(&mut busy, you, plan, why, None, None)?;
+        drop(busy);
+        self.begin(id, ready)
     }
     fn plan_undo(
         &self,
@@ -587,7 +687,7 @@ impl Engine {
             .count_by_agents(app, now() - 3600)
             .map_err(internal)
     }
-    fn propose(self: &Arc<Self>, you: Actor, action: Action, reason: &str) -> Answer {
+    pub(crate) fn propose(self: &Arc<Self>, you: Actor, action: Action, reason: &str) -> Answer {
         let mut busy = lock(&self.busy);
         let plan = self.plan(&busy, &action, &you)?;
         let given = match action {
@@ -636,10 +736,11 @@ impl Engine {
             }
         }
         let current = self.store.app(&plan.app).map_err(internal)?;
+        let app = Some(plan.app.clone()).filter(|app| !app.is_empty());
         let waits = !plan.preview.needs_approval.is_empty() || !plan.preview.asks.is_empty();
         let mut change = Change {
             id: 0,
-            app: Some(plan.app.clone()),
+            app,
             by,
             before: match &plan.action {
                 Action::Apply { .. } => current.as_ref().map(|app| app.file.clone()),
@@ -920,6 +1021,12 @@ impl Engine {
 fn free(busy: &BTreeMap<String, Work>, app: &str) -> Result<(), Failure> {
     match busy.get(app) {
         None => Ok(()),
+        Some(Work {
+            change: Some(id), ..
+        }) if app.is_empty() => fail(
+            Code::Busy,
+            format!("Change {id} is backing up or restoring already. Wait until it is finished."),
+        ),
         Some(Work {
             change: Some(id), ..
         }) => fail(

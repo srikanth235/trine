@@ -1,6 +1,9 @@
 //! `/etc/trine/config.toml`: the few settings the box's owner makes. All are optional.
 use serde::Deserialize;
-use std::{net::SocketAddr, path::Path};
+use std::{
+    net::SocketAddr,
+    path::{Path, PathBuf},
+};
 
 #[derive(Deserialize, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields, default)]
@@ -9,12 +12,26 @@ pub struct Config {
     pub listen: SocketAddr,
     /// How people reach it, without a path. Apps are one name below: `http://miniflux.localhost:7474`.
     pub url: String,
+    /// Without it nothing is backed up elsewhere.
+    pub backup: Option<Backup>,
+}
+/// `[backup]`. It is the owner's business where this is, so no agent can change it.
+#[derive(Deserialize, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Backup {
+    /// A folder on another disk, such as `/mnt/usb/trine`, or an `sftp:`, `s3:`, `rest:` or other
+    /// restic address.
+    pub to: String,
+    /// A file only root can read, with `NAME=value` lines for the address. `backup.env` beside the
+    /// config file if unsaid.
+    pub credentials: Option<PathBuf>,
 }
 impl Default for Config {
     fn default() -> Self {
         Self {
             listen: ([127, 0, 0, 1], 7474).into(),
             url: "http://localhost:7474".into(),
+            backup: None,
         }
     }
 }
@@ -31,6 +48,14 @@ impl Config {
             "{}: `url` must look like http://localhost:7474.",
             path.display()
         ))?;
+        if let Some(backup) = &config.backup
+            && !is_address(&backup.to)
+        {
+            return Err(format!(
+                "{}: `to` under [backup] must be a full path such as /mnt/usb/trine, or an address that starts with sftp:, s3:, rest:, b2:, azure:, gs:, swift: or rclone:.",
+                path.display()
+            ));
+        }
         Ok(config)
     }
     fn split(&self) -> Option<(&str, &str)> {
@@ -42,6 +67,16 @@ impl Config {
         let (scheme, host) = self.split().unwrap_or(("http", "localhost:7474"));
         format!("{scheme}://{app}.{host}")
     }
+}
+/// Whether restic would take this as a place for backups.
+pub fn is_address(to: &str) -> bool {
+    const SCHEMES: [&str; 8] = [
+        "sftp:", "s3:", "rest:", "b2:", "azure:", "gs:", "swift:", "rclone:",
+    ];
+    to.starts_with('/')
+        || SCHEMES
+            .iter()
+            .any(|s| to.len() > s.len() && to.starts_with(s))
 }
 #[cfg(test)]
 mod tests {

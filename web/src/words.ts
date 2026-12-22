@@ -53,6 +53,7 @@ const verbs: Record<Action["do"], [now: string, doing: string, did: string]> = {
   remove: ["Remove", "Removing", "Removed"],
   erase: ["Erase", "Erasing", "Erased"],
   backup: ["Back up", "Backing up", "Backed up"],
+  restore_box: ["Bring back", "Bringing back", "Brought back"],
 };
 /**
  * What a change is, in a few words. `name` is what to call the app. A title comes from the app
@@ -70,7 +71,7 @@ export function headline(c: Change, name: string) {
       rest = " to " + to;
     }
   }
-  if (action.do === "backup") name = "every app";
+  if (action.do === "backup" || action.do === "restore_box") name = "every app";
   if (c.undoes) {
     verb = ["Undo a change to", "Undoing a change to", "Undid a change to"];
     rest = "";
@@ -81,7 +82,15 @@ export function headline(c: Change, name: string) {
   if (state === "rejected") return "Asked to " + verb[0].toLowerCase() + " " + name + rest;
   return "Tried to " + verb[0].toLowerCase() + " " + name + rest;
 }
-export const titleOf = (app: string | null, status: Status) => status.apps.find((a) => a.name === app)?.title ?? app ?? "the server";
+/**
+ * What Trine's own sentences call an app. Agents may change a title at will, so it only counts when
+ * it spells the name: "Uptime Kuma" for uptime-kuma. Otherwise it could say anything.
+ */
+export const called = ({ name, title }: { name: string; title: string }) => (title.toLowerCase().replace(/ /g, "-") === name ? title : name);
+export function titleOf(app: string | null, status: Status) {
+  const found = status.apps.find((a) => a.name === app);
+  return found ? called(found) : (app ?? "the server");
+}
 export const stateWord: Record<Change["state"], string> = {
   waiting: "Waiting for you",
   running: "In progress",
@@ -93,6 +102,7 @@ export const stateWord: Record<Change["state"], string> = {
 export function outcome(c: Change, status: Status) {
   const text = headline(c, titleOf(c.app, status));
   if (c.state === "rolled_back") return text + ". It didn’t work, so everything is as it was before.";
+  if (c.state === "failed" && !c.app) return text + ". It didn’t work. Its steps say why.";
   if (c.state === "failed") return text + ". It didn’t work, and putting things back didn’t either.";
   return text + ".";
 }

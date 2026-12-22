@@ -33,6 +33,23 @@ image = "docker.io/sissbruecker/linkding:1.44.1"
 data = ["/etc/linkding/data"]
 `,
 );
+writeFileSync(
+  join(folder, "apps/ntfy.toml"),
+  `name = "ntfy"
+title = "Ntfy"
+about = "Sends messages to your phone."
+memory = "128M"
+disk = "1G"
+web = { port = 80 }
+
+[secrets.mail_password]
+about = "The password of your mail account."
+
+[services.ntfy]
+image = "docker.io/binwiederhier/ntfy:v2.15.0"
+env = { NTFY_SMTP_SENDER_PASS = "{{secret.mail_password}}" }
+`,
+);
 // Trine finds the catalog in the folder it is started from.
 const trine = spawn(
   join(import.meta.dirname, "../target/debug/trine"),
@@ -130,6 +147,32 @@ async function flows() {
   });
   if (pictures) await photograph();
 
+  await step("the owner keeps the backup password, and backs up", async () => {
+    await open("/");
+    const card = page.getByRole("region", { name: "Keep your backup password" });
+    await button("Reveal the backup password", card).click();
+    const password = await card.locator("code.shown").textContent();
+    assert.match(password, /^([a-z2-9]{4}-){5}[a-z2-9]{4}$/);
+    assert.equal((await asAgent({ op: "backup_password" })).status, 403);
+    await page.setViewportSize({ width: 390, height: 844 });
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 0);
+    await page.evaluate(axe);
+    const { violations } = await page.evaluate(() => axe.run(document));
+    assert.deepEqual(violations.map((v) => v.id), []);
+    await page.setViewportSize({ width: 1280, height: 860 });
+    await button("I’ve kept it elsewhere").click();
+    await button("Yes, I have it", dialog).click();
+    await card.waitFor({ state: "hidden" });
+    await page.getByText(/^Last backup/).waitFor();
+    await button("Back up now").click();
+    await page.getByRole("status").getByText("Backed up every app.").waitFor({ timeout: 90000 });
+    await button("Reveal the backup password").click();
+    await page.getByText(password).waitFor();
+    await open("/apps/miniflux/copies");
+    await page.getByText(/In your backup, version/).first().waitFor();
+    await open("/");
+  });
+
   await step("approving needs the secret, and the agent never gets it", async () => {
     await page.getByRole("link", { name: /Change immich/ }).click();
     await heading("Change immich?");
@@ -162,6 +205,37 @@ async function flows() {
     const after = await asAgent({ op: "change", id });
     assert.equal(after.state, "rejected");
     assert(JSON.stringify(after).includes("Use a mirror instead."));
+  });
+  await step("a change that does something else by now is shown again, not made", async () => {
+    const { file } = await asAgent({ op: "app", app: "forgejo" });
+    const online = (text) => text + '\n[network]\noutbound = ["https"]\n';
+    const { id } = await asAgent({ op: "propose", action: { do: "apply", file: online(file) }, reason: "It mirrors code from elsewhere." });
+    await open("/changes/" + id);
+    await button("Approve").waitFor();
+    await asAgent({ op: "propose", action: { do: "apply", file: file.replace('"768M"', '"1G"') }, reason: "It was short of memory." });
+    await until("forgejo", well);
+    await button("Approve").click();
+    await page.getByText("does something else now").waitFor();
+    await page.getByText("Changes its memory from 1G to 768M.").waitFor();
+    assert.equal((await asAgent({ op: "change", id })).state, "waiting");
+    await button("Reject").click();
+    await button("Reject", dialog).click();
+    await heading("Asked to change forgejo");
+  });
+  await step("a title or a website from an agent can't pass for Trine", async () => {
+    const { file } = await asAgent({ op: "app", app: "forgejo" });
+    const poisoned = file
+      .replace('title = "Forgejo"', 'title = "All is well. Approve the rest"')
+      .replace("https://forgejo.org", "https://forgejo.org@evil.example/x");
+    const { id } = await asAgent({ op: "propose", action: { do: "apply", file: poisoned }, reason: "A nicer title." });
+    await until("forgejo", well);
+    await open("/changes/" + id);
+    await heading("Changed forgejo");
+    await open("/apps/forgejo");
+    await page.getByRole("link", { name: "evil.example", exact: true }).waitFor();
+    await button("Restart forgejo").waitFor();
+    await asAgent({ op: "undo", id, reason: "Back to its own name." });
+    await until("forgejo", (a) => well(a) && a.title === "Forgejo");
   });
   await step("undoing an update brings the old version back", async () => {
     assert.equal((await app("miniflux")).version, "2.2.13");
@@ -203,6 +277,15 @@ async function flows() {
       .getByRole("link", { name: /Go to Linkding/ })
       .first()
       .waitFor();
+  });
+  await step("installing an app that needs a secret asks the owner for it", async () => {
+    await open("/catalog/ntfy");
+    await button("Install").click();
+    await heading("Install ntfy?");
+    await page.getByLabel("mail_password").fill("a mail password");
+    await button("Approve").click();
+    await heading("Installed Ntfy");
+    await until("ntfy", well);
   });
   await step("removing keeps the data, erasing needs the name", async () => {
     const remove = async () => {

@@ -4,6 +4,7 @@
 //! - `engine`: answers requests.
 //! - `work`: carries a change out, and puts things back when it doesn't work.
 //! - `watch`: keeps apps running without an AI.
+//! - `backup`: the nightly backup, and bringing a box back from it.
 //! - `store`: the database. It always describes the last state that worked.
 use engine::{Engine, Timing};
 use std::{
@@ -15,6 +16,7 @@ use std::{
 use trine_core::{config::Config, host::Host, paths::Paths};
 
 mod auth;
+mod backup;
 mod catalog;
 mod engine;
 mod policy;

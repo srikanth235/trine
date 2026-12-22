@@ -7,8 +7,8 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 use trine_core::api::{
-    Action, Actor, Agent, AppDetail, CatalogEntry, Change, Health, LogLine, Preview, State, Status,
-    Usage,
+    Action, Actor, Agent, AppDetail, BackupState, CatalogEntry, Change, Health, Kept, LogLine,
+    Preview, State, Status, Usage,
 };
 
 /// Colours only for a person: never into a pipe or for MCP.
@@ -185,29 +185,22 @@ pub fn what(change: &Change) -> String {
         Action::SetSecret { app, secret, .. } => format!("new secret {secret} for {app}"),
         Action::Restore { app, copy } => format!("restore {app} to {copy}"),
         Action::Backup => "back up every app".into(),
+        Action::RestoreBox => "bring every app back from a backup".into(),
         action => format!("{} {app}", action.kind()),
     }
 }
 
 pub fn status(s: &Status) -> String {
     let mut out = format!(
-        "{}{}, Trine {}. You are {}.\nMemory {}, disk {}, last backup {}\n",
+        "{}{}, Trine {}. You are {}.\nMemory {}, disk {}\n",
         s.host,
         if s.simulated { " (simulated)" } else { "" },
         s.version,
         actor(&s.you),
         usage(&Some(s.memory)),
         usage(&Some(s.disk)),
-        s.backup
-            .as_ref()
-            .and_then(|b| b.last_good)
-            .map_or("never".into(), ago),
     );
-    if let Some(skipped) = s.backup.as_ref().map(|b| &b.skipped) {
-        for (app, why) in skipped {
-            let _ = writeln!(out, "Not in the last backup: {app}. {}", clean(why));
-        }
-    }
+    backup(&mut out, s.backup.as_ref());
     if s.apps.is_empty() {
         out.push_str("\nNo apps yet.\n");
     } else {
@@ -247,6 +240,34 @@ pub fn status(s: &Status) -> String {
         out.push_str(&changes(&s.waiting));
     }
     out
+}
+fn backup(out: &mut String, state: Option<&BackupState>) {
+    let Some(b) = state else {
+        out.push_str(
+            "Nothing is backed up elsewhere: there is no [backup] in /etc/trine/config.toml.\n",
+        );
+        return;
+    };
+    let _ = writeln!(
+        out,
+        "Backup to {}: last good {}, next {}",
+        clean(&b.to),
+        b.last_good.map_or("never".into(), ago),
+        b.next.map_or("not set".into(), |at| match at - now() {
+            s if s <= 0 => "due".into(),
+            s if s < 3600 => format!("in {}m", s / 60),
+            s => format!("in {}h", s / 3600),
+        }),
+    );
+    if let Some(why) = &b.failed {
+        let _ = writeln!(out, "The last backup didn't work. {}", clean(why));
+    }
+    for (app, why) in &b.skipped {
+        let _ = writeln!(out, "Not in the last backup: {app}. {}", clean(why));
+    }
+    if !b.password_saved {
+        out.push_str("The owner hasn't kept the backup password elsewhere yet. Without it a new server can't restore: ask them to, in the dashboard.\n");
+    }
 }
 pub fn app(d: &AppDetail) -> String {
     let a = &d.app;
@@ -312,8 +333,11 @@ pub fn app(d: &AppDetail) -> String {
                     c.id.clone(),
                     ago(c.at),
                     format!("version {}", c.version),
-                    c.change
-                        .map_or("nightly".into(), |id| format!("before change {id}")),
+                    match (c.kept, c.change) {
+                        (Kept::Backup, _) => "in the backup".into(),
+                        (Kept::Here, Some(id)) => format!("before change {id}"),
+                        (Kept::Here, None) => "here".into(),
+                    },
                 ]
             })
             .collect();

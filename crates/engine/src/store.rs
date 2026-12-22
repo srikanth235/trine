@@ -24,6 +24,9 @@ create table if not exists app (name text primary key, record text not null);
 create table if not exists copy (
     app text not null, id text not null, at integer not null, change integer,
     record text not null, primary key (app, id));
+-- What is in the backup, so that it needn't be asked each time.
+create table if not exists remote (
+    id text primary key, app text not null, at integer not null, record text not null);
 -- `shown` is what the API gives. `hidden` holds secrets.
 create table if not exists change (
     id integer primary key autoincrement, app text, agent text, created integer not null,
@@ -260,6 +263,7 @@ impl Store {
                 at,
                 change: change.map(|id| id as u64),
                 app: parse(&record)?,
+                from: None,
             })
         })
         .collect()
@@ -270,6 +274,54 @@ impl Store {
     pub fn forget_copy(&self, app: &str, id: &str) -> Result {
         self.run("delete from copy where app = ?1 and id = ?2", [app, id])
             .map(drop)
+    }
+
+    /// Newest first. What is in the backup of the app with that name.
+    pub fn remote(&self, app: &str) -> Result<Vec<Saved>> {
+        self.all(
+            "select id, at, record from remote where app = ?1 order by at desc",
+            [app],
+            |r| Ok((r.get::<_, String>(0)?, r.get(1)?, r.get::<_, String>(2)?)),
+        )?
+        .into_iter()
+        .map(|(id, at, record)| {
+            Ok(Saved {
+                id: format!("b{}", &id[..id.len().min(10)]),
+                at,
+                change: None,
+                app: parse(&record)?,
+                from: Some(id),
+            })
+        })
+        .collect()
+    }
+    pub fn remote_ids(&self) -> Result<Vec<String>> {
+        self.all("select id from remote", [], |r| r.get(0))
+    }
+    pub fn put_remote(&self, id: &str, app: &str, at: i64, record: &str) -> Result {
+        self.run(
+            "insert or replace into remote values (?1, ?2, ?3, ?4)",
+            params![id, app, at, record],
+        )
+        .map(drop)
+    }
+    pub fn forget_remote(&self, id: &str) -> Result {
+        self.run("delete from remote where id = ?1", [id]).map(drop)
+    }
+    pub fn put_app(&self, name: &str, app: &App) -> Result {
+        self.run(
+            "insert or replace into app values (?1, ?2)",
+            [name, &json(app)?],
+        )
+        .map(drop)
+    }
+    /// New changes get higher numbers than this.
+    pub fn reserve_changes(&self, highest: u64) -> Result {
+        self.run(
+            "update sqlite_sequence set seq = max(seq, ?1) where name = 'change'",
+            [highest as i64],
+        )
+        .map(drop)
     }
 
     // Changes.
@@ -356,6 +408,17 @@ impl Store {
             )
             .map_err(fail)
     }
+    /// Backups that agents asked for since a time.
+    pub fn count_agent_backups(&self, since: i64) -> Result<u32> {
+        self.db()
+            .query_row(
+                "select count(*) from change where app is null and agent is not null
+                 and created > ?1",
+                [since],
+                |r| r.get(0),
+            )
+            .map_err(fail)
+    }
     pub fn count_of_agent(&self, agent: &str, since: i64) -> Result<u32> {
         self.db()
             .query_row(
@@ -430,6 +493,7 @@ impl Store {
             })?;
         }
         self.run("delete from copy where app = ?1", [name])?;
+        self.run("delete from remote where app = ?1", [name])?;
         self.run("delete from secret where app = ?1", [name])?;
         self.run("delete from app where name = ?1", [name])
             .map(drop)

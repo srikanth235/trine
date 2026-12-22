@@ -18,9 +18,10 @@ StateDirectoryMode=0700
 # Root reads and writes the apps' disks, which belong to the apps' users.
 CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_FOWNER
 NoNewPrivileges=yes
-# The system is read-only to it. A backup store may be anywhere else, but not under /home.
+# The system is read-only to it, and so are homes: a backup over SSH reads root's key there. A
+# backup folder may be anywhere else.
 ProtectSystem=full
-ProtectHome=yes
+ProtectHome=read-only
 PrivateTmp=yes
 DevicePolicy=closed
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK

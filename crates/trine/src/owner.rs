@@ -3,7 +3,7 @@
 use crate::{
     args::{Args, Command},
     client::{Client, dashboard, internal, token_file, unexpected},
-    commands::{Problem, Result, follow, print, print_json},
+    commands::{Problem, Result, follow, follow_for, print, print_json},
     show,
 };
 use std::{
@@ -12,6 +12,7 @@ use std::{
     io::{BufRead, BufReader, IsTerminal, Write},
     os::{fd::AsRawFd, unix::fs::OpenOptionsExt},
     process::ExitCode,
+    time::Duration,
 };
 use trine_core::{
     api::{Reply, Request, State},
@@ -33,6 +34,9 @@ pub fn run(command: &Command, args: &Args) -> Result {
     let mut terminal = Terminal::open()?;
     if command.name == "set-up" {
         return set_up(&mut terminal, json);
+    }
+    if command.name == "restore-box" {
+        return restore_box(&mut terminal, json);
     }
     // Find mistakes before asking for the password.
     let request = match command.name {
@@ -168,6 +172,32 @@ fn set_up(terminal: &mut Terminal, json: bool) -> Result {
         print("The password is set. To let an agent in: trine agent add NAME --save");
     }
     Ok(ExitCode::SUCCESS)
+}
+fn restore_box(terminal: &mut Terminal, json: bool) -> Result {
+    // A socket of one's own is `trine dev` or a test.
+    // SAFETY: a plain call.
+    if std::env::var_os("TRINE_SOCKET").is_none() && unsafe { libc::geteuid() } != 0 {
+        return Err(internal("Run this as root: sudo trine restore-box".into()).into());
+    }
+    let client = sign_in(terminal)?;
+    let to = terminal.ask("Where the backup is, such as /mnt/usb/trine: ")?;
+    let password = terminal.ask_hidden("The backup password: ")?;
+    let change = client.expect_change(Request::RestoreBox {
+        to: to.clone(),
+        password,
+    });
+    // It takes as long as the data takes to come.
+    let result = change
+        .map_err(Problem::from)
+        .and_then(|change| follow_for(json, &client, change, Duration::from_secs(86400)));
+    let _ = client.send(Request::SignOut);
+    if result.is_ok() && !json {
+        print(&format!(
+            "To keep backing up there, put this in /etc/trine/config.toml and restart trine:\n\n[backup]\nto = \"{}\"",
+            show::clean(&to)
+        ));
+    }
+    result
 }
 fn sign_in(terminal: &mut Terminal) -> Result<Client> {
     let password = terminal.ask_hidden("Your Trine password: ")?;

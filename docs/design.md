@@ -57,8 +57,9 @@ the box can do anything; Trine's limits are for agents without it.
 | Command, environment, files | The same, when the app has network access or a secret the owner typed |
 | Start, stop, restart, a new generated secret | Setting a secret's value; a secret the owner has to type |
 | Remove, which keeps the data | Erase |
-| Undo, and restore a copy (the present data is copied first) | An undo or restore that gives back reach or a typed secret, or undoes what the owner did |
+| Undo, and restore a copy or a backup (the present data is copied first) | An undo or restore that gives back reach or a typed secret, or undoes what the owner did |
 | Up to 6 changes an hour to one app | More than that |
+| Back up now, once an hour | |
 
 A change that needs approval waits; nothing of it happens before.
 
@@ -74,6 +75,37 @@ An agent never sees the value of a secret. Known values are cut out of logs and 
 5. If it isn't healthy, the previous file, images and data come back and are checked too.
 
 If the engine is killed at any point, it finishes or undoes what it was doing when it starts again.
+
+## Backups
+
+`[backup]` in `/etc/trine/config.toml` names a place: a folder on another disk, or any restic
+address. Credentials for it are `NAME=value` lines in `/etc/trine/backup.env`, which only root
+reads. Agents can't change either.
+
+```toml
+[backup]
+to = "/mnt/usb/trine"
+```
+
+A folder has to be on another disk than the apps and the system. An unplugged disk leaves an empty
+folder behind, so this is how Trine tells.
+
+Each night, between 01:00 and 05:00, each app in turn is stopped, its disk is copied on the box, and
+it is started again. The copy goes to the backup with the app's record: its file, image digests and
+secrets. A box that was off catches up. An app that can't be copied is left out and said so, and
+its older backups are kept. So are those of an app that wasn't healthy, whose data may be damaged.
+Otherwise 7 daily, 4 weekly and 6 monthly ones are kept. Once a week a part is read back.
+
+Status has a problem when nothing, or one app, wasn't backed up for two days, or the check failed.
+
+Trine makes the password of the backup. The dashboard shows it to the owner and asks them to keep it
+elsewhere until they say they did. Without it nothing can be read back.
+
+A copy in the backup is restored like one on the box. On a new box, `sudo trine restore-box` asks for
+the address and the password and brings every app back, with those that provide something first.
+Agents' tokens, the history of changes and the owner's password aren't in the backup.
+
+Restic runs with the lowest priority. The password reaches it through a pipe.
 
 ## An app's VM
 

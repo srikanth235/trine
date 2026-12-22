@@ -13,27 +13,27 @@ use std::{
 };
 use trine_core::{
     api::{Action, Fault, Health, LogLine, Request, State},
-    host::{Facts, Fetched, Host, Launch, Result, Running},
+    host::{Facts, Fetched, Host, Launch, Repository, Result, Running, Snapshot},
     manifest::Image,
     paths::Paths,
 };
 
 /// A machine whose engine dies at a given moment. A dead engine's threads wait here for ever, so
 /// nothing after that moment happens.
-struct Mortal {
+pub(super) struct Mortal {
     machine: Simulated,
     left: AtomicI64,
     how: How,
-    dead: AtomicBool,
+    pub(super) dead: AtomicBool,
 }
 #[derive(Debug, Clone, Copy, PartialEq)]
-enum How {
+pub(super) enum How {
     KilledBefore,
     KilledAfter,
     Fails,
 }
 impl Mortal {
-    fn new(dir: &Path, left: i64, how: How) -> Arc<Self> {
+    pub(super) fn new(dir: &Path, left: i64, how: How) -> Arc<Self> {
         Arc::new(Self {
             machine: Simulated::with_pace(&Paths::inside(dir), 0.0),
             left: AtomicI64::new(left),
@@ -107,11 +107,46 @@ impl Host for Mortal {
     fn erase(&self, app: &str) -> Result {
         self.act(|| self.machine.erase(app))
     }
+    fn open_backup(&self, to: &Repository) -> Result {
+        self.act(|| self.machine.open_backup(to))
+    }
+    fn back_up(
+        &self,
+        to: &Repository,
+        disk: Option<(&str, &str)>,
+        record: &str,
+        progress: &dyn Fn(&str),
+    ) -> Result<String> {
+        self.act(|| self.machine.back_up(to, disk, record, progress))
+    }
+    fn backups(&self, to: &Repository) -> Result<Vec<Snapshot>> {
+        self.die_if_dead();
+        self.machine.backups(to)
+    }
+    fn backup_record(&self, to: &Repository, id: &str) -> Result<String> {
+        self.die_if_dead();
+        self.machine.backup_record(to, id)
+    }
+    fn fetch_back(&self, to: &Repository, id: &str, app: &str, copy: &str) -> Result {
+        self.act(|| self.machine.fetch_back(to, id, app, copy))
+    }
+    fn prune_backups(&self, to: &Repository, apps: &[Option<String>]) -> Result {
+        self.act(|| self.machine.prune_backups(to, apps))
+    }
+    fn check_backup(&self, to: &Repository) -> Result {
+        self.act(|| self.machine.check_backup(to))
+    }
     fn fault(&self, app: &str, fault: Fault) -> Result {
         self.machine.fault(app, fault)
     }
 }
 
+impl Mortal {
+    /// Whether it lived long enough to die, or to fail.
+    pub(super) fn happened(&self) -> bool {
+        self.left.load(Ordering::SeqCst) < 0
+    }
+}
 fn record(home: &Home) -> Option<App> {
     home.engine.store.app("notes").unwrap()
 }

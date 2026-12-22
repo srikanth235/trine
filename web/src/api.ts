@@ -5,7 +5,7 @@ export type Action =
   | { do: "start" | "stop" | "restart" | "remove" | "erase"; app: string }
   | { do: "set_secret"; app: string; secret: string; value?: string }
   | { do: "restore"; app: string; copy: string }
-  | { do: "backup" };
+  | { do: "backup" | "restore_box" };
 export type State = "waiting" | "running" | "done" | "rolled_back" | "failed" | "rejected";
 export type Preview = {
   effects: string[];
@@ -52,7 +52,14 @@ export type Status = {
   apps: App[];
   waiting: Change[];
   problems: { app: string | null; text: string; since: number }[];
-  backup: { last_good: number | null; next: number | null; skipped: Record<string, string> } | null;
+  backup: {
+    to: string;
+    last_good: number | null;
+    next: number | null;
+    skipped: Record<string, string>;
+    failed: string | null;
+    password_saved: boolean;
+  } | null;
 };
 export type Manifest = {
   name: string;
@@ -68,7 +75,7 @@ export type Manifest = {
   secrets?: Record<string, { generate?: number; about?: string }>;
   services: Record<string, { image: string; data?: string[] }>;
 };
-export type Copy = { id: string; at: number; change: number | null; version: string };
+export type Copy = { id: string; at: number; change: number | null; version: string; kept: "here" | "backup" };
 export type AppDetail = {
   app: App;
   file: string;
@@ -99,6 +106,8 @@ type Api = {
   add_agent: [{ name: string }, { token: string }];
   remove_agent: [{ name: string }, unknown];
   sign_out: [{}, unknown];
+  backup_password: [{}, { value: string }];
+  saved_backup_password: [{}, unknown];
   sign_in: [{ password: string }, { token: string }];
   set_up: [{ code: string; password: string }, { token: string }];
 };
@@ -124,7 +133,19 @@ export const whenSignedOut = (fn: () => void) => {
 };
 
 const reads: Op[] = ["status", "app", "changes", "change", "agents"];
+/** Something else has the app for a moment. Waiting is all there is to do, so do it quietly. */
+class Busy extends Error {}
 export async function ask<O extends Op>(op: O, body: Ask<O>): Promise<Answer<O>> {
+  for (let tries = 1; ; tries++) {
+    try {
+      return await once(op, body);
+    } catch (e) {
+      if (!(e instanceof Busy) || tries === 15) throw e;
+      await new Promise((again) => setTimeout(again, 1000));
+    }
+  }
+}
+async function once<O extends Op>(op: O, body: Ask<O>): Promise<Answer<O>> {
   const token = session.get();
   const reply = await fetch("/api", {
     method: "POST",
@@ -142,6 +163,7 @@ export async function ask<O extends Op>(op: O, body: Ask<O>): Promise<Answer<O>>
     signedOut();
     throw new SignedOut(message);
   }
+  if (reply.status === 409) throw new Busy(message);
   if (reply.status === 404) throw new NotFound(message);
   if (!answer || reply.status === 503 || reply.status === 504) throw new Unreachable(message);
   throw Error(message);

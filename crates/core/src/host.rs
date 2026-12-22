@@ -34,13 +34,38 @@ pub trait Host: Send + Sync + 'static {
 
     /// Copies the disk of a stopped app. A copy is complete or absent.
     fn copy(&self, app: &str, id: &str) -> Result;
-    /// Replaces the disk of a stopped app by a copy. The copy stays.
+    /// Replaces the disk of a stopped app by a copy. The copy stays. Makes the disk if there is
+    /// none.
     fn restore(&self, app: &str, id: &str) -> Result;
     /// Whether this copy is still here.
     fn has_copy(&self, app: &str, id: &str) -> bool;
     fn delete_copy(&self, app: &str, id: &str) -> Result;
     /// Deletes the app's disk and copies.
     fn erase(&self, app: &str) -> Result;
+
+    // The backup, kept elsewhere. Only one of these runs at a time.
+
+    /// Gets the repository ready: makes it if there is none and removes stale locks. A folder that
+    /// isn't on another disk, such as an unplugged one, is an error.
+    fn open_backup(&self, to: &Repository) -> Result;
+    /// Stores one record, with the copy of an app's disk that goes with it. Gives its id.
+    fn back_up(
+        &self,
+        to: &Repository,
+        disk: Option<(&str, &str)>,
+        record: &str,
+        progress: &dyn Fn(&str),
+    ) -> Result<String>;
+    fn backups(&self, to: &Repository) -> Result<Vec<Snapshot>>;
+    /// The record that was stored with a backup.
+    fn backup_record(&self, to: &Repository, id: &str) -> Result<String>;
+    /// Makes the disk in a backup into the app's copy `copy`. The app needn't have a disk yet.
+    fn fetch_back(&self, to: &Repository, id: &str, app: &str, copy: &str) -> Result;
+    /// Keeps 7 daily, 4 weekly and 6 monthly backups of each of these apps, and `None` the box's own
+    /// record. Those of other apps stay as they are.
+    fn prune_backups(&self, to: &Repository, apps: &[Option<String>]) -> Result;
+    /// Reads part of the backup back, to know that it is sound.
+    fn check_backup(&self, to: &Repository) -> Result;
 
     /// Only the simulation can.
     fn fault(&self, _app: &str, _fault: Fault) -> Result {
@@ -67,6 +92,27 @@ pub struct Fetched {
     pub user: String,
     /// Folders the image says hold data.
     pub volumes: Vec<String>,
+}
+/// Where the backup is and what opens it. None of it goes on a command line.
+#[derive(Clone, PartialEq)]
+pub struct Repository {
+    /// A folder, or any other restic address.
+    pub to: String,
+    pub password: String,
+    /// Credentials for the address, as environment variables.
+    pub env: BTreeMap<String, String>,
+}
+impl std::fmt::Debug for Repository {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Repository")
+    }
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Snapshot {
+    pub id: String,
+    /// `None` for the box's own record.
+    pub app: Option<String>,
+    pub at: i64,
 }
 /// All it takes to start an app.
 #[derive(Debug, Clone, PartialEq)]

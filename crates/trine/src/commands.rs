@@ -89,6 +89,9 @@ pub fn run(command: &Command, args: &Args) -> Result {
     }
 }
 fn action(name: &str, args: &Args) -> Result<Action> {
+    if name == "backup" {
+        return Ok(Action::Backup);
+    }
     let app = args.words[0].clone();
     Ok(match name {
         "apply" => {
@@ -122,7 +125,10 @@ fn propose(args: &Args, action: Action) -> Result {
     if args.has("preview") {
         return look(args.has("json"), Request::Preview { action });
     }
-    let reason = why(args)?;
+    let reason = match action {
+        Action::Backup if !args.has("why") => "Asked for a backup now.".into(),
+        _ => why(args)?,
+    };
     let client = Client::agent()?;
     let change = client.propose(action, reason)?;
     proposed(args, &client, change)
@@ -140,11 +146,14 @@ fn proposed(args: &Args, client: &Client, change: Change) -> Result {
 }
 /// Tells each step, then how it ended and what comes next.
 pub fn follow(json: bool, client: &Client, change: Change) -> Result {
+    follow_for(json, client, change, FOLLOW)
+}
+pub fn follow_for(json: bool, client: &Client, change: Change, time: Duration) -> Result {
     let first = change.clone();
     if !json {
         println!("Change {}: {}", change.id, show::what(&change));
     }
-    let change = client.follow(change, FOLLOW, |step| {
+    let change = client.follow(change, time, |step| {
         if !json {
             println!("{}", show::step(&first, step.at, &step.text));
         }
@@ -179,6 +188,9 @@ fn ending(client: &Client, change: &Change) -> String {
             )
         }
         State::Running => format!("Still going. Follow it with: trine wait {id}\n"),
+        State::Failed if change.app.is_none() => {
+            "It didn't work. The steps above say why. Then: trine status\n".into()
+        }
         State::RolledBack => format!(
             "It didn't work. {}\nThe steps above say why, and `trine logs {app}` may say more. Know the reason before you try again.\n",
             as_before(client, app)

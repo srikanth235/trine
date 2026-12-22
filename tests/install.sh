@@ -121,8 +121,19 @@ follow trine undo "$(trine changes web --json | python3 -c 'import json,sys; pri
 healthy
 pid=$(process)
 
+step "a backup to another disk, under the engine's sandbox"
+# /share is a disk of its own.
+printf '[backup]\nto = "/share/backup"\n' >>/etc/trine/config.toml
+systemctl restart trine-engine
+sleep 3
+follow trine backup --why "Before the upgrade"
+test -f /share/backup/config
+trine status | grep -i backup
+healthy
+pid=$(process)
+
 step "install the same package again"
-apt-get install -y --reinstall ./trine-amd64.deb >apt.out 2>&1 || { cat apt.out; false; }
+apt-get install -y --reinstall -o Dpkg::Options::=--force-confold ./trine-amd64.deb >apt.out 2>&1 || { cat apt.out; false; }
 sleep 3
 healthy
 test "$(process)" = "$pid"
