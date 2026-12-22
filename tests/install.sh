@@ -53,6 +53,9 @@ trap 'echo "FAILED at line $LINENO"; journalctl --no-pager --quiet --lines=60 -u
 export DEBIAN_FRONTEND=noninteractive
 password="a password of the owner"
 step() { echo; echo "== $*"; }
+# `set -e` overlooks a `!`, so this says what should no longer be so.
+no() { if "$@"; then echo "still true: $*"; return 1; fi; }
+running() { grep -qx 'trine.*' /proc/[0-9]*/comm 2>/dev/null; }
 ask() { curl -fsS -H "Authorization: Bearer ${token:-}" -d "$1" http://localhost:7474/api; }
 field() { python3 -c 'import json,sys; print(json.load(sys.stdin)[sys.argv[1]])' "$1"; }
 page() { curl -fsS --max-time 20 -H "Host: web.localhost:7474" http://127.0.0.1:7474/; }
@@ -146,14 +149,14 @@ trine doctor
 
 step "remove keeps the data, purge deletes it"
 apt-get remove -y trine >apt.out 2>&1 || { cat apt.out; false; }
-! systemctl is-active --quiet trine-app@web
-! systemctl is-active --quiet trine-engine
-! pgrep -f trine
+no systemctl is-active --quiet trine-app@web
+no systemctl is-active --quiet trine-engine
+no running
 test -f /var/lib/trine/trine.db
 test -f /var/lib/trine/apps/web/disk
 apt-get purge -y trine >apt.out 2>&1 || { cat apt.out; false; }
-! test -e /var/lib/trine
-! test -e /etc/trine/config.toml
+no test -e /var/lib/trine
+no test -e /etc/trine/config.toml
 echo "all of it worked"
 R
 chmod +x "$dir/run"
