@@ -28,9 +28,16 @@ struct App {
     manifest: Mutex<Manifest>,
     db: Mutex<Connection>,
     key: String,
-    sessions: Mutex<HashMap<String, Instant>>,
+    sessions: Mutex<HashMap<String, Session>>,
     tickets: Mutex<HashMap<String, Instant>>,
     operations: tokio::sync::Mutex<()>,
+}
+/// Browsers send cookies to every port of a host, so guest apps on 127.0.0.1 receive ours.
+/// The cookie therefore only opens site previews. The API needs the session token, which the
+/// console sends in a header and no other port can read.
+struct Session {
+    view: String,
+    expires: Instant,
 }
 type Shared = Arc<App>;
 type Error = (StatusCode, Json<Value>);
@@ -61,6 +68,34 @@ fn cookie(h: &HeaderMap) -> &str {
         .find_map(|s| s.trim().strip_prefix("trine="))
         .unwrap_or("")
 }
+fn is_site(path: &str) -> bool {
+    path.starts_with("/api/vms/") && path.ends_with("/site")
+}
+fn allowed(sessions: &HashMap<String, Session>, h: &HeaderMap, site: bool) -> bool {
+    sessions.contains_key(header(h, "x-trine-session"))
+        || (site && sessions.values().any(|s| s.view == cookie(h)))
+}
+#[test]
+fn cookie_only_opens_sites() {
+    let sessions = HashMap::from([(
+        "token".to_owned(),
+        Session {
+            view: "view".into(),
+            expires: Instant::now() + Duration::from_secs(9),
+        },
+    )]);
+    let with = |name: &'static str, value: &'static str| {
+        let mut h = HeaderMap::new();
+        h.insert(name, value.parse().unwrap());
+        h
+    };
+    let cookie = with("cookie", "other=1; trine=view");
+    assert!(allowed(&sessions, &cookie, true) && !allowed(&sessions, &cookie, false));
+    assert!(allowed(&sessions, &with("x-trine-session", "token"), false));
+    assert!(!allowed(&sessions, &with("x-trine-session", "view"), false));
+    assert!(!allowed(&sessions, &with("cookie", "trine=token"), true));
+    assert!(!allowed(&sessions, &HeaderMap::new(), true));
+}
 async fn guard(State(a): State<Shared>, req: Request, next: Next) -> Response {
     let h = req.headers();
     let path = req.uri().path();
@@ -73,13 +108,13 @@ async fn guard(State(a): State<Shared>, req: Request, next: Next) -> Response {
     }
     if path.starts_with("/api/") && !matches!(path, "/api/login" | "/api/ticket") {
         let mut sessions = a.sessions.lock().unwrap();
-        sessions.retain(|_, t| *t > Instant::now());
-        if !sessions.contains_key(cookie(h)) {
+        sessions.retain(|_, s| s.expires > Instant::now());
+        if !allowed(&sessions, h, is_site(path)) {
             return error(StatusCode::UNAUTHORIZED, "Connect to your Pi to continue.")
                 .into_response();
         }
     }
-    let site = path.starts_with("/api/vms/") && path.ends_with("/site");
+    let site = is_site(path);
     let mut r = next.run(req).await;
     for (name, value) in [
         ("cache-control", "no-store"),
@@ -132,26 +167,32 @@ async fn login(State(a): State<Shared>, Json(v): Json<Value>) -> Result<Response
     {
         return Err(denied());
     }
-    let token = random()?;
-    a.sessions
-        .lock()
-        .unwrap()
-        .insert(token.clone(), Instant::now() + Duration::from_secs(28800));
+    let (token, view) = (random()?, random()?);
+    a.sessions.lock().unwrap().insert(
+        token.clone(),
+        Session {
+            view: view.clone(),
+            expires: Instant::now() + Duration::from_secs(28800),
+        },
+    );
     Ok((
         [(
             "set-cookie",
-            format!("trine={token}; Path=/api; HttpOnly; SameSite=Strict; Max-Age=28800"),
+            format!("trine={view}; Path=/api/vms; HttpOnly; SameSite=Strict; Max-Age=28800"),
         )],
-        Json(json!({"ok":true})),
+        Json(json!({"session":token})),
     )
         .into_response())
 }
 async fn logout(State(a): State<Shared>, h: HeaderMap) -> impl IntoResponse {
-    a.sessions.lock().unwrap().remove(cookie(&h));
+    a.sessions
+        .lock()
+        .unwrap()
+        .remove(header(&h, "x-trine-session"));
     (
         [(
             "set-cookie",
-            "trine=; Path=/api; HttpOnly; SameSite=Strict; Max-Age=0",
+            "trine=; Path=/api/vms; HttpOnly; SameSite=Strict; Max-Age=0",
         )],
         Json(json!({"ok":true})),
     )
