@@ -374,7 +374,7 @@ impl Engine {
         }
     }
     fn last_words(&self, id: u64, app: &str) {
-        let lines = self.host.logs(app, 3).unwrap_or_default();
+        let lines = self.logs_since(id, app, 3).unwrap_or_default();
         if !lines.is_empty() {
             let lines: Vec<_> = lines.into_iter().map(|line| self.cut(&line.text)).collect();
             self.note(id, &format!("The last it wrote: {}", lines.join(" / ")));

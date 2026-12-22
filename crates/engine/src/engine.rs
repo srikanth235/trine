@@ -522,10 +522,9 @@ impl Engine {
         Ok(copies)
     }
     fn logs(&self, name: &str, lines: u32) -> Answer {
-        self.present(name)?;
+        let born = self.present(name)?.born;
         let logs = self
-            .host
-            .logs(name, lines.clamp(1, 1000))
+            .logs_since(born, name, lines.clamp(1, 1000))
             .map_err(internal)?;
         let cut = self.redactor().map_err(internal)?;
         let lines = logs
@@ -537,6 +536,19 @@ impl Engine {
             })
             .collect();
         Ok(Reply::Logs { lines })
+    }
+    /// What the app wrote since that change. The journal also holds what an app that had its name
+    /// before wrote, and Trine has forgotten that one's secrets when it was erased.
+    pub(crate) fn logs_since(
+        &self,
+        change: u64,
+        app: &str,
+        lines: u32,
+    ) -> Result<Vec<LogLine>, String> {
+        let since = self.store.change(change)?.map_or(0, |c| c.0.created);
+        let mut logs = self.host.logs(app, lines)?;
+        logs.retain(|line| line.at >= since);
+        Ok(logs)
     }
     fn catalog(&self) -> Result<Reply, String> {
         let installed = self.store.apps()?;
