@@ -1,9 +1,0 @@
-[Unit]
-Description=Forgejo private submission socket
-[Socket]
-ListenStream=/run/trine-mail.sock
-SocketMode=0660
-SocketGroup=kvm
-RemoveOnStop=yes
-[Install]
-WantedBy=sockets.target

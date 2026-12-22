@@ -1,9 +1,0 @@
-[Unit]
-Description=Trine private outbound feed socket
-[Socket]
-ListenStream=/run/trine-feed.sock
-SocketMode=0660
-SocketGroup=kvm
-RemoveOnStop=yes
-[Install]
-WantedBy=sockets.target

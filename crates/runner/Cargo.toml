@@ -1,0 +1,12 @@
+[package]
+name = "trine-runner"
+description = "Runs one app's microVM"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+trine-core = { workspace = true }
+serde_json.workspace = true
+krun = { package = "libkrun", version = "=2.0.0", features = ["blk"] }

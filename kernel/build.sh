@@ -1,0 +1,26 @@
+#!/bin/bash
+# Builds the guest kernel. Usage: kernel/build.sh OUTPUT_DIR
+set -euo pipefail
+version=6.18.70
+sha256=92226180b2aebb92a50e71842f84d94d032ac5bbca38adbb9fd975ddeba4c31c
+here=$(cd "$(dirname "$0")" && pwd)
+out=$(mkdir -p "$1" && cd "$1" && pwd)
+work=${KERNEL_WORK:-$(mktemp -d)}
+mkdir -p "$work"
+cd "$work"
+if [ ! -d "linux-$version" ]; then
+    curl -fsSL --retry 3 "https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-$version.tar.xz" -o linux.tar.xz
+    echo "$sha256  linux.tar.xz" | sha256sum -c -
+    tar xf linux.tar.xz
+fi
+cd "linux-$version"
+export KBUILD_BUILD_USER=trine KBUILD_BUILD_HOST=trine KBUILD_BUILD_TIMESTAMP='1970-01-01'
+make -s allnoconfig KCONFIG_ALLCONFIG="$here/config"
+missing=$(grep -E '^CONFIG_[A-Z0-9_]+=y' "$here/config" | while read -r line; do grep -qx "$line" .config || echo "$line"; done)
+if [ -n "$missing" ]; then
+    printf 'The kernel dropped these options:\n%s\n' "$missing" >&2
+    exit 1
+fi
+make -s -j"$(nproc)" vmlinux
+objcopy --strip-debug vmlinux "$out/vmlinux"
+ls -lh "$out/vmlinux"

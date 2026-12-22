@@ -1,0 +1,46 @@
+name: Check
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  code:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+  vm:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+      - run: rustup target add x86_64-unknown-linux-musl
+      - uses: actions/cache@v4
+        id: kernel
+        with:
+          path: build/vmlinux
+          key: kernel-${{ hashFiles('kernel/**') }}
+      - if: steps.kernel.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq flex bison bc libelf-dev
+          kernel/build.sh build
+      - run: |
+          cargo build --locked --release -p trine-guest --target x86_64-unknown-linux-musl
+          cargo build --locked --release -p trine-runner
+          packaging/initramfs.sh target/x86_64-unknown-linux-musl/release/trine-guest build/initramfs
+      - name: Boot a VM
+        run: |
+          ls -l /dev/kvm
+          sudo tests/boot.sh build/vmlinux build/initramfs target/release/trine-runner 2>&1 | tee boot.log
+          exit ${PIPESTATUS[0]}
+      - if: always()
+        run: echo "::notice title=boot::$(tail -c 1500 boot.log | sed ':a;N;$!ba;s/%/%25/g;s/\n/%0A/g')"
