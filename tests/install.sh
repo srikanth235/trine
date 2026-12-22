@@ -138,7 +138,7 @@ digest=$(sed 's/.*"\(sha256:[0-9a-f]*\)".*/\1/' /share/shipped/refs.json)
 trine catalog vaultwarden | sed "s/^\(image = \"[^\"]*\)\"/\1@$digest\"/" >vaultwarden.toml
 grep "$digest" vaultwarden.toml
 follow trine apply vaultwarden.toml --why "To keep passwords"
-curl -fsS --max-time 20 -H "Host: vaultwarden.localhost:7474" http://127.0.0.1:7474/ | grep -i "<title>"
+curl -fsS --max-time 20 -H "Host: vaultwarden.localhost:7474" http://127.0.0.1:7474/ | grep "Vaultwarden Web</title>"
 follow trine remove vaultwarden --why "The box is small"
 
 step "apps go on running when the engine and the web server restart"
