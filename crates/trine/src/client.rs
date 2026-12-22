@@ -1,0 +1,199 @@
+//! Sends requests to the engine: over its socket on the box itself, or over HTTP from elsewhere.
+use std::{
+    env, fs,
+    io::{BufRead, BufReader, Write},
+    os::unix::{fs::PermissionsExt, net::UnixStream},
+    path::PathBuf,
+    thread,
+    time::{Duration, Instant},
+};
+use trine_core::{
+    api::{Action, Change, Code, Envelope, Failure, Reply, Request, State, Step},
+    config::Config,
+    paths::Paths,
+};
+
+pub type Result<T> = std::result::Result<T, Failure>;
+
+#[derive(Clone)]
+pub struct Client {
+    way: Way,
+    token: String,
+}
+#[derive(Clone)]
+enum Way {
+    Socket(PathBuf),
+    Http(String),
+}
+const PATIENCE: Duration = Duration::from_secs(60);
+
+pub fn internal(message: String) -> Failure {
+    Failure {
+        code: Code::Internal,
+        message,
+    }
+}
+pub fn unexpected() -> Failure {
+    internal(
+        "Trine gave an answer that this command doesn't know. Are both the same version?".into(),
+    )
+}
+fn set(name: &str) -> Option<String> {
+    env::var(name).ok().filter(|v| !v.is_empty())
+}
+
+impl Client {
+    /// Without a token, for signing in.
+    pub fn nobody() -> Self {
+        let way = match set("TRINE_URL") {
+            Some(url) => Way::Http(url.trim_end_matches('/').into()),
+            None => Way::Socket(
+                set("TRINE_SOCKET").map_or_else(|| Paths::default().engine(), PathBuf::from),
+            ),
+        };
+        Self {
+            way,
+            token: String::new(),
+        }
+    }
+    pub fn agent() -> Result<Self> {
+        Ok(Self::nobody().with(token()?))
+    }
+    pub fn with(mut self, token: String) -> Self {
+        self.token = token;
+        self
+    }
+    /// A refusal is an error here, not a reply.
+    pub fn send(&self, request: Request) -> Result<Reply> {
+        let text = match &self.way {
+            Way::Socket(path) => self.over_socket(path, request),
+            Way::Http(url) => self.over_http(url, request),
+        }?;
+        match serde_json::from_str(&text) {
+            Ok(Reply::Error(failure)) => Err(failure),
+            Ok(reply) => Ok(reply),
+            Err(_) => Err(unexpected()),
+        }
+    }
+    fn over_socket(&self, path: &PathBuf, request: Request) -> Result<String> {
+        let away = |e: std::io::Error| {
+            internal(format!(
+                "Can't reach Trine at {}: {e}. Is it running here? `systemctl status trine-engine` tells. From another computer, set TRINE_URL to the dashboard's address.",
+                path.display()
+            ))
+        };
+        let mut stream = UnixStream::connect(path).map_err(away)?;
+        stream.set_read_timeout(Some(PATIENCE)).map_err(away)?;
+        let mut line = serde_json::to_string(&Envelope {
+            token: self.token.clone(),
+            request,
+        })
+        .expect("requests are plain data");
+        line.push('\n');
+        stream.write_all(line.as_bytes()).map_err(away)?;
+        let mut reply = String::new();
+        BufReader::new(stream).read_line(&mut reply).map_err(away)?;
+        Ok(reply)
+    }
+    fn over_http(&self, url: &str, request: Request) -> Result<String> {
+        let away = |e: ureq::Error| {
+            internal(format!(
+                "Can't reach Trine at {url}: {e}. Check TRINE_URL, and that the box is on."
+            ))
+        };
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .timeout_global(Some(PATIENCE))
+            // Errors have a reply in the body too.
+            .http_status_as_error(false)
+            // A redirect could take the token to another place.
+            .max_redirects(0)
+            .build()
+            .into();
+        let body = serde_json::to_string(&request).expect("requests are plain data");
+        let mut post = agent
+            .post(format!("{url}/api"))
+            .header("Content-Type", "application/json");
+        if !self.token.is_empty() {
+            post = post.header("Authorization", format!("Bearer {}", self.token));
+        }
+        post.send(body)
+            .and_then(|mut reply| reply.body_mut().read_to_string())
+            .map_err(away)
+    }
+
+    pub fn change(&self, id: u64) -> Result<Change> {
+        self.expect_change(Request::Change { id })
+    }
+    pub fn propose(&self, action: Action, reason: String) -> Result<Change> {
+        self.expect_change(Request::Propose { action, reason })
+    }
+    pub fn expect_change(&self, request: Request) -> Result<Change> {
+        match self.send(request)? {
+            Reply::Change(change) => Ok(change),
+            _ => Err(unexpected()),
+        }
+    }
+    /// Waits until the change is final, waits for the owner, or `limit` has passed.
+    /// Each step is told once, as it happens.
+    pub fn follow(
+        &self,
+        mut change: Change,
+        limit: Duration,
+        mut tell: impl FnMut(&Step),
+    ) -> Result<Change> {
+        let end = Instant::now() + limit;
+        let mut told = 0;
+        loop {
+            for step in change.steps.iter().skip(told) {
+                tell(step);
+            }
+            told = change.steps.len();
+            if change.state != State::Running || Instant::now() >= end {
+                return Ok(change);
+            }
+            thread::sleep(Duration::from_millis(500));
+            change = self.change(change.id)?;
+        }
+    }
+}
+
+/// Where people open the dashboard, as well as this command can know.
+pub fn dashboard() -> String {
+    set("TRINE_URL").unwrap_or_else(|| {
+        Config::load(&Paths::default().config)
+            .unwrap_or_default()
+            .url
+    })
+}
+
+pub fn token_file() -> Option<PathBuf> {
+    set("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .or_else(|| Some(PathBuf::from(set("HOME")?).join(".config")))
+        .map(|dir| dir.join("trine/token"))
+}
+/// Empty when there is none. The engine then says that one is needed.
+fn token() -> Result<String> {
+    if let Some(token) = set("TRINE_TOKEN") {
+        return Ok(token);
+    }
+    let Some(path) = token_file() else {
+        return Ok(String::new());
+    };
+    let text = match fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(String::new()),
+        Err(e) => return Err(internal(format!("{}: {e}", path.display()))),
+    };
+    if fs::metadata(&path).is_ok_and(|m| m.permissions().mode() & 0o077 != 0) {
+        eprintln!(
+            "Warning: others can read your token. Run: chmod 600 {}",
+            path.display()
+        );
+    }
+    Ok(text.trim().into())
+}
+
+/// What to do when the engine doesn't know the caller.
+pub const NO_TOKEN: &str =
+    "An agent needs a token. The owner makes one here with: trine agent add NAME --save";
