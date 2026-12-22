@@ -26,7 +26,7 @@ type Result<T = ()> = std::result::Result<T, String>;
 const STAND_IN: IpAddr = IpAddr::V4(std::net::Ipv4Addr::new(127, 0, 0, 9));
 const REFS: &str = "refs.json";
 /// Everything is slow in an emulated box.
-const LONG: u64 = 60;
+const LONG: u64 = 120;
 
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
@@ -369,6 +369,8 @@ fn apart() -> Result {
     let pid = answer("systemctl show -P MainPID trine-app@shut.service");
     let user = answer(&format!("stat -c %u /proc/{pid}"));
     check(user != "0", "the VM isn't root's")?;
+    let other = answer("stat -c %u /run/trine/apps/front");
+    check(user != other, "each app has a user of its own")?;
     let connect = "import socket,sys; socket.socket(socket.AF_UNIX).connect(sys.argv[1])";
     let as_user = |user: &str, script: &str| {
         shell(&format!(

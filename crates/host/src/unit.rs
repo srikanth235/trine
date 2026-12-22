@@ -1,6 +1,7 @@
 //! An app's systemd unit and its journal.
-use crate::run::run;
+use crate::{disks::failed, registry::digest, run::run};
 use serde_json::Value;
+use std::{fs, path::PathBuf};
 use trine_core::{api::LogLine, host::Result, manifest::is_name};
 
 fn name(app: &str) -> String {
@@ -36,12 +37,30 @@ pub fn state(app: &str) -> Result<State> {
     )
     .map(|said| read(&said))
 }
+/// systemd would give all instances of a unit the same throwaway user, so each needs a name of its
+/// own. User names have at most 31 letters, one less than apps, so long ones are cut. App names
+/// can't have an underscore, so a cut name is never another app's.
+fn user(app: &str) -> String {
+    if app.len() <= 27 {
+        return format!("app-{app}");
+    }
+    let hash = digest(app.as_bytes());
+    let hash = hash.trim_start_matches("sha256:");
+    format!("app-{}_{}", &app[..18], &hash[..8])
+}
 pub fn start(app: &str, memory_mib: u32) -> Result {
     let unit = name(app);
+    // What differs between apps is added to the unit file they share.
+    let folder = PathBuf::from(format!("/run/systemd/system/{unit}.d"));
+    let file = folder.join("app.conf");
+    let user = user(app);
+    let text = format!("[Service]\nUser={user}\nMemoryMax={memory_mib}M\n");
+    fs::create_dir_all(&folder)
+        .and_then(|_| fs::write(&file, text))
+        .map_err(failed(&file))?;
+    run("systemctl", &["daemon-reload"])?;
     // It may have used up its restarts. That is over once someone starts it.
     let _ = run("systemctl", &["reset-failed", &unit]);
-    let memory = format!("MemoryMax={memory_mib}M");
-    run("systemctl", &["set-property", "--runtime", &unit, &memory])?;
     run("systemctl", &["start", &unit]).map(drop)
 }
 /// The unit asks the guest first. Also calls off a restart that systemd has planned.
@@ -137,6 +156,14 @@ mod tests {
         ] {
             assert_eq!(read(said), means, "{said}");
         }
+    }
+    #[test]
+    fn every_app_has_its_own_user() {
+        assert_eq!(user("web"), "app-web");
+        let long = "a-very-long-name-for-an-app-one";
+        let other = "a-very-long-name-for-an-app-two";
+        assert_ne!(user(long), user(other));
+        assert!(user(long).len() <= 31 && user(long).contains('_'));
     }
     #[test]
     fn journal_lines() {

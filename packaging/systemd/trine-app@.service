@@ -20,7 +20,8 @@ TimeoutStopSec=100
 Restart=always
 RestartSec=2
 
-# A user of its own for each app, which exists while the app runs.
+# A user of its own for each app, which exists while the app runs. The engine adds its name (User=)
+# and MemoryMax= in /run/systemd/system/trine-app@<app>.service.d. Without a name, all would share one.
 DynamicUser=yes
 SupplementaryGroups=kvm
 UMask=0007
@@ -61,7 +62,6 @@ ProtectKernelTunables=yes
 ProtectProc=invisible
 ProcSubset=pid
 
-# The engine sets MemoryMax to what the app's file says, and a little more.
 OOMPolicy=stop
 LimitCORE=0
 LimitNOFILE=4096
