@@ -167,17 +167,12 @@ fn ending(client: &Client, change: &Change) -> String {
     match change.state {
         State::Done => done(client, change),
         State::Waiting => {
-            let mut why = change.preview.needs_approval.clone();
-            why.extend(
+            format!(
+                "Waiting for the owner (\"you\" below). Nothing has happened yet.\n{}Tell the owner what you want and why, and to decide at {}. Don't look for a way around it.\nThen: trine wait {id}\n",
                 change
                     .preview
-                    .asks
+                    .needs_approval
                     .iter()
-                    .map(|(name, about)| format!("The owner has to type in {name}: {about}")),
-            );
-            format!(
-                "Waiting for the owner. Nothing has happened yet.\n{}Tell the owner what you want and why, and to decide at {}. Don't look for a way around it.\nThen: trine wait {id}\n",
-                why.iter()
                     .map(|w| format!("  {}\n", show::clean(w)))
                     .collect::<String>(),
                 dashboard(),
@@ -185,7 +180,8 @@ fn ending(client: &Client, change: &Change) -> String {
         }
         State::Running => format!("Still going. Follow it with: trine wait {id}\n"),
         State::RolledBack => format!(
-            "It didn't work, and everything is back as it was before.\nFind out why before you try again: trine logs {app}\n"
+            "It didn't work. {}\nThe steps above say why, and `trine logs {app}` may say more. Know the reason before you try again.\n",
+            as_before(client, app)
         ),
         State::Failed => format!(
             "It didn't work, and putting things back didn't either. {app} needs a look now: trine app {app}\n"
@@ -193,6 +189,16 @@ fn ending(client: &Client, change: &Change) -> String {
         State::Rejected => {
             "Turned down. Leave it, unless the owner asks for something else.\n".into()
         }
+    }
+}
+/// How things are after a change that was put back. The app may have been unwell before it too.
+pub fn as_before(client: &Client, app: &str) -> String {
+    match client.send(Request::App { app: app.into() }) {
+        Ok(Reply::App(detail)) => format!(
+            "{app} is as it was before the change: {}.",
+            show::health(detail.app.health)
+        ),
+        _ => format!("{app} isn't installed, as before."),
     }
 }
 /// Saves the caller from asking for the app right after.

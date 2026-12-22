@@ -8,7 +8,7 @@ After a start it has 3 minutes for that.
 
 | You see | Cause | Do |
 |---|---|---|
-| Exit 137, "out of memory", "Killed" | `memory` is too small | Raise `memory` by half, or double it when it is small. Not more than the box has free |
+| Down again and again. Exit 137, "Out of memory", "Killed" | `memory` is too small | Raise `memory` by half, or double it when it is small. Not more than the box has free |
 | Broken since a change | That change | `trine undo ID`, or fix the one setting if the logs name it |
 | Unwell, no recent change, worked before | It hangs | `trine restart NAME`, once. If it comes back, look for the reason in the logs |
 | "corrupt", "checksum", "invalid page", "malformed" | Damaged data | `trine restore NAME COPY`, with the newest copy from before the first such error |
@@ -20,12 +20,14 @@ After a start it has 3 minutes for that.
 | "address already in use" | Two services on one port | Move one by its own setting. They share one loopback |
 | Logs fine, but not healthy | `web.port` or `web.health` is wrong, or needs signing in | Find the port and a health path in the app's docs |
 | "database files are incompatible" | Major version of the database changed | Back to the old tag |
-| No such tag, manifest unknown | Wrong image name or tag | Check it with the registry |
+| "doesn't exist" for an image | Wrong image name or tag | Check it with the registry |
 
 **Restart or change?** A restart that helps once is fine. If the same thing comes back, a restart is not the fix.
 
 **Which copy?** Copies "before change N" are from right before it, nightly ones from the night. Take the newest from
 before the trouble began, and tell the owner what is lost since. If that one is bad too, take the one before it.
+A copy brings the file of its time along, with the old `memory` and versions. If it fails for a reason that you had
+fixed since, such as too little memory, it is put back: tell the owner, because Trine can't restore the data alone.
 
 **Undo or fix forward?** Undo when the owner needs the app now, when you don't know the reason, or when data may be
 harmed. Fix forward when the logs name one setting.

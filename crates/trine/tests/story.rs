@@ -125,7 +125,9 @@ fn a_broken_update_goes_back_by_itself() {
     let preview = a.wants(0, &["apply", &file, "--preview"]);
     assert!(preview.contains("from version 1.2 to 1.3") && preview.contains("needs no approval"));
     let out = a.wants(4, &["apply", &file, "--why", "Update to 1.3"]);
-    assert!(out.contains("back as it was before") && out.contains("trine logs notes"));
+    assert!(
+        out.contains("as it was before the change: healthy") && out.contains("trine logs notes")
+    );
     assert!(
         a.wants(0, &["logs", "notes"])
             .contains("migration 118 failed")

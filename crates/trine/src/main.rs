@@ -91,7 +91,7 @@ fn run(command: &'static Command, rest: &[String]) -> ExitCode {
             if json {
                 commands::print_json(&Reply::Error(failure));
             } else {
-                eprintln!("{}", failure.message);
+                eprintln!("{}", failure.message.trim_end());
                 if failure.code == Code::SignIn && !for_owner {
                     eprintln!("{}", client::NO_TOKEN);
                 }

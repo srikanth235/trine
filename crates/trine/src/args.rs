@@ -139,7 +139,8 @@ Example: trine apply miniflux.toml --preview
         usage: "NAME KEY --new --why \"…\"",
         about: "Replaces a secret's value: Trine makes it, or asks the owner for it",
         more: "You never give or see a value. For a secret that the file says to `generate`, Trine makes a
-new one. For any other, the dashboard asks the owner to type it.
+new one. For any other, the dashboard asks the owner to type it. A database keeps the password
+that it was made with, so a new one locks its app out.
 
 Example: trine secret miniflux admin --new --why \"The old password was shared\"",
         words: (2, 2),
@@ -150,7 +151,8 @@ Example: trine secret miniflux admin --new --why \"The old password was shared\"
         name: "restore",
         usage: "NAME COPY --why \"…\"",
         about: "Puts an app's data and file back to a saved copy",
-        more: "`trine app NAME` lists the copies. The present data is copied first, so this can be undone.
+        more: "`trine app NAME` lists the copies. The file of that time comes back too, with its versions,
+memory and settings. The present data is copied first, so this can be undone.
 
 Example: trine restore miniflux 2026-12-01-1 --why \"The database is damaged since the crash\"",
         words: (2, 2),

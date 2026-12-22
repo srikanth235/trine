@@ -5,7 +5,7 @@
 use crate::{
     advice,
     client::{Client, NO_TOKEN, Result, dashboard, unexpected},
-    commands::not_in_catalog,
+    commands::{as_before, not_in_catalog},
     show,
 };
 use serde_json::{Map, Value, json};
@@ -240,7 +240,7 @@ fn tools() -> Value {
         ),
         tool(
             "restore",
-            "Puts an app's data and file back to a saved copy from `app`. What it saved since goes. The present data is copied first, so this can be undone.",
+            "Puts an app's data and file, with its sizes and versions, back to a saved copy from `app`. What it saved since goes. The present data is copied first, so this can be undone.",
             &harsh,
             json!({"app": app, "copy": {"type": "string", "description": "The copy's id"}, "why": why}),
             &["app", "copy", "why"]
@@ -435,11 +435,16 @@ fn follow(client: &Client, change: Change) -> Result<(Value, String)> {
             dashboard()
         ),
         State::Running => format!("Still going. Call `wait` with id {id}."),
-        State::RolledBack => "It didn't work, and everything is back as it was before. Find out why with `logs` before you try again.".into(),
+        State::RolledBack => format!(
+            "It didn't work. {} The steps say why, and `logs` may say more. Know the reason before you try again.",
+            as_before(client, app)
+        ),
         State::Failed => format!(
             "It didn't work, and putting things back didn't either. {app} needs a look now: `app` and `logs`."
         ),
-        State::Rejected => "Turned down. Leave it, unless the owner asks for something else.".into(),
+        State::Rejected => {
+            "Turned down. Leave it, unless the owner asks for something else.".into()
+        }
     };
     let text = format!("{}{next}\n", show::change(&change));
     Ok((json!(Reply::Change(change)), text))

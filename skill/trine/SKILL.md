@@ -31,7 +31,7 @@ under `/var/lib/trine`. `trine COMMAND --help` explains each command.
    | 0 | Done and healthy | Verify |
    | 1, 2 | Refused, or typed wrong | Read the message, correct it |
    | 3 | Waits for the owner | Tell the owner, see below |
-   | 4 | Put back, failed, or turned down | Read `trine logs NAME` before another try |
+   | 4 | Didn't work and was put back, or turned down | Find the reason in the steps and logs before another try |
    | 5 | Still going | `trine wait ID` |
 
 5. Verify what the owner asked for, not only the health: `trine status`, and the logs if something was wrong.
@@ -47,10 +47,11 @@ Afterwards give the owner the address and how to sign in the first time.
 
 **Fix.** Read [references/fixing.md](references/fixing.md). It goes from what you see to what to change.
 
-**Go back.** `trine undo ID` takes the app and its data to before that change.
-`trine restore NAME COPY` takes them to a saved copy, listed by `trine app NAME`.
-Both lose what the app saved since then, so say so before you do it. Both can be undone.
-Prefer them to fixing forward when it worked before, the cause is a change or damaged data, and little was saved since.
+**Go back.** `trine undo ID` takes back an app's newest change. When that change altered what runs (a version,
+a setting, the services), the data goes back too, to right before it. Otherwise the data stays as it is.
+`trine restore NAME COPY` puts back a saved copy, listed by `trine app NAME`: the data, and the file of that time.
+Tell the owner what is lost since before you do either. The state you leave is copied first, so both can be undone.
+Prefer going back to fixing forward when it worked before, the cause is a change or damaged data, and little was saved since.
 
 **Remove.** `trine remove NAME` keeps the data. `trine erase NAME` deletes it for good and needs the owner.
 Only erase when the owner asked for exactly that.
@@ -58,7 +59,7 @@ Only erase when the owner asked for exactly that.
 ## When the owner has to decide
 
 Exit code 3 means that nothing has happened yet. Tell the owner in one message: what you want to do, why, what it
-allows, and that they decide in the dashboard. Then stop. When they say that it is approved, run `trine wait ID`.
+allows, and that they decide in the dashboard. Trine's reasons say "you" and mean the owner. Then stop. When they say that it is approved, run `trine wait ID`.
 
 - Don't look for a way around it: no other image, no split changes, no `sudo`, no direct edits on the box.
 - Don't run `trine approve`, `reject`, `agent` or `set-up`. They are the owner's, and need their password.
