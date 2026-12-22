@@ -23,8 +23,8 @@ use trine_host::Machines;
 type Result<T = ()> = std::result::Result<T, String>;
 
 const REFS: &str = "refs.json";
-/// Everything is slow in an emulated box. An engine gives an app 3 minutes on a real one.
-const PATIENCE: Duration = Duration::from_secs(900);
+/// Everything is many times slower in an emulated box. An engine gives an app 3 minutes on a real one.
+const PATIENCE: Duration = Duration::from_secs(2400);
 
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();

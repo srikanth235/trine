@@ -66,7 +66,8 @@ Unknown fields are errors. `trine check FILE` finds mistakes without asking the 
 
 - Services reach each other by name, as in compose. They share one loopback: two can't listen on the same port.
 - Only folders in `data` are kept. Look through the image's docs for every path it writes to that matters.
-  Postgres: `/var/lib/postgresql/data` up to 17, `/var/lib/postgresql` from 18 on.
+  Postgres: `/var/lib/postgresql/data` up to 17, `/var/lib/postgresql` from 18 on. Check where its image puts `PGDATA`.
+- `web.health` is asked with `Host: localhost` and without signing in. A protected API answers 401; pick another path.
 - Everything outside is blocked until `outbound` lists it. An app that works alone needs no network.
   List single places when they are known, `https` when the app fetches from anywhere.
 - To use another app's port: that app has `provides = { smtp = 587 }`, this one `uses = ["smtp"]` and connects to
@@ -91,9 +92,23 @@ curl -s -o /dev/null -w '%{http_code}\n' -H "Authorization: Bearer $T" \
 
 ## First sign-in
 
-Best: the app makes an admin from `env`, with a generated secret. Next best: the first visitor signs up; then say so in
-`first_use`, and have the owner do it right away. Never write a default password in the file without telling the owner
-to change it.
+Best: the app makes an admin from `env`, with a generated secret.
+
+Many apps give the admin account to whoever opens them first, or start with a default password. Don't leave that open.
+Run the app's own command line or API from a script in `files`, before the web page is up:
+
+```toml
+[services.app]
+command = ["sh", "/trine/start.sh"]   # `files` can't be run as programs, so name the shell
+```
+
+The script makes the account, then ends with `exec` and the image's usual command (read it from the image or its
+Dockerfile). If it needs the running app, start the app on another port first: nothing outside reaches it. Then stop it,
+write a marker in a `data` folder, and start it on the real port. Some entrypoints ignore `command`; check that yours
+passes it on.
+
+Only if the app offers no way at all: the first visitor signs up. Say so in `first_use`, and have the owner do it right
+away. Never write a default password in the file without telling the owner to change it.
 
 ## Updating
 
