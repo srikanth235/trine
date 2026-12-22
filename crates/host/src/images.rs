@@ -297,10 +297,18 @@ mod tests {
             let json = serde_json::to_string(&stored).unwrap();
             fs::write(images.file(digest).unwrap().with_extension("json"), json).unwrap();
         }
+        // An index that leads to each. No registry is asked, or this would fail.
+        let indexes = ["c", "d"].map(|c| format!("sha256:{}", c.repeat(64)));
+        for (index, digest) in indexes.iter().zip(&digests) {
+            fs::write(images.index(index).unwrap(), digest).unwrap();
+            let image = Image::parse(&format!("nowhere.invalid/x:1@{index}")).unwrap();
+            assert_eq!(images.fetch(&image, &|_| {}).unwrap().digest, *digest);
+        }
         images.keep(&digests[..1]).unwrap();
         assert!(images.stored(&digests[0]).unwrap().is_some());
         assert!(images.stored(&digests[1]).unwrap().is_none());
-        assert_eq!(fs::read_dir(&dir).unwrap().count(), 2);
+        assert!(images.index(&indexes[0]).unwrap().exists());
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 3);
         assert!(images.keep(&["../x".into()]).is_err());
         fs::remove_dir_all(dir).unwrap();
     }
