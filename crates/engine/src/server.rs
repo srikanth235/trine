@@ -71,9 +71,8 @@ pub fn serve(engine: &Arc<Engine>, listener: &UnixListener) {
             open: open.clone(),
             user,
         };
-        std::thread::spawn(move || {
-            let _ = talk(&engine, &mut stream, place.user);
-        });
+        // Without a thread the connection just closes.
+        let _ = std::thread::Builder::new().spawn(move || talk(&engine, &mut stream, &place));
     }
 }
 /// A connection's place in the count.
@@ -122,14 +121,14 @@ fn send(stream: &mut UnixStream, reply: &Reply) -> io::Result<()> {
     line.push(b'\n');
     stream.write_all(&line)
 }
-fn talk(engine: &Arc<Engine>, stream: &mut UnixStream, user: u32) -> io::Result<()> {
+fn talk(engine: &Arc<Engine>, stream: &mut UnixStream, place: &Place) -> io::Result<()> {
     let mut rest = vec![];
     while let Some(line) = next_line(stream, &mut rest)? {
         if line.len() > LONGEST {
             return send(stream, &refusal(Code::Invalid, "That request is too long."));
         }
         let reply = match serde_json::from_slice::<Envelope>(&line) {
-            Ok(envelope) => catch_unwind(AssertUnwindSafe(|| engine.handle(envelope, user)))
+            Ok(envelope) => catch_unwind(AssertUnwindSafe(|| engine.handle(envelope, place.user)))
                 .unwrap_or_else(|_| {
                     refusal(
                         Code::Internal,

@@ -23,6 +23,9 @@ pub struct App {
     /// Whether it should run.
     pub wanted: bool,
     pub removed: bool,
+    /// An agent decided how it runs, and the owner hasn't approved that yet. It only matters when
+    /// the app gets more reach.
+    pub unseen: bool,
     /// The change that installed it. It tells apart two apps that had the same name, one after the
     /// other was erased.
     pub born: u64,
