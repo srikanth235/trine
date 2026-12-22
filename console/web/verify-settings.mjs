@@ -37,8 +37,14 @@ try {
   });
   await page.getByText("Healthy", { exact: true }).nth(3).waitFor();
   assert.equal(page.url(), origin + "/");
+  const session={"X-Trine-Session":await page.evaluate(()=>localStorage.getItem("trine-session"))};
+  const change={...session,Origin:origin,"X-Trine":"1"};
+  const visit=async hash=>{
+    await page.goto(origin+"/#/"+hash);
+    await page.locator("main h1").first().waitFor();
+  };
 
-  const state=async()=>await (await page.request.get(origin+"/api/state")).json();
+  const state=async()=>await (await page.request.get(origin+"/api/state",{headers:session})).json();
   let snap=await state();
   const ids=snap.vms.map(v=>v.id);
   assert.deepEqual(ids,[1,2,3,4,5,6]);
@@ -62,7 +68,7 @@ try {
     return json.data??json;
   };
   const portal=async()=>{
-    const reply=await page.request.get(origin+"/api/settings");
+    const reply=await page.request.get(origin+"/api/settings",{headers:session});
     assert.equal(reply.status(),200);
     return reply.json();
   };
@@ -76,29 +82,32 @@ try {
   const commands=await service("command");
   console.log("OpenCode config and commands reachable",typeof config,Array.isArray(commands));
   const modal=page.getByRole("dialog");
-  await button("Apps").click();
-  const show=async name=>{
-    await button(name).click();
-    await modal.waitFor();
-    await page.getByText("Loading settings…").waitFor({state:"hidden"});
-    assert.equal(await modal.getByRole("alert").count(),0);
+  const main=page.locator("main");
+  const files=async()=>{
+    await visit("apps/6/files");
+    await page.getByLabel("File contents",{exact:true}).waitFor();
+    assert.equal(await main.getByRole("alert").count(),0);
+  };
+  const secrets=async()=>{
+    await visit("access");
+    await page.getByText("Loading secrets…").waitFor({state:"hidden"});
+    assert.equal(await main.getByRole("alert").count(),0);
   };
   const path="../../secure/verify/";
-  await show("Configuration files");
+  await files();
   if(!Object.keys(first.files).length){
     await button("Use example").click();
     await page.screenshot({path:path+"files.png"});
     await button("Discard edits").click();
   }
-  await button("Close settings").click();
-  await show("Shared secrets");
+  await secrets();
   await button("New secret").click();
   await page.setViewportSize({width:390,height:844});
   assert(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1));
   await page.screenshot({path:path+"new-secret.png"});
   await page.setViewportSize({width:1360,height:990});
-  await button("Close settings").click();
-  console.log("Desktop and mobile settings dialogs passed");
+  await button("Cancel").click();
+  console.log("Desktop and mobile settings screens passed");
   if(process.argv.includes("--exercise")){
     assert.equal(Object.keys(first.files).length,0,"An existing file is managed, skipping live file writes");
     const name="review"+crypto.randomUUID().slice(0,8);
@@ -109,7 +118,7 @@ try {
     const prompt="Review the following without making changes. $ARGUMENTS";
     const revised="Check the tests for $ARGUMENTS. Do not edit files.";
     const one=crypto.randomUUID(),two=one+crypto.randomUUID();
-    const request=async data=>page.request.post(origin+"/api/manage",{headers:{Origin:origin,"X-Trine":"1"},data});
+    const request=async data=>page.request.post(origin+"/api/manage",{headers:change,data});
     const wait=async(previous,targets)=>{
       for(let i=0;i<100;i++){
         await page.waitForTimeout(800);
@@ -129,7 +138,8 @@ try {
     const commit=async(label,targets)=>{
       const previous=(await portal()).revision;
       const response=page.waitForResponse(r=>r.url()===origin+"/api/manage");
-      await modal.locator("button[type=submit]").click();
+      const scope=await modal.count()?modal:main;
+      await scope.locator("button[type=submit]").click();
       const r=await response;
       assert(r.ok(),"Portal rejected "+label+" HTTP "+r.status());
       await modal.waitFor({state:"hidden"});
@@ -137,8 +147,8 @@ try {
       console.log(label,"passed. Restarted VMs",targets.join(",")||"none");
     };
     const remove=async p=>{
-      await show("Configuration files");
-      await modal.getByRole("combobox").selectOption(p);
+      await files();
+      await main.locator(".file-list button").filter({hasText:p}).click();
       await button("Remove file").click();
       await commit("Confirm removal",[6]);
     };
@@ -147,14 +157,14 @@ try {
       assert([400,409,502].includes(r.status()),"Expected refusal");
     };
     const grant=async(id,key)=>{
-      await show("Shared secrets");
+      await secrets();
       await button("Grant "+name).click();
       await modal.getByRole("combobox").selectOption(String(id));
       await page.getByLabel("Environment variable",{exact:true}).fill(key);
       await commit("Grant access",[id]);
     };
     const revoke=async i=>{
-      await show("Shared secrets");
+      await secrets();
       await button("Revoke "+name+" from "+snap.vms.find(v=>v.id===i).name).click();
       await commit("Revoke access",[i]);
     };
@@ -191,17 +201,17 @@ try {
       await denied({op:"save_file",path:"opencode.json",body:'{"server":{}}'});
       await denied({op:"grant",name,id:6,variable:"OPENCODE_PASSWORD"});
       if(!process.argv.includes("--secrets-only")){
-      await show("Configuration files");
+      await files();
       await field.fill("{");
-      await modal.locator("button[type=submit]").click();
-      await modal.getByRole("alert").waitFor();
+      await main.locator("button[type=submit]").click();
+      await main.getByRole("alert").waitFor();
       await field.fill(content);
       await commit("Save and restart",[6]);
       assert(matches(await service("config"),marker),"OpenCode did not load managed JSON");
       console.log("OpenCode API confirmed the managed JSON value");
       await denied({op:"delete_file",path:"opencode.json"},first.revision);
-      await show("Configuration files");
-      await modal.getByRole("combobox").selectOption("");
+      await files();
+      await button("New command").click();
       await page.getByLabel("Command name").fill(name);
       await field.fill(prompt);
       await commit("Save and restart",[6]);
@@ -213,8 +223,8 @@ try {
         console.log("OpenCode returned the custom command once with the expected template");
       };
       await check(prompt);
-      await show("Configuration files");
-      await modal.getByRole("combobox").selectOption(file);
+      await files();
+      await main.locator(".file-list button").filter({hasText:file}).click();
       await field.fill(revised);
       await commit("Save and restart",[6]);
       await check(revised);
@@ -231,7 +241,7 @@ try {
       assert(!matches(cleaned,marker)&&!matches(cleaned,name));
       console.log("Verified both removals in OpenCode");
       }
-      await show("Shared secrets");
+      await secrets();
       await button("New secret").click();
       await page.getByLabel("Secret name").fill(name);
       await page.getByLabel("Secret value").fill(one);
@@ -243,7 +253,7 @@ try {
       console.log("Live delete guard and variable conflict checks passed");
       if(!process.argv.includes("--no-shell"))await shell(one.length);
       await grant(5,variable+"_ALT");
-      await show("Shared secrets");
+      await secrets();
       if(first.secrets.length===0)await page.screenshot({path:path+"grants.png"});
       await button("Rotate "+name).click();
       await page.getByLabel("Secret value").fill(two);
@@ -252,7 +262,7 @@ try {
       await revoke(5);
       await revoke(6);
       if(!process.argv.includes("--no-shell"))await shell(0);
-      await show("Shared secrets");
+      await secrets();
       await button("Delete "+name).click();
       await commit("Delete secret",[]);
     }finally{

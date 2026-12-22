@@ -4,11 +4,13 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "tsc --noEmit && vite build"
+    "build": "tsc --noEmit && vite build",
+    "pi": "node fake-pi.mjs",
+    "dev": "node fake-pi.mjs --dev",
+    "test": "pnpm build && node flows.mjs actions && node flows.mjs layouts"
   },
   "dependencies": {
     "@base-ui/react": "^1.0.0",
-    "lucide-react": "^0.562.0",
     "react": "^19.2.0",
     "react-dom": "^19.2.0"
   },

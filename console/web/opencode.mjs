@@ -37,8 +37,14 @@ try {
   });
   await page.getByText("Healthy", { exact: true }).nth(3).waitFor();
   assert.equal(page.url(), origin + "/");
+  const session={"X-Trine-Session":await page.evaluate(()=>localStorage.getItem("trine-session"))};
+  const change={...session,Origin:origin,"X-Trine":"1"};
+  const visit=async hash=>{
+    await page.goto(origin+"/#/"+hash);
+    await page.locator("main h1").first().waitFor();
+  };
 
-  const state=async()=>await (await page.request.get(origin+"/api/state")).json();
+  const state=async()=>await (await page.request.get(origin+"/api/state",{headers:session})).json();
   let snap=await state();
   const ids=snap.vms.map(v=>v.id);
   assert.deepEqual(ids,[1,2,3,4,5,6]);
@@ -73,17 +79,15 @@ try {
     if(!trial||!/^[a-zA-Z0-9_-]+$/.test(trial))throw Error("Unexpected session format "+Object.keys(reply).join(","));
     console.log("Created an empty session for the persistence check.");
   }
-  await button("Apps").click();
-  await page.getByText("Open workspace",{exact:true}).waitFor();
+  await visit("apps");
   const path="../../opencode/verify/";
   await page.screenshot({path:path+"apps.png",fullPage:true});
-  for(const n of ["Git","Local mail","Miniflux","OpenCode"]){
-    await button("Environment "+n).click();
-    const modal=page.getByRole("dialog");
-    await modal.waitFor();
+  for(const id of [3,4,5,6]){
+    await visit("apps/"+id+"/environment");
+    await page.getByText("Saved variables").waitFor();
     await page.getByText("Loading names…").waitFor({state:"hidden"});
-    assert.equal(await modal.getByRole("alert").count(),0);
-    if(n==="OpenCode"){
+    assert.equal(await page.locator("main").getByRole("alert").count(),0);
+    if(id===6){
       await page.screenshot({path:path+"environment.png"});
       await page.setViewportSize({width:390,height:844});
       await page.waitForTimeout(350);
@@ -91,12 +95,11 @@ try {
       await page.screenshot({path:path+"mobile-env.png"});
       await page.setViewportSize({width:1360,height:990});
     }
-    await button("Cancel").click();
   }
-  const names=async(id)=>{const res=await page.request.get(origin+"/api/vms/"+id+"/environment");assert(res.ok());return await res.json()};
+  const names=async(id)=>{const res=await page.request.get(origin+"/api/vms/"+id+"/environment",{headers:session});assert(res.ok());return await res.json()};
   const keyName="TRIAL_"+Date.now();
   if(process.argv.includes("--exercise")){
-    const bad=await page.request.post(origin+"/api/manage",{headers:{Origin:origin,"X-Trine":"1"},data:{kind:"environment",id:6,set:{OPENCODE_PASSWORD:"forbidden"},remove:[]}});
+    const bad=await page.request.post(origin+"/api/manage",{headers:change,data:{kind:"environment",id:6,set:{OPENCODE_PASSWORD:"forbidden"},remove:[]}});
     assert.equal(bad.status(),400);
     const before=await names(6);
     const other=await names(5);
@@ -120,10 +123,9 @@ try {
       await button("Save and restart").click();
       const r=await resp;
       if(!r.ok())throw Error("Change rejected: HTTP "+r.status());
-      await page.getByRole("dialog").waitFor({state:"hidden"});
     };
-    await button("Environment OpenCode").click();
-    await page.getByLabel("Input format").selectOption("bulk");
+    await visit("apps/6/environment");
+    await button("Paste .env").click();
     await page.locator("textarea").fill("# literal test\n"+keyName+"="+secret+"=x$\n"+keyName+"_TWO='one two'");
     await save();
     const next=await waitForJob(vm.pid);
@@ -133,7 +135,7 @@ try {
     assert.deepEqual(await names(5),other);
     assert(!JSON.stringify(after).includes(secret));
     console.log("Bulk add, reserved key rejection, hidden values and VM separation verified.");
-    await button("Environment OpenCode").click();
+    await visit("apps/6/environment");
     await button("Remove "+keyName).click();
     await button("Remove "+keyName+"_TWO").click();
     await save();
@@ -151,5 +153,5 @@ try {
   }
   await context.close();
   assert.deepEqual(errors,[]);
-  console.log("Environment dialogs, desktop and mobile passed.");
+  console.log("Environment screens, desktop and mobile passed.");
 } finally { await browser.close(); }
