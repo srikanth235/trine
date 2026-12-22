@@ -61,18 +61,15 @@ pub(crate) fn asker(you: &Actor) -> Result<&str, Failure> {
 fn one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
-/// Agents tend to change quotes and spaces as they copy, and to leave out the beginning. That alters
-/// nothing for who reads it.
-pub(crate) fn same(a: &str, b: &str) -> bool {
+/// Whether an agent passed on Trine's own words. They tend to change quotes and spaces as they copy,
+/// and to leave out the beginning. That alters nothing for who reads it. Another number does.
+pub(crate) fn same(given: &str, right: &str) -> bool {
     let plain = |text: &str| {
         one_line(text)
             .replace(['\u{2018}', '\u{2019}'], "'")
             .replace(['\u{201c}', '\u{201d}'], "\"")
     };
-    let without = |text: String| match text.strip_prefix(MARK).and_then(|t| t.split_once(": ")) {
-        Some((id, rest)) if id.bytes().all(|b| b.is_ascii_digit()) => rest.to_owned(),
-        _ => text,
-    };
-    let plain = |text: &str| without(plain(text));
-    plain(a) == plain(b)
+    let (given, right) = (plain(given), plain(right));
+    let words = right.split_once(": ").map(|(_, words)| words);
+    given == right || words == Some(&given)
 }

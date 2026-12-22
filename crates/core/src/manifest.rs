@@ -113,12 +113,11 @@ impl std::fmt::Display for Size {
 impl std::str::FromStr for Size {
     type Err = String;
     fn from_str(text: &str) -> Result<Self, String> {
-        let (number, unit) = text.split_at(text.len().saturating_sub(1));
-        let mib = number.parse::<u32>().ok().and_then(|n| match unit {
-            "M" => Some(n),
-            "G" => n.checked_mul(1024),
+        let mib = match (text.strip_suffix('M'), text.strip_suffix('G')) {
+            (Some(n), _) => n.parse().ok(),
+            (_, Some(n)) => n.parse::<u32>().ok().and_then(|n| n.checked_mul(1024)),
             _ => None,
-        });
+        };
         mib.filter(|n| *n > 0)
             .map(|mib| Size { mib })
             .ok_or_else(|| format!("\"{text}\" is not a size. Write it like 512M or 2G."))
@@ -548,6 +547,8 @@ ready = 5432
             ("name = \"miniflux\"", "name = \"trine\"", "app name"),
             ("name = \"miniflux\"", "name = \"../x\"", "app name"),
             ("\"512M\"", "\"512\"", "512M or 2G"),
+            ("\"512M\"", "\"5é\"", "512M or 2G"),
+            ("\"512M\"", "\"\"", "512M or 2G"),
             ("\"https\"", "\"example.com\"", "host:port"),
             ("\"https\"", "\"10.0.0.1:443\"", "host:port"),
             ("\"db\"]", "\"cache\"]", "not another service"),

@@ -510,6 +510,7 @@ impl Engine {
             let to = self.repository()?.ok_or("Backups aren't set up.")?;
             self.host.open_backup(&to)?;
             self.host.forget_backups(&to, app)?;
+            self.store.forget_remotes(app)?;
         }
         self.store
             .edit_change(id, |_, hidden| hidden.touched = true)?;

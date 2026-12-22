@@ -107,6 +107,11 @@ fn app(stream: UnixStream) {
         "/head" => to
             .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 1234\r\n\r\n")
             .unwrap(),
+        "/private" => to
+            .write_all(
+                b"HTTP/1.1 200 OK\r\nReferrer-Policy: no-referrer\r\nContent-Length: 0\r\n\r\n",
+            )
+            .unwrap(),
         "/upload" => {
             let length: u64 = asked
                 .lines()
@@ -344,6 +349,41 @@ fn an_app_cant_make_a_browser_use_another_app() {
     assert!(
         from("Sec-Fetch-Mode: navigate\r\nSec-Fetch-Dest: document\r\n")
             .starts_with("HTTP/1.1 200")
+    );
+}
+#[test]
+fn an_app_cant_write_to_another_when_the_browser_says_only_where_it_comes_from() {
+    let b = start();
+    let post = |headers: &str| {
+        b.ask(&format!(
+            "POST /echo-headers HTTP/1.1\r\nHost: notes.localhost:PORT\r\nConnection: close\r\nContent-Length: 0\r\n{headers}\r\n"
+        ))
+    };
+    for from in ["http://eve.localhost:PORT", "null"] {
+        let answer = post(&format!("Origin: {from}\r\n"));
+        assert!(answer.starts_with("HTTP/1.1 403"), "{from}: {answer}");
+        let answer = b.get(
+            "notes.localhost:PORT",
+            "/socket",
+            &format!("Connection: Upgrade\r\nUpgrade: websocket\r\nOrigin: {from}\r\n"),
+        );
+        assert!(answer.starts_with("HTTP/1.1 403"), "{from}: {answer}");
+    }
+    for fine in [
+        "",
+        "Origin: http://notes.localhost:PORT\r\n",
+        // Signing in elsewhere ends with a form from there. No cookies come with it.
+        "Origin: https://id.example.org\r\n",
+        "Origin: null\r\nSec-Fetch-Site: same-origin\r\n",
+    ] {
+        let answer = post(fine);
+        assert!(answer.starts_with("HTTP/1.1 200"), "{fine}: {answer}");
+    }
+    // Then an app's own forms say where they come from.
+    let page = b.get("notes.localhost:PORT", "/private", "");
+    assert!(
+        page.contains("same-origin") && !page.contains("no-referrer"),
+        "{page}"
     );
 }
 #[test]

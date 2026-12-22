@@ -19,6 +19,11 @@ pub fn clean(text: &str, max: usize) -> String {
         None => line,
     }
 }
+/// A name, path or address that an agent or an image chose, marked as a value. Without that, one
+/// could read as part of Trine's own sentence.
+pub fn quoted(text: &str, max: usize) -> String {
+    format!("`{}`", clean(text, max).replace('`', "'"))
+}
 /// Like `2026-12-22 14:03 UTC`.
 pub fn time(unix: i64) -> String {
     let (days, seconds) = (unix.div_euclid(86400), unix.rem_euclid(86400));

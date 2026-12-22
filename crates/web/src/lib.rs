@@ -131,7 +131,7 @@ async fn answer(server: &Server, request: Request<Incoming>, peer: SocketAddr) -
         }) => {
             server
                 .proxy
-                .pass(request, &app, scheme, &dashboard, peer)
+                .pass(request, &server.site, &app, scheme, &dashboard, peer)
                 .await
         }
     }

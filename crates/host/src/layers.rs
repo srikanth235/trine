@@ -305,11 +305,12 @@ impl<R: Read> Read for Capped<R> {
             io::Error::other("The image is damaged: what describes a file is too long.")
         })?;
         self.next.set(next);
-        self.left = self.left.checked_sub(n as u64).ok_or_else(|| {
-            io::Error::other("The image is too big. Unpacked, it may be 64 GB at most.")
-        })?;
+        self.left = self.left.checked_sub(n as u64).ok_or_else(too_big)?;
         Ok(n)
     }
+}
+fn too_big() -> io::Error {
+    io::Error::other("The image is too big. Unpacked, it may be 64 GB at most.")
 }
 /// Layers say how they are packed, not always truthfully. Their first bytes can't be wrong.
 fn open(path: &Path, left: u64) -> io::Result<Capped<Box<dyn Read>>> {
@@ -338,6 +339,8 @@ pub fn merge(layers: &[PathBuf], to: impl Write) -> io::Result<()> {
         let next = from.next.clone();
         next.set(LONGEST_ABOUT);
         let mut archive = Archive::new(from);
+        // The holes of sparse files are written out in full, but aren't read from the layer.
+        let mut holes: u64 = 0;
         for (index, entry) in archive.entries()?.enumerate() {
             let mut entry = entry?;
             tree.add(layer, index, &mut entry)?;
@@ -348,8 +351,10 @@ pub fn merge(layers: &[PathBuf], to: impl Write) -> io::Result<()> {
                 _ => entry.size(),
             };
             next.set(stored.saturating_add(511 + LONGEST_ABOUT));
+            holes = holes.saturating_add(entry.size().saturating_sub(stored));
         }
-        left = archive.into_inner().left;
+        let read = archive.into_inner();
+        left = read.left.checked_sub(holes).ok_or_else(too_big)?;
     }
 
     let mut out = Builder::new(to);
@@ -681,5 +686,60 @@ mod tests {
                 .unwrap();
         }
         assert!(error(one(out)).contains("too many"));
+    }
+    #[test]
+    fn the_holes_of_a_sparse_file_count() {
+        // One hole and nothing stored: a few hundred bytes for a file of any size.
+        let sparse = |size: u64| {
+            let mut header = Header::new_gnu();
+            header.set_entry_type(EntryType::GNUSparse);
+            header.set_mode(0o644);
+            header.set_uid(0);
+            header.set_gid(0);
+            header.set_size(0);
+            header.as_mut_bytes()[0] = b'a';
+            // As GNU writes a number that is too big for octal digits: a flag and the bytes.
+            let mut number = [0; 12];
+            number[0] = 0x80;
+            number[4..].copy_from_slice(&size.to_be_bytes());
+            let gnu = header.as_gnu_mut().unwrap();
+            gnu.sparse[0].offset = number;
+            gnu.sparse[0].numbytes = *b"00000000000\0";
+            gnu.realsize = number;
+            header.set_cksum();
+            let mut out = Builder::new(vec![]);
+            out.append(&header, io::empty()).unwrap();
+            out.into_inner().unwrap()
+        };
+        /// Holds this much, so that a mistake ends the test and doesn't fill the disk.
+        struct Small(usize);
+        impl Write for Small {
+            fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+                let left = self.0.checked_sub(data.len());
+                self.0 = left.ok_or(io::ErrorKind::StorageFull)?;
+                Ok(data.len())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        let merged = |layers: &[u64]| {
+            let paths: Vec<_> = (0..layers.len())
+                .map(|n| {
+                    std::env::temp_dir().join(format!("trine-sparse-{n}-{}", std::process::id()))
+                })
+                .collect();
+            for (path, size) in paths.iter().zip(layers) {
+                fs::write(path, sparse(*size)).unwrap();
+            }
+            let result = merge(&paths, Small(1 << 24));
+            paths.iter().for_each(|path| fs::remove_file(path).unwrap());
+            result
+        };
+        assert!(merged(&[1 << 20]).is_ok());
+        for layers in [&[1 << 50][..], &[40 << 30, 40 << 30]] {
+            let error = merged(layers).unwrap_err().to_string();
+            assert!(error.contains("too big"), "{layers:?}: {error}");
+        }
     }
 }

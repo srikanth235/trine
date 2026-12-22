@@ -7,7 +7,7 @@ use crate::{
     policy::{self, Past, Plan, Target, World},
     record::{App, Saved, copy_id},
     store::{Hidden, Store, account_of},
-    text::{Redactor, clean},
+    text::{Redactor, clean, quoted},
     wake::Memory,
     watch::Seen,
 };
@@ -560,10 +560,18 @@ impl Engine {
             None => no_change(id),
         }
     }
-    /// Fills in what depends on the present.
+    /// Fills in what depends on the present. Nobody may hold `busy` here.
     fn shown(&self, mut changes: Vec<Change>) -> Result<Vec<Change>, String> {
         let apps = self.store.apps()?;
+        // Read after the changes were, so that one that ended meanwhile isn't missed.
+        let held: Vec<_> = lock(&self.busy).values().filter_map(|w| w.change).collect();
         for change in &mut changes {
+            // Until its app is free again, it isn't over: whoever hears that it is may want to
+            // make the next change at once.
+            if held.contains(&change.id) {
+                change.state = State::Running;
+                change.finished = None;
+            }
             let app = change.app.as_ref().and_then(|name| apps.get(name));
             change.can_undo = can_undo(change, app);
             let name = change.app.as_deref().or(change.action.app());
@@ -680,7 +688,7 @@ impl Engine {
             by,
             &format!(
                 "Brings back every app from the backup in {}.",
-                clean(to, 200)
+                quoted(to, 200)
             ),
             &["Whoever wrote that backup chose what the apps run."],
         );
@@ -1042,6 +1050,7 @@ impl Engine {
                     hidden.before = current;
                 })
                 .map_err(internal)?;
+            drop(busy);
             return self.change(id);
         }
         for (name, value) in given {
@@ -1079,7 +1088,7 @@ impl Engine {
         self.begin(id, &change.by, Some(ready))
     }
     fn reject(&self, you: &Actor, id: u64, reason: &str) -> Answer {
-        let _busy = lock(&self.busy);
+        let busy = lock(&self.busy);
         let (change, _) = self.waiting(id)?;
         let who = match you {
             Actor::Owner => "The owner",
@@ -1096,6 +1105,7 @@ impl Engine {
             format!("{who} turned it down: {reason}")
         };
         self.turn_down(id, &why).map_err(internal)?;
+        drop(busy);
         self.change(id)
     }
 

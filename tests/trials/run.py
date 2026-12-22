@@ -236,7 +236,7 @@ def run(name, job, model, out):
         env = {k: v for k, v in os.environ.items()
                if not k.startswith("TRINE_") and k not in ("CLAUDE_CODE_USER_EMAIL", "CLAUDE_CODE_SESSION_ID")}
         env.update(PATH=f"{folder / 'bin'}:{env['PATH']}", TRINE_URL=box.url, TRINE_TOKEN=box.agent)
-        subprocess.run(["trine", "skill", "install", "claude"], check=True, capture_output=True,
+        subprocess.run(["trine", "install-skill", "claude"], check=True, capture_output=True,
                        env={**env, "CLAUDE_CONFIG_DIR": str(agent / ".claude")},
                        executable=folder / "bin/trine")
         for file, text in job.get("files", {}).items():

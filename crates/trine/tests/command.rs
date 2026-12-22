@@ -484,3 +484,60 @@ fn the_skill_goes_where_the_agent_looks() {
     let skill = folder.0.join(".claude/skills/trine");
     assert!(skill.join("SKILL.md").is_file() && skill.join("references/fixing.md").is_file());
 }
+
+/// Everything it says to this input, which then ends.
+fn mcp_answers(input: &[u8]) -> Vec<Value> {
+    let (_folder, socket) = engine(|_| {
+        thread::sleep(std::time::Duration::from_millis(100));
+        change("done")
+    });
+    let mut child = trine(&socket, "t")
+        .arg("mcp")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(input).unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success());
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(text.is_empty() || text.ends_with('\n'), "half a line");
+    text.lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect()
+}
+const PING: &str = r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#;
+
+#[test]
+fn mcp_answers_what_was_asked_before_the_input_ended() {
+    let ask = |id| json!({"jsonrpc": "2.0", "id": id, "method": "tools/call", "params": {"name": "change", "arguments": {"id": 7}}});
+    let asked: String = (0..30).map(|id| format!("{}\n", ask(id))).collect();
+    let answers = mcp_answers(asked.as_bytes());
+    assert_eq!(answers.len(), 30);
+    assert!(answers.iter().all(|a| a["result"]["isError"] == false));
+}
+#[test]
+fn mcp_answers_nonsense_and_goes_on() {
+    let batch = format!("[{PING}]");
+    for (nonsense, code) in [
+        (&b"\xff\xfe"[..], -32700),
+        (b"{", -32700),
+        (batch.as_bytes(), -32600),
+        (b"5", -32600),
+    ] {
+        let answers = mcp_answers(&[nonsense, b"\n", PING.as_bytes(), b"\n"].concat());
+        assert_eq!(answers.len(), 2, "{answers:?}");
+        assert_eq!(answers[0]["error"]["code"], code, "{answers:?}");
+        assert_eq!(answers[1]["id"], 1);
+    }
+}
+#[test]
+fn mcp_only_cancels_what_is_under_way() {
+    let cancel =
+        json!({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 1}});
+    let slow = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "change", "arguments": {"id": 7}}});
+    let early = format!("{cancel}\n{PING}\n");
+    assert_eq!(mcp_answers(early.as_bytes()).len(), 1);
+    let meanwhile = format!("{slow}\n{cancel}\n");
+    assert_eq!(mcp_answers(meanwhile.as_bytes()).len(), 0);
+}

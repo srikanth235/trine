@@ -6,7 +6,7 @@
 //! believed: effects come from the comparison.
 use crate::{
     record::{App, Held, Link, Saved, copy_id},
-    text::{clean, is_hidden, time},
+    text::{clean, is_hidden, quoted, time},
 };
 use std::collections::{BTreeMap, BTreeSet};
 use trine_core::{
@@ -99,7 +99,7 @@ pub fn plan(
     };
     let current = world.apps.get(&name);
     if let Action::Erase { backup, .. } = action {
-        return erasing(world, name, current, *backup, action, by);
+        return erasing(world, name, current, *backup, by);
     }
     let mut data = None;
     let mut target = match (action, manifest) {
@@ -548,12 +548,21 @@ fn gains(world: &World, current: Option<&App>, target: &App, returning: bool) ->
             needs.push(format!("It sets the value of the secret `{name}`."));
         }
     }
-    if returning {
-        return needs;
-    }
     let Some(current) = current else {
         return needs;
     };
+    // Another app may have connected since this one last ran like that, so also on the way back.
+    let rewires = !rewired(&current.manifest, &target.manifest).is_empty();
+    let users = connected(world, current);
+    if rewires && !users.is_empty() {
+        needs.push(format!(
+            "It changes how the app runs, and {} can send it data.",
+            list(&users)
+        ));
+    }
+    if returning {
+        return needs;
+    }
     for (service, image) in images(&target.manifest) {
         let source = image.source();
         if Image::parse(
@@ -569,19 +578,12 @@ fn gains(world: &World, current: Option<&App>, target: &App, returning: bool) ->
         }
     }
     let networked = |app: &App| !app.manifest.network.outbound.is_empty() || !app.links.is_empty();
-    if !rewired(&current.manifest, &target.manifest).is_empty() {
+    if rewires {
         if networked(current) || networked(target) {
             needs.push("It changes how the app runs, and the app has network access.".into());
         }
         if typed(current) || typed(target) || !asks(target).is_empty() {
             needs.push("It changes how the app runs, and the app has a secret you typed.".into());
-        }
-        let users = connected(world, current);
-        if !users.is_empty() {
-            needs.push(format!(
-                "It changes how the app runs, and {} can send it data.",
-                list(&users)
-            ));
         }
     }
     needs
@@ -676,14 +678,12 @@ fn rewired(old: &Manifest, new: &Manifest) -> Vec<String> {
     }
     found
 }
-/// Names and paths that an agent or an image chose, each marked as a value. Without that, one could
-/// read as part of Trine's own sentence.
 pub fn list(items: &[String]) -> String {
     const SHOWN: usize = 12;
     let mut text = items
         .iter()
         .take(SHOWN)
-        .map(|item| format!("`{}`", clean(item, 80).replace('`', "'")))
+        .map(|item| quoted(item, 80))
         .collect::<Vec<_>>()
         .join(", ");
     if items.len() > SHOWN {
@@ -699,41 +699,45 @@ fn erasing(
     app: String,
     current: Option<&App>,
     backup: bool,
-    action: &Action,
     by: &Actor,
 ) -> Result<Plan> {
-    if backup && !world.in_backup {
-        return invalid(format!(
-            "The backup has nothing of an app called \"{}\".",
-            clean(&app, 40)
-        ));
-    }
     let forever = match current {
         None if !backup => return no_app(&app),
+        None if !world.in_backup => {
+            return invalid(format!(
+                "The backup has nothing of an app called \"{}\".",
+                clean(&app, 40)
+            ));
+        }
         None => format!("Deletes everything the backup has of `{app}`, for good."),
         Some(current) if !current.removed => {
             return invalid(format!(
                 "Remove `{app}` first. Only a removed app can be erased."
             ));
         }
-        // Otherwise an app that gets the name later could turn up behind their connection.
-        Some(current) if !connected(world, current).is_empty() => {
-            return invalid(format!(
-                "{} is still set up to use `{app}`. Take that out of its `uses` first, or remove it.",
-                list(&connected(world, current))
-            ));
-        }
-        Some(_) => {
+        Some(current) => {
+            // Otherwise an app that gets the name later could turn up behind their connection.
+            let mut users = connected(world, current);
+            users.retain(|user| !world.apps[user].removed);
+            if !users.is_empty() {
+                return invalid(format!(
+                    "{} is still set up to use `{app}`. Take that out of its `uses` first, or remove it.",
+                    list(&users)
+                ));
+            }
             let place = match (backup, world.in_backup) {
-                (true, _) => "on this box and in the backup, for good.",
-                (_, true) => "on this box, for good. What is in the backup stays there.",
+                (true, true) => "on this box and in the backup, for good.",
+                (false, true) => "on this box, for good. What is in the backup stays there.",
                 _ => "on this box, for good.",
             };
             format!("Deletes the data of `{app}` and every copy of it {place}")
         }
     };
     Ok(Plan {
-        action: action.clone(),
+        action: Action::Erase {
+            app: app.clone(),
+            backup: backup && world.in_backup,
+        },
         target: Target::Erased,
         data: None,
         fetch: None,
@@ -994,7 +998,8 @@ fn is_linked(user: &App, name: &str, provider: &App) -> bool {
         .get(name)
         .is_some_and(|l| l.app == provider.manifest.name && l.born == provider.born)
 }
-/// The apps that are connected to this one.
+/// The apps that are connected to this one. Also those that were removed: they keep the
+/// connection, and can come back with it.
 fn connected(world: &World, provider: &App) -> Vec<String> {
     let used = |user: &App| {
         user.links
@@ -1002,7 +1007,7 @@ fn connected(world: &World, provider: &App) -> Vec<String> {
             .any(|name| is_linked(user, name, provider))
     };
     let all = world.apps.iter();
-    all.filter(|(_, app)| !app.removed && used(app))
+    all.filter(|(_, app)| used(app))
         .map(|(name, _)| name.clone())
         .collect()
 }

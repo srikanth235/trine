@@ -1,11 +1,16 @@
 //! Passes a request to an app and its answer back, without reading either.
-use crate::{Body, Slot, pages};
+use crate::{
+    Body, Slot, pages,
+    site::{Place, Site},
+};
 use http_body_util::BodyExt;
 use hyper::{
     Method, Request, Response, StatusCode, Uri, Version,
     body::Incoming,
     client::conn::http1,
-    header::{CONNECTION, EXPECT, HeaderMap, HeaderName, HeaderValue, UPGRADE},
+    header::{
+        CONNECTION, EXPECT, HeaderMap, HeaderName, HeaderValue, ORIGIN, REFERRER_POLICY, UPGRADE,
+    },
 };
 use hyper_util::rt::TokioIo;
 use std::{
@@ -34,12 +39,13 @@ impl Proxy {
     pub async fn pass(
         &self,
         mut request: Request<Incoming>,
+        site: &Site,
         app: &str,
         scheme: &'static str,
         dashboard: &str,
         peer: SocketAddr,
     ) -> Response<Body> {
-        if from_another_app(&request) {
+        if from_another_app(&request, site, app) {
             return plain(
                 StatusCode::FORBIDDEN,
                 "Another app's page asked for this. Apps can't use each other.\n",
@@ -90,6 +96,7 @@ impl Proxy {
             });
         } else {
             drop_connection_headers(response.headers_mut());
+            let_forms_say_their_origin(response.headers_mut());
             *response.version_mut() = Version::HTTP_11;
         }
         response.map(|body| body.boxed())
@@ -105,12 +112,34 @@ impl Proxy {
 }
 /// Below a real domain, a browser counts all apps as one site and sends an app's cookies along
 /// when another app's page makes a request. Opening a link is fine. Anything else isn't.
-fn from_another_app(request: &Request<Incoming>) -> bool {
-    let says = |name: &str, value: &str| request.headers().get(name).is_some_and(|v| v == value);
+///
+/// `Sec-Fetch-Site` tells most, but it comes over HTTPS only, and never with a WebSocket. `Origin`
+/// comes with each of those and with everything that writes.
+fn from_another_app(request: &Request<Incoming>, site: &Site, app: &str) -> bool {
+    let headers = request.headers();
+    let says = |name: &str, value: &str| headers.get(name).is_some_and(|v| v == value);
+    let origin = headers.get(ORIGIN).and_then(|v| v.to_str().ok());
+    let elsewhere = match origin.map(|o| o.split_once("://").map_or(o, |(_, host)| host)) {
+        // A page can have this said to hide where it is.
+        Some("null") => !headers.contains_key("sec-fetch-site"),
+        Some(host) => {
+            matches!(site.place(host), Some(Place::App { app: other, .. }) if other != app)
+        }
+        None => false,
+    };
     let opens_a_link = matches!(*request.method(), Method::GET | Method::HEAD)
         && says("sec-fetch-mode", "navigate")
         && says("sec-fetch-dest", "document");
-    says("sec-fetch-site", "same-site") && !opens_a_link
+    elsewhere || says("sec-fetch-site", "same-site") && !opens_a_link
+}
+/// With `no-referrer` a browser says "null" for an app's own forms too, and they would be refused.
+/// `same-origin` tells other sites just as little.
+fn let_forms_say_their_origin(headers: &mut HeaderMap) {
+    if let Some(policy) = headers.get_mut(REFERRER_POLICY)
+        && policy == "no-referrer"
+    {
+        *policy = HeaderValue::from_static("same-origin");
+    }
 }
 /// Makes the request ours to send. Says whether it asks for another protocol, such as WebSocket.
 fn prepare(request: &mut Request<Incoming>, scheme: &'static str, peer: SocketAddr) -> bool {

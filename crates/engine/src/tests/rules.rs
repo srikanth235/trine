@@ -614,6 +614,17 @@ fn a_new_app_doesnt_get_the_logs_of_one_that_had_its_name() {
         "{lines:#?}"
     );
 }
+/// Whoever hears that a change is over may make the next one at once.
+#[test]
+fn a_change_goes_on_until_its_app_is_free() {
+    let home = Home::new();
+    let done = home.agent_does(apply(NOTES));
+    // As while it tidies up after itself.
+    let held = home.engine.try_hold(&app(), Some(done.id)).unwrap();
+    assert_eq!(home.change(done.id).state, State::Running);
+    drop(held);
+    assert_eq!(home.change(done.id), done);
+}
 #[test]
 fn news_comes_at_once_and_looking_is_no_news() {
     let home = Home::new();

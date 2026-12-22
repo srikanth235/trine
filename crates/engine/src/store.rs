@@ -359,6 +359,10 @@ impl Store {
         )
         .map(drop)
     }
+    pub fn forget_remotes(&self, app: &str) -> Result {
+        self.run("delete from remote where app = ?1", [app])
+            .map(drop)
+    }
     pub fn forget_remote(&self, id: &str) -> Result {
         self.run("delete from remote where id = ?1", [id]).map(drop)
     }
@@ -540,6 +544,7 @@ impl Store {
         })
     }
     /// Forgets an erased app, with every secret in its history.
+    /// What the backup has of it is remembered: it is still there.
     pub fn forget_app(&self, name: &str) -> Result {
         let ids: Vec<i64> =
             self.all("select id from change where app = ?1", [name], |r| r.get(0))?;
@@ -549,7 +554,6 @@ impl Store {
             })?;
         }
         self.run("delete from copy where app = ?1", [name])?;
-        self.run("delete from remote where app = ?1", [name])?;
         self.run("delete from secret where app = ?1", [name])?;
         self.run("delete from app where name = ?1", [name])
             .map(drop)

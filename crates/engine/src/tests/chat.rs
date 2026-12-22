@@ -35,7 +35,9 @@ fn an_agent_passes_on_the_approval_with_the_words_of_trine() {
     assert!(allows.contains("It could reach example.com"), "{allows}");
     assert!(!allows.contains("A test."), "an agent's words: {allows}");
 
-    for other in ["", "A small fix.", &allows[1..]] {
+    // The words are right in the last one, and the number is another change's.
+    let another = allows.replacen("change 2:", "change 1:", 1);
+    for other in ["", "A small fix.", &allows[1..], &another] {
         let (code, said) = error(in_chat(&home, change.id, other));
         assert_eq!(code, Code::Invalid);
         assert!(said.contains(&allows), "{said}");
@@ -59,9 +61,15 @@ fn an_agent_passes_on_the_approval_with_the_words_of_trine() {
         Code::Invalid,
         "once"
     );
-    // Not for another change.
+    // Not for another change. Its own words do without the beginning.
     let next = waiting(&home, online("example.org"));
     assert_eq!(error(in_chat(&home, next.id, &allows)).0, Code::Invalid);
+    let words = next.allows.unwrap();
+    let (_, short) = words.split_once(": ").unwrap();
+    assert_eq!(
+        home.follow(in_chat(&home, next.id, short)).state,
+        State::Done
+    );
 }
 #[test]
 fn a_change_that_became_another_needs_another_approval() {

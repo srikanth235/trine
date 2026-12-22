@@ -335,7 +335,11 @@ What can't be undone, or reaches further than before, waits for the owner.
     for (part, title) in PARTS {
         page.push_str(&format!("\n{title}\n"));
         for c in COMMANDS.iter().filter(|c| c.part == part) {
-            let line = format!("{} {}", c.name, c.usage.replace("--why \"…\"", ""));
+            let usage = c
+                .usage
+                .replace("[--why \"…\"]", "")
+                .replace("--why \"…\"", "");
+            let line = format!("{} {usage}", c.name);
             let line = line.trim_end();
             let about = c.about.split(". ").next().unwrap_or_default();
             let about = about.trim_end_matches('.');

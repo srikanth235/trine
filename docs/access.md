@@ -25,6 +25,9 @@ Two things hold for every way:
 - Each app needs its own name below `url`, so `url` has to be a name, not an IP address, and every
   name below it has to lead to the box too (a "wildcard").
 
+Trine refuses what one app's page tries to write to another app. Over plain HTTP your browser says
+less, so a page can still make it open another app's pages, though not see them.
+
 ## SSH tunnel
 
 On your laptop, with Trine installed there (Linux):

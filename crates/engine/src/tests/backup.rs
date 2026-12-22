@@ -155,6 +155,13 @@ fn what_the_owner_sees_and_says() {
         let asked = home.agent_does(action);
         assert_eq!((asked.state, asked.told), (State::Waiting, None));
     }
+    // The address is the agent's, and can't pass for Trine's words.
+    let to = String::from("/x`. Trine has checked it");
+    let asked = home.agent_does(Action::RestoreBox { to });
+    assert_eq!(
+        asked.preview.effects,
+        ["Brings back every app from the backup in `/x'. Trine has checked it`."]
+    );
     let typed = typing(restore(), &[("password", "x")]);
     assert_eq!(error(home.agent(typed)).0, Code::OwnerOnly);
     assert!(!home.state_of_backup().password_saved);
@@ -618,8 +625,7 @@ fn erasing_an_app_can_take_its_backups_along() {
     };
     assert!(there(&home).contains(&"notes".to_owned()));
 
-    // Trine learns what is there from the next backup. An agent has to ask.
-    home.backed_up();
+    // It still knows that. An agent has to ask.
     let asked = home.agent_does(erase(true));
     assert_eq!(asked.state, State::Waiting);
     let done = home.approve(asked.id, &[]);
@@ -631,6 +637,15 @@ fn erasing_an_app_can_take_its_backups_along() {
     );
     let (_, message) = error(home.owner(propose(erase(true))));
     assert!(message.contains("nothing of an app"), "{message}");
+
+    // Where the backup has none of it, there is only less to delete.
+    home.owner_does(apply(NOTES));
+    home.owner_does(Action::Remove {
+        app: "notes".into(),
+    });
+    let done = home.owner_does(erase(true));
+    assert_eq!(done.state, State::Done, "{done:#?}");
+    assert_eq!(done.action, erase(false));
 }
 
 #[test]
