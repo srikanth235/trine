@@ -1,4 +1,7 @@
 //! Tests of the whole engine on the simulated machine.
+mod crash;
+mod policy;
+
 use crate::{
     auth,
     engine::{Engine, Timing},
@@ -90,13 +93,21 @@ impl Home {
             .store
             .put_agent("helper", &auth::hash(&agent), 1)
             .unwrap();
-        engine.wake();
+        engine.wake().unwrap();
         Self {
             dir,
             engine,
             owner,
             agent,
         }
+    }
+    /// Another engine on the same folder, as after a crash. The owner stays signed in.
+    fn restart(&mut self, host: Arc<dyn Host>) {
+        self.engine = engine_in(&self.dir, host);
+        self.engine.wake().unwrap();
+    }
+    fn newest(&self) -> u64 {
+        self.engine.store.changes(None, None, 1).unwrap()[0].id
     }
     fn ask(&self, token: &str, request: Request) -> Reply {
         let token = token.into();
@@ -241,7 +252,7 @@ fn a_day_with_an_agent_through_the_socket() {
     let store = Store::open(&paths).unwrap();
     let engine = Engine::new(store, &paths, &Config::default(), host, true, quick());
     let listener = server::listen(&paths).unwrap();
-    engine.wake();
+    engine.wake().unwrap();
     std::thread::spawn(move || server::serve(&engine, &listener));
 
     let mode = |path: PathBuf| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
