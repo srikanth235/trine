@@ -396,6 +396,22 @@ fn a_missing_app_gets_a_page_that_says_so() {
     assert!(answer.contains(&link), "{answer}");
 }
 #[test]
+fn visitors_who_come_at_once_all_get_in() {
+    let b = start();
+    let door = UnixListener::bind(Paths::inside(&b.dir).web().join("busy.sock")).unwrap();
+    // As many as the VMs let wait there.
+    socket2::SockRef::from(&door).listen(5).unwrap();
+    let visitors: Vec<_> = (0..50)
+        .map(|_| b.send("GET /echo-headers HTTP/1.1\r\nHost: busy.localhost:PORT\r\nConnection: close\r\n\r\n"))
+        .collect();
+    thread::sleep(Duration::from_millis(300));
+    each(door, app);
+    for mut visitor in visitors {
+        let answer = head(&mut visitor);
+        assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+    }
+}
+#[test]
 fn a_greedy_app_and_huge_headers_leave_the_dashboard_working() {
     let b = start();
     let held: Vec<_> = (0..proxy::PER_APP)

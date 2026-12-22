@@ -22,13 +22,6 @@ cargo build --release -q -p trine-host --example check
 packaging/initramfs.sh "$target/x86_64-unknown-linux-musl/release/trine-guest" build/initramfs >/dev/null
 check=$target/release/examples/check
 
-# The emulated box's own disk is too small for big apps. It is sparse, so this costs little.
-if [ "$(stat -c %s build/host/root.img)" -lt $((24 << 30)) ]; then
-    truncate -s 24G build/host/root.img
-    e2fsck -fp build/host/root.img >/dev/null || :
-    resize2fs build/host/root.img >/dev/null
-fi
-
 dir=build/check/$name
 rm -rf "$dir"
 mkdir -p "$dir/checks" build/check/store

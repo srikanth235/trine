@@ -4,7 +4,6 @@ use std::{
     io::{Seek, SeekFrom},
     os::unix::fs::PermissionsExt,
     sync::atomic::{AtomicU32, Ordering},
-    time::Duration,
 };
 
 struct Folder(PathBuf);
@@ -142,6 +141,30 @@ fn a_place_that_can_not_be_written_is_said() {
 }
 
 #[test]
+fn a_place_that_does_not_answer_is_said_soon() {
+    let folder = Folder::new();
+    let to = Repository {
+        // Nothing listens there.
+        to: "rest:http://box:a%20password@127.0.0.1:1/trine".into(),
+        ..folder.repository()
+    };
+    let restic = Restic {
+        to: &to,
+        work: &folder.0.join("work"),
+        gentle: true,
+    };
+    let began = Instant::now();
+    let error = restic.open(None).unwrap_err();
+    assert!(
+        error.starts_with("The backup place can't be used. Check that it is there."),
+        "{error}"
+    );
+    assert!(error.contains("connection refused"), "{error}");
+    assert!(!error.contains("password"), "{error}");
+    assert!(began.elapsed() < Duration::from_secs(15));
+}
+
+#[test]
 fn a_folder_on_the_same_disk_as_the_apps_is_an_unplugged_disk() {
     let folder = Folder::new();
     let to = folder.0.join("mnt/usb/trine");
@@ -165,7 +188,12 @@ fn a_lock_left_by_a_killed_run_does_not_stop_the_next() {
     };
     restic.open(None).unwrap();
     let locks = Path::new(&to.to).join("locks");
-    let held = |_: ()| fs::read_dir(&locks).unwrap().next().is_some();
+    // It has another name until it is whole.
+    let is_lock = |name: &str| !name.contains("-tmp-");
+    let held = || {
+        let mut names = fs::read_dir(&locks).unwrap().flatten();
+        names.any(|entry| is_lock(entry.file_name().to_str().unwrap()))
+    };
     // A backup that reads from a pipe holds its lock until it is killed.
     let password = folder.0.join("password");
     fs::write(&password, &to.password).unwrap();
@@ -179,16 +207,16 @@ fn a_lock_left_by_a_killed_run_does_not_stop_the_next() {
         .spawn()
         .unwrap();
     for _ in 0..200 {
-        if held(()) {
+        if held() {
             break;
         }
         thread::sleep(Duration::from_millis(50));
     }
     child.kill().unwrap();
     child.wait().unwrap();
-    assert!(held(()), "the lock stays behind");
+    assert!(held(), "the lock stays behind");
     restic.open(None).unwrap();
-    assert!(!held(()));
+    assert!(!held());
     save(&restic, None, None, "x");
 }
 
@@ -226,7 +254,7 @@ fn a_damaged_repository_fails_the_check_and_gives_no_disk() {
         gentle: true,
     };
     // Only a part is read each time, but a broken pack is found by reading all of them.
-    let all = restic.run(&["check", "--read-data"], &|_| {});
+    let all = restic.run(&["check", "--read-data"], PATIENT, &|_| {});
     assert!(all.is_err());
 }
 

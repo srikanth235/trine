@@ -336,6 +336,7 @@ impl Engine {
         let before = std::mem::take(&mut ledger.skipped);
         // Whose older backups may go. Not those of an app that may have damaged data.
         let mut prune = vec![None];
+        let mut away = None;
         for name in apps.keys() {
             match guarded(|| self.back_up_app(id, &to, name)) {
                 Ok(true) => prune.push(Some(name.clone())),
@@ -345,8 +346,16 @@ impl Engine {
                     self.note(id, &format!("{name} was left out: {why}"));
                     let since = before.get(name).map_or_else(now, |s| s.since);
                     ledger.skipped.insert(name.clone(), Skipped { why, since });
+                    // Without a place to send it to, the others needn't stop for a copy.
+                    away = self.host.open_backup(&to).err();
+                    if away.is_some() {
+                        break;
+                    }
                 }
             }
+        }
+        if let Some(why) = away {
+            return Err(why);
         }
         self.save_ledger(&ledger)?;
         if !apps.is_empty() && ledger.skipped.len() == apps.len() {

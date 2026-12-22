@@ -37,7 +37,14 @@ root and:
 sudo apt-get install qemu-system-x86 debootstrap e2fsprogs libssl-dev busybox-static squashfs-tools
 tests/host.sh build     # once; builds a kernel and an Ubuntu system
 tests/install.sh        # install, set up, upgrade and remove the package on it
+tests/reboot.sh         # reboots, and power cuts in the middle of things
+tests/backup.sh         # backups to a disk, over HTTP and sftp, and a new box from each
+tests/limits.sh         # apps that flood, eat memory, fill disks and keep ending
+apps/check.sh miniflux  # one app of the catalog, for real
 ```
+
+Each takes 5 to 20 minutes. `tests/install.sh IMAGE` runs on another distribution's cloud image, with
+that distribution's own kernel; `tests/cloud.sh` says which images work.
 
 ## Layout
 

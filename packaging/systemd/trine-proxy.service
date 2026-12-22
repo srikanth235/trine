@@ -15,8 +15,12 @@ ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
 PrivateDevices=yes
-InaccessiblePaths=-/var/lib/trine -/run/trine/engine.sock -/run/trine/machines
-ReadWritePaths=/run/trine/proxy
+InaccessiblePaths=-/var/lib/trine
+# Of Trine's own folders it sees where it listens, and the ports that apps share. Not by covering the
+# others: SELinux doesn't let systemd cover a socket.
+TemporaryFileSystem=/run/trine:ro
+BindPaths=/run/trine/proxy
+BindReadOnlyPaths=/run/trine/apps
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
 CapabilityBoundingSet=
 NoNewPrivileges=yes

@@ -66,3 +66,6 @@ OOMPolicy=stop
 LimitCORE=0
 LimitNOFILE=4096
 TasksMax=256
+# The guest limits what its services write. This is for a guest that is broken itself.
+LogRateLimitIntervalSec=10min
+LogRateLimitBurst=5000

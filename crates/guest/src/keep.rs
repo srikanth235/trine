@@ -1,5 +1,8 @@
 //! Keeps the services running, in order, until told to stop.
-use crate::{output, sys};
+use crate::{
+    output::{self, Meter},
+    sys,
+};
 use std::{
     ffi::CString,
     fs, io,
@@ -101,9 +104,10 @@ impl Keeper {
         let (service, state) = &self.services[index];
         let name = &service.name;
         let mut pause = PAUSE.0;
+        let mut meter = Meter::new(name, Instant::now());
         loop {
             let started = Instant::now();
-            match self.once(index) {
+            match self.once(index, &mut meter) {
                 Ok(None) => return,
                 Ok(Some(exit)) => println!("trine: {name} ended with {exit}"),
                 Err(e) => println!("trine: {name} could not start: {e}"),
@@ -123,7 +127,7 @@ impl Keeper {
         }
     }
     /// Runs it until it ends. `None` when the app is stopping.
-    fn once(&self, index: usize) -> io::Result<Option<i32>> {
+    fn once(&self, index: usize, meter: &mut Meter) -> io::Result<Option<i32>> {
         let (service, state) = &self.services[index];
         let (pid, output) = {
             let mut state = state.lock().unwrap();
@@ -134,7 +138,9 @@ impl Keeper {
             state.pid = Some(pid);
             (pid, output)
         };
-        let _ = output::label(&service.name, output, output::print);
+        let _ = output::label(&service.name, output, |line| {
+            meter.pass(line, Instant::now(), output::print)
+        });
         // Its output can close long before it ends. The number stays its own until `waitpid`.
         let mut status = 0;
         unsafe {

@@ -19,9 +19,16 @@ use hyper::{
 };
 use hyper_util::rt::{TokioIo, TokioTimer};
 use site::{Place, Site};
-use std::{convert::Infallible, net::SocketAddr, path::Path, sync::Arc, time::Duration};
+use std::{
+    convert::Infallible,
+    io::ErrorKind,
+    net::SocketAddr,
+    path::Path,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 use tokio::{
-    net::{TcpListener, TcpStream},
+    net::{TcpListener, TcpStream, UnixStream},
     sync::{OwnedSemaphorePermit, Semaphore},
 };
 use trine_core::{config::Config, paths::Paths};
@@ -33,6 +40,8 @@ const CONNECTIONS: usize = 400;
 /// How long a client may take to send its headers, and to sit idle between requests.
 const HEADERS: Duration = Duration::from_secs(30);
 const HEADER_BYTES: usize = 64 * 1024;
+/// How long a request waits for the engine or an app to take it in.
+const WAIT_AT_DOOR: Duration = Duration::from_secs(10);
 
 /// Held for as long as a client's connection lasts, also after it became a WebSocket.
 #[derive(Clone)]
@@ -102,6 +111,20 @@ fn notice_lost_clients(stream: &TcpStream) {
         .with_interval(Duration::from_secs(20));
     let _ = socket2::SockRef::from(stream).set_tcp_keepalive(&often);
     let _ = stream.set_nodelay(true);
+}
+
+/// Connects to a socket of the engine or of an app. Only a few connections can wait at one until they
+/// are taken in. Others that come in the same moment are told to try again.
+async fn connect(path: &Path) -> std::io::Result<UnixStream> {
+    let began = Instant::now();
+    loop {
+        match UnixStream::connect(path).await {
+            Err(e) if e.kind() == ErrorKind::WouldBlock && began.elapsed() < WAIT_AT_DOOR => {
+                tokio::time::sleep(Duration::from_millis(2)).await;
+            }
+            done => return done,
+        }
+    }
 }
 
 async fn answer(server: &Server, request: Request<Incoming>, peer: SocketAddr) -> Response<Body> {

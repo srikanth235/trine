@@ -169,9 +169,8 @@ fn listen(paths: &Paths, app: &str, allowed: fn(IpAddr) -> bool) -> io::Result<U
             }
             let app = app.clone();
             let _ = thread::Builder::new().spawn(move || {
-                if let Err(e) = answer(stream, &app.0, &app.1, allowed) {
-                    println!("{}: {e}", app.1);
-                }
+                // The guest has been told why, and says it in its app's log.
+                let _ = answer(stream, &app.0, &app.1, allowed);
             });
         }
     });
@@ -199,16 +198,11 @@ fn answer(
         error: way.as_ref().err().cloned(),
     };
     writeln!(stream, "{}", serde_json::to_string(&reply)?)?;
-    // Ends on either side are ordinary from here on.
-    let _ = match way {
+    match way {
         Ok(Way::Out(to)) => relay::run(stream, to, relay::IDLE),
         Ok(Way::App(to)) => relay::run(stream, to, relay::IDLE),
-        Err(e) => {
-            let (host, port) = (dial.host.escape_debug(), dial.port);
-            return Err(io::Error::other(format!("{host}:{port}: {e}")));
-        }
-    };
-    Ok(())
+        Err(_) => Ok(()),
+    }
 }
 fn way(dial: &Dial, paths: &Paths, app: &str, allowed: fn(IpAddr) -> bool) -> Result<Way> {
     let list = folder(paths).join(app).join(LIST);

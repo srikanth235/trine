@@ -1,6 +1,6 @@
 //! Passes a request to an app and its answer back, without reading either.
 use crate::{
-    Body, Slot, pages,
+    Body, Slot, connect, pages,
     site::{Place, Site},
 };
 use http_body_util::BodyExt;
@@ -19,7 +19,7 @@ use std::{
     path::PathBuf,
     sync::{Arc, Mutex},
 };
-use tokio::{net::UnixStream, sync::Semaphore};
+use tokio::sync::Semaphore;
 
 /// So that one app can't use up the connections of the others and the dashboard.
 pub const PER_APP: usize = 100;
@@ -52,7 +52,7 @@ impl Proxy {
             );
         }
         // Connecting comes first, so names without an app are never remembered.
-        let Ok(stream) = UnixStream::connect(self.folder.join(format!("{app}.sock"))).await else {
+        let Ok(stream) = connect(&self.folder.join(format!("{app}.sock"))).await else {
             return pages::absent(app, dashboard);
         };
         let Some(slot) = self.slot(app) else {

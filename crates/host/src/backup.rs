@@ -12,12 +12,19 @@ use std::{
     },
     path::{Path, PathBuf},
     process::{Command, Stdio},
+    sync::mpsc,
     thread,
+    time::{Duration, Instant},
 };
 use trine_core::host::{Repository, Result, Snapshot};
 
 /// The name restic writes down as the machine, so that a new box carries on where the old one was.
 const HOST: &str = "trine";
+
+/// How long restic may go on trying a place that doesn't answer, instead of its own 15 minutes: when
+/// someone waits to hear whether it is there, and while much is being sent or fetched.
+const SOON: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 20 });
+const PATIENT: Duration = Duration::from_secs(300);
 
 /// `work` is a folder of Trine's own on the disk that holds the apps.
 pub struct Restic<'a> {
@@ -34,12 +41,12 @@ impl Restic<'_> {
         if let Some(data) = data {
             on_another_disk(&self.to.to, &[data, Path::new("/")])?;
         }
-        match self.run(&["unlock"], &|_| {}) {
+        match self.run(&["unlock"], SOON, &|_| {}) {
             Ok(_) => Ok(()),
-            Err(e) if e.wrong_password() => Err(e.say(self)),
-            // There is none, or it can't be reached. `init` never replaces one.
+            Err(e) if e.wrong_password() || e.trouble.is_some() => Err(e.say(self)),
+            // There is none, or it can't be used. `init` never replaces one.
             Err(_) => self
-                .run(&["init"], &|_| {})
+                .run(&["init"], SOON, &|_| {})
                 .map(drop)
                 .map_err(|e| e.say(self)),
         }
@@ -78,12 +85,16 @@ impl Restic<'_> {
                 stage,
             ];
             let mut id = None;
-            let said = self.run(&args, &|line| {
-                let Ok(line) = serde_json::from_str::<serde_json::Value>(line) else {
-                    return;
-                };
-                if let Some(done) = line["percent_done"].as_f64() {
-                    progress(&format!("{:.0}%", done * 100.0));
+            let said = self.run(&args, PATIENT, &|heard| match heard {
+                Heard::Line(line) => {
+                    let line: serde_json::Value = serde_json::from_str(line).unwrap_or_default();
+                    if let Some(done) = line["percent_done"].as_f64() {
+                        progress(&format!("{:.0}%", done * 100.0));
+                    }
+                }
+                Heard::Trouble(why) => {
+                    let why = hide(self.to, why);
+                    progress(&format!("it doesn't get through ({why}), trying again"));
                 }
             });
             for line in said.map_err(|e| e.say(self))?.lines() {
@@ -100,7 +111,7 @@ impl Restic<'_> {
 
     pub fn list(&self) -> Result<Vec<Snapshot>> {
         let text = self
-            .run(&["snapshots", "--json", "--tag", "trine"], &|_| {})
+            .run(&["snapshots", "--json", "--tag", "trine"], SOON, &|_| {})
             .map_err(|e| e.say(self))?;
         let all: serde_json::Value =
             serde_json::from_str(&text).map_err(|e| format!("restic's list can't be read: {e}"))?;
@@ -115,7 +126,7 @@ impl Restic<'_> {
     /// The folder the backup `id` was made from.
     fn made_from(&self, id: &str) -> Result<String> {
         let text = self
-            .run(&["snapshots", "--json", id], &|_| {})
+            .run(&["snapshots", "--json", id], SOON, &|_| {})
             .map_err(|e| e.say(self))?;
         let all: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
         all[0]["paths"][0]
@@ -126,7 +137,7 @@ impl Restic<'_> {
 
     pub fn record(&self, id: &str) -> Result<String> {
         let path = format!("{}/record.json", self.made_from(id)?);
-        self.run(&["dump", id, &path], &|_| {})
+        self.run(&["dump", id, &path], SOON, &|_| {})
             .map_err(|e| e.say(self))
     }
 
@@ -138,8 +149,12 @@ impl Restic<'_> {
         let _ = fs::remove_dir_all(&part);
         let done = private(&part).and_then(|()| {
             let part = part.to_str().ok_or("Trine's folder has an odd name.")?;
-            self.run(&["restore", &from, "--sparse", "--target", part], &|_| {})
-                .map_err(|e| e.say(self))?;
+            self.run(
+                &["restore", &from, "--sparse", "--target", part],
+                PATIENT,
+                &|_| {},
+            )
+            .map_err(|e| e.say(self))?;
             let disk = Path::new(part).join("disk");
             let none = |e| format!("The backup has no disk in it: {e}");
             // A link would lead to a file of this box, which would then be taken for the disk.
@@ -166,7 +181,9 @@ impl Restic<'_> {
         let mut args = vec!["forget", "--prune", "--group-by=paths"];
         args.extend(["--keep-daily=7", "--keep-weekly=4", "--keep-monthly=6"]);
         args.extend(tags.iter().map(String::as_str));
-        self.run(&args, &|_| {}).map(drop).map_err(|e| e.say(self))
+        self.run(&args, PATIENT, &|_| {})
+            .map(drop)
+            .map_err(|e| e.say(self))
     }
 
     pub fn forget_app(&self, app: &str) -> Result {
@@ -181,11 +198,13 @@ impl Restic<'_> {
             return Ok(());
         }
         let args = [&["forget", "--prune"], &ids[..]].concat();
-        self.run(&args, &|_| {}).map(drop).map_err(|e| e.say(self))
+        self.run(&args, PATIENT, &|_| {})
+            .map(drop)
+            .map_err(|e| e.say(self))
     }
 
     pub fn check(&self) -> Result {
-        self.run(&["check", "--read-data-subset=5%"], &|_| {})
+        self.run(&["check", "--read-data-subset=5%"], PATIENT, &|_| {})
             .map(drop)
             .map_err(|e| e.say(self))
     }
@@ -196,10 +215,16 @@ impl Restic<'_> {
         Ok(folder)
     }
 
-    /// Gives what restic wrote. `line` also hears each line as it comes.
-    fn run(&self, args: &[&str], line: &dyn Fn(&str)) -> std::result::Result<String, Failed> {
-        let other = |e: std::io::Error| Failed(format!("restic can't be run: {e}"));
-        let cache = self.folder("cache").map_err(Failed)?;
+    /// Gives what restic wrote. `hear` is told of each line as it comes. Ends restic when the place
+    /// hasn't answered for as long as `patience`.
+    fn run(
+        &self,
+        args: &[&str],
+        patience: Duration,
+        hear: &dyn Fn(Heard),
+    ) -> std::result::Result<String, Failed> {
+        let other = |e: std::io::Error| Failed::new(format!("restic can't be run: {e}"));
+        let cache = self.folder("cache").map_err(Failed::new)?;
         let (password, mut write) = pipe().map_err(other)?;
         // Far less than a pipe holds, so this doesn't wait for restic.
         write
@@ -221,7 +246,7 @@ impl Restic<'_> {
                 "HOME",
                 std::env::var_os("HOME").unwrap_or_else(|| "/root".into()),
             )
-            .env("TMPDIR", self.folder("tmp").map_err(Failed)?)
+            .env("TMPDIR", self.folder("tmp").map_err(Failed::new)?)
             .envs(&self.to.env)
             .env("RESTIC_REPOSITORY", &self.to.to)
             .env("RESTIC_PASSWORD_FILE", format!("/proc/self/fd/{fd}"))
@@ -246,56 +271,107 @@ impl Restic<'_> {
         }
         let mut child = command.spawn().map_err(|e| match e.kind() {
             std::io::ErrorKind::NotFound => {
-                Failed("restic isn't installed. Install the restic package.".into())
+                Failed::new("restic isn't installed. Install the restic package.".into())
             }
             _ => other(e),
         })?;
         drop(password);
-        // Read on the side, so that a full pipe can't stop restic.
-        let mut errors = child.stderr.take().expect("it is piped");
-        let errors = thread::spawn(move || {
-            let mut text = vec![];
-            let _ = errors.read_to_end(&mut text);
-            String::from_utf8_lossy(&text).into_owned()
-        });
-        let mut said = String::new();
-        let mut out = BufReader::new(child.stdout.take().expect("it is piped"));
-        let mut next = String::new();
-        while out.read_line(&mut next).map_err(other)? > 0 {
-            line(&next);
-            // Progress lines would add up over hours.
-            if !next.contains("\"message_type\":\"status\"") {
-                said.push_str(&next);
+        // Both are read on the side, so that a full pipe can't stop restic.
+        let (tell, lines) = mpsc::channel();
+        let out = child.stdout.take().expect("it is piped");
+        let errors = child.stderr.take().expect("it is piped");
+        each_line(out, tell.clone(), false);
+        each_line(errors, tell, true);
+        let (mut said, mut errors) = (String::new(), String::new());
+        // Since when nothing gets through, and why.
+        let mut trouble: Option<(Instant, String)> = None;
+        for (line, is_error) in lines {
+            if !is_error {
+                hear(Heard::Line(&line));
+                // Progress lines would add up over hours.
+                if !line.contains("\"message_type\":\"status\"") {
+                    said.push_str(&line);
+                }
+                continue;
             }
-            next.clear();
+            // As in `Save(<data/1>) returned error, retrying after 1.2s: Post "http://…": no route to host`
+            if let Some((_, why)) = line.split_once(" returned error, retrying after ") {
+                let why = why.split_once(": ").map_or(why, |(_, why)| why).trim();
+                let since = trouble.take().map_or_else(Instant::now, |(since, _)| since);
+                trouble = Some((since, why.into()));
+                hear(Heard::Trouble(why));
+                if is_full(why) || since.elapsed() >= patience {
+                    let _ = child.kill();
+                    break;
+                }
+            } else if line.contains(" operation successful after ") {
+                trouble = None;
+            } else {
+                errors.push_str(&line);
+            }
         }
         let status = child.wait().map_err(other)?;
-        let errors = errors.join().unwrap_or_default();
         if status.success() {
-            Ok(said)
-        } else {
-            Err(Failed(errors))
+            return Ok(said);
         }
+        Err(Failed {
+            said: errors,
+            trouble: trouble.map(|(_, why)| why),
+        })
     }
+}
+enum Heard<'a> {
+    Line(&'a str),
+    /// Something didn't get through for this reason, and restic tries again.
+    Trouble(&'a str),
+}
+fn each_line(from: impl Read + Send + 'static, to: mpsc::Sender<(String, bool)>, is_error: bool) {
+    thread::spawn(move || {
+        let mut from = BufReader::new(from);
+        let mut line = vec![];
+        while from.read_until(b'\n', &mut line).is_ok_and(|n| n > 0) {
+            if to
+                .send((String::from_utf8_lossy(&line).into_owned(), is_error))
+                .is_err()
+            {
+                return;
+            }
+            line.clear();
+        }
+    });
+}
+
+fn is_full(text: &str) -> bool {
+    text.contains("no space left") || text.contains("disk quota exceeded")
 }
 
 /// What restic wrote when it gave up.
-struct Failed(String);
+struct Failed {
+    said: String,
+    /// Why nothing got through to the place, when that is what it was.
+    trouble: Option<String>,
+}
 impl Failed {
+    fn new(said: String) -> Self {
+        Self {
+            said,
+            trouble: None,
+        }
+    }
     fn wrong_password(&self) -> bool {
-        self.0.contains("wrong password")
+        self.said.contains("wrong password")
     }
     /// A sentence that says what to do.
     fn say(self, restic: &Restic) -> String {
-        let text = &self.0;
+        let text = self.trouble.as_ref().unwrap_or(&self.said);
         if self.wrong_password() {
             "The password doesn't open this backup.".into()
-        } else if text.contains("no space left") || text.contains("disk quota exceeded") {
+        } else if is_full(text) {
             "The place for backups is full. Make room there.".into()
         } else if text.contains("already locked") {
             "Something else is using the backup. Try again later.".into()
         } else if text.contains("isn't installed") {
-            self.0
+            self.said
         } else {
             let last: Vec<_> = text
                 .lines()

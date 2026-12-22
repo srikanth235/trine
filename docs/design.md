@@ -183,6 +183,10 @@ Otherwise 7 daily, 4 weekly and 6 monthly ones are kept. Once a week a part is r
 
 Status has a problem when nothing, or one app, wasn't backed up for two days, or the check failed.
 
+A place that doesn't answer is said in the change while Trine tries again: for 20 seconds when it opens
+the backup, for 5 minutes while an app is sent. Then the backup ends there, without stopping the other
+apps for a copy that has nowhere to go, and starts again within 4 hours.
+
 Trine makes the password of the backup. The dashboard shows it to the owner and asks them to keep it
 elsewhere until they say they did. Without it nothing can be read back.
 
@@ -248,4 +252,5 @@ There is no network card. Names that the app may reach get an address on the gue
 the guest forwards each connection over vsock to the proxy on the host. The proxy checks the name
 against the app's list, resolves it itself, and refuses private addresses.
 
-Logs are the console, so they are in the journal.
+Logs are the console, so they are in the journal. The guest leaves lines out when a service writes more
+than about 15 of them a second for long, so that it can't push out what the others wrote.

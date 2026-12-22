@@ -3,17 +3,27 @@
 # connect an agent, install apps, back up and restore, wake an agent, upgrade, remove. Slow: several
 # minutes. The emulated KVM sometimes stops a VM with KVM_EXIT_INTERNAL_ERROR; run it again then.
 # Needs `tests/host.sh build`, packages from `packaging/build.sh`, and internet once for the images.
-# Usage: tests/install.sh
+# Usage: tests/install.sh [IMAGE]    IMAGE is another system, as tests/cloud.sh takes it
+#
+# `INSTALL_FIRST=FILE` is a script that runs first, such as one that sets a proxy. `PACKAGES` is where
+# the packages are, such as some that were built on an older system. `UPGRADE_FROM` is where older ones
+# are, to install those first.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 image=mirror.gcr.io/library/nginx:1.28-alpine
 dir=build/apps/install
+[ $# = 0 ] || dir=$dir-$(basename "$1" .qcow2)
 if [ ! -f "$dir/pulled/refs.json" ]; then
     cargo run -q --release -p trine-host --example apps pull "$dir/pulled" "$image"
 fi
 # One of the apps in the catalog, as the package has it. This one needs no approval.
 cargo run -q --release -p trine-host --example check pull build/check/store "$dir/shipped" apps/vaultwarden.toml
-cp install.sh build/packages/trine-amd64.deb "$dir/"
+packages=${PACKAGES:-build/packages}
+cp install.sh "$packages/trine-amd64.deb" "$packages/trine-x86_64.rpm" "$dir/"
+cp "${INSTALL_FIRST:-/dev/null}" "$dir/first"
+older=${UPGRADE_FROM:-$packages}
+cp "$older/trine-amd64.deb" "$dir/older.deb"
+cp "$older/trine-x86_64.rpm" "$dir/older.rpm"
 # By its digest, the image is found on the box without asking the registry.
 digest=$(sed 's/.*"\(sha256:[0-9a-f]*\)".*/\1/' "$dir/pulled/refs.json")
 cat >"$dir/web.toml" <<T
@@ -82,8 +92,21 @@ follow() {
     return "$code"
 }
 
+if command -v apt-get >/dev/null; then
+    package=./trine-amd64.deb older=./older.deb
+    again() { apt-get install -y --reinstall -o Dpkg::Options::=--force-confold "$package"; }
+    remove() { apt-get remove -y trine; }
+    purge() { apt-get purge -y trine; }
+else
+    package=./trine-x86_64.rpm older=./older.rpm
+    again() { dnf reinstall -y "$package"; }
+    remove() { dnf remove -y trine; }
+    purge() { rm -rf /var/lib/trine /etc/trine; }
+fi
+sh ./first
+
 step install
-sh install.sh ./trine-amd64.deb | tee install.out
+sh install.sh "$older" | tee install.out
 grep -q "/set-up#" install.out
 step doctor
 trine doctor
@@ -198,9 +221,9 @@ journalctl --no-pager --quiet -u trine-wake | grep -q Started
 healthy
 pid=$(process)
 
-step "install the same package again"
+step "install the package again, while the app runs"
 cd "$OLDPWD"
-apt-get install -y --reinstall -o Dpkg::Options::=--force-confold ./trine-amd64.deb >apt.out 2>&1 || { cat apt.out; false; }
+again >package.out 2>&1 || { cat package.out; false; }
 sleep 3
 healthy
 test "$(process)" = "$pid"
@@ -212,16 +235,21 @@ command trine doctor --json >doctor.json || { cat doctor.json; false; }
 command trine doctor
 
 step "remove keeps the data, purge deletes it"
-apt-get remove -y trine >apt.out 2>&1 || { cat apt.out; false; }
+remove >package.out 2>&1 || { cat package.out; false; }
 no systemctl is-active --quiet trine-app@web
 no systemctl is-active --quiet trine-engine
 no running
 test -f /var/lib/trine/trine.db
 test -f /var/lib/trine/apps/web/disk
-apt-get purge -y trine >apt.out 2>&1 || { cat apt.out; false; }
+purge >package.out 2>&1 || { cat package.out; false; }
 no test -e /var/lib/trine
 no test -e /etc/trine/config.toml
 echo "all of it worked"
 R
 chmod +x "$dir/run"
-HOST_MEMORY=4096 tests/host.sh run "$dir" "${INSTALL_TIME:-900}"
+export HOST_MEMORY=4096
+if [ $# = 0 ]; then
+    tests/host.sh run "$dir" "${INSTALL_TIME:-900}"
+else
+    tests/cloud.sh "$1" "$dir" "${INSTALL_TIME:-2400}"
+fi

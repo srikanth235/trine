@@ -1,5 +1,5 @@
 //! `POST /api`: one request in, one line to the engine, one line back.
-use crate::{Body, full, pages};
+use crate::{Body, connect, full, pages};
 use http_body_util::{BodyExt, Limited};
 use hyper::{
     Method, Request, Response, StatusCode,
@@ -10,7 +10,6 @@ use serde::Deserialize;
 use std::{path::PathBuf, time::Duration};
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
-    net::UnixStream,
     time::timeout,
 };
 use trine_core::api::{Code, Envelope, Failure, Reply, Request as Ask};
@@ -99,7 +98,7 @@ impl Api {
         }
     }
     async fn ask(&self, envelope: &Envelope) -> std::io::Result<(StatusCode, Vec<u8>)> {
-        let mut stream = UnixStream::connect(&self.engine).await?;
+        let mut stream = connect(&self.engine).await?;
         let mut line = serde_json::to_vec(envelope)?;
         line.push(b'\n');
         stream.write_all(&line).await?;

@@ -123,7 +123,8 @@ pub fn serve(port: u32, answer: impl Fn(UnixStream) + Clone + Send + 'static) ->
     let listener = socket(libc::AF_VSOCK, libc::SOCK_STREAM)?;
     let addr = address(libc::VMADDR_CID_ANY, port);
     check(unsafe { libc::bind(listener.as_raw_fd(), (&raw const addr).cast(), ADDRESS_LEN) })?;
-    check(unsafe { libc::listen(listener.as_raw_fd(), 64) })?;
+    // One that finds the queue full is turned away, so there is room for as many as may come at once.
+    check(unsafe { libc::listen(listener.as_raw_fd(), 1024) })?;
     std::thread::spawn(move || {
         loop {
             let none = std::ptr::null_mut();

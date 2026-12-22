@@ -1,13 +1,16 @@
 //! The app's way out. A name it may reach gets a made-up address on loopback, and connections to
 //! that address go over vsock to the proxy on the host, by name.
-use crate::sys::{self, During};
+use crate::{
+    output::{self, Meter},
+    sys::{self, During},
+};
 use std::{
     collections::HashMap,
     io::{self, BufRead, BufReader, Read, Write},
     net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream, UdpSocket},
     sync::{Arc, Mutex},
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 use trine_core::{
     relay,
@@ -178,12 +181,16 @@ pub fn start(services: Vec<String>, reach: Vec<Reach>) -> io::Result<()> {
         let listener = TcpListener::bind("127.0.0.1:0").during("the way out")?;
         crate::steer::steer(RANGE, &listener)?;
         let names = names.clone();
+        // An app that is refused may ask again at once, for ever.
+        let meter = Arc::new(Mutex::new(Meter::new("the way out", Instant::now())));
         thread::spawn(move || {
             for app in listener.incoming().flatten() {
-                let names = names.clone();
+                let (names, meter) = (names.clone(), meter.clone());
                 let _ = thread::Builder::new().spawn(move || {
                     if let Err(e) = names.forward(app) {
-                        println!("trine: could not connect: {e}");
+                        let line = format!("trine: could not connect: {e}\n");
+                        let mut meter = meter.lock().unwrap();
+                        meter.pass(line.as_bytes(), Instant::now(), output::print);
                     }
                 });
             }

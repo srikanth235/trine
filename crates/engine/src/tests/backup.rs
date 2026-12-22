@@ -174,11 +174,7 @@ fn what_the_owner_sees_and_says() {
 #[test]
 fn one_broken_app_doesnt_stop_the_others_and_keeps_its_older_backups() {
     let dir = new_dir();
-    let host = Arc::new(Picky {
-        machine: Simulated::with_pace(&Paths::inside(&dir), 0.0),
-        broken: false.into(),
-        pruned: Default::default(),
-    });
+    let host = Arc::new(Picky::new(&dir));
     let config = config(&dir.join("backup"));
     let home = Home::configured(dir, host.clone(), config);
     home.agent_does(apply(NOTES));
@@ -212,6 +208,34 @@ fn one_broken_app_doesnt_stop_the_others_and_keeps_its_older_backups() {
     assert!(
         problems[0].text.contains("backed up for 3 days"),
         "{problems:?}"
+    );
+}
+
+#[test]
+fn a_place_that_goes_away_halfway_ends_the_backup() {
+    let dir = new_dir();
+    let host = Arc::new(Picky::new(&dir));
+    let config = config(&dir.join("backup"));
+    let home = Home::configured(dir, host.clone(), config);
+    home.agent_does(apply(NOTES));
+    home.agent_does(apply(OTHER));
+    host.goes_away.store(true, Ordering::SeqCst);
+    let run = home.back_up();
+    assert_eq!(run.state, State::Failed);
+    assert!(
+        run.steps.last().unwrap().text.contains("Nobody answers."),
+        "{run:#?}"
+    );
+    assert_eq!(
+        *host.copied.lock().unwrap(),
+        ["notes"],
+        "the other app isn't stopped for nothing"
+    );
+    let state = home.state_of_backup();
+    assert_eq!(state.last_good, None);
+    assert!(
+        state.next.unwrap() - crate::now() <= 4 * 3600,
+        "it tries again soon"
     );
 }
 
@@ -409,11 +433,8 @@ data = ["/var/mail"]
 #[test]
 fn an_app_that_has_no_backup_is_named_and_can_be_tried_again() {
     let dir = new_dir();
-    let host = Arc::new(Picky {
-        machine: Simulated::with_pace(&Paths::inside(&dir), 0.0),
-        broken: true.into(),
-        pruned: Default::default(),
-    });
+    let host = Arc::new(Picky::new(&dir));
+    host.broken.store(true, Ordering::SeqCst);
     let config = config(&dir.join("backup"));
     let old = Home::configured(dir, host, config);
     old.agent_does(apply(NOTES));
@@ -443,17 +464,32 @@ fn an_app_that_has_no_backup_is_named_and_can_be_tried_again() {
     );
 }
 
-/// A machine that can't copy `notes` when told so, and remembers what was pruned.
+/// A machine that can't copy `notes` when told so, or whose place for backups goes away when `notes`
+/// is sent there. It remembers what was copied and pruned.
 struct Picky {
     machine: Simulated,
     broken: std::sync::atomic::AtomicBool,
+    goes_away: std::sync::atomic::AtomicBool,
+    copied: std::sync::Mutex<Vec<String>>,
     pruned: std::sync::Mutex<Vec<Option<String>>>,
+}
+impl Picky {
+    fn new(dir: &Path) -> Self {
+        Self {
+            machine: Simulated::with_pace(&Paths::inside(dir), 0.0),
+            broken: Default::default(),
+            goes_away: Default::default(),
+            copied: Default::default(),
+            pruned: Default::default(),
+        }
+    }
 }
 impl Host for Picky {
     fn copy(&self, app: &str, id: &str) -> Result {
         if app == "notes" && self.broken.load(Ordering::SeqCst) {
             return Err("Its disk can't be read.".into());
         }
+        self.copied.lock().unwrap().push(app.into());
         self.machine.copy(app, id)
     }
     fn prune_backups(&self, to: &Repository, apps: &[Option<String>]) -> Result {
@@ -497,6 +533,10 @@ impl Host for Picky {
         self.machine.erase(app)
     }
     fn open_backup(&self, to: &Repository) -> Result {
+        let notes_was_copied = self.copied.lock().unwrap().iter().any(|app| app == "notes");
+        if self.goes_away.load(Ordering::SeqCst) && notes_was_copied {
+            return Err("Nobody answers.".into());
+        }
         self.machine.open_backup(to)
     }
     fn back_up(
@@ -506,6 +546,9 @@ impl Host for Picky {
         record: &str,
         progress: &dyn Fn(&str),
     ) -> Result<String> {
+        if self.goes_away.load(Ordering::SeqCst) && disk.is_some() {
+            return Err("It didn't get through.".into());
+        }
         self.machine.back_up(to, disk, record, progress)
     }
     fn backups(&self, to: &Repository) -> Result<Vec<Snapshot>> {
