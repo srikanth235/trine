@@ -324,6 +324,22 @@ async function actions() {
     await button("Reconnect").click();
     await page.getByText("Readings paused.").waitFor({ state: "hidden" });
   });
+  await step("a backup says which app it left out", async () => {
+    await fake({ scenario: "trouble" });
+    await page.reload();
+    await go("backups");
+    await button("Back up now").click();
+    await button("Start backup", dialog).click();
+    await page.getByText(/^The last copy finished .* without Miniflux\./).waitFor({ timeout: 12000 });
+    if (shots) await page.screenshot({ path: shots + "/left-out.png" });
+    await go("apps");
+    await page.getByText("The last backup left out Miniflux.").waitFor();
+    await go("activity");
+    await page.locator(".event").getByText("was left out of the backup").waitFor();
+    await fake({ scenario: "well" });
+    await page.reload();
+    await page.getByRole("heading", { name: "Activity", exact: true }).waitFor();
+  });
   await step("sign in with a ticket, sign out", async () => {
     await button("Whitefield, Live").click();
     await button("Sign out").click();

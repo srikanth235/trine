@@ -61,6 +61,8 @@ export type Snapshot = {
     slot?: number | null;
     count?: number;
     total?: number;
+    /** Apps the last run left out. */
+    skipped?: number[];
   };
   events: { name: string | null; action: string; result: string; at: number }[];
   /** MiB that apps starting at boot may be promised together. */
@@ -86,11 +88,12 @@ export const whenSignedOut = (fn: () => void) => {
 const store = "trine-session";
 export const clearSession = () => localStorage.removeItem(store);
 
-export async function api<T = unknown>(path: string, body?: object): Promise<T> {
+/** `wait` is in milliseconds. Starting and stopping an app can take minutes. */
+export async function api<T = unknown>(path: string, body?: object, wait = 65000): Promise<T> {
   const headers: Record<string, string> = { "X-Trine-Session": localStorage.getItem(store) ?? "" };
   if (body) Object.assign(headers, { "Content-Type": "application/json", "X-Trine": "1" });
   const reply = await fetch("/api/" + path, {
-    signal: AbortSignal.timeout(65000),
+    signal: AbortSignal.timeout(wait),
     headers,
     ...(body ? { method: "POST", body: JSON.stringify(body) } : {}),
   }).catch(() => {

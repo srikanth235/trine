@@ -254,17 +254,18 @@ fn apply(input: &str, dry: bool) -> Result {
     }
     Ok(())
 }
+fn healthy(id: u8) -> io::Result<bool> {
+    let mut sock = UnixStream::connect(format!("/run/trine-vm-{id}/http.sock"))?;
+    sock.set_read_timeout(Some(Duration::from_secs(1)))?;
+    let mut response = [0; 12];
+    sock.write_all(b"GET / HTTP/1.0\r\n\r\n")?;
+    sock.read_exact(&mut response)?;
+    Ok(response == *b"HTTP/1.1 200")
+}
 fn health(id: u8) -> Result {
     for _ in 0..100 {
-        if let Ok(mut sock) = UnixStream::connect(format!("/run/trine-vm-{id}/http.sock")) {
-            sock.set_read_timeout(Some(Duration::from_secs(1)))?;
-            let mut response = [0; 12];
-            if sock.write_all(b"GET / HTTP/1.0\r\n\r\n").is_ok()
-                && sock.read_exact(&mut response).is_ok()
-                && response == *b"HTTP/1.1 200"
-            {
-                return Ok(());
-            }
+        if healthy(id).unwrap_or(false) {
+            return Ok(());
         }
         thread::sleep(Duration::from_millis(400));
     }
@@ -288,49 +289,119 @@ fn recover() -> Result {
 fn active(id: u8) -> Result<String> {
     ctl(&["show", "--value", "-p", "ActiveState", &unit(id)])
 }
-fn offline(a: &App, manual: bool) -> Result {
+/// Waits out a start, stop or automatic restart.
+fn settled(id: u8) -> Result<String> {
+    for _ in 0..60 {
+        let state = active(id)?;
+        if matches!(state.as_str(), "active" | "inactive" | "failed") {
+            return Ok(state);
+        }
+        thread::sleep(Duration::from_millis(500));
+    }
+    Err(format!("{} keeps restarting", unit(id)).into())
+}
+/// Stops the app if it runs and hands over its idle disk. `recover` starts it again.
+fn idle<T>(a: &App, work: impl FnOnce(&str) -> Result<T>) -> Result<T> {
     let i = a.id;
     let u = unit(i);
-    let state = active(i)?;
-    if !matches!(state.as_str(), "active" | "inactive") {
-        return Err(format!("{u} is {state}").into());
+    if settled(i)? == "active" {
+        atomic(RESUME, i.to_string().as_bytes(), 0o600)?;
+        ctl(&["stop", &u])?;
     }
-    let work = || -> Result {
-        if state == "active" {
-            atomic(RESUME, i.to_string().as_bytes(), 0o600)?;
-            ctl(&["stop", &u])?;
-            if ctl(&["show", "--value", "-p", "Result", &u])? != "success" {
-                return Err("Unclean VM shutdown".into());
-            }
-        }
-        let lock = File::open(format!("/var/lib/private/trine-vm-{i}/worker.lock"))?;
-        lock.try_lock()?;
-        check_disk(i, a.disk_mib)?;
-        if active(i)? != "inactive" {
-            return Err("VM still active".into());
-        }
-        let d = disk(i);
-        run("/usr/sbin/e2fsck", &["-fn", &d])?;
-        if manual {
-            if !Command::new("/usr/bin/gzip")
-                .args(["-1c", &d])
-                .status()?
-                .success()
-            {
-                return Err("gzip failed".into());
-            }
-        } else {
-            let dest = format!("{STAGE}/{i}.ext4");
-            run(
-                "/usr/bin/cp",
-                &["--reflink=auto", "--sparse=always", &d, &dest],
-            )?;
-        }
-        Ok(())
-    };
-    let result = work();
+    let lock = File::open(format!("/var/lib/private/trine-vm-{i}/worker.lock"))?;
+    lock.try_lock()?;
+    check_disk(i, a.disk_mib)?;
+    if !matches!(active(i)?.as_str(), "inactive" | "failed") {
+        return Err("VM still active".into());
+    }
+    work(&disk(i))
+}
+/// Writes the app's disk to standard output.
+fn snapshot(a: &App) -> Result {
+    let result = idle(a, |d| {
+        run("/usr/sbin/e2fsck", &["-fn", d])?;
+        let status = Command::new("/usr/bin/gzip").args(["-1c", d]).status()?;
+        status
+            .success()
+            .then_some(())
+            .ok_or_else(|| "gzip failed".into())
+    });
     recover()?;
     result
+}
+/// Copies an idle disk. After a crash the disk still holds unfinished journal entries, so those
+/// are applied to the copy. The app's own disk is only read.
+fn copy_disk(from: &str, to: &str) -> Result {
+    let clean = |path: &str| run("/usr/sbin/e2fsck", &["-fn", path]);
+    let copied = (|| -> Result {
+        let sound = clean(from).is_ok();
+        run(
+            "/usr/bin/cp",
+            &["--reflink=auto", "--sparse=always", from, to],
+        )?;
+        if !sound {
+            println!("{from} was not shut down cleanly. Repairing its copy.");
+            let code = Command::new("/usr/sbin/e2fsck")
+                .args(["-fp", to])
+                .status()?
+                .code();
+            if !matches!(code, Some(0 | 1)) || clean(to).is_err() {
+                return Err("Its disk is damaged".into());
+            }
+        }
+        Ok(())
+    })();
+    if copied.is_err() && Path::new(to).try_exists()? {
+        fs::remove_file(to)?
+    }
+    copied
+}
+/// Copies each app on its own, so one that is broken costs only its own copy.
+fn copy_apps(apps: &[&App], s: &mut Value) -> Result {
+    let mut skipped = vec![];
+    let mut down = vec![];
+    for (index, a) in apps.iter().enumerate() {
+        s["slot"] = json!(a.id);
+        report(s)?;
+        let start = std::time::Instant::now();
+        if let Err(e) = idle(a, |d| copy_disk(d, &format!("{STAGE}/{}.ext4", a.id))) {
+            eprintln!("Skipped VM {}: {e}", a.id);
+            skipped.push(a.id);
+        }
+        if let Err(e) = recover() {
+            eprintln!("VM {} after its copy: {e}", a.id);
+            forget_resume()?;
+            down.push(a.id);
+        }
+        println!(
+            "VM {} offline operation and health check took {:?}",
+            a.id,
+            start.elapsed()
+        );
+        s["count"] = json!(index + 1);
+    }
+    s["slot"] = Value::Null;
+    down.retain(|id| {
+        let again = atomic(RESUME, id.to_string().as_bytes(), 0o600).and_then(|_| recover());
+        if let Err(e) = &again {
+            eprintln!("VM {id} is still down: {e}");
+        }
+        again.is_err()
+    });
+    forget_resume()?;
+    s["skipped"] = json!(skipped);
+    s["down"] = json!(down);
+    report(s)?;
+    if skipped.len() == apps.len() {
+        return Err("No app could be copied".into());
+    }
+    Ok(())
+}
+fn forget_resume() -> Result {
+    if Path::new(RESUME).try_exists()? {
+        fs::remove_file(RESUME)?
+    }
+    Ok(())
 }
 fn now() -> u64 {
     SystemTime::now()
@@ -360,7 +431,10 @@ fn space(available: u64, total: u64, reserve: u32) -> bool {
     available >= total * 2 + u64::from(reserve) + 128
 }
 fn backup(s: &mut Value) -> Result {
-    recover()?;
+    if let Err(e) = recover() {
+        eprintln!("Left over from an earlier run: {e}");
+        forget_resume()?;
+    }
     cleanup()?;
     let m = Manifest::load()?;
     let apps = m.apps.iter().filter(|a| a.backup).collect::<Vec<_>>();
@@ -382,20 +456,7 @@ fn backup(s: &mut Value) -> Result {
     fs::set_permissions(STAGE, fs::Permissions::from_mode(0o700))?;
     recovery::capture(&m)?;
     s["total"] = json!(apps.len());
-    for (index, a) in apps.iter().enumerate() {
-        s["slot"] = json!(a.id);
-        report(s)?;
-        let start = std::time::Instant::now();
-        offline(a, false)?;
-        println!(
-            "VM {} offline operation and health check took {:?}",
-            a.id,
-            start.elapsed()
-        );
-        s["count"] = json!(index + 1);
-    }
-    s["slot"] = Value::Null;
-    report(s)?;
+    copy_apps(&apps, s)?;
     let log = restic(&[
         "backup",
         "--tag",
@@ -412,20 +473,25 @@ fn backup(s: &mut Value) -> Result {
     }
     cleanup()?;
     restic(&["check", "--read-data"])?;
-    let keep = m.backups.keep.to_string();
-    restic(&[
-        "forget",
-        "--group-by",
-        "host,paths",
-        "--tag",
-        "trine",
-        "--keep-last",
-        &keep,
-        "--prune",
-        "--max-repack-size",
-        "64M",
-    ])?;
-    restic(&["check"])?;
+    if s["skipped"].as_array().is_some_and(|v| v.is_empty()) {
+        let keep = m.backups.keep.to_string();
+        restic(&[
+            "forget",
+            "--group-by",
+            "host,paths",
+            "--tag",
+            "trine",
+            "--keep-last",
+            &keep,
+            "--prune",
+            "--max-repack-size",
+            "64M",
+        ])?;
+        restic(&["check"])?;
+    } else {
+        // Retention counts snapshots, so it would drop the last good copy of a skipped app.
+        println!("Keeping older snapshots until every app is copied again");
+    }
     let snapshots: Vec<Value> =
         serde_json::from_str(&restic(&["snapshots", "--tag", "trine", "--json"])?)?;
     if !snapshots.iter().any(|v| v["id"] == summary["snapshot_id"]) {
@@ -454,13 +520,16 @@ fn scheduled(post: bool) -> Result {
             s["phase"] = json!("failed");
             report(&s)?
         }
-        recover()?;
-        return cleanup();
+        let recovered = recover();
+        cleanup()?;
+        return recovered;
     }
     s["phase"] = json!("running");
     s["started"] = json!(now());
     s["slot"] = Value::Null;
     s["count"] = json!(0);
+    s["skipped"] = json!([]);
+    s["down"] = json!([]);
     report(&s)?;
     let result = backup(&mut s);
     if result.is_err() {
@@ -607,7 +676,7 @@ fn main() -> Result {
         [op,file] if op=="apply"||op=="check"=>apply(file,op=="check"),
         [op] if op=="rollback"=>apply(OLD,false),
         [op] if op=="backup"||op=="recover"=>scheduled(op=="recover"),
-        [op,id] if op=="snapshot"=>{recover()?;offline(Manifest::load()?.app(id.parse()?).ok_or("Unknown VM")?,true)},
+        [op,id] if op=="snapshot"=>{recover()?;snapshot(Manifest::load()?.app(id.parse()?).ok_or("Unknown VM")?)},
         [op,id,tag] if op=="finish"||op=="restore"=>sample(id.parse()?,tag,None,op=="finish"),
         [op,id,tag,snap] if op=="rehearse"=>sample(id.parse()?,tag,Some(snap),false),
         _=>Err("Expected check|apply FILE, rollback, backup, recover, snapshot ID, rehearse ID TAG SNAPSHOT, restore|finish ID TAG".into())
@@ -626,5 +695,29 @@ mod tests {
         assert!(sample(0, "", None, false).is_err());
         assert!(sample(91, &"a".repeat(24), None, true).is_err());
         assert!(!hex("../not-a-snapshot", 64));
+    }
+    #[test]
+    fn crashed_disks_are_repaired_in_the_copy_only() -> Result {
+        let dir = env::temp_dir().join(format!("trine-copy-{}", std::process::id()));
+        fs::create_dir(&dir)?;
+        let path = |name: &str| dir.join(name).to_str().unwrap().to_owned();
+        let (from, to) = (path("data.ext4"), path("copy.ext4"));
+        File::create(&from)?.set_len(16 * MIB)?;
+        run("/usr/sbin/mkfs.ext4", &["-qF", &from])?;
+        copy_disk(&from, &to)?;
+        assert!(fs::read(&from)? == fs::read(&to)?);
+        // A block that a crash left marked as used.
+        run("/usr/sbin/debugfs", &["-w", "-R", "setb 3000", &from])?;
+        let before = fs::read(&from)?;
+        assert!(run("/usr/sbin/e2fsck", &["-fn", &from]).is_err());
+        copy_disk(&from, &to)?;
+        run("/usr/sbin/e2fsck", &["-fn", &to])?;
+        assert!(fs::read(&from)? == before);
+        // Beyond repair, so nothing is left to back up as if it were good.
+        fs::write(&from, vec![0; MIB as usize])?;
+        assert!(copy_disk(&from, &to).is_err());
+        assert!(!Path::new(&to).exists());
+        fs::remove_dir_all(dir)?;
+        Ok(())
     }
 }

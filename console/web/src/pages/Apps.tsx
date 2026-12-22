@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { VM } from "../api";
 import { BlankDialog, ReattachDialog, VersionDialog } from "../dialogs";
-import { SLOTS, change, installed, kib, live, mib, removed, tied, updateFor } from "../model";
+import { SLOTS, change, installed, kib, leftOut, list, live, mib, removed, tied, updateFor } from "../model";
 import { link } from "../route";
 import { useConsole } from "../state";
 import { AppIcon, Button, Chips, Controls, HealthWord, OpenOrStart } from "../ui";
@@ -19,6 +19,7 @@ export function Apps() {
   const failed = data.task?.phase === "failed" && !data.working;
   const down = apps.filter((v) => v.state === "failed");
   const backupFailed = data.backup?.phase === "failed";
+  const left = leftOut(data);
   return (
     <>
       <section className="title">
@@ -44,7 +45,7 @@ export function Apps() {
           </Button>
         </div>
       </section>
-      {(down.length > 0 || backupFailed || failed) && (
+      {(down.length > 0 || backupFailed || left.length > 0 || failed) && (
         <section className="needs-you">
           <h2>Needs you</h2>
           {down.map((v) => (
@@ -57,9 +58,9 @@ export function Apps() {
               </a>
             </div>
           ))}
-          {backupFailed && (
+          {(backupFailed || left.length > 0) && (
             <div>
-              <span>The last backup failed.</span>
+              <span>{backupFailed ? "The last backup failed." : "The last backup left out " + list(left) + "."}</span>
               <a className="btn link" href={link("backups")}>
                 Open backups
               </a>

@@ -97,6 +97,10 @@ export function health(v: VM): Health {
 
 export const installed = (d: Snapshot) => d.vms.filter((v) => !v.policy?.archived);
 export const removed = (d: Snapshot) => d.vms.filter((v) => v.policy?.archived);
+/** Names of the apps the last finished backup skipped. */
+export const leftOut = (d: Snapshot) =>
+  d.backup?.phase !== "complete" ? [] : d.vms.filter((v) => d.backup!.skipped?.includes(v.id)).map((v) => v.name);
+export const list = (names: string[]) => (names.length < 2 ? names.join() : names.slice(0, -1).join(", ") + " and " + names.at(-1));
 export const copiesOf = (d: Snapshot, v: VM) => (d.snapshots ?? []).filter((s) => s.apps.includes(v.id));
 
 /** Releases of this app, oldest first, always including the one it runs. */
@@ -162,6 +166,7 @@ const verbs: Record<string, [string, string]> = {
   rotate: ["has a new mail credential", "couldn’t rotate its mail credential"],
   probe: ["passed its mail connection test", "failed its mail connection test"],
   backup: ["were backed up", "stopped the backup"],
+  copy: ["was copied", "was left out of the backup"],
   change: ["changed", "had a change interrupted"],
 };
 export function describe(e: Snapshot["events"][number]) {

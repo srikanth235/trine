@@ -348,6 +348,9 @@ pub fn monitor() -> Result {
     if s["phase"] == "failed" {
         issues.push("backup".to_string())
     }
+    for id in s["skipped"].as_array().into_iter().flatten() {
+        issues.push(format!("backup-{id}"));
+    }
     if now().saturating_sub(s["last"].as_u64().unwrap_or(0)) > 30 * 3600 {
         issues.push("stale".into())
     }
@@ -365,7 +368,13 @@ pub fn monitor() -> Result {
     if !in_job {
         for a in &m.apps {
             let state = active(a.id)?;
+            let lost = s["down"]
+                .as_array()
+                .is_some_and(|v| v.iter().any(|id| *id == a.id))
+                && state == "active"
+                && !healthy(a.id).unwrap_or(false);
             if state == "failed"
+                || lost
                 || (a.autostart
                     && state != "active"
                     && !Path::new(&format!("{STATE}/paused/{}", a.id)).try_exists()?)

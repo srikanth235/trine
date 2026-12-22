@@ -1,6 +1,6 @@
 import type { VM } from "../api";
 import { BackupDialog, RestoreDialog } from "../dialogs";
-import { installed, mib, tied, when } from "../model";
+import { installed, leftOut, list, mib, tied, when } from "../model";
 import { link } from "../route";
 import { backupStep } from "../shell";
 import { useConsole } from "../state";
@@ -18,12 +18,15 @@ export function Backups() {
   const included = apps.filter((v) => v.policy?.backup);
   const copies = data.snapshots ?? [];
   const failed = b?.phase === "failed";
+  const left = leftOut(data);
   const line =
     b?.phase === "running"
       ? backupStep(b, saving?.name)
       : failed
         ? "The last run failed" + (saving ? " while copying " + saving.name : "") + ". Check trine-backup.service in the Pi’s journal."
-        : b?.last
+        : left.length
+          ? "The last copy finished " + when(b!.last! * 1000) + " without " + list(left) + ". Trine keeps every older copy until all apps are copied again. Check trine-backup.service in the Pi’s journal."
+          : b?.last
           ? "Verified. The last copy finished " + when(b.last * 1000) + "."
           : "No copies yet. The first one runs at " + schedule.daily + ".";
   return (
@@ -31,7 +34,7 @@ export function Backups() {
       <section className="title">
         <div>
           <h1>Backups</h1>
-          <p role="status" className={failed ? "warn" : ""}>
+          <p role="status" className={failed || left.length ? "warn" : ""}>
             {line}
           </p>
         </div>

@@ -10,7 +10,7 @@ import {
   type Snapshot,
   type VM,
 } from "./api";
-import { totalPss } from "./model";
+import { leftOut, list, totalPss } from "./model";
 import { ticket } from "./route";
 
 /** Something in flight: a request, or a job the Pi is working through. */
@@ -89,7 +89,11 @@ export function Provider({ gate, children }: { gate: (g: Gate) => ReactNode; chi
         ...old.filter((p) => time - p.time < 60000),
         { time, host: s.total - s.available, workers: totalPss(s.vms) },
       ]);
-      if (backup.current === "running" && s.backup?.phase === "complete") say("Backup finished and verified.");
+      if (backup.current === "running" && s.backup?.phase === "complete") {
+        const left = leftOut(s);
+        if (left.length) warn("The backup finished without " + list(left) + ". Open Backups for details.");
+        else say("Backup finished and verified.");
+      }
       if (backup.current === "running" && s.backup?.phase === "failed") warn("The backup failed. Open Backups for details.");
       backup.current = s.backup?.phase;
       if (s.working) return;
@@ -249,5 +253,5 @@ export function useOperate() {
   const { run } = useConsole();
   const verbs = { start: "Starting ", stop: "Stopping ", restart: "Restarting " };
   return (v: VM, action: keyof typeof verbs) =>
-    run(verbs[action] + v.name, () => api("vms/" + v.id + "/" + action, {}), v.id);
+    run(verbs[action] + v.name, () => api("vms/" + v.id + "/" + action, {}, 250000), v.id);
 }

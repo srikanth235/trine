@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Popover } from "@base-ui/react/popover";
 import { glyphs } from "./art";
-import { clock, health, installed, updateFor } from "./model";
+import { leftOut, clock, health, installed, updateFor } from "./model";
 import { link, pages, useRoute, type Page } from "./route";
 import { useConsole, type Gate } from "./state";
 import { AppIcon, Button, Field, Glyph, Input, Mark, Problem } from "./ui";
@@ -78,6 +78,7 @@ export function Shell({ children }: { children: ReactNode }) {
     if (p === "apps" && trouble) return <em className="alert" title="An app is down">!</em>;
     if (p === "apps" && updates) return <em title={updates + " updates"}>{updates}</em>;
     if (p === "backups" && data.backup?.phase === "failed") return <em className="alert" title="The last backup failed">!</em>;
+    if (p === "backups" && leftOut(data).length) return <em className="alert" title="The last backup left out an app">!</em>;
     return null;
   };
   const item = (p: Page) => (

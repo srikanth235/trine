@@ -201,8 +201,14 @@ async fn logout(State(a): State<Shared>, h: HeaderMap) -> impl IntoResponse {
         Json(json!({"ok":true})),
     )
 }
+/// Longer than the broker's slowest stop, start and health check together, so an operation that
+/// succeeds is never reported as failed.
+const OPERATION: Duration = Duration::from_secs(240);
 async fn broker(cmd: String) -> Result<Value, Error> {
-    let bytes = tokio::time::timeout(Duration::from_secs(60), async {
+    ask(cmd, Duration::from_secs(60)).await
+}
+async fn ask(cmd: String, wait: Duration) -> Result<Value, Error> {
+    let bytes = tokio::time::timeout(wait, async {
         let mut s = UnixStream::connect("/run/trine-broker.sock").await?;
         s.write_all(format!("{cmd}\n").as_bytes()).await?;
         let mut bytes = vec![];
@@ -270,7 +276,7 @@ fn record_result(db: &Connection, at: &Value, action: &str, vm: &Value, ok: bool
     let Some(at) = at.as_i64() else { return };
     if let Err(e) = db.execute(
         "INSERT INTO events(vm,action,result,at) SELECT ?1,?2,?3,?4
-         WHERE NOT EXISTS(SELECT 1 FROM events WHERE action=?2 AND at=?4)",
+         WHERE NOT EXISTS(SELECT 1 FROM events WHERE action=?2 AND at=?4 AND vm IS ?1)",
         params![vm.as_i64(), action, if ok { "ok" } else { "error" }, at],
     ) {
         eprintln!("Activity: {e}");
@@ -291,7 +297,12 @@ fn record_work(db: &Connection, task: Option<&Value>, backup: Option<&Value>) {
     }
     if let Some(backup) = backup {
         match backup["phase"].as_str() {
-            Some("complete") => record_result(db, &backup["last"], "backup", &Value::Null, true),
+            Some("complete") => {
+                record_result(db, &backup["last"], "backup", &Value::Null, true);
+                for id in backup["skipped"].as_array().into_iter().flatten() {
+                    record_result(db, &backup["last"], "copy", id, false);
+                }
+            }
             Some("failed") => {
                 record_result(db, &backup["started"], "backup", &backup["slot"], false)
             }
@@ -322,11 +333,15 @@ fn finished_work_is_listed_once() -> rusqlite::Result<()> {
             None,
         );
     }
+    let partial = json!({"phase":"complete","last":110,"skipped":[5,6]});
+    for _ in 0..2 {
+        record_work(&db, None, Some(&partial));
+    }
     let rows = db
-        .prepare("SELECT vm,action,result,at FROM events ORDER BY at")?
+        .prepare("SELECT vm,action,result,at FROM events ORDER BY at,vm")?
         .query_map([], |r| {
             Ok((
-                r.get::<_, u8>(0)?,
+                r.get::<_, Option<u8>>(0)?,
                 r.get::<_, String>(1)?,
                 r.get::<_, String>(2)?,
                 r.get::<_, u64>(3)?,
@@ -336,8 +351,11 @@ fn finished_work_is_listed_once() -> rusqlite::Result<()> {
     assert_eq!(
         rows,
         [
-            (4, "backup".into(), "error".into(), 90),
-            (3, "restore".into(), "ok".into(), 100)
+            (Some(4), "backup".into(), "error".into(), 90),
+            (Some(3), "restore".into(), "ok".into(), 100),
+            (None, "backup".into(), "ok".into(), 110),
+            (Some(5), "copy".into(), "error".into(), 110),
+            (Some(6), "copy".into(), "error".into(), 110)
         ]
     );
     Ok(())
@@ -530,19 +548,24 @@ async fn action(State(a): State<Shared>, Path((id, op)): Path<(u8, String)>) -> 
     if !matches!(op.as_str(), "start" | "stop" | "restart") {
         return Err(error(StatusCode::BAD_REQUEST, "Unknown action"));
     }
-    let _permit = a
-        .operations
-        .try_lock()
-        .map_err(|_| error(StatusCode::CONFLICT, "Another operation is in progress."))?;
-    let result = broker(format!("{op} {id}")).await;
-    a.db.lock()
-        .unwrap()
-        .execute(
-            "INSERT INTO events(vm,action,result) VALUES (?,?,?)",
-            params![id, op, if result.is_ok() { "ok" } else { "error" }],
-        )
-        .map_err(internal)?;
-    result.map(Json)
+    // Its own task, so closing the page neither loses the event nor lets a second operation in.
+    tokio::spawn(async move {
+        let _permit = a
+            .operations
+            .try_lock()
+            .map_err(|_| error(StatusCode::CONFLICT, "Another operation is in progress."))?;
+        let result = ask(format!("{op} {id}"), OPERATION).await;
+        a.db.lock()
+            .unwrap()
+            .execute(
+                "INSERT INTO events(vm,action,result) VALUES (?,?,?)",
+                params![id, op, if result.is_ok() { "ok" } else { "error" }],
+            )
+            .map_err(internal)?;
+        result.map(Json)
+    })
+    .await
+    .map_err(internal)?
 }
 async fn asset(Path(name): Path<String>) -> Response {
     let mime = match name.as_str() {

@@ -254,8 +254,11 @@ function backup() {
       setTimeout(next, here.speed / 2);
       return;
     }
-    here.snapshots.unshift({ id: token(), time: new Date().toISOString(), apps: apps.map((v) => v.id), controller: true });
-    here.backup = { phase: "complete", started, last: now(), bytes: 3.1 * MIB, sets: here.snapshots.length };
+    // The stand-in treats an app that has failed as one with a damaged disk.
+    const skipped = apps.filter((v) => v.state === "failed").map((v) => v.id);
+    here.snapshots.unshift({ id: token(), time: new Date().toISOString(), apps: apps.map((v) => v.id).filter((id) => !skipped.includes(id)), controller: true });
+    here.backup = { phase: "complete", started, last: now(), bytes: 3.1 * MIB, sets: here.snapshots.length, skipped };
+    for (const id of skipped) log(id, "copy", false);
     log(null, "backup");
   };
   next();

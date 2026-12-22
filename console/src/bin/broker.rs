@@ -4,6 +4,10 @@ use std::{
     io::{self, BufRead, BufReader, Read, Write},
     os::unix::net::UnixStream,
     process::Command,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
     thread,
     time::Duration,
 };
@@ -66,6 +70,44 @@ fn accounting(pid: u32, id: u8) -> Option<Value> {
         "max":read("memory.max")?,
         "swapMax":read("memory.swap.max")
     }))
+}
+/// Memory a restart gives back before the app starts again. File cache is left out because
+/// `MemAvailable` already counts it.
+fn held(stat: &str) -> u64 {
+    let bytes = |key: &str| {
+        stat.lines()
+            .find_map(|l| l.strip_prefix(key)?.strip_prefix(' ')?.parse::<u64>().ok())
+            .unwrap_or(0)
+    };
+    (bytes("anon") + bytes("shmem")) / 1024
+}
+fn freed_by_restart(id: u8) -> u64 {
+    let read = || -> io::Result<u64> {
+        let pid = command(
+            "/usr/bin/systemctl",
+            &["show", "-p", "MainPID", "--value", &unit(id)],
+        )?;
+        let member = match pid.trim() {
+            "" | "0" => return Ok(0),
+            pid => fs::read_to_string(format!("/proc/{pid}/cgroup"))?,
+        };
+        let dir = group_path(&member, id).ok_or(io::ErrorKind::NotFound)?;
+        Ok(held(&fs::read_to_string(dir.join("memory.stat"))?))
+    };
+    read().unwrap_or(0)
+}
+/// KiB. An app may use its whole cap, and 512 MiB stays free for everything else.
+fn fits(available: u64, freed: u64, cap_mib: u32) -> bool {
+    available + freed >= u64::from(cap_mib + 512) * 1024
+}
+#[test]
+fn restart_counts_the_memory_it_frees() {
+    let stat = "anon 629145600\nfile 104857600\nanon_thp 1\nshmem 1048576\n";
+    assert_eq!(held(stat), 601 * 1024);
+    assert_eq!(held(""), 0);
+    // OpenCode: an 896 MiB cap with 1.2 GiB available.
+    assert!(!fits(1200 * 1024, 0, 896));
+    assert!(fits(1200 * 1024, held(stat), 896));
 }
 #[test]
 fn group_belongs_to_worker() {
@@ -293,6 +335,7 @@ fn handle(input: &str) -> io::Result<Value> {
         return Ok(json!({"queued":true}));
     }
     if input == "backup" {
+        clear_interrupted();
         let _lock = exclusive()?;
         command(
             "/usr/bin/systemctl",
@@ -343,7 +386,12 @@ fn handle(input: &str) -> io::Result<Value> {
     }
     let cap = policy.map_or(192, |p| p.limit_mib);
     let big = policy.is_some_and(|p| p.guest_mib > 128);
-    if op != "stop" && mem()?.1 < u64::from(cap + 512) * 1024 {
+    let freed = if op == "restart" {
+        freed_by_restart(id)
+    } else {
+        0
+    };
+    if op != "stop" && !fits(mem()?.1, freed, cap) {
         return Err(io::Error::other("Insufficient available RAM for this app"));
     }
     let pause = format!("/var/lib/trine-control/paused/{id}");
@@ -406,13 +454,85 @@ fn serve(mut s: UnixStream) -> io::Result<()> {
     let response = handle(line.trim_end()).unwrap_or_else(|e| json!({"error":e.to_string()}));
     s.write_all(response.to_string().as_bytes())
 }
-fn main() -> io::Result<()> {
-    for stream in listener()?.incoming() {
-        if let Err(e) = stream.and_then(serve) {
+/// Kept well under the unit's TasksMax, because each request may also run systemctl.
+const REQUESTS: usize = 12;
+/// Answers requests side by side, so readings continue while an app starts or stops.
+/// `exclusive` still allows one operation at a time.
+fn accept(
+    streams: impl Iterator<Item = io::Result<UnixStream>>,
+    answer: fn(UnixStream) -> io::Result<()>,
+) {
+    let open = Arc::new(AtomicUsize::new(0));
+    for stream in streams {
+        let mut stream = match stream {
+            Ok(s) => s,
+            Err(e) => {
+                eprintln!("{e}");
+                continue;
+            }
+        };
+        if open.load(Ordering::Acquire) >= REQUESTS {
+            let _ = stream.set_write_timeout(Some(Duration::from_secs(1)));
+            let _ = stream.write_all(br#"{"error":"The controller is busy. Try again."}"#);
+            continue;
+        }
+        open.fetch_add(1, Ordering::AcqRel);
+        let slot = Slot(open.clone());
+        let started = thread::Builder::new().spawn(move || {
+            let _slot = slot;
+            if let Err(e) = answer(stream) {
+                eprintln!("{e}")
+            }
+        });
+        if let Err(e) = started {
             eprintln!("{e}")
         }
     }
+}
+struct Slot(Arc<AtomicUsize>);
+impl Drop for Slot {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+fn main() -> io::Result<()> {
+    accept(listener()?.incoming(), serve);
     Ok(())
+}
+#[test]
+fn a_slow_request_does_not_hold_up_others() {
+    fn answer(mut s: UnixStream) -> io::Result<()> {
+        let mut kind = [0];
+        s.read_exact(&mut kind)?;
+        if kind == *b"s" {
+            s.read_exact(&mut kind)?;
+        }
+        s.write_all(b"done")
+    }
+    let (send, streams) = std::sync::mpsc::channel();
+    let server = thread::spawn(move || accept(streams.into_iter(), answer));
+    let connect = || {
+        let (client, end) = UnixStream::pair().unwrap();
+        client
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        send.send(Ok(end)).unwrap();
+        client
+    };
+    let read = |mut s: UnixStream| {
+        let mut text = String::new();
+        s.read_to_string(&mut text).unwrap();
+        text
+    };
+    let mut slow = connect();
+    slow.write_all(b"s").unwrap();
+    let mut quick = connect();
+    quick.write_all(b"q").unwrap();
+    assert_eq!(read(quick), "done");
+    slow.write_all(b"!").unwrap();
+    assert_eq!(read(slow), "done");
+    drop(send);
+    server.join().unwrap();
 }
 #[test]
 fn rejects_untrusted_commands() {
