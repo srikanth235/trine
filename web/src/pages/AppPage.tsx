@@ -4,7 +4,7 @@ import { glyphs } from "../art";
 import { link, useRoute } from "../route";
 import { useAsk, useTrine } from "../state";
 import { AppIcon, Back, Button, CopyButton, Facts, Field, FileText, Glyph, HealthWord, Input, Meter, OpenApp, Question, Quote, Tell, appLink } from "../ui";
-import { headline, list, plainly, when, written } from "../words";
+import { capital, headline, list, plainly, when, written } from "../words";
 import { ChangeList } from "./Activity";
 import { Steps, Undo } from "./ChangePage";
 
@@ -204,6 +204,7 @@ function RemoveButton({ app }: { app: App }) {
   return (
     <Button
       kind="danger"
+      className="outline"
       disabled={app.change !== null}
       onClick={() =>
         show(
@@ -287,7 +288,7 @@ function Removed({ app }: { app: App }) {
             Bring it back
           </Button>
         )}
-        <Button kind="danger" disabled={app.change !== null} onClick={() => show(<Erase app={app} />)}>
+        <Button kind="danger" className="outline" disabled={app.change !== null} onClick={() => show(<Erase app={app} />)}>
           Erase for good
         </Button>
       </div>
@@ -366,7 +367,7 @@ function Copies({ app, copies }: { app: App; copies: Copy[] }) {
         {copies.map((c) => (
           <div key={c.id} className="line">
             <span>
-              <strong>{when(c.at)}</strong>
+              <strong>{capital(when(c.at))}</strong>
               <small>
                 {c.change === null ? "Nightly copy" : why(data?.changes.find((x) => x.id === c.change))}, version {c.version}
               </small>

@@ -189,7 +189,7 @@ function Record({ change: c }: { change: Change }) {
         </section>
         <div className="stack">
           <section>
-            <h2>{c.state === "rejected" ? "What it would have done" : "What it was for"}</h2>
+            <h2>{c.state === "rejected" ? "What it would have done" : "What it set out to do"}</h2>
             <Effects effects={c.preview.effects} />
           </section>
           <Reason change={c} />
@@ -240,7 +240,7 @@ function TheFile({ change: c }: { change: Change }) {
   const fresh = c.before === null;
   return (
     <section>
-      <h2>{fresh ? "The app’s file" : "What changes in the app’s file"}</h2>
+      <h2>{fresh ? "The app’s file" : c.state === "done" ? "What changed in the app’s file" : "What changes in the app’s file"}</h2>
       {c.before === c.action.file ? <p className="mute">The file stays the same.</p> : <FileText before={c.before} file={c.action.file} label={fresh ? "The app’s file" : "Changes in the app’s file"} />}
     </section>
   );

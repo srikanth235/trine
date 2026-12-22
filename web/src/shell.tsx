@@ -82,7 +82,8 @@ export function Shell({ children }: { children: ReactNode }) {
     document.title = (status.waiting.length ? "(" + status.waiting.length + ") " : "") + (name ? name + " · " : "") + "Trine";
   });
 
-  const here = (p: string) => (p === "/" ? path === "/" || route[0] === "changes" || (phone && route[0] === "apps") : route[0] === p.slice(1));
+  const section = route[0] === "changes" && !status.waiting.some((c) => String(c.id) === route[1]) ? "activity" : route[0];
+  const here = (p: string) => (p === "/" ? path === "/" || section === "changes" || (phone && section === "apps") : section === p.slice(1));
   const nav = pages.map((p) => (
     <a key={p.path} className="nav-item" href={p.path} aria-current={here(p.path) ? "page" : undefined}>
       <Glyph d={p.glyph} />

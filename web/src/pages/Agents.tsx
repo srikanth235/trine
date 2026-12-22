@@ -34,7 +34,7 @@ export function Agents() {
       <section className="title">
         <div>
           <h1>Agents</h1>
-          <p>They look after your apps. What can’t be undone, or reaches further, they have to ask you.</p>
+          <p>They look after your apps, and ask you before anything that reaches further or can’t be undone.</p>
         </div>
       </section>
       {made && <Connect {...made} done={() => setMade(null)} />}
@@ -52,7 +52,7 @@ export function Agents() {
                   <strong>{a.name}</strong>
                   <small>{a.last_seen ? "Last seen " + when(a.last_seen) : "Never seen. Added " + when(a.added)}</small>
                 </span>
-                <Button kind="danger" aria-label={"Remove " + a.name} onClick={() => remove(a)}>
+                <Button kind="danger" className="outline" aria-label={"Remove " + a.name} onClick={() => remove(a)}>
                   Remove
                 </Button>
               </div>

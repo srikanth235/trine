@@ -161,6 +161,7 @@ main .needs-you { gap: 8px; }
 .card > span:not(.btn) { flex: 1; min-width: 0; }
 .card strong, .card small { display: block; overflow-wrap: anywhere; }
 .card strong { font-size: 16px; }
+.card p { margin-top: 6px; }
 .card:hover { border-color: var(--edge); }
 .trouble { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 14px; padding: 18px 22px; border-radius: 12px; background: var(--warnbg); }
 .trouble > div:nth-of-type(1) { grid-column: 2; }
@@ -239,7 +240,7 @@ main .needs-you { gap: 8px; }
 .logs { max-height: 560px; overflow: auto; padding: 18px 20px; border-radius: 12px; background: #121516; color: #CFD6D3; font: 13px/1.7 ui-monospace, SFMono-Regular, Menlo, monospace; }
 .logs div { display: flex; gap: 14px; }
 .logs time { flex: none; color: #8C979B; }
-.logs b { flex: none; color: #79D2AD; font-weight: 500; }
+.logs b { flex: none; min-width: 4ch; color: #79D2AD; font-weight: 500; }
 .logs span { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .secret { flex-wrap: wrap; gap: 8px; }
 .secret > span { flex: 1 1 150px; }
@@ -294,6 +295,15 @@ main .connect { gap: 18px; }
   .banners { top: 65px; }
   .banner { padding: 10px 20px; }
   .art { height: 180px; }
+  .card { flex-wrap: wrap; }
+  .card > span:not(.btn) { flex-basis: calc(100% - 58px); }
+  .card .btn { flex: 1; }
+  .hero .controls { flex-basis: 100%; }
+  .hero .controls .primary { order: -1; min-width: 120px; }
+  .hero .controls .icon { background: var(--soft); }
+  .secret > span { flex-basis: 100%; }
+  .file code { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .file > div { width: 100%; padding: 0 14px; }
   .tabs { gap: 24px; margin: 0 -20px -16px; padding: 0 20px; }
   .tabs a { padding: 12px 0; font-size: 15px; }
   .pick { flex: 1 1 100%; }

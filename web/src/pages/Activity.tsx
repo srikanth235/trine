@@ -4,7 +4,7 @@ import { glyphs } from "../art";
 import { go, link } from "../route";
 import { useAsk, useTrine } from "../state";
 import { AppIcon, Button, By, Glyph, Logo } from "../ui";
-import { headline, stateWord, titleOf, when } from "../words";
+import { capital, headline, stateWord, titleOf, when } from "../words";
 
 const PAGE = 30;
 export function Activity({ app }: { app?: string }) {
@@ -69,7 +69,7 @@ export function ChangeList({ changes }: { changes: Change[] }) {
                 {c.undone_by ? <span>Undone later</span> : c.state !== "done" && <span className={"state " + c.state}>{stateWord[c.state]}</span>}
               </small>
             </span>
-            <time dateTime={new Date(c.created * 1000).toISOString()}>{when(c.created)}</time>
+            <time dateTime={new Date(c.created * 1000).toISOString()}>{capital(when(c.created))}</time>
             <Glyph d="M8 5l5 5-5 5" size={16} />
           </a>
         </li>

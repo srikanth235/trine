@@ -71,7 +71,8 @@ export function headline(c: Change, name: string) {
   }
   if (state === "running") return verb[1] + " " + name + rest;
   if (state === "done") return verb[2] + " " + name + rest;
-  if (state === "waiting" || state === "rejected") return verb[0] + " " + name + rest;
+  if (state === "waiting") return verb[0] + " " + name + rest;
+  if (state === "rejected") return "Asked to " + verb[0].toLowerCase() + " " + name + rest;
   return "Tried to " + verb[0].toLowerCase() + " " + name + rest;
 }
 export const titleOf = (app: string | null, status: Status) => status.apps.find((a) => a.name === app)?.title ?? app ?? "the server";

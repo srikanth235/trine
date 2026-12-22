@@ -2,7 +2,7 @@ import { useAsk, useTrine } from "../state";
 import type { App, Change } from "../api";
 import { glyphs } from "../art";
 import { AppIcon, By, Glyph, HealthWord, Meter, OpenApp, Tell, appLink } from "../ui";
-import { capital, count, headline, list, when } from "../words";
+import { capital, count, headline, list, plainly, when } from "../words";
 import { link } from "../route";
 import { ChangeList } from "./Activity";
 
@@ -10,7 +10,8 @@ export function Home() {
   const { status } = useTrine();
   const { waiting, problems } = status;
   const apps = status.apps.filter((a) => a.health !== "removed");
-  const { data: recent } = useAsk("changes", { limit: 6 });
+  const { data } = useAsk("changes", { limit: 8 });
+  const recent = data?.changes.filter((c) => c.state !== "waiting").slice(0, 6) ?? [];
   return (
     <>
       <section className="title">
@@ -71,13 +72,13 @@ export function Home() {
           </>
         )}
       </section>
-      {!!recent?.changes.length && (
+      {recent.length > 0 && (
         <section>
           <div className="between">
             <h2>Lately</h2>
             <a href="/activity">All activity</a>
           </div>
-          <ChangeList changes={recent.changes} />
+          <ChangeList changes={recent} />
         </section>
       )}
       <section>
@@ -111,6 +112,7 @@ function Waiting({ change }: { change: Change }) {
         <small>
           <By by={change.by} /> asked {when(change.created)}
         </small>
+        {change.preview.effects[0] && <p>{plainly(change.preview.effects[0])}</p>}
       </span>
       <span className="btn primary">Decide</span>
     </a>
