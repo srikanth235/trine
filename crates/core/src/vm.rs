@@ -12,8 +12,21 @@ pub const CONFIG_PORT: u32 = 1;
 pub const DIAL_PORT: u32 = 2;
 /// Host to guest. One [`Ask`] line of JSON in, one JSON line out.
 pub const CONTROL_PORT: u32 = 3;
+/// Host to guest. Reaches the app's web page.
+pub const WEB_PORT: u32 = 4;
 /// Host to guest. Port `STREAM_BASE + n` reaches TCP port `n` on the guest's loopback.
 pub const STREAM_BASE: u32 = 0x1_0000;
+
+// The sockets in an app's runtime folder. Each of the two folders belongs to the only group that may
+// connect to what is in it.
+/// The [`WEB_PORT`], for the web server.
+pub const WEB_SOCKET: &str = "web/port.sock";
+/// The [`CONTROL_PORT`], for root and the runner itself.
+pub const CONTROL_SOCKET: &str = "control.sock";
+/// A published port, for the outbound proxy.
+pub fn shared_socket(port: u16) -> String {
+    format!("shared/port-{port}.sock")
+}
 
 /// Written by the engine and read by the runner, as JSON. It holds secrets, so it is only ever a
 /// systemd credential.
@@ -29,8 +42,6 @@ pub struct Machine {
     pub images: Vec<String>,
     /// The writable ext4 disk. It comes after the images.
     pub disk: String,
-    /// Guest TCP ports to publish as `<runtime dir>/port-<n>.sock`.
-    pub publish: Vec<u16>,
     /// The outbound proxy's socket on the host. Absent when the app may not reach anything.
     pub dial: Option<String>,
     pub guest: Guest,
@@ -40,6 +51,10 @@ pub struct Machine {
 #[serde(deny_unknown_fields)]
 pub struct Guest {
     pub hostname: String,
+    /// The TCP port of the app's web page.
+    pub web: Option<u16>,
+    /// TCP ports other apps may use.
+    pub publish: Vec<u16>,
     /// Started in this order.
     pub services: Vec<Service>,
     /// What the app may reach. The guest uses this to answer names; the host enforces it.
@@ -63,6 +78,8 @@ pub struct Service {
     pub data: Vec<String>,
     /// The next service waits until this TCP port accepts a connection.
     pub ready: Option<u16>,
+    /// The signal that asks it to end.
+    pub stop_signal: i32,
 }
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]

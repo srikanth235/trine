@@ -1,4 +1,7 @@
 //! Runs one app's microVM. It only does what its [`Machine`] says, inside the systemd unit's sandbox.
+//!
+//!     trine-runner [MACHINE]   run until the guest powers off
+//!     trine-runner stop        ask the guest to stop its services and wait until it has
 use krun::{
     BlockDevice, ConsoleDevice, DeviceManager, DiskFormat, KernelFormat, MmioDeviceManager,
     Payload, RngDevice, TsiFlags, VmmBuilder, VsockDevice,
@@ -6,11 +9,18 @@ use krun::{
 use std::{
     env, fs,
     io::{self, Write},
-    os::{fd::AsFd, unix::net::UnixListener},
+    os::{
+        fd::AsFd,
+        unix::net::{UnixListener, UnixStream},
+    },
     path::{Path, PathBuf},
     thread,
+    time::Duration,
 };
-use trine_core::vm::{CONFIG_PORT, CONTROL_PORT, DIAL_PORT, Machine, STREAM_BASE};
+use trine_core::vm::{
+    Ask, CONFIG_PORT, CONTROL_PORT, CONTROL_SOCKET, DIAL_PORT, Machine, STREAM_BASE, WEB_PORT,
+    WEB_SOCKET, shared_socket,
+};
 
 type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -28,10 +38,24 @@ fn fresh(path: &Path) -> io::Result<()> {
         _ => Ok(()),
     }
 }
+/// systemd runs this before it ends the unit, so it also happens when the host shuts down.
+fn stop(dir: &Path) -> Result {
+    let main = env::var("MAINPID")?;
+    // A guest that is gone, or that never got this far, is systemd's to end.
+    let mut guest = UnixStream::connect(dir.join(CONTROL_SOCKET))?;
+    writeln!(guest, "{}", serde_json::to_string(&Ask::Stop)?)?;
+    while Path::new("/proc").join(&main).exists() {
+        thread::sleep(Duration::from_millis(50));
+    }
+    Ok(())
+}
 fn main() -> Result {
     env_logger::init();
-    let machine = machine()?;
     let dir = PathBuf::from(env::var("RUNTIME_DIRECTORY")?);
+    if env::args().nth(1).as_deref() == Some("stop") {
+        return stop(&dir);
+    }
+    let machine = machine()?;
 
     let config = dir.join("config.sock");
     fresh(&config)?;
@@ -71,13 +95,15 @@ fn main() -> Result {
     if let Some(dial) = &machine.dial {
         vsock.add_unix_port(DIAL_PORT, Path::new(dial), false);
     }
-    let publish = machine.publish.iter().map(|port| {
-        (
-            STREAM_BASE + u32::from(*port),
-            dir.join(format!("port-{port}.sock")),
-        )
-    });
-    for (port, path) in publish.chain([(CONTROL_PORT, dir.join("control.sock"))]) {
+    let mut listen = vec![(CONTROL_PORT, CONTROL_SOCKET.to_string())];
+    if machine.guest.web.is_some() {
+        listen.push((WEB_PORT, WEB_SOCKET.into()));
+    }
+    for port in &machine.guest.publish {
+        listen.push((STREAM_BASE + u32::from(*port), shared_socket(*port)));
+    }
+    for (port, name) in listen {
+        let path = dir.join(name);
         fresh(&path)?;
         vsock.add_unix_port(port, &path, true);
     }

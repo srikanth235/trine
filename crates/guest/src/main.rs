@@ -1,75 +1,111 @@
 //! The first program in every Trine VM.
-use std::{
-    ffi::CStr,
-    fs,
-    io::{self, BufRead, BufReader, Read, Write},
-    os::{fd::FromRawFd, unix::net::UnixStream},
-};
-use trine_core::vm::{Ask, CONFIG_PORT, CONTROL_PORT, Guest, Vital, Vitals};
+mod keep;
+mod names;
+mod output;
+mod root;
+mod service;
+mod steer;
+mod sys;
+mod user;
 
-fn check(result: i32) -> io::Result<i32> {
-    if result < 0 {
-        Err(io::Error::last_os_error())
-    } else {
-        Ok(result)
+use keep::Keeper;
+use std::{
+    env, fs,
+    io::{self, BufRead, BufReader, Read, Write},
+    net::{Ipv4Addr, TcpStream},
+    os::unix::net::UnixStream,
+    time::Duration,
+};
+use sys::{During, mount};
+use trine_core::{
+    relay,
+    vm::{Ask, CONFIG_PORT, CONTROL_PORT, Guest, STREAM_BASE, Vitals, WEB_PORT},
+};
+
+/// Only this program can see it. Services have a root of their own.
+const SETTINGS: &str = "/guest.json";
+
+/// `/dev/vda` is the first image. The app's disk comes after the last.
+fn disk(index: usize) -> String {
+    format!("/dev/vd{}", char::from(b'a' + index as u8))
+}
+fn boot() -> io::Result<Guest> {
+    fs::create_dir_all("/dev")?;
+    mount("devtmpfs", "/dev", "devtmpfs", 0, "")?;
+    sys::console()?;
+    fs::create_dir_all("/proc")?;
+    mount("proc", "/proc", "proc", 0, "")?;
+    sys::leave_initramfs()?;
+
+    let mut text = String::new();
+    sys::host(CONFIG_PORT)?.read_to_string(&mut text)?;
+    let guest: Guest = serde_json::from_str(&text)
+        .map_err(io::Error::from)
+        .during("the settings from the host")?;
+    fs::write(SETTINGS, text)?;
+
+    let images = guest
+        .services
+        .iter()
+        .map(|s| s.image + 1)
+        .max()
+        .unwrap_or(0);
+    for index in 0..images {
+        let at = format!("/images/{index}");
+        fs::create_dir(&at)?;
+        mount(
+            disk(index),
+            at,
+            "squashfs",
+            libc::MS_RDONLY | libc::MS_NODEV,
+            "",
+        )?;
     }
+    // Freed space goes back to the host with `discard`, which keeps copies small.
+    let options = "discard,errors=remount-ro";
+    mount(
+        disk(images),
+        "/disk",
+        "ext4",
+        libc::MS_NODEV | libc::MS_NOATIME,
+        options,
+    )?;
+    keep::scratch(&guest.services).during("clearing the last run's files")?;
+
+    fs::write("/proc/sys/kernel/hostname", &guest.hostname)?;
+    // What container images are used to.
+    fs::write("/proc/sys/net/ipv4/ip_unprivileged_port_start", "0")?;
+    fs::write("/proc/sys/vm/max_map_count", "262144")?;
+    let services = guest.services.iter().map(|s| s.name.clone()).collect();
+    names::start(services, guest.reach.clone())?;
+    Ok(guest)
 }
-fn mount(kind: &CStr, at: &CStr) -> io::Result<()> {
-    fs::create_dir_all(at.to_str().unwrap())?;
-    check(unsafe {
-        libc::mount(
-            kind.as_ptr(),
-            at.as_ptr(),
-            kind.as_ptr(),
-            0,
-            std::ptr::null(),
-        )
-    })?;
-    Ok(())
-}
-/// The kernel opens no console for a program in an initramfs, so take it here.
-fn console() -> io::Result<()> {
-    let fd = check(unsafe { libc::open(c"/dev/hvc0".as_ptr(), libc::O_RDWR) })?;
-    for to in 0..3 {
-        check(unsafe { libc::dup2(fd, to) })?;
-    }
-    Ok(())
-}
-fn address(cid: u32, port: u32) -> libc::sockaddr_vm {
-    let mut addr: libc::sockaddr_vm = unsafe { std::mem::zeroed() };
-    addr.svm_family = libc::AF_VSOCK as _;
-    addr.svm_cid = cid;
-    addr.svm_port = port;
-    addr
-}
-const ADDRESS_LEN: u32 = size_of::<libc::sockaddr_vm>() as u32;
-/// Vsock streams behave like Unix ones for everything the standard library does with them.
-fn vsock() -> io::Result<UnixStream> {
-    let kind = libc::SOCK_STREAM | libc::SOCK_CLOEXEC;
-    let fd = check(unsafe { libc::socket(libc::AF_VSOCK, kind, 0) })?;
-    Ok(unsafe { UnixStream::from_raw_fd(fd) })
-}
-fn host(port: u32) -> io::Result<UnixStream> {
-    use std::os::fd::AsRawFd;
-    let stream = vsock()?;
-    let addr = address(libc::VMADDR_CID_HOST, port);
-    check(unsafe { libc::connect(stream.as_raw_fd(), (&raw const addr).cast(), ADDRESS_LEN) })?;
-    Ok(stream)
-}
-fn serve(port: u32, mut answer: impl FnMut(UnixStream) -> io::Result<()>) -> io::Result<()> {
-    use std::os::fd::AsRawFd;
-    let listener = vsock()?;
-    let fd = listener.as_raw_fd();
-    let addr = address(libc::VMADDR_CID_ANY, port);
-    check(unsafe { libc::bind(fd, (&raw const addr).cast(), ADDRESS_LEN) })?;
-    check(unsafe { libc::listen(fd, 64) })?;
-    loop {
-        let none = std::ptr::null_mut();
-        let fd = check(unsafe { libc::accept4(fd, none, none.cast(), libc::SOCK_CLOEXEC) })?;
-        if let Err(e) = answer(unsafe { UnixStream::from_raw_fd(fd) }) {
-            eprintln!("trine: {e}");
+fn publish(port: u32, to: u16) -> io::Result<()> {
+    sys::serve(port, move |stream| {
+        // Until the service listens, the connection closes at once.
+        if let Ok(service) = TcpStream::connect((Ipv4Addr::LOCALHOST, to)) {
+            let _ = service.set_nodelay(true);
+            let _ = relay::run(stream, service, relay::IDLE);
         }
-    }
+    })
+}
+fn vitals(keeper: &Keeper) -> io::Result<Vitals> {
+    let memory = fs::read_to_string("/proc/meminfo")?;
+    let kib = |name: &str| {
+        let line = memory.lines().find_map(|l| l.strip_prefix(name));
+        line.and_then(|l| l.split_whitespace().next()?.parse().ok())
+            .unwrap_or(0)
+    };
+    let mut disk: libc::statvfs = unsafe { std::mem::zeroed() };
+    sys::check(unsafe { libc::statvfs(c"/disk".as_ptr(), &mut disk) })?;
+    let mib = |blocks: u64| (blocks * disk.f_frsize) >> 20;
+    Ok(Vitals {
+        services: keeper.vitals(),
+        memory_total_kib: kib("MemTotal:"),
+        memory_available_kib: kib("MemAvailable:"),
+        disk_total_mib: mib(disk.f_blocks),
+        disk_free_mib: mib(disk.f_bavail),
+    })
 }
 fn power_off() -> ! {
     unsafe {
@@ -78,39 +114,65 @@ fn power_off() -> ! {
     }
     unreachable!()
 }
-fn main() -> io::Result<()> {
-    mount(c"devtmpfs", c"/dev")?;
-    console()?;
-    mount(c"proc", c"/proc")?;
-    mount(c"sysfs", c"/sys")?;
-    let mut text = String::new();
-    host(CONFIG_PORT)?.read_to_string(&mut text)?;
-    let guest: Guest = serde_json::from_str(&text)?;
-    println!("trine: started {}", guest.hostname);
-    serve(CONTROL_PORT, |mut stream| {
-        let mut line = String::new();
-        BufReader::new(&stream).read_line(&mut line)?;
-        match serde_json::from_str(&line)? {
-            Ask::Status => {
-                let services = guest.services.iter().map(|s| Vital {
-                    name: s.name.clone(),
-                    running: false,
-                    ready: false,
-                    restarts: 0,
-                    exit: None,
-                });
-                let vitals = Vitals {
-                    services: services.collect(),
-                    ..Default::default()
-                };
-                writeln!(stream, "{}", serde_json::to_string(&vitals)?)
-            }
-            Ask::Stop => {
-                writeln!(stream, "{{}}")?;
-                drop(stream.shutdown(std::net::Shutdown::Write));
-                std::thread::sleep(std::time::Duration::from_millis(50));
-                power_off()
-            }
+fn stop(keeper: &Keeper) -> ! {
+    keeper.stop();
+    let clean = keep::clear_scratch().and_then(|_| sys::unmount("/disk", 0));
+    match clean {
+        Ok(()) => println!("trine: stopped"),
+        Err(e) => println!("trine: stopped, but {e}"),
+    }
+    power_off()
+}
+fn control(mut stream: UnixStream, keeper: &Keeper) -> io::Result<()> {
+    stream.set_read_timeout(Some(Duration::from_secs(5)))?;
+    let mut line = String::new();
+    BufReader::new(&stream).take(4096).read_line(&mut line)?;
+    match serde_json::from_str(&line)? {
+        Ask::Status => writeln!(stream, "{}", serde_json::to_string(&vitals(keeper)?)?),
+        Ask::Stop => {
+            writeln!(stream, "{{}}")?;
+            drop(stream);
+            stop(keeper)
         }
-    })
+    }
+}
+fn init() -> io::Result<()> {
+    let guest = boot()?;
+    println!("trine: started {}", guest.hostname);
+    let keeper = Keeper::new(guest.services.clone());
+    let one = keeper.clone();
+    sys::serve(CONTROL_PORT, move |stream| {
+        if let Err(e) = control(stream, &one) {
+            println!("trine: a question from the host failed: {e}");
+        }
+    })?;
+    if let Some(port) = guest.web {
+        publish(WEB_PORT, port)?;
+    }
+    for port in guest.publish {
+        publish(STREAM_BASE + u32::from(port), port)?;
+    }
+    keeper.start();
+    loop {
+        std::thread::park();
+    }
+}
+/// `init service <index>`: what [`Keeper`] starts.
+fn service(index: usize) -> io::Result<()> {
+    let guest: Guest = serde_json::from_str(&fs::read_to_string(SETTINGS)?)?;
+    service::run(&guest, &guest.services[index])
+}
+fn main() {
+    let args: Vec<String> = env::args().collect();
+    let result = match args.get(1).map(String::as_str) {
+        Some("service") => service(args[2].parse().expect("an index")),
+        _ => init(),
+    };
+    if let Err(e) = result {
+        println!("trine: {e}");
+        if std::process::id() == 1 && args.len() == 1 {
+            power_off();
+        }
+        std::process::exit(127);
+    }
 }

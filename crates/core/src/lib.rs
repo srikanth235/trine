@@ -9,4 +9,5 @@ pub mod host;
 pub mod manifest;
 #[cfg(feature = "manifest")]
 pub mod paths;
+pub mod relay;
 pub mod vm;
