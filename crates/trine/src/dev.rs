@@ -11,7 +11,7 @@ use std::{
 };
 use trine_core::{
     api::{Action, Change, Envelope, Fault, Reply, Request, State},
-    config::Config,
+    config::{Backup, Config},
     paths::Paths,
 };
 use trine_engine::simulated::Simulated;
@@ -20,7 +20,9 @@ const USAGE: &str = "Usage: trine dev [--port N] [--dir FOLDER] [--pages FOLDER]
   --port   where the dashboard is, 7474 unless said
   --dir    keeps everything in this folder, instead of one that is deleted at the end
   --pages  the built dashboard, web/dist unless said
-  --demo   begins with some apps, a change to decide on and a problem";
+  --demo   begins with some apps, a change to decide on, a problem and a backup
+
+Backups go to a folder inside, with the real restic.";
 
 struct Options {
     port: u16,
@@ -83,9 +85,15 @@ fn serve(dir: &Path, port: u16, pages: PathBuf, demo: bool) -> Result<(), String
     for folder in [&paths.state, &paths.run, &paths.web()] {
         fs::create_dir_all(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
     }
+    // A folder on the same disk is no backup, but it is enough to try it all.
+    let backup = std::path::absolute(dir.join("backup")).map_err(|e| e.to_string())?;
     let config = Config {
         listen: ([127, 0, 0, 1], port).into(),
         url: format!("http://localhost:{port}"),
+        backup: Some(Backup {
+            to: backup.to_string_lossy().into_owned(),
+            credentials: None,
+        }),
     };
     let access = trine_engine::prepare_dev(&paths)?;
 
@@ -277,7 +285,9 @@ fn seed(paths: &Paths, password: &str) -> Result<(), String> {
         ];
         apps.into_iter()
             .try_for_each(|app| app.join().expect("seeding doesn't panic").map(|_| ()))
-    })
+    })?;
+    owner.change(Action::Backup, "From the dashboard.")?;
+    Ok(())
 }
 fn app(file: &str, image: &str) -> String {
     file.replace("IMAGE", image)

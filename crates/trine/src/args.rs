@@ -178,6 +178,18 @@ Example: trine restore miniflux 2026-12-01-1 --why \"The database is damaged sin
         values: WHY,
     },
     Command {
+        name: "backup",
+        usage: "[--why \"…\"]",
+        about: "Copies every app to the backup now",
+        more: "Each app is stopped for a moment. `trine status` says where the backup is and how it went.
+Trine does this every night by itself. An agent may ask once an hour.
+
+Example: trine backup --why \"Before the move\"",
+        words: (0, 0),
+        switches: PROPOSE,
+        values: WHY,
+    },
+    Command {
         name: "undo",
         usage: "ID --why \"…\"",
         about: "Takes an app back to before its newest change",
@@ -230,6 +242,19 @@ remove NAME  makes its token useless
 Example: trine agent add claude --save",
         words: (1, 2),
         switches: &["save"],
+        values: &[],
+    },
+    Command {
+        name: "restore-box",
+        usage: "",
+        about: "Brings every app back from a backup, onto a server without apps",
+        more: "Run it as root on the new server, after `trine set-up`. It asks for the address of the backup
+and the backup password, which the old dashboard showed. An address that needs credentials reads
+them from /etc/trine/backup.env.
+
+Example: sudo trine restore-box",
+        words: (0, 0),
+        switches: &[],
         values: &[],
     },
     Command {

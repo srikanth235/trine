@@ -1,5 +1,6 @@
 //! What a change does and doesn't do, on the whole engine.
 use super::*;
+use trine_core::host::{Repository, Snapshot};
 
 fn app() -> String {
     "notes".into()
@@ -451,6 +452,39 @@ impl Host for Buggy {
     }
     fn erase(&self, app: &str) -> trine_core::host::Result {
         self.0.erase(app)
+    }
+    fn open_backup(&self, to: &Repository) -> trine_core::host::Result {
+        self.0.open_backup(to)
+    }
+    fn back_up(
+        &self,
+        to: &Repository,
+        disk: Option<(&str, &str)>,
+        record: &str,
+        progress: &dyn Fn(&str),
+    ) -> trine_core::host::Result<String> {
+        self.0.back_up(to, disk, record, progress)
+    }
+    fn backups(&self, to: &Repository) -> trine_core::host::Result<Vec<Snapshot>> {
+        self.0.backups(to)
+    }
+    fn backup_record(&self, to: &Repository, id: &str) -> trine_core::host::Result<String> {
+        self.0.backup_record(to, id)
+    }
+    fn fetch_back(
+        &self,
+        to: &Repository,
+        id: &str,
+        app: &str,
+        copy: &str,
+    ) -> trine_core::host::Result {
+        self.0.fetch_back(to, id, app, copy)
+    }
+    fn prune_backups(&self, to: &Repository, apps: &[Option<String>]) -> trine_core::host::Result {
+        self.0.prune_backups(to, apps)
+    }
+    fn check_backup(&self, to: &Repository) -> trine_core::host::Result {
+        self.0.check_backup(to)
     }
 }
 #[test]

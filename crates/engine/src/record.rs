@@ -52,6 +52,8 @@ pub struct Saved {
     pub at: i64,
     pub change: Option<u64>,
     pub app: App,
+    /// The backup it is in, when it isn't on this box.
+    pub from: Option<String>,
 }
 /// The copy a change makes before it touches data.
 pub fn copy_id(change: u64) -> String {

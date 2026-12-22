@@ -246,6 +246,13 @@ fn tools() -> Value {
             &["app", "copy", "why"]
         ),
         tool(
+            "backup",
+            "Copies every app to the owner's backup now. Each one is stopped for a moment. Trine does it every night by itself, so this is for before something risky. Once an hour at most.",
+            &safe,
+            json!({"why": why}),
+            &["why"]
+        ),
+        tool(
             "undo",
             "Takes an app back to before its newest change. Its data goes back too when the change altered what runs: what was saved since is then gone from the app.",
             &harsh,
@@ -360,6 +367,7 @@ fn call(name: &str, args: &Arguments) -> Result<(Value, String)> {
             };
             return follow(&client, client.expect_change(request)?);
         }
+        "backup" => Action::Backup,
         "apply" => Action::Apply {
             file: args.text("file")?,
         },
@@ -444,6 +452,9 @@ fn follow(client: &Client, change: Change) -> Result<(Value, String)> {
             "It didn't work. {} The steps say why, and `logs` may say more. Know the reason before you try again.",
             as_before(client, app)
         ),
+        State::Failed if change.app.is_none() => {
+            "It didn't work. The steps say why. Then: `status`.".into()
+        }
         State::Failed => format!(
             "It didn't work, and {app} needs a look now. The steps say why. Then: `app` and `logs`."
         ),

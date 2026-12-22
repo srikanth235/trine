@@ -11,7 +11,7 @@ use crate::{
 use std::collections::{BTreeMap, BTreeSet};
 use trine_core::{
     api::{Action, Actor, Code, Failure, Preview},
-    host::Fetched,
+    host::{Fetched, Repository},
     manifest::{Image, Manifest, Service},
     vm::Reach,
 };
@@ -43,18 +43,23 @@ pub struct Past {
 }
 #[derive(Debug, Clone)]
 pub struct Plan {
+    /// Empty when it is about the box.
     pub app: String,
     /// The undo of a change is written down as the action it amounts to.
     pub action: Action,
     pub target: Target,
     /// The copy that replaces the app's data.
     pub data: Option<String>,
+    /// The backup that copy has to be fetched from first.
+    pub fetch: Option<String>,
     pub preview: Preview,
 }
 #[derive(Debug, Clone)]
 pub enum Target {
     App(Box<App>),
     Erased,
+    Backup,
+    RestoreBox(Box<Repository>),
 }
 type Result<T> = std::result::Result<T, Failure>;
 
@@ -78,7 +83,10 @@ pub fn plan(world: &World, action: &Action, by: &Actor) -> Result<Plan> {
         | Action::Restore { app, .. }
         | Action::Remove { app }
         | Action::Erase { app } => (app.clone(), None),
-        Action::Backup => return invalid("Backups aren't set up yet."),
+        Action::Backup => return Ok(backing_up()),
+        Action::RestoreBox => {
+            return invalid("Run `sudo trine restore-box` on the server for that.");
+        }
     };
     let current = world.apps.get(&name);
     let mut data = None;
@@ -139,6 +147,10 @@ pub fn plan(world: &World, action: &Action, by: &Actor) -> Result<Plan> {
     let mut effects = effects(world, action, current, &target);
     if let Some(copy) = world.copy.filter(|_| data.is_some()) {
         effects.extend(data_goes_back(copy.at));
+        if copy.from.is_some() {
+            effects
+                .push("The data is fetched from your backup first, which can take a while.".into());
+        }
         let size = |m: &Manifest| (m.memory, m.disk, m.cpus);
         if size(&target.manifest) != size(&copy.app.manifest) {
             let Manifest {
@@ -166,6 +178,7 @@ pub fn plan(world: &World, action: &Action, by: &Actor) -> Result<Plan> {
     Ok(Plan {
         app: name,
         target: Target::App(Box::new(target)),
+        fetch: world.copy.and_then(|copy| copy.from.clone()),
         data,
         preview: Preview {
             effects,
@@ -230,6 +243,7 @@ pub fn plan_undo(world: &World, past: &Past, by: &Actor) -> Result<Plan> {
         app: past.app.clone(),
         action,
         data,
+        fetch: None,
         preview: Preview {
             effects,
             needs_approval: needs,
@@ -671,11 +685,12 @@ fn list(items: &[String]) -> String {
 // What it does, in sentences.
 
 fn erasing(app: String, action: &Action, by: &Actor) -> Plan {
-    let forever = format!("Deletes the data of `{app}` and every copy of it, for good.");
+    let forever = format!("Deletes the data of `{app}` and every copy of it here, for good.");
     Plan {
         action: action.clone(),
         target: Target::Erased,
         data: None,
+        fetch: None,
         preview: Preview {
             needs_approval: if *by == Actor::Owner {
                 vec![]
@@ -687,6 +702,26 @@ fn erasing(app: String, action: &Action, by: &Actor) -> Plan {
             asks: BTreeMap::new(),
         },
         app,
+    }
+}
+fn backing_up() -> Plan {
+    let effect = "Copies every app into your backup. Each one is stopped for a moment.";
+    plain(Action::Backup, Target::Backup, effect)
+}
+/// A change to the box as a whole, which needs nobody's approval here.
+pub fn plain(action: Action, target: Target, effect: &str) -> Plan {
+    Plan {
+        app: String::new(),
+        action,
+        target,
+        data: None,
+        fetch: None,
+        preview: Preview {
+            effects: vec![effect.into()],
+            needs_approval: vec![],
+            undoable: false,
+            asks: BTreeMap::new(),
+        },
     }
 }
 fn data_goes_back(at: i64) -> [String; 2] {

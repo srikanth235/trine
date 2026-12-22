@@ -30,7 +30,7 @@ const COPIES: usize = 5;
 /// How often putting things back is tried, should the machine refuse.
 const PUT_BACK_TRIES: u32 = 3;
 /// Left free on the box after a copy.
-const SPARE_MIB: u64 = 1024;
+pub(crate) const SPARE_MIB: u64 = 1024;
 /// With this much data, a new version may have to convert it before it answers.
 const BIG_MIB: u64 = 4096;
 
@@ -46,11 +46,20 @@ pub(crate) fn guarded<T>(work: impl FnOnce() -> Result<T>) -> Result<T> {
 impl Engine {
     pub(crate) fn carry_out(self: Arc<Self>, held: Held, id: u64, plan: Plan) {
         let app = plan.app.clone();
+        match &plan.target {
+            Target::Backup => return self.run_backup(id),
+            Target::RestoreBox(to) => {
+                let _images = self.images.read().unwrap_or_else(|e| e.into_inner());
+                return self.run_restore_box(id, to);
+            }
+            _ => {}
+        }
         let done = {
             let _images = self.images.read().unwrap_or_else(|e| e.into_inner());
             let done = guarded(|| match plan.target.clone() {
                 Target::App(target) => self.attempt(id, &plan, *target),
                 Target::Erased => self.erase(id, &app),
+                Target::Backup | Target::RestoreBox(_) => unreachable!("they ran above"),
             });
             if let Err(why) = &done {
                 self.note(id, why);
@@ -58,6 +67,9 @@ impl Engine {
             }
             done
         };
+        if plan.fetch.is_some() {
+            self.drop_copy(&app, &fetched_id(id));
+        }
         if done.is_ok() {
             guarded(|| self.tidy(&app)).unwrap_or_else(|e| eprintln!("Tidying up: {e}"));
         }
@@ -100,7 +112,8 @@ impl Engine {
             let save = current
                 .clone()
                 .filter(|_| !same_launch || plan.data.is_some());
-            self.check_room(&target, &before, current.as_ref(), save.is_some())?;
+            let copies = u64::from(save.is_some()) + u64::from(plan.fetch.is_some());
+            self.check_room(&target, &before, current.as_ref(), copies)?;
             let was_healthy = current
                 .as_ref()
                 .is_some_and(|c| c.wanted && self.look(&c.manifest, &before).is_ok());
@@ -108,7 +121,16 @@ impl Engine {
                 hidden.touched = true;
                 hidden.was_healthy = was_healthy;
             })?;
-            lock(&self.seen).remove(name);
+            // While the app still runs.
+            let mut older = plan.data.clone();
+            if let (Some(snapshot), Some(_)) = (&plan.fetch, &plan.data) {
+                self.note(id, "Fetching the older data from the backup.");
+                let to = self.repository()?.ok_or("Backups aren't set up.")?;
+                let here = fetched_id(id);
+                self.host.fetch_back(&to, snapshot, name, &here)?;
+                older = Some(here);
+            }
+            self.forget_seen(name);
             if before.up && !starting {
                 self.note(id, &format!("Stopping {name}."));
                 self.host.stop(name)?;
@@ -120,11 +142,12 @@ impl Engine {
                     at: now(),
                     change: Some(id),
                     app,
+                    from: None,
                 };
                 self.host.copy(name, &saved.id)?;
                 copy = Some(saved);
             }
-            if let Some(from) = &plan.data {
+            if let Some(from) = &older {
                 self.note(id, "Putting the older data back.");
                 self.host.restore(name, from)?;
             }
@@ -175,7 +198,7 @@ impl Engine {
     /// Gets the image of each service. One that the target already names is exactly that one, and
     /// is most likely here. An app that won't run doesn't need it, so stopping and removing an app
     /// never depends on a registry.
-    fn images_of(&self, id: u64, target: &App) -> Result<BTreeMap<String, Fetched>> {
+    pub(crate) fn images_of(&self, id: u64, target: &App) -> Result<BTreeMap<String, Fetched>> {
         let mut images = BTreeMap::new();
         for (service, wants) in &target.manifest.services {
             let mut image = target
@@ -235,7 +258,7 @@ impl Engine {
         target: &App,
         before: &Running,
         current: Option<&App>,
-        copy: bool,
+        copies: u64,
     ) -> Result {
         let facts = self.host.facts()?;
         if target.wanted {
@@ -260,7 +283,7 @@ impl Engine {
             ));
         }
         let size = target.used_mib.unwrap_or(old);
-        if copy && size + SPARE_MIB > free {
+        if copies > 0 && size * copies + SPARE_MIB > free {
             return Err(format!(
                 "Not enough disk to copy its data first: that takes up to {size} MiB, and the box has {free} MiB free. Make room, for example by erasing a removed app."
             ));
@@ -302,7 +325,7 @@ impl Engine {
         }
     }
     /// Two good looks in a row count. One could be an app that is about to end.
-    fn wait_until_healthy(&self, id: u64, app: &App, big: bool) -> Result {
+    pub(crate) fn wait_until_healthy(&self, id: u64, app: &App, big: bool) -> Result {
         self.note(id, "Checking that it works.");
         let time = if big {
             self.timing.healthy_big
@@ -387,6 +410,7 @@ impl Engine {
                     at: now(),
                     change: Some(id),
                     app,
+                    from: None,
                 };
                 self.store.put_copy(name, &saved)?;
             }
@@ -455,7 +479,7 @@ impl Engine {
         self.drop_copy(name, &copy);
         back("Everything is back as it was.")
     }
-    fn drop_copy(&self, app: &str, id: &str) {
+    pub(crate) fn drop_copy(&self, app: &str, id: &str) {
         if self.host.has_copy(app, id)
             && let Err(e) = self.host.delete_copy(app, id)
         {
@@ -510,6 +534,10 @@ impl Engine {
 
     /// Takes up what an engine that was killed left behind, then keeps an eye on the apps.
     pub fn wake(self: &Arc<Self>) -> Result {
+        self.begin_backups()?;
+        for name in self.store.apps()?.keys() {
+            self.drop_copy(name, crate::backup::COPY);
+        }
         for change in self.store.changes_in(State::Running)? {
             let name = change.app.clone().unwrap_or_default();
             let Some(held) = self.try_hold(&name, Some(change.id)) else {
@@ -533,6 +561,17 @@ impl Engine {
         let id = change.id;
         self.note(id, "Trine was stopped in the middle of this.");
         match &change.action {
+            // Another run does it. The apps are started again as their records say.
+            Action::Backup => self.end(
+                id,
+                State::Failed,
+                "Trine was stopped, so the backup isn't complete. It runs again by itself.",
+            ),
+            Action::RestoreBox => self.end(
+                id,
+                State::Failed,
+                "Not every app may be back. Run `sudo trine restore-box` again.",
+            ),
             Action::Erase { .. } => {
                 if let Err(why) = guarded(|| self.erase(id, app)) {
                     self.note(id, &why);
@@ -565,17 +604,35 @@ impl Engine {
                     self.settle(id, app, &change.action);
                 }
             }
-            _ => self.settle(id, app, &change.action),
+            _ => {
+                self.drop_copy(app, &fetched_id(id));
+                self.settle(id, app, &change.action);
+            }
+        }
+    }
+
+    /// Gives a change without an app its final state.
+    pub(crate) fn end(&self, id: u64, state: State, text: &str) {
+        let end = self.step(text);
+        while let Err(e) = self.store.finish(id, None, |change, hidden| {
+            finish(change, hidden, state, end.clone());
+        }) {
+            eprintln!("Change {id}: {e} Trying again.");
+            std::thread::sleep(self.timing.watch);
         }
     }
 
     /// Adds a step. One that can't be written down is no reason to stop halfway.
-    fn note(&self, id: u64, text: &str) {
+    pub(crate) fn note(&self, id: u64, text: &str) {
         let step = self.step(text);
         if let Err(e) = self.store.add_step(id, step, false) {
             eprintln!("Change {id}: {e}");
         }
     }
+}
+/// The copy a restore from the backup brings to the box for a moment.
+fn fetched_id(change: u64) -> String {
+    format!("f{change}")
 }
 fn finish(change: &mut Change, hidden: &mut Hidden, state: State, step: Step) {
     change.state = state;

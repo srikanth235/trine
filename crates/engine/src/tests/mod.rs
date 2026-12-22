@@ -1,4 +1,5 @@
 //! Tests of the whole engine on the simulated machine.
+mod backup;
 mod crash;
 mod policy;
 mod rules;
@@ -52,6 +53,7 @@ pub struct Home {
     pub engine: Arc<Engine>,
     owner: String,
     agent: String,
+    config: Config,
 }
 impl Drop for Home {
     fn drop(&mut self) {
@@ -66,6 +68,8 @@ fn quick() -> Timing {
         watch: Duration::from_millis(10),
         retry: Duration::from_millis(20),
         retry_most: Duration::from_millis(100),
+        catch_up: Duration::from_secs(3600),
+        lock_wait: Duration::from_millis(200),
     }
 }
 fn new_dir() -> PathBuf {
@@ -75,10 +79,10 @@ fn new_dir() -> PathBuf {
     let _ = std::fs::remove_dir_all(&dir);
     dir
 }
-fn engine_in(dir: &std::path::Path, host: Arc<dyn Host>) -> Arc<Engine> {
+fn engine_in(dir: &std::path::Path, host: Arc<dyn Host>, config: &Config) -> Arc<Engine> {
     let paths = Paths::inside(dir);
     let store = Store::open(&paths).unwrap();
-    Engine::new(store, &paths, &Config::default(), host, true, quick())
+    Engine::new(store, &paths, config, host, true, quick())
 }
 impl Home {
     pub fn new() -> Self {
@@ -87,7 +91,10 @@ impl Home {
         Self::with(dir, Arc::new(host))
     }
     fn with(dir: PathBuf, host: Arc<dyn Host>) -> Self {
-        let engine = engine_in(&dir, host);
+        Self::configured(dir, host, Config::default())
+    }
+    fn configured(dir: PathBuf, host: Arc<dyn Host>, config: Config) -> Self {
+        let engine = engine_in(&dir, host, &config);
         let owner = auth::new_session(&engine.store).unwrap();
         let agent = auth::new_token().unwrap();
         engine
@@ -100,11 +107,12 @@ impl Home {
             engine,
             owner,
             agent,
+            config,
         }
     }
     /// Another engine on the same folder, as after a crash. The owner stays signed in.
     fn restart(&mut self, host: Arc<dyn Host>) {
-        self.engine = engine_in(&self.dir, host);
+        self.engine = engine_in(&self.dir, host, &self.config);
         self.engine.wake().unwrap();
     }
     fn newest(&self) -> u64 {
@@ -139,8 +147,10 @@ impl Home {
     fn follow(&self, reply: Reply) -> Change {
         let mut change = change(reply);
         let start = Instant::now();
-        while change.state == State::Running || self.engine.is_busy(change.app.as_ref().unwrap()) {
-            assert!(start.elapsed() < Duration::from_secs(10), "{change:#?}");
+        let app = change.app.clone().unwrap_or_default();
+        while change.state == State::Running || self.engine.is_busy(&app) {
+            // A backup runs restic, which works on the password for a second each time.
+            assert!(start.elapsed() < Duration::from_secs(120), "{change:#?}");
             std::thread::sleep(Duration::from_millis(3));
             change = self.change(change.id);
         }

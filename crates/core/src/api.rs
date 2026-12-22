@@ -81,6 +81,15 @@ pub enum Request {
         name: String,
     },
     SignOut,
+    /// What opens the backup on a new box. Replies [`Reply::Secret`].
+    BackupPassword,
+    /// The owner has kept the backup password somewhere else.
+    SavedBackupPassword,
+    /// Brings every app back from a backup, onto a box that has none. Replies [`Reply::Change`].
+    RestoreBox {
+        to: String,
+        password: String,
+    },
 
     // No token needed.
     SignIn {
@@ -140,6 +149,8 @@ pub enum Action {
     },
     /// Copies every app to the backup store now.
     Backup,
+    /// Brings every app back from a backup. Only [`Request::RestoreBox`] makes one.
+    RestoreBox,
 }
 impl Action {
     pub fn kind(&self) -> &'static str {
@@ -153,6 +164,7 @@ impl Action {
             Self::Remove { .. } => "remove",
             Self::Erase { .. } => "erase",
             Self::Backup => "backup",
+            Self::RestoreBox => "restore_box",
         }
     }
 }
@@ -221,10 +233,16 @@ pub struct Problem {
 }
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct BackupState {
+    /// Where the backup is, without any password in it.
+    pub to: String,
     pub last_good: Option<i64>,
     pub next: Option<i64>,
     /// Apps the last run left out, and why.
     pub skipped: BTreeMap<String, String>,
+    /// Why the last run didn't work at all.
+    pub failed: Option<String>,
+    /// The owner said that they kept the password somewhere else.
+    pub password_saved: bool,
 }
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq)]
 pub struct Usage {
@@ -276,9 +294,18 @@ pub struct AppDetail {
 pub struct Copy {
     pub id: String,
     pub at: i64,
-    /// The change it was made for. Nightly copies have none.
+    /// The change it was made for. Copies in the backup have none.
     pub change: Option<u64>,
     pub version: String,
+    pub kept: Kept,
+}
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Kept {
+    /// On this box.
+    Here,
+    /// In the backup, which outlives this box.
+    Backup,
 }
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct LogLine {
