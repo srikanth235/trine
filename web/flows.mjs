@@ -175,8 +175,6 @@ async function flows() {
   });
   await step("restoring a copy", async () => {
     await open("/apps/miniflux/copies");
-    const count = await page.getByRole("button", { name: /^Restore the copy/ }).count();
-    assert(count > 0);
     await page
       .getByRole("button", { name: /^Restore the copy/ })
       .last()
