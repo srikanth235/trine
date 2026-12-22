@@ -529,16 +529,16 @@ impl Engine {
         let apps = self.store.apps().map_err(internal)?;
         let name = change.app.clone().unwrap_or_default();
         if !can_undo(&change, apps.get(&name)) {
-            return fail(
-                Code::Invalid,
-                if change.state != State::Done {
-                    "Only a change that is done can be undone."
-                } else if !change.preview.undoable {
-                    "This kind of change can't be undone."
-                } else {
-                    "Only the newest change of an app can be undone. To go back further, restore a copy or apply an older file."
-                },
-            );
+            let why = if change.state != State::Done {
+                "Only a change that is done can be undone.".into()
+            } else if !change.preview.undoable {
+                "This kind of change can't be undone.".into()
+            } else if let Some(app) = apps.get(&name) {
+                self.other_way_back(&change, app).map_err(internal)?
+            } else {
+                format!("`{name}` was erased, so this can't be undone.")
+            };
+            return fail(Code::Invalid, why);
         }
         if hidden.data_back && !self.host.has_copy(&name, &copy_id(id)) {
             return fail(
@@ -562,6 +562,25 @@ impl Engine {
             recent: self.recent(&name)?,
         };
         policy::plan_undo(&world, &past, by)
+    }
+    /// What to do instead of undoing a change that isn't the app's newest.
+    fn other_way_back(&self, change: &Change, app: &App) -> Result<String, String> {
+        let (id, name) = (change.id, &app.manifest.name);
+        let copy = copy_id(id);
+        let copied = self.store.copies(name)?.iter().any(|c| c.id == copy);
+        let instead = if app.removed {
+            format!("`{name}` was removed since. Bring it back first.")
+        } else if copied {
+            format!("To go back to before change {id}, restore the copy `{copy}`.")
+        } else if change.before.is_some() {
+            format!("The app file from before it is in `before` of change {id}. Apply that.")
+        } else {
+            "Make a new change that does the opposite.".into()
+        };
+        Ok(format!(
+            "Only an app's newest change can be undone, which is change {}. {instead}",
+            app.last
+        ))
     }
     fn recent(&self, app: &str) -> Result<u32, Failure> {
         self.store

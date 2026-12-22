@@ -272,9 +272,51 @@ fn only_the_newest_change_can_be_undone() {
     let stop = home.agent_does(Action::Stop { app: app() });
     assert!(!home.change(install.id).can_undo);
     let (_, message) = error(home.agent(undo(install.id)));
-    assert!(message.contains("newest"), "{message}");
+    let newest = format!("which is change {}", stop.id);
+    assert!(message.contains(&newest), "{message}");
     assert_eq!(home.agent_undoes(stop.id).state, State::Done);
     home.wait_for("notes", Health::Healthy);
+}
+#[test]
+fn a_change_that_cant_be_undone_names_another_way_back() {
+    let home = Home::new();
+    home.agent_does(apply(NOTES));
+    let update = home.agent_does(apply(&swap(NOTES, ":1.0", ":1.1"))).id;
+    let text = home
+        .agent_does(apply(&swap(NOTES, "Keeps notes.", "Keeps all.")))
+        .id;
+    // The version changed too, so there is a copy for both. This one has none.
+    let about = home
+        .agent_does(apply(&swap(NOTES, "Keeps notes.", "Keeps some.")))
+        .id;
+    home.owner_does(Action::Stop { app: app() });
+    for (id, way) in [
+        (update, format!("restore the copy `c{update}`")),
+        (text, format!("restore the copy `c{text}`")),
+        (about, format!("in `before` of change {about}")),
+    ] {
+        let (_, message) = error(home.agent(undo(id)));
+        assert!(message.contains(&way), "{message}");
+    }
+}
+#[test]
+fn damaged_data_can_be_restored_after_the_memory_was_raised() {
+    let home = Home::new();
+    home.owner_does(apply(NOTES));
+    home.visit("notes");
+    home.fault("notes", Fault::OutOfMemory);
+    let more = home.owner_does(apply(&swap(NOTES, "256M", "512M")));
+    assert_eq!(more.state, State::Done, "{more:#?}");
+    home.fault("notes", Fault::DamagedData);
+    let copy = home.app("notes").copies[0].id.clone();
+    let restored = home.agent_does(Action::Restore { app: app(), copy });
+    assert_eq!(restored.state, State::Done, "{restored:#?}");
+    let effects = restored.preview.effects.join(" ");
+    assert!(effects.contains("keeps 512M of memory"), "{effects}");
+    let now = home.app("notes");
+    assert_eq!(now.manifest.memory.mib, 512);
+    assert!(now.file.contains("512M"));
+    assert_eq!(home.visit("notes"), 2);
 }
 #[test]
 fn an_undone_install_keeps_its_data() {

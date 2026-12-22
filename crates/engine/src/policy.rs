@@ -139,6 +139,15 @@ pub fn plan(world: &World, action: &Action, by: &Actor) -> Result<Plan> {
     let mut effects = effects(world, action, current, &target);
     if let Some(copy) = world.copy.filter(|_| data.is_some()) {
         effects.extend(data_goes_back(copy.at));
+        let size = |m: &Manifest| (m.memory, m.disk, m.cpus);
+        if size(&target.manifest) != size(&copy.app.manifest) {
+            let Manifest {
+                memory, disk, cpus, ..
+            } = &target.manifest;
+            effects.push(format!(
+                "It had less when the copy was made. It keeps {memory} of memory, {disk} of disk and {cpus} CPUs."
+            ));
+        }
     }
     let asks = asks(&target);
     let mut needs = needs(current, &target, false);
@@ -343,7 +352,11 @@ fn applied(world: &World, current: Option<&App>, manifest: Manifest, file: Strin
     }
 }
 fn restored(world: &World, current: &App, copy: &Saved) -> App {
-    let manifest = copy.app.manifest.clone();
+    let mut manifest = copy.app.manifest.clone();
+    // What it was given since then, it may need by now.
+    manifest.memory = manifest.memory.max(current.manifest.memory);
+    manifest.disk = manifest.disk.max(current.manifest.disk);
+    manifest.cpus = manifest.cpus.max(current.manifest.cpus);
     let mut secrets = copy.app.secrets.clone();
     // Generated values belong to the data, such as a database's password. What someone typed is
     // newer than the copy.
@@ -356,7 +369,11 @@ fn restored(world: &World, current: &App, copy: &Saved) -> App {
         }
     }
     App {
-        file: copy.app.file.clone(),
+        file: if manifest == copy.app.manifest {
+            copy.app.file.clone()
+        } else {
+            manifest.to_toml()
+        },
         images: copy.app.images.clone(),
         secrets: declared(secrets, &manifest),
         links: links(world, Some(current), &manifest),
