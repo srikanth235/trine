@@ -64,7 +64,12 @@ the box can do anything; Trine's limits are for agents without it.
 
 A change that needs approval waits; nothing of it happens before.
 
-An agent never sees the value of a secret. Known values are cut out of logs and errors.
+No reply of Trine's gives an agent the value of a secret, and known values are cut out of logs and
+errors. That is no wall against what an agent decides to run. For an app without network access and
+without a secret that the owner typed, an agent may change the command, environment and files by
+itself, and so have the app print a generated secret in a form that isn't recognised, or show it on
+its page. The same goes for what another app sends to a shared port of such an app. Changing how an
+app with a typed secret runs needs the owner.
 
 ## A change
 
