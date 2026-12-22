@@ -216,6 +216,7 @@ get 127.0.0.9:8080
 get page.trine.internal:80
 printf '[web] forged\\n\\0[web] forged too\\r\\n'
 mknod /tmp/console c 229 0 || echo no devices
+echo "console: open $(ls -l /proc/$$/fd | grep -c hvc0) times"
 echo done
 sleep 1000
 """]
@@ -316,6 +317,10 @@ uses = ["page"]"#;
     check(
         got("open", "long question", "heard 6000000"),
         "a question's end is passed on",
+    )?;
+    check(
+        got("open", "console", "open 0 times"),
+        "a service gets no file of the guest's own",
     )?;
     let private = "It has no public address";
     let log = on.host.logs("open", 1000)?;
