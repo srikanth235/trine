@@ -1,0 +1,17 @@
+[package]
+name = "trine-worker"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "trine-worker"
+path = "worker.rs"
+
+[dependencies]
+krun = { package = "libkrun", version = "=2.0.0", path = "../libkrun-2.0.0/src/libkrun", features = ["blk"] }
+
+[profile.release]
+opt-level = 1
+lto = false
+debug = 0

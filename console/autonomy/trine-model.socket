@@ -1,0 +1,9 @@
+[Unit]
+Description=Trine private outbound model socket
+[Socket]
+ListenStream=/run/trine-model.sock
+SocketMode=0660
+SocketGroup=kvm
+RemoveOnStop=yes
+[Install]
+WantedBy=sockets.target

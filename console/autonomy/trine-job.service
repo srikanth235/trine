@@ -1,0 +1,24 @@
+[Unit]
+Description=Trine application maintenance
+After=trine-apps.target
+[Service]
+Type=oneshot
+ExecStart=/opt/trine/trine-admin job
+ExecStopPost=/opt/trine/trine-admin reconcile
+PrivateNetwork=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=tmpfs
+BindReadOnlyPaths=/home/pi/.config/trine/private.json
+RuntimeDirectory=trine-maint
+RuntimeDirectoryMode=0700
+ReadWritePaths=/run/systemd/system /etc/trine /etc/systemd/system /var/lib/trine-control /var/lib/private /var/lib/trine-backups /var/lib/trine-ui
+RestrictAddressFamilies=AF_UNIX
+UMask=0077
+MemoryMax=320M
+MemorySwapMax=0
+LimitCORE=0
+TimeoutStartSec=20min
+TimeoutStopSec=150

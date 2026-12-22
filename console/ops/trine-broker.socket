@@ -1,0 +1,12 @@
+[Unit]
+Description=Trine broker private socket
+
+[Socket]
+ListenStream=/run/trine-broker.sock
+SocketMode=0600
+SocketUser=trine-ui
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target
+

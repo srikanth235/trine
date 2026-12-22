@@ -1,0 +1,9 @@
+[Unit]
+Description=Trine private runtime environment socket
+[Socket]
+ListenStream=/run/trine-environment.sock
+SocketMode=0660
+SocketGroup=kvm
+RemoveOnStop=yes
+[Install]
+WantedBy=sockets.target

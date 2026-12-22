@@ -1,0 +1,29 @@
+[Unit]
+Description=Trine broker
+Requires=trine-broker.socket
+After=trine-broker.socket
+
+[Service]
+Type=exec
+ExecStart=/opt/trine/broker
+CapabilityBoundingSet=CAP_SYS_PTRACE CAP_DAC_READ_SEARCH
+PrivateDevices=yes
+NoNewPrivileges=yes
+PrivateNetwork=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectKernelTunables=yes
+RestrictAddressFamilies=AF_UNIX
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+UMask=0077
+LimitCORE=0
+TasksMax=48
+

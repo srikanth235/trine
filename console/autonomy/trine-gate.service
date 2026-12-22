@@ -1,0 +1,20 @@
+[Unit]
+Description=Trine Forgejo to local mail only
+Requires=trine-gate.socket
+After=trine-gate.socket
+[Service]
+ExecStart=/opt/trine/trine-gate
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH
+PrivateNetwork=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectSystem=strict
+PrivateTmp=yes
+RestrictAddressFamilies=AF_UNIX
+LimitCORE=0
+TasksMax=48
+MemoryMax=32M
+MemorySwapMax=0
+Restart=on-failure
+RestartSec=3s

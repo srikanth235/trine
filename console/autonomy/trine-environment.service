@@ -1,0 +1,24 @@
+[Unit]
+Description=Trine guest environment delivery
+Requires=trine-environment.socket
+After=trine-environment.socket
+[Service]
+ExecStart=/opt/trine/trine-environment
+PrivateNetwork=yes
+UMask=0077
+CapabilityBoundingSet=
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectHome=yes
+ProtectSystem=strict
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX
+NoNewPrivileges=yes
+LimitCORE=0
+MemoryMax=48M
+MemorySwapMax=0
+TasksMax=48
+Restart=on-failure
+RestartSec=3s

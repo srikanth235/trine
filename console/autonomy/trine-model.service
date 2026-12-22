@@ -1,0 +1,23 @@
+[Unit]
+Description=Trine outbound HTTPS for OpenCode providers
+Requires=trine-model.socket
+After=trine-model.socket
+[Service]
+ExecStart=/opt/trine/trine-feed --models
+DynamicUser=yes
+CapabilityBoundingSet=
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectHome=yes
+ProtectSystem=strict
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET
+NoNewPrivileges=yes
+LimitCORE=0
+MemoryMax=48M
+MemorySwapMax=0
+TasksMax=48
+Restart=on-failure
+RestartSec=3s
