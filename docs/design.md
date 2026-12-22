@@ -57,7 +57,7 @@ the box can do anything; Trine's limits are for agents without it.
 | Command, environment, files | The same, when the app has network access or a secret the owner typed |
 | Start, stop, restart, a new generated secret | Setting a secret's value; a secret the owner has to type |
 | Remove, which keeps the data | Erase |
-| Undo, and restore a copy (the present data is copied first) | |
+| Undo, and restore a copy (the present data is copied first) | An undo or restore that gives back reach or a typed secret, or undoes what the owner did |
 | Up to 6 changes an hour to one app | More than that |
 
 A change that needs approval waits; nothing of it happens before.
