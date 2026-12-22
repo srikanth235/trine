@@ -7,6 +7,8 @@ pub struct Paths {
     pub state: PathBuf,
     pub run: PathBuf,
     pub config: PathBuf,
+    /// App files Trine ships, one `*.toml` each.
+    pub apps: PathBuf,
 }
 impl Default for Paths {
     fn default() -> Self {
@@ -14,15 +16,23 @@ impl Default for Paths {
             state: "/var/lib/trine".into(),
             run: "/run/trine".into(),
             config: "/etc/trine/config.toml".into(),
+            apps: "/usr/share/trine/apps".into(),
         }
     }
 }
 impl Paths {
+    /// The app files are the repository's when this runs in it.
     pub fn inside(dir: &Path) -> Self {
+        let apps = PathBuf::from("apps");
         Self {
             state: dir.join("state"),
             run: dir.join("run"),
             config: dir.join("config.toml"),
+            apps: if apps.is_dir() {
+                apps
+            } else {
+                Self::default().apps
+            },
         }
     }
     /// Takes one [`Envelope`](crate::api::Envelope) per line and answers each with one line.
