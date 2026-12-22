@@ -5,11 +5,13 @@ import { go, link } from "../route";
 import { useAsk, useTrine } from "../state";
 import { AppIcon, Button, By, Glyph, Logo, Says } from "../ui";
 import { capital, headline, stateWord, titleOf, when } from "../words";
+import { Runs } from "../runs";
 
 const PAGE = 30;
 export function Activity({ app }: { app?: string }) {
   const { status } = useTrine();
   const [pages, setPages] = useState<(number | undefined)[]>([undefined]);
+  const runs = status.runs.filter((r) => !app || r.app === app);
   return (
     <>
       <section className="title">
@@ -30,6 +32,12 @@ export function Activity({ app }: { app?: string }) {
           </select>
         </label>
       </section>
+      {runs.length > 0 && (
+        <section className="narrow">
+          <h2>When Trine woke your agent</h2>
+          <Runs runs={runs} />
+        </section>
+      )}
       <section className="narrow">
         {pages.map((before, i) => (
           <Older key={before ?? "new"} app={app} before={before} more={i === pages.length - 1 ? (id) => setPages([...pages, id]) : undefined} />

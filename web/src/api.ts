@@ -53,6 +53,18 @@ export type Status = {
   waiting: Change[];
   problems: { app: string | null; text: string; since: number }[];
   backup: { last_good: number | null; next: number | null; skipped: Record<string, string> } | null;
+  runs: Run[];
+  notify_failed: string | null;
+};
+export type Run = {
+  id: number;
+  started: number;
+  ended: number | null;
+  app: string | null;
+  why: string;
+  outcome: string | null;
+  words: string | null;
+  changes: number[];
 };
 export type Manifest = {
   name: string;

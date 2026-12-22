@@ -5,11 +5,14 @@ import { AppIcon, By, Glyph, HealthWord, Meter, OpenApp, Tell, appLink, Says } f
 import { capital, count, headline, list, titleOf, when } from "../words";
 import { link } from "../route";
 import { ChangeList } from "./Activity";
+import { Runs } from "../runs";
 
 export function Home() {
   const { status } = useTrine();
   const { waiting, problems } = status;
   const apps = status.apps.filter((a) => a.health !== "removed");
+  // Those of the last day. Activity has the older ones.
+  const woken = status.runs.filter((r) => r.ended === null || Date.now() / 1000 - r.ended < 86400).slice(0, 3);
   const { data } = useAsk("changes", { limit: 8 });
   const recent = data?.changes.filter((c) => c.state !== "waiting").slice(0, 6) ?? [];
   return (
@@ -55,6 +58,12 @@ export function Home() {
           ))}
         </section>
       )}
+      {woken.length > 0 && (
+        <section>
+          <h2>Your agent</h2>
+          <Runs runs={woken} />
+        </section>
+      )}
       <section>
         <div className="between">
           <h2>Apps</h2>
@@ -92,6 +101,14 @@ export function Home() {
           <Meter label="Disk" use={status.disk} />
         </div>
         <Backup />
+        {status.notify_failed && (
+          <p className="backup warn">
+            <Glyph d={glyphs.alert} />
+            <span>
+              A message to you couldn’t be sent. <Says>{status.notify_failed}</Says>
+            </span>
+          </p>
+        )}
       </section>
     </>
   );
