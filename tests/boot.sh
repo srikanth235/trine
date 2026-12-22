@@ -25,7 +25,7 @@ start = time.time()
 while True:
     try: vitals = ask("status"); break
     except (OSError, ValueError):
-        if time.time() - start > 30: raise SystemExit("the VM did not answer")
+        if time.time() - start > float(__import__("os").environ.get("BOOT_WAIT", 30)): raise SystemExit("the VM did not answer")
         time.sleep(0.05)
 print(f"answered after {time.time() - start:.2f}s", vitals)
 assert vitals["services"][0]["name"] == "app"

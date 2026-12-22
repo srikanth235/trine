@@ -1,0 +1,8 @@
+[Unit]
+Description=Run the test
+After=basic.target systemd-journald.service
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/start-test
+StandardOutput=file:/dev/ttyS0
+StandardError=inherit

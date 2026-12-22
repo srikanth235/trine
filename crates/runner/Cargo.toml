@@ -10,3 +10,4 @@ publish.workspace = true
 trine-core = { workspace = true }
 serde_json.workspace = true
 krun = { package = "libkrun", version = "=2.0.0", features = ["blk"] }
+env_logger = { version = "0.11", default-features = false }

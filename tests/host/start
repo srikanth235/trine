@@ -1,0 +1,9 @@
+#!/bin/bash
+mkdir -p /share
+mount /dev/vdb /share
+cd /share
+export HOME=/root
+./run
+echo "test ended with $?"
+sync
+systemctl reboot --force --force

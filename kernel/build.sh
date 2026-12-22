@@ -1,12 +1,16 @@
 #!/bin/bash
-# Builds the guest kernel. Usage: kernel/build.sh OUTPUT_DIR
+# Builds the guest kernel as OUTPUT. With more config files, builds one that adds those options.
+# Usage: kernel/build.sh OUTPUT [CONFIG...]
 set -euo pipefail
 version=6.18.70
 sha256=92226180b2aebb92a50e71842f84d94d032ac5bbca38adbb9fd975ddeba4c31c
 here=$(cd "$(dirname "$0")" && pwd)
-out=$(mkdir -p "$1" && cd "$1" && pwd)
+mkdir -p "$(dirname "$1")"
+out=$(realpath "$1")
+shift
 work=${KERNEL_WORK:-$(mktemp -d)}
 mkdir -p "$work"
+cat "$here/config" "$@" >"$work/config"
 cd "$work"
 if [ ! -d "linux-$version" ]; then
     curl -fsSL --retry 3 "https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-$version.tar.xz" -o linux.tar.xz
@@ -15,12 +19,12 @@ if [ ! -d "linux-$version" ]; then
 fi
 cd "linux-$version"
 export KBUILD_BUILD_USER=trine KBUILD_BUILD_HOST=trine KBUILD_BUILD_TIMESTAMP='1970-01-01'
-make -s allnoconfig KCONFIG_ALLCONFIG="$here/config"
-missing=$(grep -E '^CONFIG_[A-Z0-9_]+=y' "$here/config" | while read -r line; do grep -qx "$line" .config || echo "$line"; done)
+make -s allnoconfig KCONFIG_ALLCONFIG="$work/config"
+missing=$(grep -E '^CONFIG_[A-Z0-9_]+=y' "$work/config" | while read -r line; do grep -qx "$line" .config || echo "$line"; done)
 if [ -n "$missing" ]; then
     printf 'The kernel dropped these options:\n%s\n' "$missing" >&2
     exit 1
 fi
 make -s -j"$(nproc)" vmlinux
-objcopy --strip-debug vmlinux "$out/vmlinux"
-ls -lh "$out/vmlinux"
+objcopy --strip-debug vmlinux "$out"
+ls -lh "$out"

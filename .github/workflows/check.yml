@@ -32,7 +32,7 @@ jobs:
         run: |
           sudo apt-get update -q
           sudo apt-get install -yq flex bison bc libelf-dev
-          kernel/build.sh build
+          kernel/build.sh build/vmlinux
       - run: |
           cargo build --locked --release -p trine-guest --target x86_64-unknown-linux-musl
           cargo build --locked --release -p trine-runner

@@ -29,6 +29,7 @@ fn fresh(path: &Path) -> io::Result<()> {
     }
 }
 fn main() -> Result {
+    env_logger::init();
     let machine = machine()?;
     let dir = PathBuf::from(env::var("RUNTIME_DIRECTORY")?);
 
@@ -83,13 +84,22 @@ fn main() -> Result {
     vsock.set_proxy_limit(256);
     devices.add(vsock);
 
+    // Shows the kernel's own messages from its first line.
+    let debug = env::var_os("TRINE_DEBUG").is_some();
     let payload = Payload::load_external(
         Path::new(&machine.kernel),
         KernelFormat::Elf,
         Some(Path::new(&machine.initramfs)),
-        "console=hvc0 quiet panic=-1 reboot=k no-kvmapf",
+        if debug {
+            "earlyprintk=ttyS0 console=ttyS0 console=hvc0 panic=-1 reboot=k no-kvmapf"
+        } else {
+            "console=hvc0 quiet panic=-1 reboot=k no-kvmapf"
+        },
     )?;
     let mut vm = VmmBuilder::new();
+    if debug {
+        vm.add_serial_console(None, Some(stdout.as_fd()))?;
+    }
     vm.vcpus(machine.cpus)?
         .ram_mib(machine.memory_mib)?
         .payload(payload)
