@@ -1,0 +1,28 @@
+name = "opencode"
+title = "OpenCode"
+about = "A coding agent in the browser. It has a shell, but no git or compilers."
+website = "https://opencode.ai"
+first_use = "Choose Use password and enter the password under Secrets on this page. Work in a folder under /root: the folder button below the prompt. Files elsewhere are lost at a restart. Connect a model provider at the bottom of the page."
+memory = "1G"
+disk = "10G"
+
+[web]
+port = 4096
+health = "/"
+
+# The models it uses are on the internet, and so is what it reads there.
+[network]
+outbound = ["https"]
+
+[secrets]
+server = { generate = 24, about = "Password to open OpenCode" }
+
+[services.app]
+image = "ghcr.io/anomalyco/opencode:2.6.7"
+command = ["serve", "--hostname", "0.0.0.0", "--port", "4096"]
+data = ["/root"]
+
+[services.app.env]
+HOME = "/root"
+OPENCODE_SERVER_PASSWORD = "{{secret.server}}"
+OPENCODE_DISABLE_AUTOUPDATE = "1"

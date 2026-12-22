@@ -1,0 +1,50 @@
+name = "paperless"
+title = "Paperless-ngx"
+about = "Scans and documents, searchable."
+website = "https://docs.paperless-ngx.com"
+first_use = "Sign in as admin. The password is under Secrets on this page. Add documents with Upload. Text is recognised in English, German, French, Italian and Spanish."
+memory = "2G"
+disk = "20G"
+cpus = 2
+
+[web]
+port = 8000
+health = "/accounts/login/"
+
+# No network. It fetches no mail and sends none.
+
+[secrets]
+database = { generate = 32 }
+key = { generate = 64, about = "Signs sign-in sessions" }
+admin = { generate = 24, about = "Password for the user admin" }
+
+[services.app]
+image = "ghcr.io/paperless-ngx/paperless-ngx:3.6.3"
+data = ["/usr/src/paperless/data", "/usr/src/paperless/media"]
+after = ["db", "broker"]
+
+[services.app.env]
+PAPERLESS_URL = "{{url}}"
+PAPERLESS_SECRET_KEY = "{{secret.key}}"
+PAPERLESS_ADMIN_USER = "admin"
+PAPERLESS_ADMIN_PASSWORD = "{{secret.admin}}"
+PAPERLESS_REDIS = "redis://broker:6379"
+PAPERLESS_DBENGINE = "postgresql"
+PAPERLESS_DBHOST = "db"
+PAPERLESS_DBPASS = "{{secret.database}}"
+
+[services.db]
+image = "docker.io/library/postgres:18.7"
+data = ["/var/lib/postgresql"]
+ready = 5432
+
+[services.db.env]
+POSTGRES_DB = "paperless"
+POSTGRES_USER = "paperless"
+POSTGRES_PASSWORD = "{{secret.database}}"
+
+# Holds the list of documents still to be read.
+[services.broker]
+image = "docker.io/valkey/valkey:9.2.2-alpine"
+data = ["/data"]
+ready = 6379
