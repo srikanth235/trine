@@ -27,6 +27,8 @@ use trine_core::{
 
 /// Changes one agent may have waiting for the owner.
 const WAITING_PER_AGENT: usize = 10;
+/// Changes one agent may propose in an hour, over all apps and whatever becomes of them.
+const PER_AGENT: u32 = 60;
 
 /// How long things take. Tests and `trine dev` are quicker.
 #[derive(Debug, Clone, Copy)]
@@ -93,6 +95,11 @@ struct Work {
 pub(crate) struct Held {
     engine: Arc<Engine>,
     app: String,
+}
+/// A change that is on record and can begin.
+struct Ready {
+    held: Held,
+    plan: Plan,
 }
 impl Drop for Held {
     fn drop(&mut self) {
@@ -567,14 +574,18 @@ impl Engine {
             Action::SetSecret { value, .. } => value,
             _ => None,
         };
-        self.record(&mut busy, you, plan, reason, None, given)
+        let (id, ready) = self.record(&mut busy, you, plan, reason, None, given)?;
+        drop(busy);
+        self.begin(id, ready)
     }
     fn undo(self: &Arc<Self>, you: Actor, id: u64, reason: &str) -> Answer {
         let mut busy = lock(&self.busy);
         let plan = self.plan_undo(&busy, id, &you)?;
-        self.record(&mut busy, you, plan, reason, Some(id), None)
+        let (id, ready) = self.record(&mut busy, you, plan, reason, Some(id), None)?;
+        drop(busy);
+        self.begin(id, ready)
     }
-    /// Puts a change on record, and begins it unless the owner has to have a look.
+    /// Puts a change on record. It is ready to begin unless the owner has to have a look.
     fn record(
         self: &Arc<Self>,
         busy: &mut BTreeMap<String, Work>,
@@ -583,7 +594,7 @@ impl Engine {
         reason: &str,
         undoes: Option<u64>,
         given: Option<String>,
-    ) -> Answer {
+    ) -> Result<(u64, Option<Ready>), Failure> {
         free(busy, &plan.app)?;
         let mut reason = clean(reason, 300);
         if let Some(value) = &given {
@@ -592,6 +603,17 @@ impl Engine {
         reason = self.cut(&reason);
         if reason.is_empty() {
             return fail(Code::Invalid, "Say why in one sentence, in `reason`.");
+        }
+        if let Actor::Agent { name } = &by {
+            let made = self.store.count_of_agent(name, now() - 3600);
+            if made.map_err(internal)? >= PER_AGENT {
+                return fail(
+                    Code::Invalid,
+                    format!(
+                        "You proposed {PER_AGENT} changes in the last hour. Wait a while, and tell the owner what is going on."
+                    ),
+                );
+            }
         }
         let current = self.store.app(&plan.app).map_err(internal)?;
         let waits = !plan.preview.needs_approval.is_empty() || !plan.preview.asks.is_empty();
@@ -634,10 +656,8 @@ impl Engine {
             self.turn_down(old, &format!("Change {} replaces it.", change.id))
                 .map_err(internal)?;
         }
-        if !waits {
-            self.begin(busy, change.id, plan);
-        }
-        self.change(change.id)
+        let ready = (!waits).then(|| self.ready(busy, change.id, plan));
+        Ok((change.id, ready))
     }
     /// The agent's waiting changes that a new one replaces. Refuses when too many are left.
     fn make_room(&self, agent: &str, new: &Change) -> Result<Vec<u64>, Failure> {
@@ -669,8 +689,8 @@ impl Engine {
             hidden.given = None;
         })
     }
-    /// Takes the app's lock and carries the change out in a thread of its own.
-    fn begin(self: &Arc<Self>, busy: &mut BTreeMap<String, Work>, id: u64, plan: Plan) {
+    /// Takes the app's lock.
+    fn ready(self: &Arc<Self>, busy: &mut BTreeMap<String, Work>, id: u64, plan: Plan) -> Ready {
         let provides = match &plan.target {
             Target::App(app) if !app.removed => {
                 app.manifest.network.provides.keys().cloned().collect()
@@ -678,7 +698,21 @@ impl Engine {
             _ => vec![],
         };
         let held = self.take(busy, &plan.app, Some(id), provides);
-        std::thread::spawn(move || held.engine.clone().carry_out(held, id, plan));
+        Ready { held, plan }
+    }
+    /// Carries a change out in a thread of its own. Nobody may hold `busy` here: when there can't
+    /// be a thread, the app's lock is let go at once.
+    fn begin(self: &Arc<Self>, id: u64, ready: Option<Ready>) -> Answer {
+        if let Some(Ready { held, plan }) = ready {
+            let (app, action) = (plan.app.clone(), plan.action.clone());
+            let engine = self.clone();
+            let thread =
+                std::thread::Builder::new().spawn(move || engine.carry_out(held, id, plan));
+            if thread.is_err() {
+                self.settle(id, &app, &action);
+            }
+        }
+        self.change(id)
     }
     fn take(
         self: &Arc<Self>,
@@ -737,14 +771,19 @@ impl Engine {
         // How many changes there were lately was settled when it was proposed.
         let seen = &change.preview;
         let new = &plan.preview;
-        let grew = new.effects.iter().any(|e| !seen.effects.contains(e))
+        // The data to erase must be the data that the owner had in mind.
+        let last = |app: Option<&App>| app.map(|app| app.last);
+        let current = self.store.app(&plan.app).map_err(internal)?;
+        let other = matches!(plan.target, Target::Erased)
+            && last(hidden.before.as_ref()) != last(current.as_ref());
+        let grew = other
+            || new.effects.iter().any(|e| !seen.effects.contains(e))
             || new.needs_approval.iter().any(|n| {
                 !seen.needs_approval.contains(n) && !n.starts_with("Agents changed this app")
             })
             || new.asks != seen.asks;
         if grew {
             let step = self.step("The app changed since this was proposed, so it now does something else. Look at it again.");
-            let current = self.store.app(&plan.app).map_err(internal)?;
             self.store
                 .edit_change(id, |change, hidden| {
                     change.before = change
@@ -783,7 +822,6 @@ impl Engine {
                 target.secrets.insert(name.clone(), held);
             }
         }
-        let current = self.store.app(&plan.app).map_err(internal)?;
         self.store
             .edit_change(id, |change, hidden| {
                 change.state = State::Running;
@@ -791,8 +829,9 @@ impl Engine {
                 hidden.before = current;
             })
             .map_err(internal)?;
-        self.begin(&mut busy, id, plan);
-        self.change(id)
+        let ready = self.ready(&mut busy, id, plan);
+        drop(busy);
+        self.begin(id, Some(ready))
     }
     fn reject(&self, id: u64, reason: &str) -> Answer {
         let _busy = lock(&self.busy);

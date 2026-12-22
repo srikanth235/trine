@@ -80,7 +80,7 @@ pub fn plan(world: &World, action: &Action, by: &Actor) -> Result<Plan> {
     };
     let current = world.apps.get(&name);
     let mut data = None;
-    let target = match (action, manifest) {
+    let mut target = match (action, manifest) {
         (Action::Apply { file }, Some(manifest)) => applied(world, current, manifest, file.clone()),
         _ => {
             let Some(current) = current else {
@@ -144,6 +144,12 @@ pub fn plan(world: &World, action: &Action, by: &Actor) -> Result<Plan> {
     } else {
         needs(current, &target, false)
     };
+    // The owner has seen it when they apply it, or approve it knowing that they haven't yet.
+    let rewires = current.is_none_or(|app| !rewired(&app.manifest, &target.manifest).is_empty());
+    let agent = *by != Actor::Owner;
+    target.unseen = needs.is_empty()
+        && (target.unseen && (agent || !matches!(action, Action::Apply { .. }))
+            || agent && rewires);
     limit(world, by, &mut needs);
     Ok(Plan {
         app: name,
@@ -266,6 +272,14 @@ fn read(file: &str) -> Result<Manifest> {
         .services
         .values()
         .flat_map(|s| s.files.keys().chain(&s.data));
+    if manifest
+        .network
+        .provides
+        .values()
+        .any(|port| matches!(port, 0 | 53))
+    {
+        return invalid("`provides` has a port that can't be used.");
+    }
     if texts.chain(paths).any(|text| text.chars().any(is_hidden)) {
         return invalid("A title, description or path contains a hidden character. Take it out.");
     }
@@ -314,6 +328,7 @@ fn applied(world: &World, current: Option<&App>, manifest: Manifest, file: Strin
         links: links(world, current, &manifest),
         images: pinned(current, &manifest),
         secrets: declared(secrets, &manifest),
+        unseen: current.is_some_and(|app| app.unseen),
         // A stopped app stays stopped. One that is new or was removed starts.
         wanted: current.is_none_or(|app| app.removed || app.wanted),
         removed: false,
@@ -343,6 +358,7 @@ fn restored(world: &World, current: &App, copy: &Saved) -> App {
         secrets: declared(secrets, &manifest),
         links: links(world, Some(current), &manifest),
         manifest,
+        unseen: current.unseen || copy.app.unseen,
         ..current.clone()
     }
 }
@@ -439,9 +455,17 @@ fn asks(target: &App) -> BTreeMap<String, String> {
         .map(|(name, secret)| (name.clone(), secret.about.clone().unwrap_or_default()))
         .collect()
 }
+fn needs(current: Option<&App>, target: &App, returning: bool) -> Vec<String> {
+    let mut needs = gains(current, target, returning);
+    // Otherwise an agent could first change what runs, and then ask for something harmless.
+    if !needs.is_empty() && current.is_some_and(|app| app.unseen) {
+        needs.push("An agent chose what the app runs, and you haven't approved that yet.".into());
+    }
+    needs
+}
 /// `returning` is for the undo of an agent's own change. The app was in that state a moment ago,
 /// so only more reach and secrets count.
-fn needs(current: Option<&App>, target: &App, returning: bool) -> Vec<String> {
+fn gains(current: Option<&App>, target: &App, returning: bool) -> Vec<String> {
     if target.removed {
         return vec![];
     }

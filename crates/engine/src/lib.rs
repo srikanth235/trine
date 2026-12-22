@@ -48,7 +48,7 @@ pub fn run(
     };
     let engine = Engine::new(store, paths, config, Arc::from(host), simulated, timing);
     let listener = server::listen(paths)?;
-    engine.wake();
+    engine.wake()?;
     server::serve(&engine, &listener);
     Ok(())
 }

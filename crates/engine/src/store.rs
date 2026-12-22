@@ -356,6 +356,15 @@ impl Store {
             )
             .map_err(fail)
     }
+    pub fn count_of_agent(&self, agent: &str, since: i64) -> Result<u32> {
+        self.db()
+            .query_row(
+                "select count(*) from change where agent = ?1 and created > ?2",
+                params![agent, since],
+                |r| r.get(0),
+            )
+            .map_err(fail)
+    }
     /// Changes both halves of a change, or neither.
     pub fn edit_change(&self, id: u64, edit: impl FnOnce(&mut Change, &mut Hidden)) -> Result {
         self.finish(id, None, edit)

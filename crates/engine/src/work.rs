@@ -333,7 +333,7 @@ impl Engine {
     }
 
     /// Gives a change that didn't get to its end its final state, whatever was going on.
-    fn settle(self: &Arc<Self>, id: u64, app: &str, action: &Action) {
+    pub(crate) fn settle(&self, id: u64, app: &str, action: &Action) {
         let outcome = guarded(|| match action {
             // Half of the data may be gone, so there is no way back.
             Action::Erase { .. } => Err("Its data may be partly erased. Erase it again.".into()),
@@ -344,12 +344,13 @@ impl Engine {
             Err(why) => (State::Failed, why),
         };
         let end = self.step(&text);
-        let saved = self.store.finish(id, None, |change, hidden| {
-            finish(change, hidden, state, end);
-        });
-        if let Err(e) = saved {
-            // It stays `running`, and is taken up again at the next start.
-            eprintln!("Change {id}: {e}");
+        // The app stays locked until this is written down. Otherwise other changes could follow,
+        // and the next start would take this one up again and put older data over newer.
+        while let Err(e) = self.store.finish(id, None, |change, hidden| {
+            finish(change, hidden, state, end.clone());
+        }) {
+            eprintln!("Change {id}: {e} Trying again.");
+            std::thread::sleep(self.timing.watch);
         }
     }
     /// Makes the machine match the app's record again. Says how that went.
@@ -468,9 +469,8 @@ impl Engine {
     }
 
     /// Takes up what an engine that was killed left behind, then keeps an eye on the apps.
-    pub fn wake(self: &Arc<Self>) {
-        let left = self.store.changes_in(State::Running).unwrap_or_default();
-        for change in left {
+    pub fn wake(self: &Arc<Self>) -> Result {
+        for change in self.store.changes_in(State::Running)? {
             let name = change.app.clone().unwrap_or_default();
             let Some(held) = self.try_hold(&name, Some(change.id)) else {
                 continue;
@@ -486,6 +486,7 @@ impl Engine {
         }
         let engine = self.clone();
         std::thread::spawn(move || engine.watch());
+        Ok(())
     }
     fn take_up(self: &Arc<Self>, change: &Change, app: &str) {
         let _images = self.images.read().unwrap_or_else(|e| e.into_inner());
