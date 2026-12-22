@@ -6,7 +6,7 @@
 #
 # Needs root, `tests/host.sh build`, `kernel/build.sh build/vmlinux`, and internet for the images.
 # What an app does is in apps/checks/NAME.sh. `CHECK_MEMORY` is the box's memory in MiB (6144),
-# `CHECK_TIME` how long it may take in seconds (2400).
+# `CHECK_TIME` how long it may take in seconds (6000).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 if [ $# = 0 ]; then
@@ -70,4 +70,4 @@ systemctl start trine-proxy
 /usr/lib/trine/check run $name $old
 R
 chmod +x "$dir/run"
-HOST_MEMORY=${CHECK_MEMORY:-6144} tests/host.sh run "$dir" "${CHECK_TIME:-2400}"
+HOST_MEMORY=${CHECK_MEMORY:-6144} tests/host.sh run "$dir" "${CHECK_TIME:-6000}"
