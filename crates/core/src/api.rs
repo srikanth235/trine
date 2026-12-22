@@ -330,6 +330,8 @@ pub struct Change {
     pub action: Action,
     pub reason: String,
     pub preview: Preview,
+    /// The app file as it was before, when this is an `apply` to an app that existed.
+    pub before: Option<String>,
     pub state: State,
     /// What happened, in order.
     pub steps: Vec<Step>,

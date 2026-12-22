@@ -1,7 +1,7 @@
 [workspace]
 members = ["crates/*"]
 # The runner needs a hypervisor library that only builds on Linux, so it is built by name.
-default-members = ["crates/core", "crates/guest", "crates/trine"]
+default-members = ["crates/core", "crates/engine", "crates/guest", "crates/host", "crates/trine", "crates/web"]
 resolver = "3"
 
 [workspace.package]
@@ -12,6 +12,9 @@ publish = false
 
 [workspace.dependencies]
 trine-core = { path = "crates/core", default-features = false }
+trine-engine = { path = "crates/engine" }
+trine-host = { path = "crates/host" }
+trine-web = { path = "crates/web" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = "0.9"

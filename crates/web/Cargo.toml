@@ -1,0 +1,12 @@
+[package]
+name = "trine-web"
+description = "Serves the dashboard and the apps over HTTP"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+trine-core = { workspace = true, features = ["manifest"] }
+serde.workspace = true
+serde_json.workspace = true

@@ -12,3 +12,6 @@ serde.workspace = true
 serde_json.workspace = true
 toml.workspace = true
 libc.workspace = true
+trine-engine.workspace = true
+trine-host.workspace = true
+trine-web.workspace = true

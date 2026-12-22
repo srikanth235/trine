@@ -892,6 +892,9 @@ dependencies = [
  "serde_json",
  "toml",
  "trine-core",
+ "trine-engine",
+ "trine-host",
+ "trine-web",
 ]
 
 [[package]]
@@ -901,6 +904,15 @@ dependencies = [
  "serde",
  "serde_json",
  "toml",
+]
+
+[[package]]
+name = "trine-engine"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "trine-core",
 ]
 
 [[package]]
@@ -914,11 +926,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "trine-host"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "trine-core",
+]
+
+[[package]]
 name = "trine-runner"
 version = "0.1.0"
 dependencies = [
  "env_logger",
  "libkrun",
+ "serde_json",
+ "trine-core",
+]
+
+[[package]]
+name = "trine-web"
+version = "0.1.0"
+dependencies = [
+ "serde",
  "serde_json",
  "trine-core",
 ]
