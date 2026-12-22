@@ -4,7 +4,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "tsc --noEmit && vite build",
+    "types": "cargo run --quiet --package trine-core --example types > src/types.ts",
+    "build": "pnpm types && tsc --noEmit && vite build",
     "test": "pnpm build && node flows.mjs"
   },
   "dependencies": {

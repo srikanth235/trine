@@ -1,5 +1,5 @@
 //! Approving in the app that the owner chats with their agent in.
-use super::{Home, NOTES, apply, error, online, propose, swap};
+use super::{Home, NOTES, apply, change, error, online, propose, show, swap};
 use trine_core::{
     api::{Action, Actor, Change, Code, Reply, Request, State},
     config::{Approve, Config},
@@ -11,8 +11,11 @@ fn waiting(home: &Home, action: Action) -> Change {
     waiting
 }
 fn in_chat(home: &Home, id: u64, allows: &str) -> Reply {
-    let allows = allows.into();
-    home.agent(Request::ApproveInChat { id, allows })
+    home.agent(Request::Approve {
+        id,
+        allows: Some(allows.into()),
+        secrets: Default::default(),
+    })
 }
 fn set_up() -> Home {
     let home = Home::new();
@@ -26,7 +29,7 @@ fn an_agent_passes_on_the_approval_with_the_words_of_trine() {
     let change = waiting(&home, online("example.com"));
     let allows = change.allows.clone().unwrap();
     assert!(
-        allows.starts_with("Trine change 2: change notes. "),
+        allows.starts_with("Trine change 2: Change notes. "),
         "{allows}"
     );
     assert!(allows.contains("It could reach example.com"), "{allows}");
@@ -90,7 +93,7 @@ fn what_the_owner_types_is_never_in_the_chat() {
     assert!(said.contains("dashboard"), "{said}");
     let typed = home.approve(change.id, &[("mail", "a mail password")]);
     assert_eq!(typed.state, State::Done, "{typed:#?}");
-    let (code, said) = error(ask(&home, show("mail"), None));
+    let (code, said) = error(home.agent(propose(show("notes", "mail"))));
     assert_eq!(code, Code::OwnerOnly);
     assert!(!said.contains("a mail password"), "{said}");
 }
@@ -102,96 +105,80 @@ fn erasing_says_that_it_is_for_good() {
     let backup = false;
     let erase = waiting(&home, Action::Erase { app, backup });
     let allows = erase.allows.unwrap();
-    assert!(allows.contains("erase notes for good. "), "{allows}");
+    assert!(allows.contains(": Erase notes. "), "{allows}");
+    assert!(allows.contains("can't be undone"), "{allows}");
     let done = home.follow(in_chat(&home, erase.id, &allows));
     assert_eq!(done.state, State::Done, "{done:#?}");
-}
-fn ask(home: &Home, action: Action, allows: Option<&str>) -> Reply {
-    let allows = allows.map(String::from);
-    home.agent(Request::InChat { action, allows })
-}
-fn show(secret: &str) -> Action {
-    let (app, secret) = ("notes".into(), secret.into());
-    Action::ShowSecret { app, secret }
-}
-fn words(home: &Home, action: Action) -> String {
-    match ask(home, action, None) {
-        Reply::Allows { allows } => allows,
-        other => panic!("{other:?}"),
-    }
 }
 #[test]
 fn a_secret_is_shown_once_the_owner_allows_it_and_that_is_on_record() {
     let home = set_up();
-    let app = home.app("notes");
-    let name = app.secrets.keys().next().unwrap().clone();
-    let before = home.newest();
-    let allows = words(&home, show(&name));
-    assert!(allows.contains("whoever runs the AI model"), "{allows}");
-    let refused = error(ask(&home, show(&name), Some("Just a look.")));
-    assert_eq!(refused.0, Code::Invalid);
-    assert_eq!(home.newest(), before, "asking leaves nothing behind");
-
-    let Reply::Secret { value } = ask(&home, show(&name), Some(&allows)) else {
-        panic!("not shown");
-    };
-    let reveal = Request::Reveal {
-        app: "notes".into(),
-        secret: name.clone(),
-    };
-    let same = Reply::Secret {
-        value: value.clone(),
-    };
-    assert_eq!(home.owner(reveal.clone()), same);
-    assert_eq!(error(home.agent(reveal)).0, Code::OwnerOnly);
-
-    let record = home.change(home.newest());
-    assert_eq!(
-        (record.action.clone(), record.state),
-        (show(&name), State::Done)
+    let name = home.app("notes").secrets.keys().next().unwrap().clone();
+    let show = show("notes", &name);
+    let asked = waiting(&home, show.clone());
+    let allows = asked.allows.unwrap();
+    assert!(
+        allows.contains(&format!(": Show the secret {name} of notes. ")),
+        "{allows}"
     );
+    assert!(allows.contains("whoever runs the AI model"), "{allows}");
+    let refused = error(in_chat(&home, asked.id, "Just a look."));
+    assert_eq!(refused.0, Code::Invalid);
+
+    let shown = change(in_chat(&home, asked.id, &allows));
+    let value = shown.told.clone().unwrap();
+    assert_eq!(home.told(show.clone()), value, "the owner sees the same");
+    // Whoever looks at the change afterwards doesn't get it.
+    let record = home.change(asked.id);
+    assert_eq!((&record.action, record.state), (&show, State::Done));
     assert!(record.steps[0].text.starts_with("helper says"));
     assert!(!format!("{record:?}").contains(&value));
-    // It is no change that can be proposed, or undone.
     assert!(!record.can_undo);
-    assert_eq!(error(home.agent(propose(show(&name)))).0, Code::Invalid);
-    let missing = error(ask(&home, show("nothing"), None));
-    assert_eq!(missing.0, Code::NotFound);
+    let nothing = propose(super::show("notes", "nothing"));
+    assert_eq!(error(home.agent(nothing)).0, Code::NotFound);
+}
+#[test]
+fn an_owner_in_the_dashboard_sees_what_an_agent_asked_for() {
+    let home = set_up();
+    let asked = waiting(&home, show("notes", "session"));
+    let approved = change(home.owner(super::approve(asked.id, &[])));
+    assert_eq!(approved.told, Some(home.told(show("notes", "session"))));
+    assert_eq!(home.change(asked.id).told, None, "the agent doesn't");
 }
 #[test]
 fn agents_come_and_go_when_the_owner_allows_it() {
     let home = set_up();
     let name = || "laptop".to_owned();
     let add = Action::AddAgent { name: name() };
-    let allows = words(&home, add.clone());
-    let Reply::Token { token } = ask(&home, add.clone(), Some(&allows)) else {
-        panic!("no token");
+    let allowed = |action: &Action| {
+        let asked = waiting(&home, action.clone());
+        change(in_chat(&home, asked.id, &asked.allows.unwrap()))
     };
+    let token = allowed(&add).told.unwrap();
     assert!(matches!(
         home.ask(&token, Request::Status),
         Reply::Status(_)
     ));
-    assert_eq!(error(ask(&home, add, None)).0, Code::Invalid);
+    assert_eq!(error(home.agent(propose(add))).0, Code::Invalid);
     assert!(matches!(home.agent(Request::Agents), Reply::Agents { .. }));
 
     let remove = Action::RemoveAgent { name: name() };
-    let allows = words(&home, remove.clone());
-    assert_eq!(ask(&home, remove.clone(), Some(&allows)), Reply::Done);
+    assert_eq!(allowed(&remove).state, State::Done);
     assert_eq!(error(home.ask(&token, Request::Status)).0, Code::SignIn);
-    assert_eq!(error(ask(&home, remove, None)).0, Code::NotFound);
+    assert_eq!(error(home.agent(propose(remove))).0, Code::NotFound);
     let user = Action::RemoveAgent {
         name: "@nobody".into(),
     };
-    assert_eq!(error(ask(&home, user, None)).0, Code::NotFound);
+    assert_eq!(error(home.agent(propose(user))).0, Code::NotFound);
 }
 #[test]
 fn an_agent_turns_down_what_agents_asked_for() {
     let home = set_up();
     let change = waiting(&home, online("example.com"));
-    let reason = "Not now".into();
+    let why = "Not now".into();
     let id = change.id;
     assert!(matches!(
-        home.agent(Request::Reject { id, reason }),
+        home.agent(Request::Reject { id, why }),
         Reply::Change(_)
     ));
     let change = home.change(id);
@@ -215,7 +202,7 @@ fn an_owner_can_have_all_of_it_in_the_dashboard() {
     );
     assert_eq!(home.change(change.id).allows, None);
     assert_eq!(error(in_chat(&home, change.id, &allows)).0, Code::OwnerOnly);
-    let kept = Action::KeptBackupPassword;
-    assert_eq!(error(ask(&home, kept, None)).0, Code::OwnerOnly);
+    let kept = waiting(&home, Action::KeptBackupPassword);
+    assert_eq!(kept.allows, None);
     assert_eq!(home.approve(change.id, &[]).state, State::Done);
 }

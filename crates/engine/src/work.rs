@@ -63,6 +63,7 @@ impl Engine {
                 Target::App(target) => self.attempt(id, &plan, *target),
                 Target::Erased => self.erase(id, &app, &plan.action),
                 Target::Backup | Target::RestoreBox(_) => unreachable!("they ran above"),
+                Target::Nothing => unreachable!("it is done at once"),
             });
             if let Err(why) = &done {
                 self.note(id, why);
@@ -370,7 +371,10 @@ impl Engine {
                 lock(&self.seen).insert(name.clone(), Seen::healthy(running.vitals));
                 return Ok(());
             }
-            std::thread::sleep(self.timing.look);
+            // Most are ready soon, so it looks often at first.
+            let look = self.timing.look;
+            let soon = (start.elapsed() / 8).clamp(look / 10, look);
+            std::thread::sleep(if good > 0 { look } else { soon });
         }
     }
     fn last_words(&self, id: u64, app: &str) {
@@ -592,10 +596,15 @@ impl Engine {
                 State::Failed,
                 "Trine was stopped, so the backup isn't complete. It runs again by itself.",
             ),
-            Action::RestoreBox => self.end(
+            action if action.at_once() => self.end(
                 id,
                 State::Failed,
-                "Not every app may be back. Run `sudo trine restore-box` again.",
+                "Trine was stopped in between. Ask for it again.",
+            ),
+            Action::RestoreBox { .. } => self.end(
+                id,
+                State::Failed,
+                "Not every app may be back. Bring them back again: `trine restore-box PLACE --owner`.",
             ),
             Action::Erase { .. } => {
                 if let Err(why) = guarded(|| self.erase(id, app, &change.action)) {
@@ -663,7 +672,6 @@ fn finish(change: &mut Change, hidden: &mut Hidden, state: State, step: Step) {
     change.state = state;
     change.finished = Some(now());
     change.steps.push(step);
-    hidden.given = None;
     if state != State::Done {
         hidden.before = None;
     }

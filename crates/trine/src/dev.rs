@@ -129,10 +129,12 @@ fn serve(dir: &Path, options: Options) -> Result<(), String> {
         unsafe { libc::sigwait(&signals, &mut signal) };
         let _ = tell.send(Ok(()));
     });
+    // What the demo begins with doesn't have to look like anything while it is made.
+    let host = Simulated::with_pace(&paths, if demo { 0.05 } else { 1.0 });
+    let machine = Box::new(host.clone());
     let (p, c, tell) = (paths.clone(), config.clone(), end.clone());
     thread::spawn(move || {
-        let host = Box::new(Simulated::new(&p, &c));
-        let _ = tell.send(trine_engine::run(&p, &c, host, true));
+        let _ = tell.send(trine_engine::run(&p, &c, machine, true));
     });
     let (p, c, tell) = (paths.clone(), config.clone(), end.clone());
     thread::spawn(move || {
@@ -154,6 +156,7 @@ fn serve(dir: &Path, options: Options) -> Result<(), String> {
             );
             if demo {
                 seed(&paths, &access.password)?;
+                host.set_pace(1.0);
                 println!("The demo is ready.");
             }
             Ok(())
@@ -227,6 +230,7 @@ impl Caller<'_> {
         let mut request = Request::Propose {
             action,
             reason: reason.into(),
+            secrets: Default::default(),
         };
         loop {
             let Reply::Change(change) = self.ask(request)? else {
@@ -255,12 +259,10 @@ fn seed(paths: &Paths, password: &str) -> Result<(), String> {
     if matches!(owner.ask(Request::Status)?, Reply::Status(status) if !status.apps.is_empty()) {
         return Ok(()); // It was seeded in an earlier run.
     }
-    let agent = Caller {
-        paths,
-        token: owner.token(Request::AddAgent {
-            name: "study-laptop".into(),
-        })?,
-    };
+    let name = "study-laptop".into();
+    let added = owner.change(Action::AddAgent { name }, "From the dashboard.")?;
+    let token = added.told.ok_or("The engine gave no token.")?;
+    let agent = Caller { paths, token };
     let apply = |file: String, reason: &str| agent.change(Action::Apply { file }, reason);
 
     let feeds = "docker.io/miniflux/miniflux:2.2.12";

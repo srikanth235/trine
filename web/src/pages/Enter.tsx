@@ -55,7 +55,7 @@ function SignIn({ gate }: { gate: Gate }) {
       {gate.expired && <p role="status">You were signed out. Sign in to carry on.</p>}
       <form
         onSubmit={send(async () => {
-          gate.enter((await ask("sign_in", { password })).token);
+          gate.enter((await ask("token", { op: "sign_in", password })).token);
         })}
       >
         <input hidden readOnly autoComplete="username" value="owner" />
@@ -83,7 +83,7 @@ function SetUp({ enter }: { enter: (token: string) => void }) {
       <p>Choose the password that only you know. You’ll use it here to approve what your agent wants to do.</p>
       <form
         onSubmit={send(async () => {
-          enter((await ask("set_up", { code: typed.trim(), password })).token);
+          enter((await ask("token", { op: "set_up", code: typed.trim(), password })).token);
           go("/");
         })}
       >

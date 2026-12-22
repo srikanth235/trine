@@ -6,6 +6,7 @@ use hyper::{
     body::Incoming,
     header::{ALLOW, AUTHORIZATION, CACHE_CONTROL, CONTENT_TYPE, HeaderMap, HeaderValue, ORIGIN},
 };
+use serde::Deserialize;
 use std::{path::PathBuf, time::Duration};
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
@@ -106,10 +107,13 @@ impl Api {
         BufReader::new(stream.take(REPLY_BYTES))
             .read_until(b'\n', &mut reply)
             .await?;
-        let status = match serde_json::from_slice(&reply)? {
-            Reply::Error(failure) => status(failure.code),
-            _ => StatusCode::OK,
-        };
+        /// All that matters here of an answer, which can be long.
+        #[derive(Deserialize)]
+        struct Outcome {
+            code: Option<Code>,
+        }
+        let outcome: Outcome = serde_json::from_slice(&reply)?;
+        let status = outcome.code.map_or(StatusCode::OK, status);
         Ok((status, reply))
     }
 }

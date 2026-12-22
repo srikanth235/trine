@@ -13,7 +13,7 @@ use std::{
 
 fn change(state: &str) -> Value {
     json!({
-        "reply": "change", "id": 7, "app": "notes", "by": {"is": "agent", "name": "claude"},
+        "reply": "change", "id": 7, "app": "notes", "title": "Restart notes", "by": {"is": "agent", "name": "claude"},
         "action": {"do": "restart", "app": "notes"}, "reason": "It hangs",
         "preview": {"effects": ["Restarts notes."], "needs_approval": [], "undoable": false, "asks": {}},
         "before": null, "state": state, "steps": [{"at": 100, "text": "Stopped"}],
@@ -37,7 +37,9 @@ fn the_exit_code_tells_how_a_change_ended() {
         ("rejected", 4, "Turned down"),
     ] {
         let (_folder, socket) = engine(move |ask| match ask["request"]["op"].as_str().unwrap() {
-            "propose" => change("running"),
+            "propose" if state != "waiting" => change("running"),
+            "propose" => change(state),
+            "news" => json!({"reply": "news", "since": 2}),
             "change" => change(state),
             _ => json!({"reply": "error", "code": "not_found", "message": "No."}),
         });
@@ -81,11 +83,14 @@ fn nothing_is_sent_when_it_was_typed_wrong() {
     let folder = Folder::new();
     let socket = folder.0.join("nobody-listens");
     for (args, says) in [
-        (&["restart", "notes"][..], "Say why"),
-        (&["wait", "last"], "not the number of a change"),
+        (&["restart", "notes"][..], "`why` is missing"),
+        (&["wait", "last"], "the number of a change"),
         (&["frob"], "no command"),
-        (&["secret", "notes", "key", "--why", "x"], "never typed"),
-        (&["secret", "notes", "key", "value"], "one word too many"),
+        (
+            &["set-secret", "notes", "key", "value", "--why", "x"],
+            "one word too many",
+        ),
+        (&["agents", "add"], "one word too many"),
         (&["apply", "missing.toml", "--why", "x"], "Can't read"),
     ] {
         let (exit, out, err) = said(trine(&socket, "t").args(args).output().unwrap());
@@ -100,8 +105,9 @@ fn owner_commands_refuse_without_a_terminal() {
     let (_folder, socket) = engine(|ask| panic!("asked for {ask}"));
     for args in [
         &["approve", "7"][..],
-        &["reject", "7"],
-        &["agent", "add", "me"],
+        &["reject", "7", "--owner"],
+        &["add-agent", "me", "--owner"],
+        &["test-wake"],
         &["set-up"],
     ] {
         let (exit, _, err) = said(trine(&socket, "t").args(args).output().unwrap());
@@ -149,17 +155,26 @@ fn the_owner_approves_with_a_password_and_types_what_is_asked() {
     assert!(exit == 1 && screen.contains("still waits"), "{screen}");
     let (exit, screen) = approve(&[("password: ", "guess")]);
     assert!(exit == 1 && screen.contains("Wrong password."), "{screen}");
-    assert!(!screen.contains("agent add"), "{screen}");
+    assert!(!screen.contains("connect-agents"), "{screen}");
 }
 #[test]
 fn a_new_agent_token_is_saved_for_this_user_only() {
     let (folder, socket) = engine(|ask| match ask["request"]["op"].as_str().unwrap() {
-        "sign_in" | "add_agent" => json!({"reply": "token", "token": "abc"}),
+        "sign_in" => json!({"reply": "token", "token": "owner"}),
+        "propose" => {
+            assert_eq!(ask["token"], "owner");
+            let add = json!({"do": "add_agent", "name": "claude"});
+            assert_eq!(ask["request"]["action"], add);
+            let mut added = change("done");
+            added["app"] = Value::Null;
+            added["told"] = "abc".into();
+            added
+        }
         _ => json!({"reply": "done"}),
     });
     let add = || {
         let mut command = trine(&socket, "");
-        command.args(["agent", "add", "claude", "--save"]);
+        command.args(["add-agent", "claude", "--owner", "--save"]);
         command
     };
     let (exit, screen) = in_terminal(add(), &[("password: ", "x")]);
@@ -210,7 +225,7 @@ fn the_saved_token_is_for_another_computer_and_others_should_not_read_it() {
     fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
     let err = run();
     assert!(err.contains("chmod 600"), "{err}");
-    assert!(err.contains("trine agent add"), "{err}");
+    assert!(err.contains("trine add-agent"), "{err}");
     fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
     assert!(!run().contains("chmod"));
     let err = said(here().output().unwrap()).2;
@@ -285,9 +300,13 @@ fn mcp_mistakes_are_told_so_that_a_model_can_correct_them() {
     let (error, text, data) = mcp.call("app", json!({"app": "x"}));
     assert!(error && text == "There is no app x.");
     assert_eq!(data["code"], "not_found");
-    let (error, text, _) = mcp.call("run", json!({"app": "x", "do": "stop"}));
+    let (error, text, _) = mcp.call("stop", json!({"app": "x"}));
     assert!(error && text == "`why` is missing.");
-    let (error, text, data) = mcp.call("run", json!({"app": "x", "do": "stop", "why": "Asked"}));
+    // It may have meant something by it.
+    let pretend = json!({"app": "x", "why": "Asked", "dry_run": true});
+    let (error, text, _) = mcp.call("stop", pretend);
+    assert!(error && text == "`stop` takes no `dry_run`.");
+    let (error, text, data) = mcp.call("stop", json!({"app": "x", "why": "Asked"}));
     assert!(!error && text.contains("`wait` with id 7"), "{text}");
     assert_eq!(data["state"], "waiting");
     let unknown = mcp.ask("tools/call", json!({"name": "reveal", "arguments": {}}));
@@ -307,28 +326,19 @@ fn only_an_agent_that_asks_its_user_can_approve() {
                 waiting["allows"] = "Trine change 7: stop x.".into();
                 waiting
             }
-            "approve_in_chat" => {
+            "approve" => {
                 assert_eq!(request["id"], 7);
                 assert_eq!(request["allows"], "Trine change 7: stop x.");
-                change("done")
-            }
-            "in_chat" => {
-                let show = json!({"do": "show_secret", "app": "x", "secret": "admin"});
-                assert_eq!(request["action"], show);
-                match request["allows"].as_str() {
-                    None => json!({"reply": "allows", "allows": "Trine: show it."}),
-                    Some(allows) => {
-                        assert_eq!(allows, "Trine: show it.");
-                        json!({"reply": "secret", "value": "hunter2"})
-                    }
-                }
+                let mut done = change("done");
+                done["told"] = "hunter2".into();
+                done
             }
             _ => json!({"reply": "error", "code": "not_found", "message": "No."}),
         }
     });
-    let stop = json!({"app": "x", "do": "stop", "why": "Asked"});
+    let stop = json!({"app": "x", "why": "Asked"});
     let mut mcp = Mcp::start(trine(&socket, "t"), &["--approve"]);
-    let (_, text, data) = mcp.call("run", stop.clone());
+    let (_, text, data) = mcp.call("stop", stop.clone());
     assert!(text.contains("`approve` with id 7"), "{text}");
     assert!(text.contains("\nTrine change 7: stop x.\n"), "{text}");
     // Claude Code shows its model only this.
@@ -344,14 +354,10 @@ fn only_an_agent_that_asks_its_user_can_approve() {
     // Codex asks because of this.
     assert_eq!(approve["annotations"]["destructiveHint"], true);
     let allows = "Trine change 7: stop x.";
-    let (error, _, data) = mcp.call("approve", json!({"id": 7, "allows": allows}));
+    // Some models send numbers as text.
+    let (error, text, data) = mcp.call("approve", json!({"id": "7", "allows": allows}));
     assert!(!error && data["state"] == "done");
-    let mut show = json!({"do": "show_secret", "app": "x", "secret": "admin"});
-    let (_, text, _) = mcp.call("ask_owner", show.clone());
-    assert!(text.starts_with("Trine: show it.\n"), "{text}");
-    show["allows"] = "Trine: show it.".into();
-    let (error, _, data) = mcp.call("approve", show);
-    assert!(!error && data["value"] == "hunter2");
+    assert!(text.contains("hunter2\n\nFor the owner alone"), "{text}");
     let (_, text, _) = mcp.call("guide", json!({"topic": "app_files"}));
     assert!(text.contains("[services."), "{text}");
     assert!(mcp.call("guide", json!({"topic": "x"})).0);
@@ -361,10 +367,10 @@ fn only_an_agent_that_asks_its_user_can_approve() {
     assert!(exit == 3 && !out.contains("trine approve"), "{out}");
 
     let mut mcp = Mcp::start(trine(&socket, "t"), &[]);
-    let (_, text, _) = mcp.call("run", stop);
+    let (_, text, _) = mcp.call("stop", stop);
     assert!(!text.contains("`approve`"), "{text}");
     let all = mcp.ask("tools/list", json!({}));
-    assert!(!all.to_string().contains("\"approve\"") && !all.to_string().contains("ask_owner"));
+    assert!(!all.to_string().contains("\"approve\""));
     let unknown = mcp.ask("tools/call", json!({"name": "approve", "arguments": {}}));
     assert_eq!(unknown["error"]["code"], -32602);
     mcp.end();
@@ -470,7 +476,7 @@ fn the_skill_goes_where_the_agent_looks() {
     let (exit, out, _) = said(
         trine(&socket, "")
             .env_remove("CLAUDE_CONFIG_DIR")
-            .args(["skill", "install", "claude"])
+            .args(["install-skill", "claude"])
             .output()
             .unwrap(),
     );

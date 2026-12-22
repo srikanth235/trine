@@ -1,29 +1,11 @@
 import { useEffect, useRef, useState } from "react";
-import { NotFound, ask, type App, type AppDetail, type Change, type Copy } from "../api";
+import { NotFound, type App, type AppDetail, type Change, type Copy } from "../api";
 import { glyphs } from "../art";
 import { link, useRoute } from "../route";
+import { Secret } from "../secret";
 import { useAsk, useTrine } from "../state";
-import {
-  AppIcon,
-  Back,
-  Button,
-  CopyButton,
-  Facts,
-  Field,
-  FileText,
-  Glyph,
-  HealthWord,
-  Input,
-  Meter,
-  OpenApp,
-  Question,
-  Quote,
-  Tell,
-  Website,
-  appLink,
-  Says,
-} from "../ui";
-import { called, capital, headline, list, plainly, when, written } from "../words";
+import { AppIcon, Back, Button, Facts, Field, FileText, Glyph, HealthWord, Input, Meter, OpenApp, Question, Quote, Tell, Website, appLink, Says } from "../ui";
+import { capital, list, plainly, when, written } from "../words";
 import { ChangeList } from "./Activity";
 import { Steps, Undo } from "./ChangePage";
 
@@ -37,7 +19,7 @@ const tabs = [
 export function AppPage({ name }: { name: string }) {
   const { status } = useTrine();
   const [, , wanted = ""] = useRoute();
-  const { data, error } = useAsk("app", { app: name }, 3000);
+  const { data, error } = useAsk("app", { app: name });
   const app = status.apps.find((a) => a.name === name) ?? data?.app;
   if (error instanceof NotFound || !app)
     return error ? (
@@ -62,12 +44,12 @@ export function AppPage({ name }: { name: string }) {
         <div>
           <h1>{app.title}</h1>
           <p>
-            <HealthWord app={app} /> {called(app) !== app.title && <code>{app.name}</code>} <span>“{app.about}”</span>
+            <HealthWord app={app} /> {app.called !== app.title && <code>{app.name}</code>} <span>“{app.about}”</span>
           </p>
         </div>
         <Controls app={app} />
       </section>
-      <nav className="tabs" aria-label={called(app)}>
+      <nav className="tabs" aria-label={app.called}>
         {tabs.map(([t, word]) => (
           <a key={t} href={appLink(name, t)} aria-current={t === tab ? "page" : undefined}>
             {word}
@@ -82,7 +64,7 @@ export function AppPage({ name }: { name: string }) {
       {tab === "file" && data && (
         <section>
           <p className="mute">This file is all Trine knows about the app. To change it, ask your agent.</p>
-          <FileText file={data.file} label={called(app) + "’s file"} />
+          <FileText file={data.file} label={app.called + "’s file"} />
         </section>
       )}
     </>
@@ -115,19 +97,19 @@ function Controls({ app }: { app: App }) {
       <Button
         kind="icon"
         title="Restart"
-        aria-label={"Restart " + called(app)}
+        aria-label={"Restart " + app.called}
         disabled={busy}
-        onClick={() => confirm("restart", "Restart " + called(app) + "?", "It’s away for a moment. Its data stays as it is.")}
+        onClick={() => confirm("restart", "Restart " + app.called + "?", "It’s away for a moment. Its data stays as it is.")}
       >
         <Glyph d={glyphs.restart} size={17} />
       </Button>
       <Button
         kind="icon"
         title="Stop"
-        aria-label={"Stop " + called(app)}
+        aria-label={"Stop " + app.called}
         disabled={busy}
         onClick={() =>
-          confirm("stop", "Stop " + called(app) + "?", "It stays stopped until someone starts it, also after the server restarts. Its data is kept.")
+          confirm("stop", "Stop " + app.called + "?", "It stays stopped until someone starts it, also after the server restarts. Its data is kept.")
         }
       >
         <Glyph d={glyphs.stop} size={17} />
@@ -137,19 +119,18 @@ function Controls({ app }: { app: App }) {
   );
 }
 function Progress({ id }: { id: number }) {
-  const { status } = useTrine();
-  const { data: c } = useAsk("change", { id }, 1000);
+  const { data: c } = useAsk("change", { id });
   if (!c || c.state !== "running") return null;
   return (
     <section className="working">
-      <h2>{headline(c, status.apps.find((a) => a.name === c.app)?.title ?? "")}</h2>
+      <h2>{c.title}</h2>
       <Steps change={c} />
     </section>
   );
 }
 
 function Overview({ detail, app }: { detail: AppDetail; app: App }) {
-  const { status } = useTrine();
+  const { status, show, change } = useTrine();
   const { manifest: m, services, secrets } = detail;
   const problems = status.problems.filter((p) => p.app === app.name);
   const { outbound = [], uses = [], provides = {} } = m.network;
@@ -238,7 +219,27 @@ function Overview({ detail, app }: { detail: AppDetail; app: App }) {
               <h2>Secrets</h2>
               <div>
                 {Object.entries(secrets).map(([name, set]) => (
-                  <Secret key={name} app={app.name} name={name} set={set} about={m.secrets?.[name]?.about} />
+                  <Secret
+                    key={name}
+                    name={name}
+                    about={m.secrets?.[name]?.about ?? undefined}
+                    by={set ? { do: "show_secret", app: app.name, secret: name } : null}
+                  >
+                    <Button
+                      aria-label={"Change " + name}
+                      onClick={() =>
+                        show(
+                          <SetSecret
+                            app={app.name}
+                            name={name}
+                            run={(value) => change({ do: "set_secret", app: app.name, secret: name }, { [name]: value })}
+                          />,
+                        )
+                      }
+                    >
+                      {set ? "Change" : "Set"}
+                    </Button>
+                  </Secret>
                 ))}
               </div>
               <small>Agents can’t see these values.</small>
@@ -266,7 +267,7 @@ function RemoveButton({ app }: { app: App }) {
       onClick={() =>
         show(
           <Question
-            title={"Remove " + called(app) + "?"}
+            title={"Remove " + app.called + "?"}
             icon={<AppIcon name={app.name} size={48} />}
             body="It stops, and nobody can open it any more. Its data is kept, so you can bring it back."
             word="Remove"
@@ -278,53 +279,6 @@ function RemoveButton({ app }: { app: App }) {
     >
       Remove
     </Button>
-  );
-}
-function Secret({ app, name, set, about }: { app: string; name: string; set: boolean; about?: string }) {
-  const [value, setValue] = useState<string | null>(null);
-  const [error, setError] = useState("");
-  const { show, change } = useTrine();
-  const reveal = async () => (await ask("reveal", { app, secret: name })).value;
-  return (
-    <div className="line secret">
-      <span>
-        <strong>{name}</strong>
-        {about && <small>“{plainly(about)}”</small>}
-        {value !== null && <code className="shown">{value}</code>}
-        {error && (
-          <small className="warn">
-            <Says>{error}</Says>
-          </small>
-        )}
-      </span>
-      {set ? (
-        <>
-          <Button
-            aria-label={(value === null ? "Reveal " : "Hide ") + name}
-            onClick={async () => {
-              setError("");
-              if (value !== null) return setValue(null);
-              try {
-                setValue(await reveal());
-              } catch (e) {
-                setError((e as Error).message);
-              }
-            }}
-          >
-            {value === null ? "Reveal" : "Hide"}
-          </Button>
-          <CopyButton text={reveal} label={"Copy " + name} />
-        </>
-      ) : (
-        <small>Not set</small>
-      )}
-      <Button
-        aria-label={"Change " + name}
-        onClick={() => show(<SetSecret app={app} name={name} run={(value) => change({ do: "set_secret", app, secret: name, value })} />)}
-      >
-        {set ? "Change" : "Set"}
-      </Button>
-    </div>
   );
 }
 function SetSecret({ app, name, run }: { app: string; name: string; run: (value: string) => Promise<unknown> }) {
@@ -359,7 +313,12 @@ function Removed({ app, copies }: { app: App; copies: Copy[] }) {
             Bring it back
           </Button>
         )}
-        <Button kind="danger" className="outline" disabled={app.change !== null} onClick={() => show(<Erase app={app} backedUp={copies.some((c) => c.kept === "backup")} />)}>
+        <Button
+          kind="danger"
+          className="outline"
+          disabled={app.change !== null}
+          onClick={() => show(<Erase app={app} backedUp={copies.some((c) => c.kept === "backup")} />)}
+        >
           Erase for good
         </Button>
       </div>
@@ -372,7 +331,7 @@ function Erase({ app, backedUp }: { app: App; backedUp: boolean }) {
   const [backup, setBackup] = useState(false);
   return (
     <Question
-      title={"Erase " + called(app) + " for good?"}
+      title={"Erase " + app.called + " for good?"}
       icon={<AppIcon name={app.name} size={48} />}
       body="Its data and all copies on this server are deleted. This can’t be undone."
       word="Erase"
@@ -442,13 +401,7 @@ function Logs({ name }: { name: string }) {
 function Copies({ app, copies }: { app: App; copies: Copy[] }) {
   const { show, change } = useTrine();
   const { data } = useAsk("changes", { app: app.name, limit: 50 });
-  const why = (c: Change | undefined) =>
-    c
-      ? "Before: " +
-        headline({ ...c, state: "waiting" }, called(app))
-          .toLowerCase()
-          .replace(called(app).toLowerCase(), called(app))
-      : "Before a change";
+  const why = (c: Change | undefined) => (c ? "Before “" + c.title + "”" : "Before a change");
   return (
     <section className="narrow">
       <p className="mute">
@@ -471,7 +424,7 @@ function Copies({ app, copies }: { app: App; copies: Copy[] }) {
               onClick={() =>
                 show(
                   <Question
-                    title={"Restore " + called(app) + "?"}
+                    title={"Restore " + app.called + "?"}
                     icon={<AppIcon name={app.name} size={48} />}
                     body={"It goes back to how it was " + when(c.at) + ". What it saved since then is set aside in a new copy, so you can undo this."}
                     word="Restore"

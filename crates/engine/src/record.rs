@@ -61,6 +61,15 @@ pub fn copy_id(change: u64) -> String {
 }
 
 impl App {
+    /// See [`trine_core::api::App::called`].
+    pub fn called(&self) -> &str {
+        let Manifest { name, title, .. } = &self.manifest;
+        if title.to_lowercase().replace(' ', "-") == *name {
+            title
+        } else {
+            name
+        }
+    }
     /// Everything about it that needs a restart to change, apart from what a moved tag means.
     fn launch(&self) -> (Manifest, &BTreeMap<String, Held>, &BTreeMap<String, Link>) {
         let mut manifest = self.manifest.clone();
@@ -91,12 +100,6 @@ impl App {
     }
     /// The tag of the image people think of as the app.
     pub fn version(&self) -> String {
-        let services = &self.manifest.services;
-        let main = ["app", &self.manifest.name]
-            .into_iter()
-            .find(|name| services.contains_key(*name))
-            .or_else(|| self.manifest.order().ok()?.last().copied());
-        main.and_then(|service| self.image(service))
-            .map_or_else(String::new, |image| image.tag)
+        self.manifest.main().map_or_else(String::new, |i| i.tag)
     }
 }

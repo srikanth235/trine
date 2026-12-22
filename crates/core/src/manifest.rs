@@ -1,9 +1,10 @@
 //! `app.toml`: everything Trine knows about an app.
 use crate::vm::Reach;
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Manifest {
     /// Lowercase letters, digits and dashes. It is the app's name everywhere, including its address.
@@ -29,7 +30,7 @@ pub struct Manifest {
     pub secrets: BTreeMap<String, Secret>,
     pub services: BTreeMap<String, Service>,
 }
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Web {
     pub port: u16,
@@ -37,7 +38,7 @@ pub struct Web {
     #[serde(default = "root", skip_serializing_if = "is_root")]
     pub health: String,
 }
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq, Default)]
 #[serde(deny_unknown_fields)]
 pub struct Network {
     /// `https` for any public site, or `host:port` for one place.
@@ -50,7 +51,7 @@ pub struct Network {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub uses: Vec<String>,
 }
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Secret {
     /// Trine makes one of this many characters. Without it, the owner types the value in.
@@ -60,7 +61,7 @@ pub struct Secret {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub about: Option<String>,
 }
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Service {
     /// `registry/repository:tag`, optionally with `@sha256:…`.
@@ -95,7 +96,8 @@ fn is_root(path: &str) -> bool {
 }
 
 /// Written as `512M` or `2G`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(JsonSchema, Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[schemars(with = "String")]
 pub struct Size {
     pub mib: u32,
 }
@@ -334,6 +336,16 @@ impl Manifest {
             }
         }
         Ok(done)
+    }
+}
+impl Manifest {
+    /// The image people think of as the app.
+    pub fn main(&self) -> Option<Image> {
+        let main = ["app", &self.name]
+            .into_iter()
+            .find(|name| self.services.contains_key(*name))
+            .or_else(|| self.order().ok()?.last().copied())?;
+        Image::parse(&self.services[main].image)
     }
 }
 impl Service {

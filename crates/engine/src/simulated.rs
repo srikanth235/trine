@@ -19,7 +19,6 @@ use std::{
 };
 use trine_core::{
     api::{Fault, LogLine, Usage},
-    config::Config,
     host::{Facts, Fetched, Host, Launch, Repository, Result, Running, Snapshot},
     manifest::{Image, Manifest},
     paths::Paths,
@@ -29,6 +28,7 @@ use trine_host::backup::Restic;
 
 const LOG_LINES: usize = 400;
 
+#[derive(Clone)]
 pub struct Simulated {
     inner: Arc<Inner>,
 }
@@ -39,7 +39,7 @@ struct Inner {
     /// Restic's working folder.
     work: PathBuf,
     /// 1 is believable, 0 is as fast as possible.
-    pace: f64,
+    pace: Mutex<f64>,
     world: Mutex<World>,
     pages: Mutex<BTreeMap<String, Arc<AtomicBool>>>,
 }
@@ -82,6 +82,11 @@ enum Broken {
     Data,
 }
 
+impl Inner {
+    fn pace(&self) -> f64 {
+        *guard(&self.pace)
+    }
+}
 fn millis() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -92,9 +97,6 @@ fn guard<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl Simulated {
-    pub fn new(paths: &Paths, _config: &Config) -> Self {
-        Self::with_pace(paths, 1.0)
-    }
     /// With a pace of 0 nothing takes any time.
     pub fn with_pace(paths: &Paths, pace: f64) -> Self {
         let file = paths.state.join("simulated.json");
@@ -106,7 +108,7 @@ impl Simulated {
             file,
             web: paths.web(),
             work: paths.state.join("backup-work"),
-            pace,
+            pace: Mutex::new(pace),
             world: Mutex::new(world),
             pages: Mutex::default(),
         });
@@ -125,6 +127,9 @@ impl Simulated {
         }
         Self { inner }
     }
+    pub fn set_pace(&self, pace: f64) {
+        *guard(&self.inner.pace) = pace;
+    }
     fn restic<'a>(&'a self, to: &'a Repository) -> Restic<'a> {
         Restic {
             to,
@@ -138,7 +143,7 @@ impl Simulated {
         Ok(self.inner.work.join("disk"))
     }
     fn wait(&self, milliseconds: u64) {
-        sleep(Duration::from_millis(milliseconds).mul_f64(self.inner.pace));
+        sleep(Duration::from_millis(milliseconds).mul_f64(self.inner.pace()));
     }
     /// Looks at or alters one app that has a disk.
     fn with<T>(&self, app: &str, work: impl FnOnce(&mut Machine) -> Result<T>) -> Result<T> {
@@ -252,7 +257,7 @@ impl Host for Simulated {
         app.crashed = false;
         app.started = millis();
         app.trouble.unwell = false;
-        app.write_start(self.inner.pace);
+        app.write_start(self.inner.pace());
         self.inner.save(&world)?;
         drop(world);
         if launch.manifest.web.is_some() {
@@ -266,7 +271,7 @@ impl Host for Simulated {
         let Some(machine) = world.apps.get_mut(app) else {
             return Ok(());
         };
-        machine.end_if_broken(self.inner.pace);
+        machine.end_if_broken(self.inner.pace());
         machine.crashed = false;
         if !machine.up {
             return Ok(());
@@ -283,7 +288,7 @@ impl Host for Simulated {
         let Some(machine) = world.apps.get_mut(app) else {
             return Ok(Running::default());
         };
-        if machine.end_if_broken(self.inner.pace) {
+        if machine.end_if_broken(self.inner.pace()) {
             self.inner.save(&world)?;
             drop(world);
             close_page(&self.inner, app);
@@ -297,7 +302,7 @@ impl Host for Simulated {
             crashed: machine.crashed,
             vitals: machine
                 .up
-                .then(|| machine.vitals(self.inner.pace))
+                .then(|| machine.vitals(self.inner.pace()))
                 .flatten(),
         })
     }
@@ -305,7 +310,7 @@ impl Host for Simulated {
         let world = guard(&self.inner.world);
         world.apps.get(app).is_some_and(|machine| {
             let web = machine.manifest.as_ref().and_then(|m| m.web.as_ref());
-            web.is_some_and(|web| web.port == port) && machine.works(self.inner.pace)
+            web.is_some_and(|web| web.port == port) && machine.works(self.inner.pace())
         })
     }
     fn logs(&self, app: &str, lines: u32) -> Result<Vec<LogLine>> {
@@ -428,7 +433,7 @@ impl Host for Simulated {
     }
 
     fn fault(&self, app: &str, fault: Fault) -> Result {
-        let pace = self.inner.pace;
+        let pace = self.inner.pace();
         self.with(app, |machine| {
             let manifest = machine.manifest.clone().ok_or("It never ran.")?;
             if !machine.up && matches!(fault, Fault::Crash | Fault::Unwell) {
@@ -617,7 +622,7 @@ impl Machine {
                 running: !fails,
                 ready: !fails && elapsed >= ready_after(n, pace),
                 restarts: if fails {
-                    (elapsed / 2000).min(12) as u32
+                    (elapsed as f64 / (2000.0 * pace).max(1.0)).min(12.0) as u32
                 } else {
                     0
                 },
@@ -739,7 +744,7 @@ fn serve(inner: &Inner, app: &str, stream: UnixStream) -> std::io::Result<()> {
             return Ok(());
         };
         let main = main_service(&manifest);
-        if machine.works(inner.pace) {
+        if machine.works(inner.pace()) {
             let health = manifest.web.as_ref().is_some_and(|w| w.health == path);
             if path == "/" || !health {
                 machine.data.entries += u64::from(path == "/");

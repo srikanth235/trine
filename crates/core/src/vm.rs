@@ -125,6 +125,7 @@ pub struct Vitals {
     pub disk_free_mib: u64,
 }
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "manifest", derive(schemars::JsonSchema))]
 pub struct Vital {
     pub name: String,
     pub running: bool,

@@ -190,6 +190,37 @@ fn what_reaches_further_waits_for_the_owner() {
     assert!(a.wants(0, &["wait", "2"]).contains("Done."));
 }
 #[test]
+fn the_owner_does_everything_from_a_terminal_too() {
+    let a = Server::start();
+    a.install();
+    let by_hand = |args: &[&str], more: &[(&str, &str)]| {
+        let mut command = trine(&a.paths.engine(), "");
+        command.args(args).arg("--owner");
+        let mut answers = vec![("password: ", a.access.password.as_str())];
+        answers.extend(more);
+        let (exit, screen) = in_terminal(command, &answers);
+        assert_eq!(exit, 0, "{screen}");
+        screen
+    };
+    let screen = by_hand(&["show-secret", "notes", "database"], &[]);
+    assert!(screen.contains("For the owner alone"), "{screen}");
+    // Nobody has to allow what the owner does.
+    by_hand(&["remove", "notes"], &[]);
+    let screen = by_hand(&["erase", "notes"], &[]);
+    assert!(screen.contains("Done."), "{screen}");
+    by_hand(&["add-agent", "laptop"], &[]);
+    assert!(a.wants(0, &["agents"]).contains("laptop"));
+    let mail = "[secrets]\nmail = { about = \"The mail password\" }";
+    let file = a
+        .folder
+        .write("mail.toml", &NOTES.replace("[secrets]", mail));
+    let typed = [("The mail password: ", "typed by the owner")];
+    let screen = by_hand(&["apply", &file], &typed);
+    assert!(!screen.contains("typed by the owner"), "{screen}");
+    let screen = by_hand(&["show-secret", "notes", "mail"], &[]);
+    assert!(screen.contains("typed by the owner"), "{screen}");
+}
+#[test]
 fn the_same_over_mcp() {
     let a = Server::start();
     let mut mcp = Mcp::start(trine(&a.paths.engine(), &a.access.agent_token), &[]);
@@ -207,10 +238,7 @@ fn the_same_over_mcp() {
     assert!(data["file"] == file && data.get("manifest").is_none());
     let (_, text, _) = mcp.call("remove", json!({"app": "notes", "why": "Asked"}));
     assert!(text.contains("is done"), "{text}");
-    let (_, text, data) = mcp.call(
-        "remove",
-        json!({"app": "notes", "erase": true, "why": "Asked"}),
-    );
+    let (_, text, data) = mcp.call("erase", json!({"app": "notes", "why": "Asked"}));
     assert!(
         data["state"] == "waiting" && text.contains("`wait` with id 3"),
         "{text}"

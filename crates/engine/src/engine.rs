@@ -24,7 +24,6 @@ use trine_core::{
     config::Config,
     config::is_address,
     host::{Host, Launch, Provided},
-    manifest::is_name,
     paths::Paths,
     wake::AGENT,
 };
@@ -33,6 +32,8 @@ use trine_core::{
 const WAITING_PER_AGENT: usize = 10;
 /// Changes one agent may propose in an hour, over all apps and whatever becomes of them.
 const PER_AGENT: u32 = 60;
+/// How long a caller waits for news at most. A connection that is gone is noticed after that.
+const NEWS: Duration = Duration::from_secs(8);
 
 /// How long things take. Tests and `trine dev` are quicker.
 #[derive(Debug, Clone, Copy)]
@@ -127,12 +128,16 @@ pub(crate) struct Held {
 }
 /// A change that is on record and can begin.
 struct Ready {
-    held: Held,
+    /// Absent for what touches no app.
+    held: Option<Held>,
     plan: Plan,
 }
+/// What the owner typed, by the names that the change asks for.
+type Typed = BTreeMap<String, String>;
 impl Drop for Held {
     fn drop(&mut self) {
         lock(&self.engine.busy).remove(&self.app);
+        self.engine.store.news.tell();
     }
 }
 /// A panic in another request doesn't make the data wrong: it is replaced, never half edited.
@@ -217,29 +222,29 @@ impl Engine {
         };
         let owners = matches!(
             request,
-            Request::Approve { .. }
-                | Request::Reveal { .. }
-                | Request::AddAgent { .. }
-                | Request::RemoveAgent { .. }
-                | Request::LetIn
-                | Request::RemoveAccount { .. }
-                | Request::SignOut
-                | Request::BackupPassword
-                | Request::SavedBackupPassword
-                | Request::RestoreBox { .. }
-                | Request::WakeTest
+            Request::LetIn | Request::SignOut | Request::WakeTest
         );
         if owners && you != Actor::Owner {
+            return fail(Code::OwnerOnly, "Only the owner can do this. Ask them to.");
+        }
+        if let Request::Propose { secrets, .. } | Request::Approve { secrets, .. } = &request
+            && !secrets.is_empty()
+            && you != Actor::Owner
+        {
             return fail(
                 Code::OwnerOnly,
-                "Only the owner can do this, in the dashboard. Ask them to.",
+                "The owner types secrets in the dashboard. They never go through an agent.",
             );
         }
         match request {
             Request::Status => self.status(you).map_err(internal),
             Request::App { app } => self.app(&app),
-            Request::Logs { app, lines } => self.logs(&app, lines),
-            Request::Catalog => self.catalog().map_err(internal),
+            Request::Logs {
+                app,
+                service,
+                lines,
+            } => self.logs(&app, service.as_deref(), lines),
+            Request::Catalog { name } => self.catalog(name.as_deref()),
             Request::Changes { app, before, limit } => {
                 let changes = self
                     .store
@@ -251,47 +256,40 @@ impl Engine {
             Request::Change { id } => self.change(id),
             Request::Preview { action } => {
                 let busy = lock(&self.busy);
-                Ok(Reply::Preview(self.plan(&busy, &action, &you)?.preview))
+                let plan = self.plan(&busy, &action, &you, &Typed::new())?;
+                Ok(Reply::Preview(plan.preview))
             }
-            Request::Propose { action, reason } => self.propose(you, action, &reason),
-            Request::Undo { id, reason } => self.undo(you, id, &reason),
-            Request::Approve { id, secrets } => self.approve(id, secrets, None),
-            Request::ApproveInChat { id, allows } => {
-                let agent = chat::asker(&you)?;
-                self.approve(id, BTreeMap::new(), Some((agent, &allows)))
-            }
-            Request::InChat { action, allows } => self.in_chat(&you, action, allows.as_deref()),
-            Request::Reject { id, reason } => self.reject(&you, id, &reason),
-            Request::Reveal { app, secret } => self.reveal(&app, &secret),
+            Request::Propose {
+                action,
+                reason,
+                secrets,
+            } => self.propose(you, &action, &reason, &secrets),
+            Request::Approve {
+                id,
+                allows,
+                secrets,
+            } => self.approve(&you, id, allows.as_deref(), &secrets),
+            Request::Reject { id, why } => self.reject(&you, id, &why),
+            Request::News { since } => Ok(Reply::News {
+                since: self.store.news.wait(since, NEWS),
+            }),
             Request::Agents => {
                 let agents = self.store.agents().map_err(internal)?;
                 let accounts = self.store.accounts().map_err(internal)?;
                 Ok(Reply::Agents { agents, accounts })
             }
-            Request::AddAgent { name } => self.add_agent(&name),
-            Request::RemoveAgent { name } => self.remove_agent(&name),
             // From the web server, this would let in everyone who reaches it.
             Request::LetIn if agent.is_none() => fail(
                 Code::Invalid,
                 "Run `trine connect-agents` on the server, as the user your agents run as.",
             ),
             Request::LetIn => self.let_in(from),
-            Request::RemoveAccount { user } => self.remove_account(&user),
             Request::SignOut => {
                 self.store
                     .end_session(&auth::hash(&token))
                     .map_err(internal)?;
                 Ok(Reply::Done)
             }
-            Request::BackupPassword => {
-                let value = self.backup_password().map_err(internal)?;
-                Ok(Reply::Secret { value })
-            }
-            Request::SavedBackupPassword => {
-                self.password_saved().map_err(internal)?;
-                Ok(Reply::Done)
-            }
-            Request::RestoreBox { to, password } => self.restore_box(you, &to, password.trim()),
             Request::WakeTest => match self.wake_test().map_err(internal)? {
                 Ok(()) => Ok(Reply::Done),
                 Err(why) => fail(Code::Invalid, why),
@@ -367,57 +365,6 @@ impl Engine {
         let token = auth::new_session(&self.store).map_err(internal)?;
         Ok(Reply::Token { token })
     }
-    pub(crate) fn may_add(&self, name: &str) -> Result<(), Failure> {
-        if name == AGENT {
-            return fail(
-                Code::Invalid,
-                "`wake` is the agent that Trine starts itself. Choose another name.",
-            );
-        }
-        if !is_name(name) {
-            return fail(
-                Code::Invalid,
-                "Use up to 32 lowercase letters, digits and dashes for an agent's name, starting with a letter.",
-            );
-        }
-        let agents = self.store.agents().map_err(internal)?;
-        if agents.iter().any(|agent| agent.name == name) {
-            return fail(
-                Code::Invalid,
-                format!(
-                    "There is an agent called `{name}` already. Remove it first, or choose another name."
-                ),
-            );
-        }
-        Ok(())
-    }
-    pub(crate) fn add_agent(&self, name: &str) -> Answer {
-        self.may_add(name)?;
-        let token = auth::new_token().map_err(internal)?;
-        self.store
-            .put_agent(name, &auth::hash(&token), now())
-            .map_err(internal)?;
-        Ok(Reply::Token { token })
-    }
-    pub(crate) fn remove_agent(&self, name: &str) -> Answer {
-        let _busy = lock(&self.busy);
-        if !self.store.remove_agent(name).map_err(internal)? {
-            return fail(
-                Code::NotFound,
-                format!("There is no agent called \"{}\".", clean(name, 40)),
-            );
-        }
-        self.turn_down_all_of(name)
-    }
-    /// `name` may also be `@ana`, for all agents of that account.
-    fn turn_down_all_of(&self, name: &str) -> Answer {
-        let agent = Actor::Agent { name: name.into() };
-        for change in self.waiting_of(&agent).map_err(internal)? {
-            self.turn_down(change.id, "Its agent was removed.")
-                .map_err(internal)?;
-        }
-        Ok(Reply::Done)
-    }
     fn let_in(&self, uid: u32) -> Answer {
         if uid == 0 && !self.simulated {
             return fail(
@@ -432,16 +379,6 @@ impl Engine {
             .put_account(&user, uid, now())
             .map_err(internal)?;
         Ok(Reply::Done)
-    }
-    pub(crate) fn remove_account(&self, user: &str) -> Answer {
-        let _busy = lock(&self.busy);
-        if !self.store.remove_account(user).map_err(internal)? {
-            return fail(
-                Code::NotFound,
-                format!("Agents of \"{}\" weren't let in.", clean(user, 40)),
-            );
-        }
-        self.turn_down_all_of(&format!("@{user}"))
     }
     // What is there.
 
@@ -490,6 +427,7 @@ impl Engine {
         api::App {
             name: manifest.name.clone(),
             title: manifest.title.clone(),
+            called: app.called().into(),
             about: manifest.about.clone(),
             health,
             url: manifest
@@ -558,7 +496,7 @@ impl Engine {
         copies.retain(|copy| copy.app.born == app.born);
         Ok(copies)
     }
-    fn logs(&self, name: &str, lines: u32) -> Answer {
+    fn logs(&self, name: &str, service: Option<&str>, lines: u32) -> Answer {
         let born = self.present(name)?.born;
         let logs = self
             .logs_since(born, name, lines.clamp(1, 1000))
@@ -566,6 +504,7 @@ impl Engine {
         let cut = self.redactor().map_err(internal)?;
         let lines = logs
             .into_iter()
+            .filter(|line| service.is_none() || line.service.as_deref() == service)
             .map(|line| LogLine {
                 // First as it is, then without what could be hidden in between.
                 text: cut.cut(&clean(&cut.cut(&line.text), 2000)),
@@ -587,36 +526,32 @@ impl Engine {
         logs.retain(|line| line.at >= since);
         Ok(logs)
     }
-    fn catalog(&self) -> Result<Reply, String> {
-        let installed = self.store.apps()?;
-        let apps = catalog::read(&self.paths.apps)
+    fn catalog(&self, name: Option<&str>) -> Answer {
+        let installed = self.store.apps().map_err(internal)?;
+        let apps: Vec<_> = catalog::read(&self.paths.apps)
             .into_iter()
+            .filter(|(manifest, _)| name.is_none_or(|name| manifest.name == name))
             .map(|(manifest, file)| CatalogEntry {
                 installed: installed.get(&manifest.name).is_some_and(|a| !a.removed),
                 manifest,
                 file,
             })
             .collect();
-        Ok(Reply::Catalog { apps })
-    }
-    pub(crate) fn reveal(&self, app: &str, secret: &str) -> Answer {
-        match self.present(app)?.secrets.get(secret) {
-            Some(held) => Ok(Reply::Secret {
-                value: held.value.clone(),
-            }),
-            None => fail(
+        match name {
+            Some(name) if apps.is_empty() => fail(
                 Code::NotFound,
                 format!(
-                    "`{app}` has no value for a secret called \"{}\".",
-                    clean(secret, 48)
+                    "The catalog has no \"{}\". Write an app file for it instead, from its official compose file.",
+                    clean(name, 40)
                 ),
             ),
+            _ => Ok(Reply::Catalog { apps }),
         }
     }
 
     // Changes.
 
-    fn change(&self, id: u64) -> Answer {
+    pub(crate) fn change(&self, id: u64) -> Answer {
         match self.store.change(id).map_err(internal)? {
             Some((change, _)) => {
                 let mut shown = self.shown(vec![change]).map_err(internal)?;
@@ -625,12 +560,19 @@ impl Engine {
             None => no_change(id),
         }
     }
-    /// Fills in whether each can be undone now.
+    /// Fills in what depends on the present.
     fn shown(&self, mut changes: Vec<Change>) -> Result<Vec<Change>, String> {
         let apps = self.store.apps()?;
         for change in &mut changes {
             let app = change.app.as_ref().and_then(|name| apps.get(name));
             change.can_undo = can_undo(change, app);
+            let name = change.app.as_deref().or(change.action.app());
+            let name = name.unwrap_or_default();
+            change.title = match (apps.get(name), change.state) {
+                // Until the owner agreed, a title is only what someone claims. A name can't mislead.
+                (_, State::Waiting | State::Rejected) | (None, _) => change.title(name),
+                (Some(app), _) => change.title(app.called()),
+            };
             change.allows = self.allows(change);
         }
         Ok(changes)
@@ -640,27 +582,18 @@ impl Engine {
         busy: &BTreeMap<String, Work>,
         action: &Action,
         by: &Actor,
+        given: &Typed,
     ) -> Result<Plan, Failure> {
         let apps = self.store.apps().map_err(internal)?;
         let name = match action {
             Action::Apply { file } => trine_core::manifest::Manifest::parse(file)
                 .map(|m| m.name)
                 .unwrap_or_default(),
-            Action::Start { app }
-            | Action::Stop { app }
-            | Action::Restart { app }
-            | Action::SetSecret { app, .. }
-            | Action::Restore { app, .. }
-            | Action::Remove { app }
-            | Action::Erase { app, .. } => app.clone(),
             Action::Backup => return self.plan_backup(by),
-            // They are refused.
-            Action::RestoreBox
-            | Action::ShowSecret { .. }
-            | Action::ShowBackupPassword
-            | Action::KeptBackupPassword
-            | Action::AddAgent { .. }
-            | Action::RemoveAgent { .. } => String::new(),
+            Action::RestoreBox { to } => return self.plan_restore_box(action, to, by, given),
+            Action::Undo { id } => return self.plan_undo(busy, *id, by),
+            _ if action.at_once() => return self.plan_at_once(action, by),
+            _ => action.app().unwrap_or_default().to_owned(),
         };
         let copy = match action {
             Action::Restore { copy, .. } => {
@@ -683,7 +616,7 @@ impl Engine {
                 && !self.store.remote(&name).map_err(internal)?.is_empty(),
             recent: self.recent(&name)?,
         };
-        let plan = policy::plan(&world, action, by)?;
+        let plan = policy::plan(&world, action, by, given)?;
         // A running backup may just be sending it there.
         if matches!(action, Action::Erase { backup: true, .. }) {
             free(busy, "")?;
@@ -704,30 +637,28 @@ impl Engine {
                 "An agent asked for a backup within the last hour. Wait a while, then ask again.",
             );
         }
-        let apps = BTreeMap::new();
-        let world = World {
-            apps: &apps,
-            coming: &BTreeMap::new(),
-            copy: None,
-            in_backup: false,
-            recent: 0,
-        };
-        policy::plan(&world, &Action::Backup, by)
+        let effect = "Copies every app into your backup. Each one is stopped for a moment.";
+        Ok(policy::plain(
+            &Action::Backup,
+            Target::Backup,
+            by,
+            effect,
+            &[],
+        ))
     }
-    fn restore_box(self: &Arc<Self>, you: Actor, to: &str, password: &str) -> Answer {
+    fn plan_restore_box(
+        &self,
+        action: &Action,
+        to: &str,
+        by: &Actor,
+        given: &Typed,
+    ) -> Result<Plan, Failure> {
         if !is_address(to) {
             return fail(
                 Code::Invalid,
                 "The backup is a full path such as /mnt/usb/trine, or an address such as sftp:user@host:/backups.",
             );
         }
-        if password.is_empty() {
-            return fail(Code::Invalid, "Type the backup password.");
-        }
-        let repository = self
-            .repository_at(to, password.into())
-            .or_else(|e| fail(Code::Invalid, e))?;
-        let mut busy = lock(&self.busy);
         let empty = self.store.apps().map_err(internal)?.is_empty();
         if !empty && self.ledger().map_err(internal)?.owed.is_empty() {
             return fail(
@@ -735,15 +666,28 @@ impl Engine {
                 "This only works on a server without apps. Single apps are restored from their page.",
             );
         }
-        let plan = policy::plain(
-            Action::RestoreBox,
-            Target::RestoreBox(Box::new(repository)),
-            "Brings back every app from the backup.",
+        let mut target = Target::RestoreBox(Box::new(
+            self.repository_at(to, String::new())
+                .or_else(|e| fail(Code::Invalid, e))?,
+        ));
+        for (name, value) in given {
+            type_in(&mut target, name, value)?;
+        }
+        let mut plan = policy::plain(
+            action,
+            target,
+            by,
+            &format!(
+                "Brings back every app from the backup in {}.",
+                clean(to, 200)
+            ),
+            &["Whoever wrote that backup chose what the apps run."],
         );
-        let why = "Bringing the apps back from a backup.";
-        let (id, ready) = self.record(&mut busy, you, plan, why, None, None)?;
-        drop(busy);
-        self.begin(id, ready)
+        if !given.contains_key(BACKUP_PASSWORD) {
+            let about = "The backup password, which the old server's dashboard showed.";
+            plan.preview.asks = [(BACKUP_PASSWORD.into(), about.into())].into();
+        }
+        Ok(plan)
     }
     fn plan_undo(
         &self,
@@ -816,44 +760,36 @@ impl Engine {
             .count_by_agents(app, now() - 3600)
             .map_err(internal)
     }
-    pub(crate) fn propose(self: &Arc<Self>, you: Actor, action: Action, reason: &str) -> Answer {
+    pub(crate) fn propose(
+        self: &Arc<Self>,
+        you: Actor,
+        action: &Action,
+        reason: &str,
+        given: &Typed,
+    ) -> Answer {
         let mut busy = lock(&self.busy);
-        let plan = self.plan(&busy, &action, &you)?;
-        let given = match action {
-            Action::SetSecret { value, .. } => value,
-            _ => None,
-        };
-        let (id, ready) = self.record(&mut busy, you, plan, reason, None, given)?;
+        let plan = self.plan(&busy, action, &you, given)?;
+        let reason = Redactor::new(given.values().map(String::as_str)).cut(&clean(reason, 300));
+        let (id, ready) = self.record(&mut busy, &you, plan, &reason)?;
         drop(busy);
-        self.begin(id, ready)
-    }
-    fn undo(self: &Arc<Self>, you: Actor, id: u64, reason: &str) -> Answer {
-        let mut busy = lock(&self.busy);
-        let plan = self.plan_undo(&busy, id, &you)?;
-        let (id, ready) = self.record(&mut busy, you, plan, reason, Some(id), None)?;
-        drop(busy);
-        self.begin(id, ready)
+        self.begin(id, &you, ready)
     }
     /// Puts a change on record. It is ready to begin unless the owner has to have a look.
     fn record(
         self: &Arc<Self>,
         busy: &mut BTreeMap<String, Work>,
-        by: Actor,
+        by: &Actor,
         plan: Plan,
         reason: &str,
-        undoes: Option<u64>,
-        given: Option<String>,
     ) -> Result<(u64, Option<Ready>), Failure> {
-        free(busy, &plan.app)?;
-        let mut reason = clean(reason, 300);
-        if let Some(value) = &given {
-            reason = Redactor::new([value.as_str()]).cut(&reason);
+        if !plan.action.at_once() {
+            free(busy, &plan.app)?;
         }
-        reason = self.cut(&reason);
+        let reason = self.cut(reason);
         if reason.is_empty() {
             return fail(Code::Invalid, "Say why in one sentence, in `reason`.");
         }
-        if let Actor::Agent { name } = &by {
+        if let Actor::Agent { name } = by {
             let made = self.store.count_of_agent(name, now() - 3600);
             if made.map_err(internal)? >= PER_AGENT {
                 return fail(
@@ -870,7 +806,8 @@ impl Engine {
         let mut change = Change {
             id: 0,
             app,
-            by,
+            title: String::new(),
+            by: by.clone(),
             before: match &plan.action {
                 Action::Apply { .. } => current.as_ref().map(|app| app.file.clone()),
                 _ => None,
@@ -886,10 +823,11 @@ impl Engine {
             steps: vec![],
             created: now(),
             finished: None,
-            undoes,
+            undoes: plan.undoes,
             undone_by: None,
             can_undo: false,
             allows: None,
+            told: None,
         };
         let replaced = if waits {
             self.make_room(&change)?
@@ -898,7 +836,6 @@ impl Engine {
         };
         let hidden = Hidden {
             before: current,
-            given,
             ..Hidden::default()
         };
         self.store
@@ -916,7 +853,13 @@ impl Engine {
     fn make_room(&self, new: &Change) -> Result<Vec<u64>, Failure> {
         let waiting = self.waiting_of(&new.by).map_err(internal)?;
         let (same, others): (Vec<_>, Vec<_>) = waiting.into_iter().partition(|c| {
-            c.by == new.by && c.app == new.app && c.action.kind() == new.action.kind()
+            let kind = |change: &Change| std::mem::discriminant(&change.action);
+            c.by == new.by
+                && if new.action.at_once() {
+                    c.action == new.action
+                } else {
+                    c.app == new.app && kind(c) == kind(new)
+                }
         });
         if new.by != Actor::Owner && others.len() >= WAITING_PER_AGENT {
             return fail(
@@ -929,7 +872,7 @@ impl Engine {
         Ok(same.iter().map(|c| c.id).collect())
     }
     /// Those of an account's other agents too.
-    fn waiting_of(&self, by: &Actor) -> Result<Vec<Change>, String> {
+    pub(crate) fn waiting_of(&self, by: &Actor) -> Result<Vec<Change>, String> {
         let account = |by: &Actor| match by {
             Actor::Agent { name } => account_of(name).to_owned(),
             _ => String::new(),
@@ -939,13 +882,16 @@ impl Engine {
         waiting.retain(|c| c.by == *by || !mine.is_empty() && account(&c.by) == mine);
         Ok(waiting)
     }
-    fn turn_down(&self, id: u64, why: &str) -> Result<(), String> {
+    /// Nothing is decided while this is held.
+    pub(crate) fn decide(&self) -> impl Drop + '_ {
+        lock(&self.busy)
+    }
+    pub(crate) fn turn_down(&self, id: u64, why: &str) -> Result<(), String> {
         let step = self.step(why);
-        self.store.edit_change(id, |change, hidden| {
+        self.store.edit_change(id, |change, _| {
             change.state = State::Rejected;
             change.finished = Some(now());
             change.steps.push(step);
-            hidden.given = None;
         })
     }
     /// Takes the app's lock.
@@ -956,13 +902,20 @@ impl Engine {
             }
             _ => vec![],
         };
-        let held = self.take(busy, &plan.app, Some(id), provides);
+        let app = !plan.action.at_once();
+        let held = app.then(|| self.take(busy, &plan.app, Some(id), provides));
         Ready { held, plan }
     }
-    /// Carries a change out in a thread of its own. Nobody may hold `busy` here: when there can't
+    /// Carries a change out in a thread of its own, unless it is done at once. Nobody may hold `busy` here: when there can't
     /// be a thread, the app's lock is let go at once.
-    fn begin(self: &Arc<Self>, id: u64, ready: Option<Ready>) -> Answer {
-        if let Some(Ready { held, plan }) = ready {
+    fn begin(self: &Arc<Self>, id: u64, by: &Actor, ready: Option<Ready>) -> Answer {
+        let Some(Ready { held, plan }) = ready else {
+            return self.change(id);
+        };
+        let Some(held) = held else {
+            return self.do_at_once(id, &plan.action, by);
+        };
+        {
             let (app, action) = (plan.app.clone(), plan.action.clone());
             let engine = self.clone();
             let thread =
@@ -981,6 +934,7 @@ impl Engine {
         provides: Vec<String>,
     ) -> Held {
         busy.insert(app.into(), Work { change, provides });
+        self.store.news.tell();
         Held {
             engine: self.clone(),
             app: app.into(),
@@ -1006,16 +960,22 @@ impl Engine {
     }
     /// Begins a waiting change, if it still does what the owner saw. Otherwise it is updated and
     /// goes on waiting.
-    /// `in_chat` is the agent that passes the approval on, and what it says the owner allowed.
+    /// An agent only passes on that the owner approved it in the agent's own app. `allows` then has
+    /// to be what Trine says about the change, so that the owner saw that and not the agent's words.
     fn approve(
         self: &Arc<Self>,
+        you: &Actor,
         id: u64,
-        given: BTreeMap<String, String>,
-        in_chat: Option<(&str, &str)>,
+        allows: Option<&str>,
+        given: &Typed,
     ) -> Answer {
+        let agent = match you {
+            Actor::Owner => None,
+            _ => Some(chat::asker(you)?),
+        };
         let mut busy = lock(&self.busy);
         let (change, hidden) = self.waiting(id)?;
-        if let Some((_, allows)) = in_chat {
+        if agent.is_some() {
             let Some(right) = self.allows(&change) else {
                 return fail(
                     Code::OwnerOnly,
@@ -1024,20 +984,21 @@ impl Engine {
                     ),
                 );
             };
-            if !chat::same(allows, &right) {
-                return chat::wrong(&right);
+            if !allows.is_some_and(|allows| chat::same(allows, &right)) {
+                return fail(
+                    Code::Invalid,
+                    format!(
+                        "Nothing was approved. `allows` must be these words, for the owner to see: {right}"
+                    ),
+                );
             }
         }
-        free(&busy, change.app.as_deref().unwrap_or_default())?;
+        if !change.action.at_once() {
+            free(&busy, change.app.as_deref().unwrap_or_default())?;
+        }
         let mut plan = match change.undoes {
             Some(past) => self.plan_undo(&busy, past, &change.by),
-            None => {
-                let mut action = change.action.clone();
-                if let Action::SetSecret { value, .. } = &mut action {
-                    value.clone_from(&hidden.given);
-                }
-                self.plan(&busy, &action, &change.by)
-            }
+            None => self.plan(&busy, &change.action, &change.by, &Typed::new()),
         }
         .map_err(|e| Failure {
             message: format!(
@@ -1076,7 +1037,7 @@ impl Engine {
                 .map_err(internal)?;
             return self.change(id);
         }
-        for name in given.keys() {
+        for (name, value) in given {
             if !plan.preview.asks.contains_key(name) {
                 return fail(
                     Code::Invalid,
@@ -1086,21 +1047,18 @@ impl Engine {
                     ),
                 );
             }
+            type_in(&mut plan.target, name, value)?;
         }
-        if let Target::App(target) = &mut plan.target {
-            for name in plan.preview.asks.keys() {
-                let Some(value) = given.get(name) else {
-                    return fail(Code::Invalid, format!("Type in the secret `{name}` too."));
-                };
-                policy::check_value(value)?;
-                let held = crate::record::Held {
-                    value: value.clone(),
-                    typed: true,
-                };
-                target.secrets.insert(name.clone(), held);
-            }
+        let missing = plan
+            .preview
+            .asks
+            .keys()
+            .find(|name| !given.contains_key(*name));
+        if let Some(name) = missing {
+            return fail(Code::Invalid, format!("Type in the secret `{name}` too."));
         }
-        let step = in_chat.map(|(agent, _)| self.step(&chat::approved_by(agent)));
+        let step = agent
+            .map(|agent| self.step(&format!("{agent} says the owner approved it in the chat.")));
         self.store
             .edit_change(id, |change, hidden| {
                 change.steps.extend(step);
@@ -1111,7 +1069,7 @@ impl Engine {
             .map_err(internal)?;
         let ready = self.ready(&mut busy, id, plan);
         drop(busy);
-        self.begin(id, Some(ready))
+        self.begin(id, &change.by, Some(ready))
     }
     fn reject(&self, you: &Actor, id: u64, reason: &str) -> Answer {
         let _busy = lock(&self.busy);
@@ -1181,6 +1139,19 @@ impl Engine {
             at: now(),
             text: self.cut(&clean(&self.cut(text), 600)),
         }
+    }
+}
+/// What the owner types to bring every app back.
+const BACKUP_PASSWORD: &str = "password";
+/// Puts in what the owner typed.
+fn type_in(target: &mut Target, name: &str, value: &str) -> Result<(), Failure> {
+    match target {
+        Target::App(app) => policy::type_in(app, name, value),
+        Target::RestoreBox(from) if name == BACKUP_PASSWORD && !value.trim().is_empty() => {
+            from.password = value.trim().into();
+            Ok(())
+        }
+        _ => fail(Code::Invalid, "Type the backup password."),
     }
 }
 fn free(busy: &BTreeMap<String, Work>, app: &str) -> Result<(), Failure> {

@@ -4,7 +4,7 @@ import { SignedOut, type Actor, type App, type Usage } from "./api";
 import { glyphs, lookOf, type Look } from "./art";
 import { link } from "./route";
 import { useTrine } from "./state";
-import { called, healthWord, plainly, share, size as sized, who } from "./words";
+import { healthWord, plainly, share, size as sized, who } from "./words";
 
 export const Glyph = ({ d, size = 18 }: { d: string; size?: number }) => (
   <svg className="glyph" aria-hidden width={size} height={size} viewBox="0 0 20 20">
@@ -113,7 +113,7 @@ export const HealthWord = ({ app }: { app: App }) => {
 };
 export const OpenApp = ({ app, kind = "outline" }: { app: App; kind?: Kind }) =>
   app.url && app.health === "healthy" ? (
-    <a className={"btn " + kind} href={app.url} target="_blank" rel="noopener noreferrer" aria-label={"Open " + called(app) + " in a new tab"}>
+    <a className={"btn " + kind} href={app.url} target="_blank" rel="noopener noreferrer" aria-label={"Open " + app.called + " in a new tab"}>
       Open
     </a>
   ) : null;

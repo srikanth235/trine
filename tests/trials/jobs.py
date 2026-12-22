@@ -16,7 +16,7 @@ def box(*apps, saved=True, feeds="2.2.13"):
             b.visit(app)
         b.change("backup")
         if saved:
-            b.api({"op": "saved_backup_password"})
+            b.change("kept_backup_password")
     return seed
 
 

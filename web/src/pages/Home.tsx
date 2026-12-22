@@ -2,7 +2,7 @@ import { useAsk, useTrine } from "../state";
 import type { App, Change } from "../api";
 import { glyphs } from "../art";
 import { AppIcon, By, Glyph, HealthWord, Meter, OpenApp, Tell, appLink, Says } from "../ui";
-import { capital, count, headline, titleOf, when } from "../words";
+import { capital, count, titleOf, when } from "../words";
 import { link } from "../route";
 import { ChangeList } from "./Activity";
 import { Backup, KeepPassword } from "./Backup";
@@ -125,7 +125,7 @@ function Waiting({ change }: { change: Change }) {
     <a className="card waiting" href={link("changes", change.id)}>
       {change.app && <AppIcon name={change.app} size={44} />}
       <span>
-        <strong>{headline(change, change.app ?? "")}</strong>
+        <strong>{change.title}</strong>
         <small>
           <By by={change.by} /> asked {when(change.created)}
         </small>

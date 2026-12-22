@@ -46,6 +46,22 @@ owner ── browser ── trine web ───┘                              
 
 A person or an agent with root on the box can do anything; Trine's limits are for agents without it.
 
+## One list of what can be done
+
+`crates/core/src/api.rs` lists each thing that Trine can tell (`Request`) and each that it can do
+(`Action`), with one sentence about it and what it takes. All the rest comes from that list:
+
+- The engine accepts an `Action` from anyone who asks, and decides. The dashboard has no way of its own.
+- Each is an MCP tool, with that sentence and those arguments.
+- Each is a `trine` command, with that sentence as its help.
+- The dashboard's TypeScript types are made from it on each build, and so is what it calls a change.
+
+So what is added there is in all of them, and nothing has to be compared. A request that is no tool
+says why, next to it: a password, for one, never goes through a chat.
+
+Nobody asks every second whether something changed. `News` answers when it did, and the dashboard and
+a command that follows a change wait on that.
+
 ## Who is asking
 
 | Who | How the engine knows |
@@ -97,10 +113,9 @@ says that the program asks.
 - It isn't there for a change that takes more than some 1200 letters to describe, or for a secret that
   has to be typed. That would be in the chat, and so with whoever runs the model. The agent gives the
   owner the link to the page where they type it.
-- What isn't a change to an app goes the same way, and is on record too: showing a secret that Trine made
-  or the backup password, noting that the owner kept that, letting in an agent and shutting one out. The
-  tool `ask_owner` gets Trine's words for it, and `approve` does it. A secret that the owner typed is never
-  shown to an agent.
+- What touches no app is a change like any other: showing a secret that Trine made or the backup password,
+  noting that the owner kept that, letting in an agent and shutting one out. Only the answer to `approve`
+  holds the secret, and the record doesn't. A secret that the owner typed is never shown to an agent.
 - Turning a waiting change down takes no approval, since nothing happens then.
 - An agent that Trine woke can't use it: nobody is there to ask.
 - The record says `claude@ana says the owner approved it in the chat`, because that is all Trine knows.
@@ -171,8 +186,8 @@ Status has a problem when nothing, or one app, wasn't backed up for two days, or
 Trine makes the password of the backup. The dashboard shows it to the owner and asks them to keep it
 elsewhere until they say they did. Without it nothing can be read back.
 
-A copy in the backup is restored like one on the box. On a new box, `sudo trine restore-box` asks for
-the address and the password and brings every app back, with those that provide something first.
+A copy in the backup is restored like one on the box. On a new box, `trine restore-box PLACE --owner`
+asks for the passwords and brings every app back, with those that provide something first.
 Agents' tokens, the history of changes and the owner's password aren't in the backup.
 
 Restic runs with the lowest priority. The password reaches it through a pipe.
@@ -189,7 +204,7 @@ user = "ana"      # an ordinary user, signed in to the tool. Never root
 run = "claude"    # or "opencode", "pi", or command = ["program", "argument"]
 ```
 
-`trine wake --test` tries it. `trine dev --wake` has a pretend agent.
+`trine test-wake` tries it. `trine dev --wake` has a pretend agent.
 
 **When.** An app has been down or unwell for 3 minutes, or a change ended `failed`. Never for an app
 that someone stopped, during a change, or while a change about it waits for the owner. A problem is

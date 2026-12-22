@@ -34,11 +34,8 @@ impl Restic<'_> {
         if let Some(data) = data {
             on_another_disk(&self.to.to, &[data, Path::new("/")])?;
         }
-        match self.run(&["cat", "config"], &|_| {}) {
-            Ok(_) => self
-                .run(&["unlock"], &|_| {})
-                .map(drop)
-                .map_err(|e| e.say(self)),
+        match self.run(&["unlock"], &|_| {}) {
+            Ok(_) => Ok(()),
             Err(e) if e.wrong_password() => Err(e.say(self)),
             // There is none, or it can't be reached. `init` never replaces one.
             Err(_) => self
@@ -156,29 +153,20 @@ impl Restic<'_> {
     }
 
     pub fn prune(&self, apps: &[Option<String>]) -> Result {
-        for app in apps {
-            let name = match app {
-                Some(app) => format!("trine,app={app}"),
-                None => "trine,box".into(),
-            };
-            let args = [
-                "forget",
-                "--tag",
-                &name,
-                "--group-by",
-                "",
-                "--keep-daily",
-                "7",
-                "--keep-weekly",
-                "4",
-                "--keep-monthly",
-                "6",
-            ];
-            self.run(&args, &|_| {}).map_err(|e| e.say(self))?;
+        // Without a tag it would be about all of them.
+        if apps.is_empty() {
+            return Ok(());
         }
-        self.run(&["prune"], &|_| {})
-            .map(drop)
-            .map_err(|e| e.say(self))
+        let tags = apps.iter().map(|app| match app {
+            Some(app) => format!("--tag=trine,app={app}"),
+            None => "--tag=trine,box".into(),
+        });
+        let tags: Vec<_> = tags.collect();
+        // Each app has a folder of its own in `save`, so each is counted by itself.
+        let mut args = vec!["forget", "--prune", "--group-by=paths"];
+        args.extend(["--keep-daily=7", "--keep-weekly=4", "--keep-monthly=6"]);
+        args.extend(tags.iter().map(String::as_str));
+        self.run(&args, &|_| {}).map(drop).map_err(|e| e.say(self))
     }
 
     pub fn forget_app(&self, app: &str) -> Result {

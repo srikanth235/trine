@@ -2,12 +2,14 @@
 //!
 //! - `policy`: what a change would do, and whether the owner has to approve it. Pure.
 //! - `engine`: answers requests.
+//! - `at_once`: what touches no app, such as showing the owner a secret.
 //! - `work`: carries a change out, and puts things back when it doesn't work.
 //! - `watch`: keeps apps running without an AI.
 //! - `backup`: the nightly backup, and bringing a box back from it.
 //! - `wake`: hands what restarting can't cure to the owner's agent.
 //! - `outside`: starts that agent.
 //! - `chat`: approving a change in the app that the owner chats with their agent in.
+//! - `news`: tells whoever asks as soon as something is different.
 //! - `store`: the database. It always describes the last state that worked.
 use engine::{Engine, Timing};
 use std::{
@@ -18,11 +20,13 @@ use std::{
 };
 use trine_core::{config::Config, host::Host, paths::Paths};
 
+mod at_once;
 mod auth;
 mod backup;
 mod catalog;
 mod chat;
 mod engine;
+mod news;
 mod outside;
 mod policy;
 mod record;

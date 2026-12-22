@@ -191,7 +191,7 @@ step "the engine can start the owner's agent, under its sandbox"
 printf '[wake]\nuser = "ana"\ncommand = ["/bin/true"]\n' >>/etc/trine/config.toml
 systemctl restart trine-engine
 sleep 3
-python3 terminal.py "$password" trine wake --test | tee wake.out
+python3 terminal.py "$password" trine test-wake | tee wake.out
 for _ in $(seq 30); do systemctl is-active --quiet trine-wake || break; sleep 1; done
 journalctl --no-pager --quiet -u trine-wake | tail -5
 journalctl --no-pager --quiet -u trine-wake | grep -q Started

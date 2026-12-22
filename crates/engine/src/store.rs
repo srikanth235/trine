@@ -1,13 +1,16 @@
 //! The database. An app's record in here always describes the last state that worked: it is only
 //! replaced in the same transaction that says a change is done.
-use crate::record::{App, Saved};
+use crate::{
+    news::News,
+    record::{App, Saved},
+};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
     fs::{self, DirBuilder, OpenOptions, Permissions},
     os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt},
-    sync::{Mutex, MutexGuard},
+    sync::{Arc, Mutex, MutexGuard},
     time::Duration,
 };
 use trine_core::{
@@ -41,15 +44,17 @@ create table if not exists secret (
     app text not null, value text not null, primary key (app, value));
 ";
 
-pub struct Store(Mutex<Connection>);
+pub struct Store {
+    db: Mutex<Connection>,
+    /// Told of everything that is written.
+    pub news: Arc<News>,
+}
 
 /// What the engine needs to carry a change out, put it back or undo it.
 #[derive(Serialize, Deserialize, Debug, Clone, Default)]
 pub struct Hidden {
     /// The app before the change. Absent when it didn't exist.
     pub before: Option<App>,
-    /// The value in a `set_secret`, until the change is final.
-    pub given: Option<String>,
     /// The app may have been stopped or altered.
     pub touched: bool,
     pub was_healthy: bool,
@@ -114,7 +119,7 @@ impl Store {
             .mode(0o600)
             .open(&file)
             .map_err(at)?;
-        let db = Connection::open(&file).map_err(fail)?;
+        let mut db = Connection::open(&file).map_err(fail)?;
         db.busy_timeout(Duration::from_secs(10)).map_err(fail)?;
         db.pragma_update(None, "journal_mode", "wal")
             .map_err(fail)?;
@@ -124,10 +129,19 @@ impl Store {
         db.pragma_update(None, "secure_delete", "on")
             .map_err(fail)?;
         db.execute_batch(SCHEMA).map_err(fail)?;
-        Ok(Self(Mutex::new(db)))
+        // Whatever is written is news. Whoever hears of it can only read once it is all written,
+        // because there is one connection.
+        let news = Arc::new(News::default());
+        let tell = news.clone();
+        db.update_hook(Some(move |_, _: &str, _: &str, _| tell.tell()))
+            .map_err(fail)?;
+        Ok(Self {
+            db: Mutex::new(db),
+            news,
+        })
     }
     fn db(&self) -> MutexGuard<'_, Connection> {
-        self.0.lock().unwrap_or_else(|e| e.into_inner())
+        self.db.lock().unwrap_or_else(|e| e.into_inner())
     }
     fn run(&self, sql: &str, params: impl rusqlite::Params) -> Result<usize> {
         self.db().execute(sql, params).map_err(fail)
@@ -308,7 +322,8 @@ impl Store {
         .collect()
     }
     pub fn put_copy(&self, app: &str, copy: &Saved) -> Result {
-        write_copy(&self.db(), app, copy)
+        write_copy(&self.db(), app, copy)?;
+        Ok(())
     }
     pub fn forget_copy(&self, app: &str, id: &str) -> Result {
         self.run("delete from copy where app = ?1 and id = ?2", [app, id])
@@ -451,8 +466,8 @@ impl Store {
     pub fn count_agent_backups(&self, since: i64) -> Result<u32> {
         self.db()
             .query_row(
-                "select count(*) from change where app is null and agent is not null
-                 and created > ?1",
+                "select count(*) from change where agent is not null and created > ?1
+                 and json_extract(shown, '$.action.do') = 'backup'",
                 [since],
                 |r| r.get(0),
             )
@@ -513,7 +528,8 @@ impl Store {
                 write_copy(&tx, name, copy)?;
             }
         }
-        tx.commit().map_err(fail)
+        tx.commit().map_err(fail)?;
+        Ok(())
     }
     pub fn add_step(&self, id: u64, step: Step, replace_last: bool) -> Result {
         self.edit_change(id, |change, _| {
@@ -530,7 +546,6 @@ impl Store {
         for id in ids {
             self.edit_change(id as u64, |_, hidden| {
                 hidden.before = None;
-                hidden.given = None;
             })?;
         }
         self.run("delete from copy where app = ?1", [name])?;

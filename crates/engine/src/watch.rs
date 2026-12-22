@@ -157,7 +157,12 @@ impl Engine {
     /// Unless a change took over in the meantime.
     fn remember(&self, name: &str, seen: Seen) -> Result<(), String> {
         if !self.is_busy(name) {
-            lock(&self.seen).insert(name.into(), seen);
+            let shows = |s: &Seen| (s.health, s.vitals.clone(), s.problem.clone());
+            let now = shows(&seen);
+            let before = lock(&self.seen).insert(name.into(), seen);
+            if before.is_none_or(|before| shows(&before) != now) {
+                self.store.news.tell();
+            }
         }
         Ok(())
     }
@@ -165,6 +170,7 @@ impl Engine {
     /// Until the next look, it counts as starting.
     pub(crate) fn forget_seen(&self, app: &str) {
         lock(&self.seen).remove(app);
+        self.store.news.tell();
     }
 
     /// What is wrong now, in sentences.

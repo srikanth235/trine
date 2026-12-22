@@ -5,11 +5,10 @@ use std::{
     os::unix::{fs::PermissionsExt, net::UnixStream},
     path::PathBuf,
     sync::OnceLock,
-    thread,
     time::{Duration, Instant},
 };
 use trine_core::{
-    api::{Action, Change, Code, Envelope, Failure, Reply, Request, State, Step},
+    api::{Change, Code, Envelope, Failure, Reply, Request, State, Step},
     config::Config,
     manifest::is_name,
     paths::Paths,
@@ -21,6 +20,8 @@ pub type Result<T> = std::result::Result<T, Failure>;
 pub struct Client {
     way: Way,
     token: String,
+    /// It is told how to get in, when it isn't.
+    is_agent: bool,
 }
 #[derive(Clone)]
 enum Way {
@@ -56,6 +57,7 @@ impl Client {
         Self {
             way,
             token: String::new(),
+            is_agent: false,
         }
     }
     /// On the box itself, the engine knows the caller by the user it runs as. The saved token is
@@ -63,7 +65,11 @@ impl Client {
     pub fn agent() -> Result<Self> {
         let client = Self::nobody();
         let elsewhere = matches!(client.way, Way::Http(_));
-        Ok(client.with(token(elsewhere)?))
+        Ok(Self {
+            is_agent: true,
+            token: token(elsewhere)?,
+            ..client
+        })
     }
     pub fn is_elsewhere(&self) -> bool {
         matches!(self.way, Way::Http(_))
@@ -79,7 +85,12 @@ impl Client {
             Way::Http(url) => self.over_http(url, request),
         }?;
         match serde_json::from_str(&text) {
-            Ok(Reply::Error(failure)) => Err(failure),
+            Ok(Reply::Error(mut failure)) => {
+                if self.is_agent && failure.code == Code::SignIn {
+                    failure.message = format!("{} {}", failure.message, how_to_get_in());
+                }
+                Err(failure)
+            }
             Ok(reply) => Ok(reply),
             Err(_) => Err(unexpected()),
         }
@@ -141,12 +152,16 @@ impl Client {
     pub fn change(&self, id: u64) -> Result<Change> {
         self.expect_change(Request::Change { id })
     }
-    pub fn propose(&self, action: Action, reason: String) -> Result<Change> {
-        self.expect_change(Request::Propose { action, reason })
-    }
     pub fn expect_change(&self, request: Request) -> Result<Change> {
         match self.send(request)? {
             Reply::Change(change) => Ok(change),
+            _ => Err(unexpected()),
+        }
+    }
+    /// Answers once anything is different from when the number was `since`, or after a few seconds.
+    fn news(&self, since: u64) -> Result<u64> {
+        match self.send(Request::News { since })? {
+            Reply::News { since } => Ok(since),
             _ => Err(unexpected()),
         }
     }
@@ -160,6 +175,7 @@ impl Client {
     ) -> Result<Change> {
         let end = Instant::now() + limit;
         let mut told = 0;
+        let mut news = 0;
         loop {
             for step in change.steps.iter().skip(told) {
                 tell(step);
@@ -168,7 +184,8 @@ impl Client {
             if change.state != State::Running || Instant::now() >= end {
                 return Ok(change);
             }
-            thread::sleep(Duration::from_millis(500));
+            // Learnt before the change is read, so that nothing is missed in between.
+            news = self.news(news)?;
             change = self.change(change.id)?;
         }
     }
@@ -237,7 +254,7 @@ fn token(elsewhere: bool) -> Result<String> {
 /// What to do when the engine doesn't know the caller.
 pub fn how_to_get_in() -> &'static str {
     if Client::nobody().is_elsewhere() {
-        "An agent on another computer needs a token. The owner makes one there with: trine agent add NAME --save"
+        "An agent on another computer needs a token. The owner makes one there with: trine add-agent NAME --owner --save"
     } else {
         "The owner lets this user's agents in once, in a terminal: trine connect-agents"
     }

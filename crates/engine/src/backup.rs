@@ -30,7 +30,7 @@ const CHECK_EVERY: i64 = 7 * 86400;
 const AGAIN: i64 = 4 * 3600;
 
 const LEDGER: &str = "backup";
-const PASSWORD: &str = "backup_password";
+pub(crate) const PASSWORD: &str = "backup_password";
 const SAVED: &str = "backup_password_saved";
 
 type Result<T = ()> = std::result::Result<T, String>;
@@ -193,8 +193,9 @@ impl Engine {
         // It fails when one runs already.
         let _ = self.propose(
             Actor::Trine,
-            trine_core::api::Action::Backup,
+            &trine_core::api::Action::Backup,
             "The nightly backup.",
+            &BTreeMap::new(),
         );
         Ok(())
     }
@@ -550,7 +551,7 @@ impl Engine {
         }
         if !lost.is_empty() {
             text.push_str(&format!(
-                " Not brought back: {}. Run `sudo trine restore-box` again for these.",
+                " Not brought back: {}. For these, run `trine restore-box PLACE --owner` again.",
                 lost.join("; ")
             ));
         }

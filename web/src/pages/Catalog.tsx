@@ -37,7 +37,7 @@ const Get = ({ entry: { installed, manifest: m }, kind = "outline" }: { entry: C
     </a>
   );
 export function Catalog() {
-  const { data, error } = useAsk("catalog", {}, 15000);
+  const { data, error } = useAsk("catalog", {});
   const top = data?.apps.find((e) => !e.installed && !("letter" in lookOf(e.manifest.name)));
   return (
     <>
@@ -95,12 +95,12 @@ export function Catalog() {
   );
 }
 export function CatalogApp({ name }: { name: string }) {
-  const { data } = useAsk("catalog", {}, 15000);
+  const { data, error: missing } = useAsk("catalog", { name });
   const { change } = useTrine();
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
-  const entry = data?.apps.find((e) => e.manifest.name === name);
-  if (!data) return <p className="mute">Loading…</p>;
+  const entry = data?.apps[0];
+  if (!data && !missing) return <p className="mute">Loading…</p>;
   if (!entry)
     return (
       <p>

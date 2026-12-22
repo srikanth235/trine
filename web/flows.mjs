@@ -203,7 +203,7 @@ async function flows() {
     await button("Reveal the backup password", card).click();
     const password = await card.locator("code.shown").textContent();
     assert.match(password, /^([a-z2-9]{4}-){5}[a-z2-9]{4}$/);
-    assert.equal((await asAgent({ op: "backup_password" })).status, 403);
+    assert(!JSON.stringify(await asAgent({ op: "changes" })).includes(password));
     await page.setViewportSize({ width: 390, height: 844 });
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 0);
     await page.evaluate(axe);
@@ -239,11 +239,28 @@ async function flows() {
     await heading("Changed Immich");
     await until("immich", well);
     assert(!(await page.content()).includes("hunter2"));
-    assert.equal((await asAgent({ op: "reveal", app: "immich", secret: "smtp_password" })).status, 403);
     await open("/apps/immich");
     await button("Reveal smtp_password").click();
     await page.getByText("hunter2-hunter2").waitFor();
     await button("Hide smtp_password").click();
+  });
+  await step("what an agent asks to show is only shown to the owner, and at once", async () => {
+    const ask = (app, secret) => asAgent({ op: "propose", action: { do: "show_secret", app, secret }, reason: "You asked for it." });
+    assert.equal((await ask("immich", "smtp_password")).code, "owner_only");
+    await open("/");
+    const begin = Date.now();
+    const { id, title } = await ask("miniflux", "admin_password");
+    await page.getByRole("link", { name: title }).click();
+    assert(Date.now() - begin < 2000, "The page didn't hear of it at once.");
+    await button("Approve").click();
+    const shown = await page.getByRole("region", { name: "Only shown now" }).locator("pre").textContent();
+    await button("Done").click();
+    assert(!(await page.content()).includes(shown));
+    assert.equal((await asAgent({ op: "change", id })).state, "done");
+    assert(!JSON.stringify(await asAgent({ op: "changes" })).includes(shown));
+    await open("/apps/miniflux");
+    await button("Reveal admin_password").click();
+    await page.getByText(shown).waitFor();
   });
   await step("rejecting sends the note, and what the agent says stays apart", async () => {
     const { file } = await asAgent({ op: "app", app: "forgejo" });
@@ -302,7 +319,7 @@ async function flows() {
     await open("/apps/forgejo");
     await page.getByRole("link", { name: "evil.example", exact: true }).waitFor();
     await button("Restart forgejo").waitFor();
-    await asAgent({ op: "undo", id, reason: "Back to its own name." });
+    await asAgent({ op: "propose", action: { do: "undo", id }, reason: "Back to its own name." });
     await until("forgejo", (a) => well(a) && a.title === "Forgejo");
   });
   await step("undoing an update brings the old version back", async () => {
@@ -388,7 +405,7 @@ async function flows() {
     await page.getByText("Use a token instead").click();
     await page.getByLabel("Name").fill("Kitchen Pi");
     await button("Make a token").click();
-    const token = /echo '(\S+)'/.exec(await page.getByRole("region", { name: "Connect kitchen-pi" }).locator(".command pre").first().textContent())[1];
+    const token = /echo '(\S+)'/.exec(await page.getByRole("region", { name: "Only shown now" }).locator(".command pre").first().textContent())[1];
     assert.equal((await send(token, { op: "status" })).you.name, "kitchen-pi");
     await button("Done").click();
     assert(!(await page.content()).includes(token));
@@ -431,13 +448,13 @@ async function flows() {
     const asked = await asAgent({ op: "propose", action: { do: "apply", file: file + '\n[network]\noutbound = ["https"]\n' }, reason: "For mirrors." });
     assert.equal(asked.state, "waiting");
     assert(asked.allows.includes("any public website"), asked.allows);
-    assert.equal((await asAgent({ op: "approve_in_chat", id: asked.id, allows: "A small fix." })).reply, "error");
-    assert.equal((await asAgent({ op: "approve_in_chat", id: asked.id, allows: asked.allows })).reply, "change");
+    assert.equal((await asAgent({ op: "approve", id: asked.id, allows: "A small fix." })).reply, "error");
+    assert.equal((await asAgent({ op: "approve", id: asked.id, allows: asked.allows })).reply, "change");
     await open("/changes/" + asked.id);
     await page.getByText("says the owner approved it in the chat.").waitFor();
-    const add = { op: "in_chat", action: { do: "add_agent", name: "laptop" } };
-    const { allows } = await asAgent(add);
-    assert.equal((await asAgent({ ...add, allows })).reply, "token");
+    const { id, allows } = await asAgent({ op: "propose", action: { do: "add_agent", name: "laptop" }, reason: "You asked for it." });
+    const { told } = await asAgent({ op: "approve", id, allows });
+    assert.equal((await send(told, { op: "status" })).you.name, "laptop");
     await open("/activity");
     await page.getByText("Let in the agent laptop").waitFor();
   });
@@ -549,7 +566,7 @@ async function borders() {
 }
 
 async function pages() {
-  const { changes } = await asAgent({ op: "changes" });
+  const { changes } = await asAgent({ op: "changes", limit: 200 });
   const find = (test) => "/changes/" + changes.find(test).id;
   return {
     home: "/",
@@ -586,7 +603,7 @@ async function onEachSize(run) {
       for (const [name, path] of Object.entries(await pages())) {
         await p.goto(box + path);
         await p.locator("main h1").waitFor();
-        await p.waitForLoadState("networkidle");
+        await p.getByText("Loading…").waitFor({ state: "hidden" });
         await run(p, name, width + "-" + colorScheme);
       }
       await other.close();

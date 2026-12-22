@@ -149,7 +149,8 @@ fn a_newer_wish_replaces_the_older_and_there_is_a_limit() {
     assert_eq!(home.agent_does(apply(MAIL)).state, State::Waiting);
 
     let name = String::from("helper");
-    assert_eq!(home.owner(Request::RemoveAgent { name }), Reply::Done);
+    let removed = change(home.owner(propose(Action::RemoveAgent { name })));
+    assert_eq!(removed.state, State::Done);
     let Reply::Status(status) = home.owner(Request::Status) else {
         panic!()
     };
@@ -199,14 +200,19 @@ fn secret_values_stay_inside() {
     )
     .unwrap();
     stream.read_to_string(&mut String::new()).unwrap();
-    home.agent(Request::Propose {
+    let new = Request::Propose {
         action: Action::SetSecret {
             app: "mail".into(),
             secret: "password".into(),
-            value: Some("battery staple".into()),
         },
         reason: "Set it to battery staple, not correct horse.".into(),
-    });
+        secrets: super::typed(&[("password", "battery staple")]),
+    };
+    assert_eq!(error(home.agent(new.clone())).0, Code::OwnerOnly);
+    let new = home.follow(home.owner(new));
+    assert_eq!(new.state, State::Done, "{new:#?}");
+    assert_eq!(new.reason, "Set it to [secret], not [secret].");
+    assert_eq!(home.told(super::show("mail", "password")), "battery staple");
     let ask = |request| format!("{:?}", home.agent(request));
     let seen = [
         ask(Request::Status),
@@ -214,6 +220,7 @@ fn secret_values_stay_inside() {
         ask(Request::App { app: app() }),
         ask(Request::Logs {
             app: "mail".into(),
+            service: None,
             lines: 100,
         }),
         ask(Request::Changes {
@@ -239,7 +246,6 @@ fn a_generated_secret_is_kept_across_updates() {
     let new = home.agent_does(Action::SetSecret {
         app: app(),
         secret: "session".into(),
-        value: None,
     });
     assert_eq!(new.state, State::Done);
     assert_ne!(secret(), first);
@@ -596,6 +602,7 @@ fn a_new_app_doesnt_get_the_logs_of_one_that_had_its_name() {
     home.agent_does(apply(NOTES));
     let request = Request::Logs {
         app: app(),
+        service: None,
         lines: 100,
     };
     let Reply::Logs { lines } = home.agent(request) else {
@@ -606,4 +613,26 @@ fn a_new_app_doesnt_get_the_logs_of_one_that_had_its_name() {
         lines.iter().all(|l| !l.text.contains("hunter2")),
         "{lines:#?}"
     );
+}
+#[test]
+fn news_comes_at_once_and_looking_is_no_news() {
+    let home = Home::new();
+    home.agent_does(apply(NOTES));
+    let since = |since| match home.owner(Request::News { since }) {
+        Reply::News { since } => since,
+        other => panic!("{other:?}"),
+    };
+    let before = since(0);
+    for _ in 0..20 {
+        home.agent(Request::Status);
+        home.owner(Request::App { app: app() });
+    }
+    assert_eq!(since(0), before);
+    let begin = std::time::Instant::now();
+    let after = std::thread::scope(|scope| {
+        let waits = scope.spawn(|| since(before));
+        home.agent(propose(Action::Stop { app: app() }));
+        waits.join().unwrap()
+    });
+    assert!(after > before && begin.elapsed() < Duration::from_secs(2));
 }

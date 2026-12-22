@@ -1,6 +1,6 @@
 //! Agents of users that the owner let in, which have no token.
 use super::{Home, NOTES, apply, change, error, online, propose, swap};
-use trine_core::api::{Actor, Code, Reply, Request, State};
+use trine_core::api::{Action, Actor, Code, Reply, Request, State};
 
 /// The one user that every box has.
 const ROOT: u32 = 0;
@@ -45,7 +45,7 @@ fn only_a_user_that_the_owner_let_in_needs_no_token() {
     assert_eq!(error(wrong).0, Code::SignIn);
     // It is an agent, and can't pass for another.
     assert_eq!(
-        error(home.as_user(ROOT, "claude", Request::BackupPassword)).0,
+        error(home.as_user(ROOT, "claude", Request::WakeTest)).0,
         Code::OwnerOnly
     );
     for name in ["helper@x", "Owner", "", "a\nb"] {
@@ -73,8 +73,9 @@ fn only_a_user_that_the_owner_let_in_needs_no_token() {
     home.owner_does(apply(NOTES));
     let asked = change(home.as_user(ROOT, "codex", propose(online("example.com"))));
     assert_eq!(asked.state, State::Waiting);
-    let user = "root".into();
-    assert_eq!(home.owner(Request::RemoveAccount { user }), Reply::Done);
+    let name = "@root".into();
+    let removed = change(home.owner(propose(Action::RemoveAgent { name })));
+    assert_eq!(removed.state, State::Done);
     assert_eq!(error(status(ROOT, "claude")).0, Code::SignIn);
     assert_eq!(home.change(asked.id).state, State::Rejected);
 }

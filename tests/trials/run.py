@@ -253,7 +253,7 @@ def run(name, job, model, out):
                 for change in waiting:
                     request = {"op": kind, "id": change["id"]}
                     request.update({"secrets": {k: value for k in change["preview"]["asks"]}}
-                                   if kind == "approve" else {"reason": value})
+                                   if kind == "approve" else {"why": value})
                     box.settle(box.api(request))
                 continue
             session, did, wrong, answer = turn(agent, env, value, model, job.get("web"), session,

@@ -32,7 +32,7 @@ impl Box {
         }
     }
     fn plan(&self, action: &Action, by: &Actor) -> Result<Plan, Failure> {
-        plan(&self.world(), action, by)
+        plan(&self.world(), action, by, &BTreeMap::new())
     }
     fn agent(&self, action: &Action) -> Plan {
         self.plan(action, &agent()).unwrap()
@@ -81,6 +81,12 @@ impl Box {
         let plan = self.plan(action, &Actor::Owner).unwrap();
         self.carry_out(plan, Actor::Owner)
     }
+    fn owner_types(&mut self, app: &str, secret: &str) -> Past {
+        let typed = BTreeMap::from([(secret.into(), "typed by the owner".into())]);
+        let action = set_secret(app, secret);
+        let plan = plan(&self.world(), &action, &Actor::Owner, &typed).unwrap();
+        self.carry_out(plan, Actor::Owner)
+    }
     /// Only if it may do so without the owner.
     fn agent_does(&mut self, action: &Action) -> Past {
         let plan = self.agent(action);
@@ -115,11 +121,10 @@ fn with_command(file: &str) -> String {
 fn remove(app: &str) -> Action {
     Action::Remove { app: app.into() }
 }
-fn set_secret(app: &str, secret: &str, value: Option<&str>) -> Action {
+fn set_secret(app: &str, secret: &str) -> Action {
     Action::SetSecret {
         app: app.into(),
         secret: secret.into(),
-        value: value.map(Into::into),
     }
 }
 
@@ -130,7 +135,7 @@ fn free_things_are_free() {
     home.agent_does(&apply(&swap(NOTES, ":1.0", ":1.1")));
     home.agent_does(&apply(&swap(NOTES, "256M", "1G")));
     home.agent_does(&apply(&with_command(NOTES)));
-    home.agent_does(&set_secret("notes", "session", None));
+    home.agent_does(&set_secret("notes", "session"));
     let app = || "notes".into();
     home.agent_does(&Action::Stop { app: app() });
     home.agent_does(&Action::Start { app: app() });
@@ -244,8 +249,9 @@ fn two_free_steps_dont_add_up_to_one_that_isnt() {
 fn the_owner_is_told_before_giving_a_secret_to_an_agents_command() {
     let mut home = Box::default();
     home.agent_does(&apply(&with_command(NOTES)));
-    let action = set_secret("notes", "session", Some("typed by the owner"));
-    let plan = home.plan(&action, &Actor::Owner).unwrap();
+    let typed = BTreeMap::from([("session".into(), "typed by the owner".into())]);
+    let action = set_secret("notes", "session");
+    let plan = plan(&home.world(), &action, &Actor::Owner, &typed).unwrap();
     is_free(&plan);
     says(&plan, "An agent chose what the app runs");
 }
@@ -288,7 +294,7 @@ fn undo_of_an_agents_own_change_is_free() {
     let approved = home.carry_out(plan, agent());
     is_free(&home.agent_undoes(&approved));
 
-    let plan = home.agent(&set_secret("mail", "password", None));
+    let plan = home.agent(&set_secret("mail", "password"));
     let typed = home.carry_out(plan, agent());
     asks_the_owner(&home.agent_undoes(&typed), "the secret `password`");
 }
@@ -305,7 +311,7 @@ fn a_restore_is_judged_like_an_apply() {
         from: None,
     };
     home.owner_does(&apply(NOTES));
-    home.owner_does(&set_secret("notes", "session", Some("typed by the owner")));
+    home.owner_types("notes", "session");
     let action = Action::Restore {
         app: "notes".into(),
         copy: "c1".into(),
@@ -314,7 +320,7 @@ fn a_restore_is_judged_like_an_apply() {
         copy: Some(&copy),
         ..home.world()
     };
-    let plan = plan(&world, &action, &agent()).unwrap();
+    let plan = plan(&world, &action, &agent(), &BTreeMap::new()).unwrap();
     asks_the_owner(&plan, "any public website");
     asks_the_owner(&plan, "It changes how the app runs");
     says(
@@ -331,25 +337,15 @@ fn secrets_belong_to_the_owner() {
     let mut home = Box::default();
     home.owner_does(&apply(MAIL));
     home.agent_does(&apply(NOTES));
-    let own = home.agent(&set_secret("mail", "password", Some("known to the agent")));
-    asks_the_owner(&own, "It replaces the value of the secret `password`.");
-    let Action::SetSecret { value: None, .. } = own.action else {
-        panic!("the value would be on record");
-    };
-    let asked = home.agent(&set_secret("mail", "password", None));
+    let asked = home.agent(&set_secret("mail", "password"));
     asks_the_owner(&asked, "It asks you for the secret `password`.");
     assert_eq!(asked.preview.asks.len(), 1);
-    let chosen = home.agent(&set_secret("notes", "session", Some("known to the agent")));
-    asks_the_owner(&chosen, "the secret `session`");
     // Once the owner typed one, a generated one would throw it away.
-    home.owner_does(&set_secret("notes", "session", Some("typed by the owner")));
-    let again = home.agent(&set_secret("notes", "session", None));
+    home.owner_types("notes", "session");
+    let again = home.agent(&set_secret("notes", "session"));
     asks_the_owner(&again, "the secret `session`");
     asks_the_owner(&home.agent(&apply(&with_command(NOTES))), "you typed");
-    assert!(
-        home.plan(&set_secret("notes", "other", None), &agent())
-            .is_err()
-    );
+    assert!(home.plan(&set_secret("notes", "other"), &agent()).is_err());
 }
 const USER: &str = r#"
 name = "news"
@@ -414,7 +410,7 @@ fn a_change_in_progress_has_its_names_already() {
         coming: &coming,
         ..home.world()
     };
-    let error = plan(&world, &apply(MAIL), &Actor::Owner).unwrap_err();
+    let error = plan(&world, &apply(MAIL), &Actor::Owner, &BTreeMap::new()).unwrap_err();
     assert!(error.message.contains("`other` already provides `smtp`"));
 }
 #[test]
@@ -507,9 +503,12 @@ fn many_changes_ask_the_owner() {
         recent,
         ..home.world()
     };
-    is_free(&plan(&world(5), &restart, &agent()).unwrap());
-    asks_the_owner(&plan(&world(6), &restart, &agent()).unwrap(), "last hour");
-    is_free(&plan(&world(6), &restart, &Actor::Owner).unwrap());
+    is_free(&plan(&world(5), &restart, &agent(), &BTreeMap::new()).unwrap());
+    asks_the_owner(
+        &plan(&world(6), &restart, &agent(), &BTreeMap::new()).unwrap(),
+        "last hour",
+    );
+    is_free(&plan(&world(6), &restart, &Actor::Owner, &BTreeMap::new()).unwrap());
 }
 #[test]
 fn hidden_characters_are_refused_however_they_are_written() {

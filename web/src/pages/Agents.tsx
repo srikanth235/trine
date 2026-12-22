@@ -1,41 +1,22 @@
 import { useState } from "react";
-import { ask, type Account, type Agent } from "../api";
 import { glyphs } from "../art";
-import { refresh, useAsk, useTrine } from "../state";
-import { Button, Command, CopyButton, Field, Glyph, Input, Problem, Question, Tell, Says } from "../ui";
+import { Told } from "../secret";
+import { useAsk, useTrine } from "../state";
+import { Button, Command, Field, Glyph, Input, Problem, Question, Tell, Says } from "../ui";
 import { when } from "../words";
 
 export function Agents() {
   const { data, error } = useAsk("agents", {});
-  const { show, say } = useTrine();
+  const { show, change } = useTrine();
   const [made, setMade] = useState<{ name: string; token: string } | null>(null);
-  const remove = (a: Agent) =>
+  const remove = (name: string, who: string, body: string) => () =>
     show(
       <Question
-        title={"Remove " + a.name + "?"}
-        body="Its token stops working at once. What it did stays as it is, and stays on record."
+        title={"Remove " + who + "?"}
+        body={body + " What it did stays as it is, and stays on record."}
         word="Remove"
         danger
-        run={async () => {
-          await ask("remove_agent", { name: a.name });
-          if (made?.name === a.name) setMade(null);
-          refresh();
-          say(a.name + " can’t use this server any more.");
-        }}
-      />,
-    );
-  const shut = (a: Account) =>
-    show(
-      <Question
-        title={"Remove the agents of " + a.user + "?"}
-        body={"Whatever runs as " + a.user + " can’t use Trine any more. What it did stays as it is, and stays on record."}
-        word="Remove"
-        danger
-        run={async () => {
-          await ask("remove_account", { user: a.user });
-          refresh();
-          say("The agents of " + a.user + " can’t use this server any more.");
-        }}
+        run={() => change({ do: "remove_agent", name })}
       />,
     );
   return (
@@ -46,7 +27,7 @@ export function Agents() {
           <p>They look after your apps, and ask you before anything that reaches further or can’t be undone.</p>
         </div>
       </section>
-      {made && <Token {...made} done={() => setMade(null)} />}
+      {made && <Told action={{ do: "add_agent", name: made.name }} told={made.token} done={() => setMade(null)} />}
       {error && (
         <p>
           <Says>{error.message}</Says>
@@ -57,10 +38,16 @@ export function Agents() {
           <h2>Connected</h2>
           <div>
             {data.accounts.map((a) => (
-              <Line key={"@" + a.user} name={"Agents of " + a.user} about="On this server." seen={a} remove={() => shut(a)} />
+              <Line
+                key={"@" + a.user}
+                name={"Agents of " + a.user}
+                about="On this server."
+                seen={a}
+                remove={remove("@" + a.user, "the agents of " + a.user, "Whatever runs as " + a.user + " can’t use Trine any more.")}
+              />
             ))}
             {data.agents.map((a) => (
-              <Line key={a.name} name={a.name} about="With a token." seen={a} remove={() => remove(a)} />
+              <Line key={a.name} name={a.name} about="With a token." seen={a} remove={remove(a.name, a.name, "Its token stops working at once.")} />
             ))}
           </div>
         </section>
@@ -121,6 +108,7 @@ function Here({ first }: { first: boolean }) {
   );
 }
 function Elsewhere({ added }: { added: (made: { name: string; token: string }) => void }) {
+  const { change } = useTrine();
   const [name, setName] = useState("");
   const [error, setError] = useState("");
   return (
@@ -142,10 +130,9 @@ function Elsewhere({ added }: { added: (made: { name: string; token: string }) =
             e.preventDefault();
             setError("");
             try {
-              const { token } = await ask("add_agent", { name });
-              added({ name, token });
+              const { told } = await change({ do: "add_agent", name });
+              if (told) added({ name, token: told });
               setName("");
-              refresh();
             } catch (e) {
               setError((e as Error).message);
             }
@@ -175,31 +162,6 @@ function Elsewhere({ added }: { added: (made: { name: string; token: string }) =
           </div>
         </form>
       </details>
-    </section>
-  );
-}
-function Token({ name, token, done }: { name: string; token: string; done: () => void }) {
-  return (
-    <section className="connect" aria-label={"Connect " + name}>
-      <h2>Connect {name}</h2>
-      <p className="mute">Do this in a terminal on the other computer, as the user your agent runs as.</p>
-      <ol>
-        <li>
-          <h3>Save its token</h3>
-          <p className="mute">This is the only time it’s shown. Anyone who has it can do what the agent can.</p>
-          <Command>{"mkdir -p ~/.config/trine\n(umask 077; echo '" + token + "' > ~/.config/trine/token)"}</Command>
-        </li>
-        <li>
-          <h3>Add Trine to the agent</h3>
-          <p className="mute">For Claude Code. Others that speak MCP take the same command, with the same address in TRINE_URL.</p>
-          <Command>{"claude mcp add --scope user trine -- env TRINE_URL=" + location.origin + " trine mcp"}</Command>
-        </li>
-      </ol>
-      <div>
-        <Button kind="primary" onClick={done}>
-          Done
-        </Button>
-      </div>
     </section>
   );
 }

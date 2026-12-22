@@ -218,7 +218,7 @@ fn only_the_owner_tests_and_nobody_takes_the_name() {
     assert_eq!(error(home.agent(Request::WakeTest)).0, Code::OwnerOnly);
     let name = "wake".into();
     assert_eq!(
-        error(home.owner(Request::AddAgent { name })).0,
+        error(home.owner(propose(Action::AddAgent { name }))).0,
         Code::Invalid
     );
     let report = Request::WakeReport {

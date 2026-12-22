@@ -288,7 +288,6 @@ fn during_a_new_secret() {
         propose(Action::SetSecret {
             app: app(),
             secret: "session".into(),
-            value: None,
         })
     });
 }

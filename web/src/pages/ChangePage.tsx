@@ -2,14 +2,16 @@ import { useState, type ReactNode } from "react";
 import { ask, type Change } from "../api";
 import { glyphs } from "../art";
 import { link } from "../route";
+import { Told } from "../secret";
 import { refresh, useAsk, useTrine } from "../state";
 import { AppIcon, Back, Button, By, Field, FileText, Glyph, Input, Logo, Problem, Question, Quote, appLink, Says } from "../ui";
-import { headline, plainly, stateWord, titleOf, when, who } from "../words";
+import { stateWord, titleOf, when, who } from "../words";
 import { stateGlyph } from "./Activity";
 
 export function ChangePage({ id }: { id: number }) {
   const { status } = useTrine();
-  const { data: c, error } = useAsk("change", { id }, 1500);
+  const { data: c, error } = useAsk("change", { id });
+  const [told, setTold] = useState("");
   if (!c)
     return error ? (
       <p>
@@ -19,8 +21,6 @@ export function ChangePage({ id }: { id: number }) {
       <p className="mute">Loading…</p>
     );
   const waiting = c.state === "waiting";
-  // Until the owner agreed, an app's title is only what someone claims. Its name can't mislead.
-  const name = waiting || c.state === "rejected" ? (c.app ?? "") : titleOf(c.app, status);
   const app = status.apps.find((a) => a.name === c.app);
   return (
     <>
@@ -29,7 +29,7 @@ export function ChangePage({ id }: { id: number }) {
         {c.app ? <AppIcon name={c.app} size={84} /> : <Logo size={84} />}
         <div>
           <h1>
-            {headline(c, name)}
+            {c.title}
             {waiting && "?"}
           </h1>
           <p>
@@ -51,14 +51,16 @@ export function ChangePage({ id }: { id: number }) {
           </div>
         )}
       </section>
-      {waiting ? <Decide change={c} /> : <Record change={c} />}
+      {told && <Told action={c.action} told={told} done={() => setTold("")} />}
+      {waiting ? <Decide change={c} approved={(now) => setTold(now.told ?? "")} /> : <Record change={c} />}
       <TheFile change={c} />
     </>
   );
 }
 
 /** What Trine worked out comes first. What the agent says comes after it and looks different. */
-function Decide({ change: c }: { change: Change }) {
+type Deciding = { change: Change; approved: (now: Change) => void };
+function Decide({ change: c, approved }: Deciding) {
   const { needs_approval: why, effects, undoable } = c.preview;
   return (
     <div className="two decide">
@@ -82,7 +84,7 @@ function Decide({ change: c }: { change: Change }) {
         )}
         <Reason change={c} />
       </div>
-      <Decision change={c} />
+      <Decision change={c} approved={approved} />
     </div>
   );
 }
@@ -107,7 +109,7 @@ function Reason({ change: c }: { change: Change }) {
     </section>
   );
 }
-function Decision({ change: c }: { change: Change }) {
+function Decision({ change: c, approved }: Deciding) {
   const { show, follow, say } = useTrine();
   const asks = Object.entries(c.preview.asks);
   const [values, setValues] = useState<Record<string, string>>({});
@@ -124,8 +126,9 @@ function Decision({ change: c }: { change: Change }) {
         setSending(true);
         setError("");
         try {
-          const now = await ask("approve", { id: c.id, secrets: Object.fromEntries(asks.map(([name]) => [name, values[name]])) });
-          refresh();
+          const now = await ask("change", { op: "approve", id: c.id, secrets: Object.fromEntries(asks.map(([name]) => [name, values[name]])) });
+          approved(now);
+          void refresh();
           if (now.state === "waiting") {
             setError("The app changed in the meantime, so this does something else now. Look at it again.");
             setSending(false);
@@ -177,8 +180,8 @@ function Reject({ change: c, said }: { change: Change; said: () => void }) {
       body={c.by.is === "agent" ? "Nothing happens, and " + who(c.by) + " sees your note." : "Nothing happens."}
       word="Reject"
       run={async () => {
-        await ask("reject", { id: c.id, reason: note.trim() });
-        refresh();
+        await ask("change", { op: "reject", id: c.id, why: note.trim() });
+        void refresh();
         said();
       }}
     >
@@ -257,7 +260,7 @@ export function Steps({ change: c }: { change: Change }) {
   );
 }
 export function Undo({ change: c }: { change: Change }) {
-  const { follow, status } = useTrine();
+  const { change, status } = useTrine();
   return (
     <Question
       title="Undo this change?"
@@ -269,11 +272,7 @@ export function Undo({ change: c }: { change: Change }) {
         </>
       }
       word="Undo"
-      run={async () => {
-        const undo = await ask("undo", { id: c.id, reason: "From the dashboard." });
-        follow(undo.id);
-        refresh();
-      }}
+      run={() => change({ do: "undo", id: c.id })}
     />
   );
 }

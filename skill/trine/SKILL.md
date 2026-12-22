@@ -9,9 +9,9 @@ Trine runs each app in its own small VM, described by one file, `app.toml`.
 Every change is on record. An app that is unwell after a change is put back by itself, data included.
 What can't be undone, or lets an app reach further, waits until the owner approves it.
 
-Use the `trine` command, or the MCP tools with the same names (`run` starts, stops and restarts;
-`new_secret` is `secret --new`; `changes` with an id is `change ID`). Not Docker, not systemd, not files
-under `/var/lib/trine`, and not `/etc/trine`, which is the owner's. `trine COMMAND --help` explains each command.
+Use the `trine` command, or the MCP tools. They have the same names, with `_` for `-`, and do the same.
+Not Docker, not systemd, not files under `/var/lib/trine`, and not `/etc/trine`, which is the owner's.
+`trine --help` lists all commands, and `trine COMMAND --help` explains one.
 
 ## The loop
 
@@ -60,19 +60,20 @@ Exit code 3 means that nothing has happened yet. Tell the owner in one message: 
 allows, and how they decide. Trine's reasons say "you" and mean the owner.
 
 - With Trine's MCP tools, the answer may tell you to call `approve`. Do that once, with its words exactly: your
-  app then asks the owner. If they say no, `reject` it.
+  app then asks the owner. If they say no, `reject` the change.
 - When it needs a secret that they type, give them the link from the answer. Never take a secret in the chat.
 - Otherwise they decide in the dashboard. Stop there. When they say that it is approved, run `trine wait ID`.
 
 Either way:
 
 - Don't look for a way around it: no other image, no split changes, no `sudo`, no direct edits on the box.
-- Don't run `trine approve`, `reject`, `agent` or `set-up`, or start `trine mcp` yourself. They are the owner's.
+- Don't run `trine approve`, `trine set-up` or anything with `--owner`, or start `trine mcp` yourself. They are
+  the owner's.
 - Never ask for a password, token or key in the chat, and never repeat one that you come across.
   Declare it as a secret with `about` and without `generate`: the dashboard then asks the owner.
 - To show the owner a generated password, point to the app's page in the dashboard. If they want it in the chat,
-  the MCP tool `ask_owner` has `show_secret`: they then allow it. Say it once, and never use it yourself.
-- `ask_owner` also has the backup password, and adding or removing an agent. Only when they asked for that.
+  use `show_secret`: they then allow it. Say it once, and never use it yourself.
+- `show_backup_password`, `add_agent` and `remove_agent` are only for when they asked for that.
 
 ## When Trine woke you
 

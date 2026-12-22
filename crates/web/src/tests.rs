@@ -60,7 +60,7 @@ fn each(listener: UnixListener, serve: fn(UnixStream)) {
         }
     });
 }
-/// Shows what it got as a secret's value, except for the few requests with an error to give.
+/// Shows what it got as a token, except for the few requests with an error to give.
 fn engine(stream: UnixStream) {
     let mut line = String::new();
     BufReader::new(&stream).read_line(&mut line).unwrap();
@@ -75,8 +75,8 @@ fn engine(stream: UnixStream) {
         (Ask::Status, "") => error(Code::SignIn),
         (Ask::Agents, _) => error(Code::OwnerOnly),
         (Ask::Change { .. }, _) => error(Code::NotFound),
-        (Ask::Undo { .. }, _) => error(Code::Busy),
-        _ => Reply::Secret { value: line },
+        (Ask::Propose { .. }, _) => error(Code::Busy),
+        _ => Reply::Token { token: line },
     };
     let mut reply = serde_json::to_string(&reply).unwrap();
     reply.push('\n');
@@ -187,7 +187,10 @@ fn the_api_passes_the_token_on_and_answers_with_a_fitting_status() {
         (r#"{"op":"status"}"#, "401"),
         (r#"{"op":"agents"}"#, "403"),
         (r#"{"op":"change","id":1}"#, "404"),
-        (r#"{"op":"undo","id":1,"reason":""}"#, "409"),
+        (
+            r#"{"op":"propose","action":{"do":"backup"},"reason":""}"#,
+            "409",
+        ),
         (r#"{"op":"nonsense"}"#, "400"),
     ] {
         let answer = b.api("", ask);

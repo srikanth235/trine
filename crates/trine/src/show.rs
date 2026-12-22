@@ -7,8 +7,8 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 use trine_core::api::{
-    Account, Action, Actor, Agent, AppDetail, BackupState, CatalogEntry, Change, Health, Kept,
-    LogLine, Preview, State, Status, Usage,
+    Account, Actor, Agent, AppDetail, BackupState, CatalogEntry, Change, Health, Kept, LogLine,
+    Preview, Reply, State, Status, Step, Usage,
 };
 
 /// Colours only for a person: never into a pipe or for MCP.
@@ -177,28 +177,20 @@ fn actor(actor: &Actor) -> String {
         Actor::Trine => "Trine".into(),
     }
 }
-/// What a change does, in a few words.
-pub fn what(change: &Change) -> String {
-    let app = change.app.as_deref().unwrap_or("");
-    if let Some(id) = change.undoes {
-        return format!("undo {id} ({app})");
-    }
-    match &change.action {
-        Action::Apply { .. } if change.before.is_none() => format!("install {app}"),
-        Action::Apply { .. } => format!("change {app}"),
-        Action::SetSecret { app, secret, .. } => format!("new secret {secret} for {app}"),
-        Action::Restore { app, copy } => format!("restore {app} to {copy}"),
-        Action::Backup => "back up every app".into(),
-        Action::RestoreBox => "bring every app back from a backup".into(),
-        Action::ShowSecret { app, secret } => format!("show the secret {secret} of {app}"),
-        Action::ShowBackupPassword => "show the backup password".into(),
-        Action::KeptBackupPassword => "note that the backup password is kept elsewhere".into(),
-        Action::AddAgent { name } => format!("let in the agent {name}"),
-        Action::RemoveAgent { name } => format!("shut out the agent {name}"),
-        action => format!("{} {app}", action.kind()),
-    }
+/// `None` for one that has nothing to read.
+pub fn reply(reply: &Reply) -> Option<String> {
+    Some(match reply {
+        Reply::Status(s) => status(s),
+        Reply::App(detail) => app(detail),
+        Reply::Logs { lines } => logs(lines),
+        Reply::Changes { changes } => self::changes(changes),
+        Reply::Change(c) => change(c),
+        Reply::Preview(p) => preview(p),
+        Reply::Catalog { apps } => catalog(apps),
+        Reply::Agents { agents, accounts } => self::agents(agents, accounts),
+        Reply::Token { .. } | Reply::News { .. } | Reply::Done | Reply::Error(_) => return None,
+    })
 }
-
 pub fn status(s: &Status) -> String {
     let mut out = format!(
         "{}{}, Trine {}. You are {}.\nMemory {}, disk {}\n",
@@ -298,7 +290,7 @@ fn backup(out: &mut String, state: Option<&BackupState>) {
         let _ = writeln!(out, "Not in the last backup: {app}. {}", clean(why));
     }
     if !b.password_saved {
-        out.push_str("The owner hasn't kept the backup password elsewhere yet. Without it a new server can't restore: ask them to, in the dashboard.\n");
+        out.push_str("The owner hasn't kept the backup password elsewhere yet. Without it a new server can't restore. Offer to show it to them, so that they can.\n");
     }
 }
 pub fn app(d: &AppDetail) -> String {
@@ -446,7 +438,7 @@ pub fn changes(changes: &[Change]) -> String {
                 state(c.state).into(),
                 ago(c.created),
                 actor(&c.by),
-                format!("{}: {}", what(c), clean(&c.reason)),
+                format!("{}: {}", clean(&c.title), clean(&c.reason)),
             ]
         })
         .collect();
@@ -487,15 +479,15 @@ fn approval(out: &mut String, p: &Preview) {
             .map(|(name, about)| format!("{name}: {about}")),
     );
 }
-pub fn step(change: &Change, at: i64, text: &str) -> String {
-    format!("  +{}s {}", (at - change.created).max(0), clean(text))
+pub fn step(created: i64, step: &Step) -> String {
+    format!("  +{}s {}", (step.at - created).max(0), clean(&step.text))
 }
 pub fn change(c: &Change) -> String {
     let mut out = format!(
         "Change {} is {}: {}\nBy {}, {}. Why: {}\n",
         c.id,
         paint(state_colour(c.state), state(c.state).into()),
-        what(c),
+        clean(&c.title),
         actor(&c.by),
         ago(c.created),
         clean(&c.reason),
@@ -505,7 +497,7 @@ pub fn change(c: &Change) -> String {
     if !c.steps.is_empty() {
         out.push_str("Steps\n");
         for s in &c.steps {
-            let _ = writeln!(out, "{}", step(c, s.at, &s.text));
+            let _ = writeln!(out, "{}", step(c.created, s));
         }
     }
     if let Some(id) = c.undone_by {

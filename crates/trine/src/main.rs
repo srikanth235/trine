@@ -12,16 +12,13 @@ mod owner;
 mod pretend;
 mod show;
 mod skill;
+mod tools;
 mod woken;
 
 use args::Command;
 use commands::Problem;
 use std::{env, path::Path, process::ExitCode};
-use trine_core::{
-    api::{Code, Reply},
-    config::Config,
-    paths::Paths,
-};
+use trine_core::{api::Reply, config::Config, paths::Paths};
 
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
@@ -75,13 +72,12 @@ fn main() -> ExitCode {
 
 fn run(command: &'static Command, rest: &[String]) -> ExitCode {
     let mut json = false;
-    let for_owner = args::OWNER.iter().any(|c| c.name == command.name);
     let result = command
         .parse(rest)
         .map_err(Problem::Usage)
         .and_then(|args| {
             json = args.has("json");
-            match command.name {
+            match command.name.as_str() {
                 "mcp" => {
                     if let Some(name) = args.get("as") {
                         client::call_me(name);
@@ -90,9 +86,11 @@ fn run(command: &'static Command, rest: &[String]) -> ExitCode {
                 }
                 "connect-agents" => agents::connect(&args),
                 "doctor" => Ok(doctor::run(json)),
-                "skill" => install_skill(&args),
+                "install-skill" => install_skill(&args),
                 "connect" => connect_box(&args),
-                _ if for_owner => owner::run(command, &args),
+                "set-up" => owner::set_up(json),
+                "setup-code" => owner::setup_code(),
+                "test-wake" => owner::test_wake(json),
                 _ => commands::run(command, &args),
             }
         });
@@ -107,9 +105,6 @@ fn run(command: &'static Command, rest: &[String]) -> ExitCode {
                 commands::print_json(&Reply::Error(failure));
             } else {
                 eprintln!("{}", failure.message.trim_end());
-                if failure.code == Code::SignIn && !for_owner {
-                    eprintln!("{}", client::how_to_get_in());
-                }
             }
             ExitCode::FAILURE
         }
@@ -117,12 +112,7 @@ fn run(command: &'static Command, rest: &[String]) -> ExitCode {
 }
 
 fn install_skill(args: &args::Args) -> commands::Result {
-    if args.words[0] != "install" {
-        return Err(Problem::Usage(
-            "Say `trine skill install` and the agent.".into(),
-        ));
-    }
-    let dir = skill::install(&args.words[1])?;
+    let dir = skill::install(&args.words[0])?;
     if args.has("json") {
         commands::print(&serde_json::json!({ "installed": dir }).to_string());
     } else {
@@ -134,7 +124,8 @@ fn install_skill(args: &args::Args) -> commands::Result {
     Ok(ExitCode::SUCCESS)
 }
 fn connect_box(args: &args::Args) -> commands::Result {
-    let port = args.number("port")?.unwrap_or(7474);
+    let port = args.get("port").unwrap_or("7474").parse();
+    let port = port.map_err(|_| Problem::Usage("--port needs a number.".into()))?;
     connect::run(&args.words[0], port).map_err(|e| Problem::Failed(client::internal(e)))?;
     Ok(ExitCode::SUCCESS)
 }

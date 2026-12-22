@@ -4,7 +4,7 @@ import { glyphs } from "../art";
 import { go, link } from "../route";
 import { useAsk, useTrine } from "../state";
 import { AppIcon, Button, By, Glyph, Logo, Says } from "../ui";
-import { capital, headline, stateWord, titleOf, when } from "../words";
+import { capital, stateWord, when } from "../words";
 import { Runs } from "../runs";
 
 const PAGE = 30;
@@ -68,7 +68,6 @@ function Older({ app, before, more }: { app?: string; before?: number; more?: (b
   );
 }
 export function ChangeList({ changes }: { changes: Change[] }) {
-  const { status } = useTrine();
   return (
     <ul className="changes">
       {changes.map((c) => (
@@ -76,7 +75,7 @@ export function ChangeList({ changes }: { changes: Change[] }) {
           <a className={"line event " + c.state} href={link("changes", c.id)}>
             {c.app ? <AppIcon name={c.app} size={32} /> : <Logo size={32} />}
             <span>
-              <strong>{headline(c, titleOf(c.app, status))}</strong>
+              <strong>{c.title}</strong>
               <small>
                 <By by={c.by} />
                 {c.undone_by ? <span>Undone later</span> : c.state !== "done" && <span className={"state " + c.state}>{stateWord[c.state]}</span>}

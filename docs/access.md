@@ -155,7 +155,7 @@ runs it there, so this needs a token:
 
 ```sh
 export TRINE_URL=http://localhost:7474    # your `url`, if not the tunnel
-trine agent add laptop --save             # asks your password
+trine add-agent laptop --owner --save     # asks your password
 claude mcp add --scope user trine -- env TRINE_URL=$TRINE_URL trine mcp --approve
 ```
 

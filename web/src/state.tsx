@@ -1,67 +1,80 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Unreachable, ask, session, whenSignedOut, type Action, type Answer, type Ask, type Change, type Op, type Status } from "./api";
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { Unreachable, ask, on, session, type Action, type Answer, type Body, type Change, type Look, type Request, type Status } from "./api";
 import { link, go } from "./route";
 import { outcome } from "./words";
 
 /** Answers by request, so that a page shows what it knew at once and changes only when they do. */
-const known = new Map<string, string>();
-const again = new Set<() => void>();
+const known = new Map<string, { text: string; answer: unknown }>();
+const again = new Set<() => Promise<void>>();
 /** Asks for everything on the screen again now. */
-export const refresh = () => again.forEach((fn) => fn());
+export const refresh = async () => void (await Promise.all([...again].map((load) => load())));
 
-let lastAnswer = 0;
-const connection = new Set<(reachable: boolean) => void>();
-const report = (reachable: boolean) => {
-  if (reachable) lastAnswer = Date.now();
-  connection.forEach((fn) => fn(reachable));
-};
-
-/** Asks now and every `every` milliseconds while the page is visible. Null asks nothing. */
-export function useAsk<O extends Op>(op: O, body: Ask<O> | null, every = 4000) {
-  const key = body && op + JSON.stringify(body);
+/** Asks now and at each `refresh`, which comes with every news. `every` is for what makes no news. */
+export function useAsk<L extends Look>(look: L, body: Body<L> | null, every = 0) {
+  const key = body && look + JSON.stringify(body);
   const [, draw] = useState(0);
   const [failed, setFailed] = useState<{ key: string; error: Error } | null>(null);
   useEffect(() => {
     if (!key) return;
-    let current = true;
-    let timer = 0;
-    let round = 0;
+    let [asked, shown] = [0, 0];
     const load = async () => {
-      clearTimeout(timer);
-      const mine = ++round;
+      const mine = ++asked;
+      let error: Error | null = null;
       try {
-        const text = JSON.stringify(await ask(op, body));
-        report(true);
-        if (!current || mine !== round) return;
-        if (known.get(key) !== text) {
-          known.set(key, text);
+        const answer = await ask(look, { op: look, ...body } as unknown as Request);
+        const text = JSON.stringify(answer);
+        if (mine < shown) return;
+        if (known.get(key)?.text !== text) {
+          known.set(key, { text, answer });
           draw((n) => n + 1);
         }
-        setFailed(null);
       } catch (e) {
-        if (e instanceof Unreachable) report(false);
-        if (!current || mine !== round) return;
-        if (!(e instanceof Unreachable)) setFailed({ key, error: e as Error });
+        if (e instanceof Unreachable) return;
+        error = e as Error;
       }
-      if (session.get()) timer = window.setTimeout(tick, every);
-    };
-    // A hidden page waits until someone looks at it again.
-    const tick = () => {
-      if (!document.hidden) void load();
+      if (mine < shown) return;
+      shown = mine;
+      setFailed(error && { key, error });
     };
     void load();
     again.add(load);
-    document.addEventListener("visibilitychange", tick);
+    const timer = every && setInterval(() => document.hidden || load(), every);
     return () => {
-      current = false;
-      clearTimeout(timer);
+      shown = Infinity;
+      clearInterval(timer);
       again.delete(load);
-      document.removeEventListener("visibilitychange", tick);
     };
   }, [key, every]);
-  const text = key ? known.get(key) : undefined;
-  const data = useMemo(() => (text ? (JSON.parse(text) as Answer<O>) : undefined), [text]);
-  return { data, error: failed?.key === key ? failed.error : undefined };
+  return { data: key ? (known.get(key)?.answer as Answer<L> | undefined) : undefined, error: failed?.key === key ? failed.error : undefined };
+}
+/** Refreshes the page as soon as anything is different, for as long as someone looks at it. */
+function useNews(token: string | null) {
+  useEffect(() => {
+    if (!token) return;
+    let here = true;
+    const seen = () => new Promise((go) => document.addEventListener("visibilitychange", go, { once: true }));
+    const watch = async () => {
+      // After a while without news the answer is the same number. That is when to look at the memory.
+      for (let since = 0; here; ) {
+        if (document.hidden) {
+          await seen();
+          since = 0;
+          continue;
+        }
+        try {
+          since = (await ask("news", { op: "news", since })).since;
+          if (here) await refresh();
+        } catch {
+          since = 0;
+          await new Promise((go) => setTimeout(go, 1000));
+        }
+      }
+    };
+    void watch();
+    return () => {
+      here = false;
+    };
+  }, [token]);
 }
 
 type Notice = { text: string; href?: string; bad?: boolean };
@@ -75,8 +88,8 @@ type Trine = {
   say: (text: string) => void;
   dialog: ReactNode;
   show: (dialog: ReactNode) => void;
-  /** Proposes a change as the owner. Trine says how it ended. */
-  change: (action: Action) => Promise<Change>;
+  /** Makes a change as the owner. Trine says how it ended. */
+  change: (action: Action, secrets?: Record<string, string>) => Promise<Change>;
   /** Says how this change ends, wherever the owner is by then. */
   follow: (id: number) => void;
   signOut: () => void;
@@ -95,7 +108,14 @@ export function Provider({ gate, children }: { gate: (g: Gate) => ReactNode; chi
   const [dialog, show] = useState<ReactNode>(null);
   const [followed, setFollowed] = useState<number[]>([]);
   const timer = useRef(0);
-  const { data: status } = useAsk("status", token ? {} : null, followed.length ? 1200 : 4000);
+  const { data: status } = useAsk("status", token ? {} : null);
+  useNews(token);
+  // "5 min ago" is only true for a minute.
+  const [, draw] = useState(0);
+  useEffect(() => {
+    const timer = setInterval(() => draw((n) => n + 1), 30000);
+    return () => clearInterval(timer);
+  }, []);
 
   const say = useCallback((text: string) => {
     clearTimeout(timer.current);
@@ -113,23 +133,20 @@ export function Provider({ gate, children }: { gate: (g: Gate) => ReactNode; chi
     setLost(null);
     show(null);
   }, []);
-  useEffect(() => whenSignedOut(() => leave(true)), [leave]);
   useEffect(() => {
     // One lost request is nothing. Two seconds without an answer after it are.
-    let grace = 0;
-    const hear = (reachable: boolean) => {
-      if (reachable) {
+    let [grace, last] = [0, 0];
+    on.signedOut = () => leave(true);
+    on.answer = (reached) => {
+      if (reached) {
         clearTimeout(grace);
         grace = 0;
+        last = Date.now();
         setLost(null);
-      } else grace ||= window.setTimeout(() => setLost(lastAnswer), 2000);
+      } else grace ||= window.setTimeout(() => setLost(last), 2000);
     };
-    connection.add(hear);
-    return () => {
-      clearTimeout(grace);
-      connection.delete(hear);
-    };
-  }, []);
+    return () => clearTimeout(grace);
+  }, [leave]);
 
   if (!status)
     return gate({
@@ -152,15 +169,15 @@ export function Provider({ gate, children }: { gate: (g: Gate) => ReactNode; chi
     dialog,
     show,
     follow,
-    change: async (action) => {
-      const change = await ask("propose", { action, reason: "From the dashboard." });
-      refresh();
+    change: async (action, secrets = {}) => {
+      const change = await ask("change", { op: "propose", action, reason: "From the dashboard.", secrets });
+      void refresh();
       if (change.state === "waiting") go(link("changes", change.id));
       else follow(change.id);
       return change;
     },
     signOut: () => {
-      void ask("sign_out", {}).catch(() => {});
+      void ask("done", { op: "sign_out" }).catch(() => {});
       leave(false);
     },
   };
@@ -176,17 +193,16 @@ export function Provider({ gate, children }: { gate: (g: Gate) => ReactNode; chi
 
 /** Waits for a change to end and says so. */
 function Follow({ id, done }: { id: number; done: () => void }) {
-  const { status, say, setNotice } = useTrine();
-  const { data: change, error } = useAsk("change", { id }, 1000);
+  const { say, setNotice } = useTrine();
+  const { data: change, error } = useAsk("change", { id });
   const over = !!error || (!!change && change.state !== "running" && change.state !== "waiting");
   useEffect(() => {
     if (!over) return;
     if (change) {
-      const text = outcome(change, status);
+      const text = outcome(change);
       if (change.state === "done") say(text);
       else if (change.state !== "rejected") setNotice({ text, href: link("changes", id), bad: true });
     }
-    refresh();
     done();
   }, [over]);
   return null;

@@ -4,7 +4,7 @@ use crate::{
     args::Args,
     client::{Client, how_to_get_in, internal},
     commands::{Problem, Result, print},
-    owner::{Terminal, sign_in},
+    owner::{Owner, Terminal},
 };
 use std::{
     env,
@@ -158,10 +158,7 @@ fn let_in() -> Result<()> {
         ))
     })?;
     terminal.say("What runs as this user may then use Trine as an agent: look after apps, and ask you for the rest.\n");
-    let owner = sign_in(&mut terminal)?;
-    let done = owner.send(Request::LetIn);
-    let _ = owner.send(Request::SignOut);
-    done?;
+    Owner::with(terminal)?.client.send(Request::LetIn)?;
     Ok(())
 }
 

@@ -2,7 +2,7 @@
 use super::{
     Home, NOTES, apply,
     crash::{How, Mortal},
-    error, new_dir, propose, swap,
+    error, new_dir, propose, swap, typing,
 };
 use crate::{engine::Engine, simulated::Simulated, store::Store};
 use std::{
@@ -62,10 +62,7 @@ impl Home {
         self.status().problems
     }
     fn password(&self) -> String {
-        match self.owner(Request::BackupPassword) {
-            Reply::Secret { value } => value,
-            other => panic!("{other:?}"),
-        }
+        self.told(Action::ShowBackupPassword)
     }
     /// The ids of the app's copies that are kept there.
     fn kept(&self, app: &str, kept: Kept) -> Vec<String> {
@@ -90,10 +87,8 @@ impl Home {
         self.engine.wake().unwrap();
     }
     fn restore_box(&self, to: &str, password: &str) -> Reply {
-        self.owner(Request::RestoreBox {
-            to: to.into(),
-            password: password.into(),
-        })
+        let action = Action::RestoreBox { to: to.into() };
+        self.owner(typing(action, &[("password", password)]))
     }
 }
 
@@ -145,27 +140,26 @@ fn a_backup_can_be_restored_and_the_restore_undone() {
 }
 
 #[test]
-fn what_the_owner_alone_may_see_and_say() {
+fn what_the_owner_sees_and_says() {
     let home = home();
     assert!(!home.state_of_backup().password_saved);
     let password = home.password();
     assert_eq!(password.len(), 29, "{password}");
-    assert_eq!(
-        error(home.agent(Request::BackupPassword)).0,
-        Code::OwnerOnly
-    );
-    assert_eq!(
-        error(home.agent(Request::SavedBackupPassword)).0,
-        Code::OwnerOnly
-    );
-    let restore = Request::RestoreBox {
-        to: "/x".into(),
-        password: password.clone(),
-    };
-    assert_eq!(error(home.agent(restore)).0, Code::OwnerOnly);
-    let (code, _) = error(home.agent(propose(Action::RestoreBox)));
-    assert_eq!(code, Code::Invalid);
-    assert_eq!(home.owner(Request::SavedBackupPassword), Reply::Done);
+    let restore = || Action::RestoreBox { to: "/x".into() };
+    // An agent can only ask for these.
+    for action in [
+        Action::ShowBackupPassword,
+        Action::KeptBackupPassword,
+        restore(),
+    ] {
+        let asked = home.agent_does(action);
+        assert_eq!((asked.state, asked.told), (State::Waiting, None));
+    }
+    let typed = typing(restore(), &[("password", "x")]);
+    assert_eq!(error(home.agent(typed)).0, Code::OwnerOnly);
+    assert!(!home.state_of_backup().password_saved);
+    let kept = home.owner_does(Action::KeptBackupPassword);
+    assert_eq!(kept.state, State::Done);
     assert!(home.state_of_backup().password_saved);
     assert_eq!(home.password(), password, "it stays the same");
 }

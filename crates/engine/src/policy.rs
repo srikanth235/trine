@@ -54,6 +54,8 @@ pub struct Plan {
     pub data: Option<String>,
     /// The backup that copy has to be fetched from first.
     pub fetch: Option<String>,
+    /// The change that this takes back.
+    pub undoes: Option<u64>,
     pub preview: Preview,
 }
 #[derive(Debug, Clone)]
@@ -62,6 +64,8 @@ pub enum Target {
     Erased,
     Backup,
     RestoreBox(Box<Repository>),
+    /// No app. It is done at once.
+    Nothing,
 }
 type Result<T> = std::result::Result<T, Failure>;
 
@@ -79,30 +83,19 @@ fn no_app<T>(name: &str) -> Result<T> {
     })
 }
 
-pub fn plan(world: &World, action: &Action, by: &Actor) -> Result<Plan> {
+/// Plans a change to an app. `given` are secrets that the owner typed along with it.
+pub fn plan(
+    world: &World,
+    action: &Action,
+    by: &Actor,
+    given: &BTreeMap<String, String>,
+) -> Result<Plan> {
     let (name, manifest) = match action {
         Action::Apply { file } => {
             let manifest = read(file)?;
             (manifest.name.clone(), Some(manifest))
         }
-        Action::Start { app }
-        | Action::Stop { app }
-        | Action::Restart { app }
-        | Action::SetSecret { app, .. }
-        | Action::Restore { app, .. }
-        | Action::Remove { app }
-        | Action::Erase { app, .. } => (app.clone(), None),
-        Action::Backup => return Ok(backing_up()),
-        Action::RestoreBox => {
-            return invalid("Run `sudo trine restore-box` on the server for that.");
-        }
-        Action::ShowSecret { .. }
-        | Action::ShowBackupPassword
-        | Action::KeptBackupPassword
-        | Action::AddAgent { .. }
-        | Action::RemoveAgent { .. } => {
-            return invalid("This isn't a change to an app. Ask the owner with `in_chat`.");
-        }
+        _ => (action.app().unwrap_or_default().to_owned(), None),
     };
     let current = world.apps.get(&name);
     if let Action::Erase { backup, .. } = action {
@@ -131,9 +124,7 @@ pub fn plan(world: &World, action: &Action, by: &Actor) -> Result<Plan> {
                     target.wanted = false;
                     target.removed = true;
                 }
-                Action::SetSecret { secret, value, .. } => {
-                    set_secret(&mut target, secret, value.as_deref())?;
-                }
+                Action::SetSecret { secret, .. } => forget_secret(&mut target, secret)?,
                 Action::Restore { .. } => {
                     let Some(copy) = world.copy else {
                         return Err(Failure {
@@ -152,6 +143,9 @@ pub fn plan(world: &World, action: &Action, by: &Actor) -> Result<Plan> {
         }
     };
     names_are_free(world, &name, &target)?;
+    for (secret, value) in given {
+        type_in(&mut target, secret, value)?;
+    }
     let mut effects = effects(world, action, current, &target);
     if let Some(copy) = world.copy.filter(|_| data.is_some()) {
         effects.extend(data_goes_back(copy.at));
@@ -194,7 +188,8 @@ pub fn plan(world: &World, action: &Action, by: &Actor) -> Result<Plan> {
             undoable: undoable(action),
             asks,
         },
-        action: without_value(action),
+        undoes: None,
+        action: action.clone(),
     })
 }
 
@@ -222,7 +217,6 @@ pub fn plan_undo(world: &World, past: &Past, by: &Actor) -> Result<Plan> {
         Action::SetSecret { secret, .. } => Action::SetSecret {
             app,
             secret: secret.clone(),
-            value: None,
         },
         Action::Restore { .. } => Action::Restore {
             app,
@@ -252,6 +246,7 @@ pub fn plan_undo(world: &World, past: &Past, by: &Actor) -> Result<Plan> {
         action,
         data,
         fetch: None,
+        undoes: Some(past.id),
         preview: Preview {
             effects,
             needs_approval: needs,
@@ -262,14 +257,6 @@ pub fn plan_undo(world: &World, past: &Past, by: &Actor) -> Result<Plan> {
     })
 }
 
-/// The action as others may see it.
-pub fn without_value(action: &Action) -> Action {
-    let mut action = action.clone();
-    if let Action::SetSecret { value, .. } = &mut action {
-        *value = None;
-    }
-    action
-}
 fn undoable(action: &Action) -> bool {
     !matches!(
         action,
@@ -408,33 +395,32 @@ fn declared(mut secrets: BTreeMap<String, Held>, manifest: &Manifest) -> BTreeMa
     secrets.retain(|name, _| manifest.secrets.contains_key(name));
     secrets
 }
-fn set_secret(target: &mut App, name: &str, value: Option<&str>) -> Result<()> {
-    if !target.manifest.secrets.contains_key(name) {
-        return invalid(format!(
-            "The app's file declares no secret called \"{}\".",
-            clean(name, 48)
-        ));
+fn is_declared(target: &App, name: &str) -> Result<()> {
+    if target.manifest.secrets.contains_key(name) {
+        return Ok(());
     }
-    match value {
-        Some(value) => {
-            check_value(value)?;
-            let held = Held {
-                value: value.into(),
-                typed: true,
-            };
-            target.secrets.insert(name.into(), held);
-        }
-        // Trine makes it, or the owner is asked for it.
-        None => {
-            target.secrets.remove(name);
-        }
-    }
+    invalid(format!(
+        "The app's file declares no secret called \"{}\".",
+        clean(name, 48)
+    ))
+}
+/// Trine makes it anew, or the owner is asked for it.
+fn forget_secret(target: &mut App, name: &str) -> Result<()> {
+    is_declared(target, name)?;
+    target.secrets.remove(name);
     Ok(())
 }
-pub fn check_value(value: &str) -> Result<()> {
+/// A value from the owner.
+pub fn type_in(target: &mut App, name: &str, value: &str) -> Result<()> {
+    is_declared(target, name)?;
     if value.is_empty() || value.len() > 8192 || value.contains('\0') {
         return invalid("A secret must have between 1 and 8192 characters.");
     }
+    let held = Held {
+        value: value.into(),
+        typed: true,
+    };
+    target.secrets.insert(name.into(), held);
     Ok(())
 }
 /// Settles where each name in `uses` leads.
@@ -751,6 +737,7 @@ fn erasing(
         target: Target::Erased,
         data: None,
         fetch: None,
+        undoes: None,
         preview: Preview {
             needs_approval: if *by == Actor::Owner {
                 vec![]
@@ -764,21 +751,19 @@ fn erasing(
         app,
     })
 }
-fn backing_up() -> Plan {
-    let effect = "Copies every app into your backup. Each one is stopped for a moment.";
-    plain(Action::Backup, Target::Backup, effect)
-}
-/// A change to the box as a whole, which needs nobody's approval here.
-pub fn plain(action: Action, target: Target, effect: &str) -> Plan {
+/// Something that isn't about one app: what it does, and why the owner decides when an agent asks.
+pub fn plain(action: &Action, target: Target, by: &Actor, effect: &str, needs: &[&str]) -> Plan {
+    let needs = if *by == Actor::Owner { &[] } else { needs };
     Plan {
         app: String::new(),
-        action,
+        action: action.clone(),
         target,
         data: None,
         fetch: None,
+        undoes: None,
         preview: Preview {
             effects: vec![effect.into()],
-            needs_approval: vec![],
+            needs_approval: needs.iter().map(|need| (*need).into()).collect(),
             undoable: false,
             asks: BTreeMap::new(),
         },

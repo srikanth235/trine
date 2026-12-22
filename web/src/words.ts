@@ -1,4 +1,4 @@
-import type { Action, Actor, Change, Health, Status, Usage } from "./api";
+import type { Actor, Change, Health, Status, Usage } from "./api";
 
 export const healthWord: Record<Health, { word: string; tone: "ok" | "off" | "warn" }> = {
   healthy: { word: "Healthy", tone: "ok" },
@@ -41,65 +41,8 @@ export const plainly = (text: string) =>
 
 export const who = (by: Actor) => (by.is === "agent" ? by.name : by.is === "owner" ? "You" : "Trine");
 
-/** The main image's tag in an app file. Only for words in a list, so a rough reading is enough. */
-const tagIn = (file: string) => /^\s*image\s*=\s*"[^"@]*:([^":@/]+)/m.exec(file)?.[1];
-const verbs: Record<Action["do"], [now: string, doing: string, did: string]> = {
-  apply: ["Change", "Changing", "Changed"],
-  start: ["Start", "Starting", "Started"],
-  stop: ["Stop", "Stopping", "Stopped"],
-  restart: ["Restart", "Restarting", "Restarted"],
-  set_secret: ["Set a secret of", "Setting a secret of", "Set a secret of"],
-  restore: ["Restore", "Restoring", "Restored"],
-  remove: ["Remove", "Removing", "Removed"],
-  erase: ["Erase", "Erasing", "Erased"],
-  backup: ["Back up", "Backing up", "Backed up"],
-  restore_box: ["Bring back", "Bringing back", "Brought back"],
-  // These are done at once, so only the last is ever seen.
-  show_secret: ["Show", "Showing", "Told an agent"],
-  show_backup_password: ["Show", "Showing", "Told an agent"],
-  kept_backup_password: ["Note", "Noting", "Noted"],
-  add_agent: ["Let in", "Letting in", "Let in"],
-  remove_agent: ["Shut out", "Shutting out", "Shut out"],
-};
-/**
- * What a change is, in a few words. `name` is what to call the app. A title comes from the app
- * file, which an agent may have written, so a decision uses the plain name instead.
- */
-export function headline(c: Change, name: string) {
-  const { action, state } = c;
-  let verb = verbs[action.do];
-  let rest = "";
-  if (action.do === "apply") {
-    const [from, to] = [c.before && tagIn(c.before), tagIn(action.file)];
-    if (c.before === null) verb = ["Install", "Installing", "Installed"];
-    else if (from && to && from !== to) {
-      verb = ["Update", "Updating", "Updated"];
-      rest = " to " + to;
-    }
-  }
-  if (action.do === "backup" || action.do === "restore_box") name = "every app";
-  if (action.do === "show_secret") name = `the secret ${action.secret} of ${action.app}`;
-  if (action.do === "show_backup_password") name = "the backup password";
-  if (action.do === "kept_backup_password") name = "that you keep the backup password";
-  if (action.do === "add_agent" || action.do === "remove_agent") name = "the agent " + action.name;
-  if (c.undoes) {
-    verb = ["Undo a change to", "Undoing a change to", "Undid a change to"];
-    rest = "";
-  }
-  if (state === "running") return verb[1] + " " + name + rest;
-  if (state === "done") return verb[2] + " " + name + rest;
-  if (state === "waiting") return verb[0] + " " + name + rest;
-  if (state === "rejected") return "Asked to " + verb[0].toLowerCase() + " " + name + rest;
-  return "Tried to " + verb[0].toLowerCase() + " " + name + rest;
-}
-/**
- * What Trine's own sentences call an app. Agents may change a title at will, so it only counts when
- * it spells the name: "Uptime Kuma" for uptime-kuma. Otherwise it could say anything.
- */
-export const called = ({ name, title }: { name: string; title: string }) => (title.toLowerCase().replace(/ /g, "-") === name ? title : name);
 export function titleOf(app: string | null, status: Status) {
-  const found = status.apps.find((a) => a.name === app);
-  return found ? called(found) : (app ?? "the server");
+  return status.apps.find((a) => a.name === app)?.called ?? app ?? "the server";
 }
 export const stateWord: Record<Change["state"], string> = {
   waiting: "Waiting for you",
@@ -109,8 +52,8 @@ export const stateWord: Record<Change["state"], string> = {
   failed: "Failed",
   rejected: "Rejected",
 };
-export function outcome(c: Change, status: Status) {
-  const text = headline(c, titleOf(c.app, status));
+export function outcome(c: Change) {
+  const text = c.title;
   if (c.state === "rolled_back") return text + ". It didn’t work, so everything is as it was before.";
   if (c.state === "failed" && !c.app) return text + ". It didn’t work. Its steps say why.";
   if (c.state === "failed") return text + ". It didn’t work, and putting things back didn’t either.";

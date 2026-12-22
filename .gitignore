@@ -2,5 +2,7 @@ target/
 node_modules/
 dist/
 /build/
+# Made by `pnpm build` from crates/core/src/api.rs.
+/web/src/types.ts
 .env*
 *.log

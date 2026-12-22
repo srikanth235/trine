@@ -243,6 +243,10 @@ impl Home {
     fn approve(&self, id: u64, secrets: &[(&str, &str)]) -> Change {
         self.follow(self.owner(approve(id, secrets)))
     }
+    /// What the owner gets to see when they ask for a secret or a token.
+    fn told(&self, action: Action) -> String {
+        change(self.owner(propose(action))).told.expect("told")
+    }
     fn wait_for(&self, app: &str, health: Health) {
         let start = Instant::now();
         while self.app(app).app.health != health {
@@ -285,23 +289,35 @@ fn error(reply: Reply) -> (Code, String) {
     }
 }
 fn propose(action: Action) -> Request {
+    typing(action, &[])
+}
+fn undo(id: u64) -> Request {
+    propose(Action::Undo { id })
+}
+fn typed(secrets: &[(&str, &str)]) -> BTreeMap<String, String> {
+    secrets
+        .iter()
+        .map(|(name, value)| ((*name).into(), (*value).into()))
+        .collect()
+}
+/// What the owner does when they type a secret at once.
+fn typing(action: Action, secrets: &[(&str, &str)]) -> Request {
     Request::Propose {
         action,
         reason: "A test.".into(),
-    }
-}
-fn undo(id: u64) -> Request {
-    Request::Undo {
-        id,
-        reason: "A test.".into(),
+        secrets: typed(secrets),
     }
 }
 fn approve(id: u64, secrets: &[(&str, &str)]) -> Request {
-    let secrets: BTreeMap<_, _> = secrets
-        .iter()
-        .map(|(name, value)| ((*name).into(), (*value).into()))
-        .collect();
-    Request::Approve { id, secrets }
+    Request::Approve {
+        id,
+        allows: None,
+        secrets: typed(secrets),
+    }
+}
+fn show(app: &str, secret: &str) -> Action {
+    let (app, secret) = (app.into(), secret.into());
+    Action::ShowSecret { app, secret }
 }
 pub fn apply(file: &str) -> Action {
     Action::Apply { file: file.into() }
@@ -370,11 +386,8 @@ fn a_day_with_an_agent_through_the_socket() {
     };
     let agent = access.agent_token.as_str();
     assert_eq!(error(ask("wrong", Request::Status)).0, Code::SignIn);
-    assert_eq!(
-        error(ask(agent, Request::BackupPassword)).0,
-        Code::OwnerOnly
-    );
-    match ask(agent, Request::Catalog) {
+    assert_eq!(error(ask(agent, Request::WakeTest)).0, Code::OwnerOnly);
+    match ask(agent, Request::Catalog { name: None }) {
         Reply::Catalog { apps } => {
             assert_eq!(apps.len(), 1);
             assert!(!apps[0].installed);
@@ -400,6 +413,7 @@ fn a_day_with_an_agent_through_the_socket() {
         agent,
         Request::Logs {
             app: "notes".into(),
+            service: None,
             lines: 50,
         },
     ) else {
@@ -490,19 +504,20 @@ fn the_owner_approves_reach_and_types_secrets() {
 
     let id = waiting.id;
     assert_eq!(error(home.agent(approve(id, &[]))).0, Code::OwnerOnly);
+    let typed = &[("password", "known to the agent")];
+    assert_eq!(error(home.agent(approve(id, typed))).0, Code::OwnerOnly);
     let (code, message) = error(home.owner(approve(id, &[])));
     assert_eq!(code, Code::Invalid);
     assert!(message.contains("`password`"), "{message}");
     let done = home.approve(id, &[("password", "correct horse")]);
     assert_eq!(done.state, State::Done, "{done:#?}");
 
-    let reveal = Request::Reveal {
-        app: "mail".into(),
-        secret: "password".into(),
-    };
-    assert_eq!(error(home.agent(reveal.clone())).0, Code::OwnerOnly);
-    let value = "correct horse".into();
-    assert_eq!(home.owner(reveal), Reply::Secret { value });
+    let reveal = show("mail", "password");
+    assert_eq!(
+        error(home.agent(propose(reveal.clone()))).0,
+        Code::OwnerOnly
+    );
+    assert_eq!(home.told(reveal), "correct horse");
 }
 
 #[test]

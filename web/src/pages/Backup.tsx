@@ -1,23 +1,21 @@
-import { useState } from "react";
-import { ask, type Status } from "../api";
+import type { BackupState } from "../api";
 import { glyphs } from "../art";
 import { link } from "../route";
-import { refresh, useTrine } from "../state";
-import { Button, CopyButton, Glyph, Question, Says } from "../ui";
+import { Secret } from "../secret";
+import { useTrine } from "../state";
+import { Button, Glyph, Question } from "../ui";
 import { list, when } from "../words";
-
-type State = NonNullable<Status["backup"]>;
 
 /** Stays at the top until the owner says that they kept the password. */
 export function KeepPassword() {
-  const { status, show } = useTrine();
+  const { status, show, change } = useTrine();
   if (!status.backup || status.backup.password_saved) return null;
   return (
     <section className="needs-you" aria-labelledby="keep-password">
       <h2 id="keep-password">Keep your backup password</h2>
       <p>
-        Your backups are locked with it. Write it down, or put it in a password manager that isn’t on this server. Without it, a new server can’t bring your apps
-        back, and nobody can get it back for you.
+        Your backups are locked with it. Write it down, or put it in a password manager that isn’t on this server. Without it, a new server can’t bring your
+        apps back, and nobody can get it back for you.
       </p>
       <Password />
       <div className="actions">
@@ -29,10 +27,7 @@ export function KeepPassword() {
                 title="Did you keep it somewhere else?"
                 body="If this server is lost and you don’t have the password, the backup is of no use."
                 word="Yes, I have it"
-                run={async () => {
-                  await ask("saved_backup_password", {});
-                  refresh();
-                }}
+                run={() => change({ do: "kept_backup_password" })}
               />,
             )
           }
@@ -44,39 +39,7 @@ export function KeepPassword() {
   );
 }
 
-function Password() {
-  const [value, setValue] = useState<string | null>(null);
-  const [error, setError] = useState("");
-  const reveal = async () => (await ask("backup_password", {})).value;
-  return (
-    <div className="line secret">
-      <span>
-        <strong>Backup password</strong>
-        {value !== null && <code className="shown">{value}</code>}
-        {error && (
-          <small className="warn">
-            <Says>{error}</Says>
-          </small>
-        )}
-      </span>
-      <Button
-        aria-label={(value === null ? "Reveal" : "Hide") + " the backup password"}
-        onClick={async () => {
-          setError("");
-          if (value !== null) return setValue(null);
-          try {
-            setValue(await reveal());
-          } catch (e) {
-            setError((e as Error).message);
-          }
-        }}
-      >
-        {value === null ? "Reveal" : "Hide"}
-      </Button>
-      <CopyButton text={reveal} label="Copy the backup password" />
-    </div>
-  );
-}
+const Password = () => <Secret name="Backup password" what="the backup password" by={{ do: "show_backup_password" }} />;
 
 export function Backup() {
   const { status } = useTrine();
@@ -89,7 +52,7 @@ export function Backup() {
     );
   return <Card backup={status.backup} />;
 }
-function Card({ backup }: { backup: State }) {
+function Card({ backup }: { backup: BackupState }) {
   const { status, change, lost, setNotice } = useTrine();
   const skipped = Object.entries(backup.skipped).map(([name, why]) => (status.apps.find((a) => a.name === name)?.title ?? name) + ": " + why);
   const wrong = backup.failed !== null || skipped.length > 0;
