@@ -198,6 +198,9 @@ fn the_same_over_mcp() {
     assert!(text.contains("needs no approval"), "{text}");
     let (error, text, data) = mcp.call("apply", json!({"file": file, "why": "Wanted"}));
     assert!(!error && data["state"] == "done", "{text}");
+    assert!(text.contains("Tell the owner: Sign in as admin."), "{text}");
+    let (_, _, data) = mcp.call("changes", json!({"app": "notes"}));
+    assert!(data["changes"][0]["action"].get("file").is_none());
     let (_, text, data) = mcp.call("status", json!({}));
     assert!(text.contains("notes  healthy") && data["apps"][0]["health"] == "healthy");
     let (_, _, data) = mcp.call("app", json!({"app": "notes"}));

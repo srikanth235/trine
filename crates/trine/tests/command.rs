@@ -261,7 +261,7 @@ fn mcp_mistakes_are_told_so_that_a_model_can_correct_them() {
     assert!(error && text == "`why` is missing.");
     let (error, text, data) = mcp.call("run", json!({"app": "x", "do": "stop", "why": "Asked"}));
     assert!(!error && text.contains("`wait` with id 7"), "{text}");
-    assert_eq!(data, change("waiting"));
+    assert_eq!(data["state"], "waiting");
     let unknown = mcp.ask("tools/call", json!({"name": "approve", "arguments": {}}));
     assert_eq!(unknown["error"]["code"], -32602);
     let unknown = mcp.ask("resources/list", json!({}));

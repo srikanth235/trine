@@ -28,6 +28,7 @@ After a start it has 3 minutes for that.
 before the trouble began, and tell the owner what is lost since. If that one is bad too, take the one before it.
 A copy brings the file of its time along, with the old `memory` and versions. If it fails for a reason that you had
 fixed since, such as too little memory, it is put back: tell the owner, because Trine can't restore the data alone.
+With no copy from before the damage, change nothing more and tell the owner: another try can make it worse.
 
 **Undo or fix forward?** Undo when the owner needs the app now, when you don't know the reason, or when data may be
 harmed. Fix forward when the logs name one setting.

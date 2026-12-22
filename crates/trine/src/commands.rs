@@ -184,7 +184,7 @@ fn ending(client: &Client, change: &Change) -> String {
             as_before(client, app)
         ),
         State::Failed => format!(
-            "It didn't work, and putting things back didn't either. {app} needs a look now: trine app {app}\n"
+            "It didn't work, and {app} needs a look now. The steps above say why. Then: trine app {app}\n"
         ),
         State::Rejected => {
             "Turned down. Leave it, unless the owner asks for something else.\n".into()
@@ -202,7 +202,7 @@ pub fn as_before(client: &Client, app: &str) -> String {
     }
 }
 /// Saves the caller from asking for the app right after.
-fn done(client: &Client, change: &Change) -> String {
+pub fn done(client: &Client, change: &Change) -> String {
     let mut out = String::from("Done.");
     let app = change.app.clone().unwrap_or_default();
     if let Ok(Reply::App(detail)) = client.send(Request::App { app }) {

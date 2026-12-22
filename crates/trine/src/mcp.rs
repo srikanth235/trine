@@ -5,7 +5,7 @@
 use crate::{
     advice,
     client::{Client, NO_TOKEN, Result, dashboard, unexpected},
-    commands::{as_before, not_in_catalog},
+    commands::{as_before, done, not_in_catalog},
     show,
 };
 use serde_json::{Map, Value, json};
@@ -402,6 +402,11 @@ fn both(reply: Reply) -> Result<(Value, String)> {
         // The same as `file`, which is what gets edited.
         data.as_object_mut().map(|d| d.remove("manifest"));
     }
+    for list in ["changes", "waiting"] {
+        if let Some(list) = data.get_mut(list).and_then(Value::as_array_mut) {
+            list.iter_mut().for_each(without_files);
+        }
+    }
     Ok((data, text))
 }
 fn catalog(client: &Client, name: Option<String>) -> Result<(Value, String)> {
@@ -429,7 +434,7 @@ fn follow(client: &Client, change: Change) -> Result<(Value, String)> {
     let id = change.id;
     let app = change.app.as_deref().unwrap_or("the app");
     let next = match change.state {
-        State::Done => format!("Check {app} with `app`, and tell the owner."),
+        State::Done => done(client, &change).trim_end().into(),
         State::Waiting => format!(
             "Nothing has happened yet. Tell the owner what you want and why, and to decide at {}. Don't look for a way around it. Then call `wait` with id {id}.",
             dashboard()
@@ -440,12 +445,24 @@ fn follow(client: &Client, change: Change) -> Result<(Value, String)> {
             as_before(client, app)
         ),
         State::Failed => format!(
-            "It didn't work, and putting things back didn't either. {app} needs a look now: `app` and `logs`."
+            "It didn't work, and {app} needs a look now. The steps say why. Then: `app` and `logs`."
         ),
         State::Rejected => {
             "Turned down. Leave it, unless the owner asks for something else.".into()
         }
     };
     let text = format!("{}{next}\n", show::change(&change));
-    Ok((json!(Reply::Change(change)), text))
+    let mut data = json!(Reply::Change(change));
+    without_files(&mut data);
+    Ok((data, text))
+}
+/// Some clients show a model the data and not the text. An app file for each change in a list
+/// would bury the rest. `changes` with an id has them.
+fn without_files(change: &mut Value) {
+    if let Some(change) = change.as_object_mut() {
+        change.remove("before");
+        if let Some(action) = change.get_mut("action").and_then(Value::as_object_mut) {
+            action.remove("file");
+        }
+    }
 }
