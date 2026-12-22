@@ -60,8 +60,10 @@ impl Record {
         Key::load()?.encrypt(self, data)
     }
     pub fn read(self, path: &str) -> io::Result<Vec<u8>> {
-        let bytes = private(Path::new(path), MAX + OVERHEAD)?;
-        Key::load()?.decrypt(self, &bytes)
+        self.read_with(path, &Key::load()?)
+    }
+    pub fn read_with(self, path: &str, key: &Key) -> io::Result<Vec<u8>> {
+        key.decrypt(self, &private(Path::new(path), MAX + OVERHEAD)?)
     }
 }
 
@@ -91,7 +93,7 @@ fn private(path: &Path, limit: usize) -> io::Result<Vec<u8>> {
     Ok(data)
 }
 
-struct Key(Vec<u8>);
+pub struct Key(Vec<u8>);
 
 impl Drop for Key {
     fn drop(&mut self) {
@@ -107,7 +109,15 @@ impl Key {
         }
         Ok(key)
     }
-    fn load() -> io::Result<Self> {
+    /// Reads a raw key, such as the copy kept in backups.
+    pub fn open(path: &str) -> io::Result<Self> {
+        Self::new(private(Path::new(path), 32)?)
+    }
+    pub fn bytes(&self) -> &[u8] {
+        &self.0
+    }
+    /// This Pi's key.
+    pub fn load() -> io::Result<Self> {
         if let Some(dir) = std::env::var_os("CREDENTIALS_DIRECTORY") {
             return Self::new(private(&Path::new(&dir).join("trine-store"), 32)?);
         }

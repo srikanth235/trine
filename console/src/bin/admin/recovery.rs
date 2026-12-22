@@ -7,7 +7,7 @@ const ADMIN: &str = "/etc/trine/key";
 const EXPORT: &str = "/var/lib/trine-export";
 use trine_control::{
     environment::{self, VAULT},
-    vault::Record,
+    vault::{Key, Record},
 };
 
 pub fn store(value: &Value) -> Result {
@@ -43,14 +43,19 @@ pub fn seal_store() -> Result {
     }
     verify_store()
 }
-const FILES: [&str; 6] = [
+const FILES: [&str; 5] = [
     "trine.toml",
     "control.db",
     "admin.key",
     "accounts.json",
-    "secrets.enc",
     "paused.json",
 ];
+const SECRETS: &str = "secrets.enc";
+/// The key that opens `secrets.enc`. The live copy is sealed to this Pi, so without this one
+/// a new Pi couldn't read the settings. Restic encrypts it with the rest of the snapshot.
+const STORE_KEY: &str = "store.key";
+/// Settings from snapshots older than `secrets.enc`.
+const PLAIN: &str = "secrets.json";
 
 fn checked(path: &str, uid: u32) -> Result {
     let m = fs::symlink_metadata(path)?;
@@ -91,12 +96,6 @@ fn validate(root: &str) -> Result {
     if !hex(fs::read_to_string(format!("{root}/admin.key"))?.trim(), 64) {
         return Err("Invalid controller credential".into());
     }
-    let secrets: Value =
-        serde_json::from_slice(&Record::Settings.read(&format!("{root}/secrets.enc"))?)?;
-    if !secrets.is_object() {
-        return Err("Invalid application secret store".into());
-    }
-    trine_control::settings::validate(&secrets, &manifest)?;
     let paused: Vec<u8> = serde_json::from_slice(&fs::read(format!("{root}/paused.json"))?)?;
     if paused.iter().any(|id| manifest.app(*id).is_none()) {
         return Err("Unknown paused VM".into());
@@ -108,6 +107,32 @@ fn validate(root: &str) -> Result {
         "Controller valid, {} policies, {events} events, credentials and pause list verified",
         manifest.apps.len()
     );
+    Ok(())
+}
+/// Opens the settings in `root` with the key saved beside them. Snapshots without one need
+/// the key of the Pi that made them.
+fn validate_secrets(root: &str) -> Result {
+    let plain = format!("{root}/{PLAIN}");
+    let data = if Path::new(&plain).try_exists()? {
+        checked(&plain, 0)?;
+        fs::read(plain)?
+    } else {
+        let saved = format!("{root}/{STORE_KEY}");
+        let key = if Path::new(&saved).try_exists()? {
+            Key::open(&saved)?
+        } else {
+            Key::load()?
+        };
+        Record::Settings.read_with(&format!("{root}/{SECRETS}"), &key)?
+    };
+    let secrets: Value =
+        serde_json::from_slice(&data).map_err(|_| "Invalid application secret store")?;
+    if !secrets.is_object() {
+        return Err("Invalid application secret store".into());
+    }
+    let manifest = Manifest::parse(&fs::read_to_string(format!("{root}/trine.toml"))?)?;
+    trine_control::settings::validate(&secrets, &manifest)?;
+    println!("Application settings opened and verified");
     Ok(())
 }
 pub fn capture(m: &Manifest) -> Result {
@@ -122,10 +147,11 @@ pub fn capture(m: &Manifest) -> Result {
         (CONF, "trine.toml"),
         (ADMIN, "admin.key"),
         (ACCOUNTS, "accounts.json"),
-        (VAULT, "secrets.enc"),
+        (VAULT, SECRETS),
     ] {
         atomic(&format!("{STAGE}/{dst}"), &fs::read(src)?, 0o600)?;
     }
+    atomic(&format!("{STAGE}/{STORE_KEY}"), Key::load()?.bytes(), 0o600)?;
     let paused = m
         .apps
         .iter()
@@ -137,7 +163,8 @@ pub fn capture(m: &Manifest) -> Result {
         &serde_json::to_vec(&paused)?,
         0o600,
     )?;
-    validate(STAGE)
+    validate(STAGE)?;
+    validate_secrets(STAGE)
 }
 pub fn recover_control(id: &str) -> Result {
     if !hex(id, 64) {
@@ -152,25 +179,21 @@ pub fn recover_control(id: &str) -> Result {
     fs::set_permissions(&tmp, fs::Permissions::from_mode(0o700))?;
     let result = (|| -> Result {
         let listing = restic(&["ls", "--json", id])?;
-        let sealed = listing
+        let held = listing
             .lines()
             .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-            .any(|row| row["path"] == format!("{STAGE}/secrets.enc"));
-        for f in FILES {
-            if f == "secrets.enc" && !sealed {
-                let old = restic_cmd()
-                    .args(["dump", id, &format!("{STAGE}/secrets.json")])
-                    .output()?;
-                if !old.status.success() {
-                    return Err("Missing application settings".into());
-                }
-                atomic(
-                    &format!("{tmp}/{f}"),
-                    &Record::Settings.seal(&old.stdout)?,
-                    0o600,
-                )?;
-                continue;
-            }
+            .filter_map(|row| {
+                row["path"]
+                    .as_str()?
+                    .strip_prefix(&format!("{STAGE}/"))
+                    .map(String::from)
+            })
+            .collect::<Vec<_>>();
+        let extra = [SECRETS, STORE_KEY, PLAIN];
+        for f in FILES
+            .into_iter()
+            .chain(extra.into_iter().filter(|f| held.iter().any(|h| h == f)))
+        {
             let file = File::options()
                 .create_new(true)
                 .write(true)
@@ -186,8 +209,33 @@ pub fn recover_control(id: &str) -> Result {
             file.sync_all()?;
         }
         validate(&tmp)?;
+        let secrets = validate_secrets(&tmp);
         fs::rename(&tmp, &dir)?;
         println!("Recovered in {dir}. Live state unchanged.");
+        match secrets {
+            // The rest of the recovery is still good, so keep it.
+            Err(e) => eprintln!(
+                "Warning: this snapshot's application settings could not be opened ({e}). \
+                 It may need the key of the Pi that made it. Enter shared secrets and app variables again."
+            ),
+            Ok(()) if Path::new(&format!("{dir}/{PLAIN}")).try_exists()? => {
+                println!(
+                    "To use its settings on a new Pi, run as root:\n  \
+                     head -c 32 /dev/urandom | systemd-creds encrypt --name=trine-store - /etc/trine/app-store.cred\n  \
+                     install -m 600 {dir}/{PLAIN} /etc/trine/app-secrets.json\n  \
+                     {} seal-store\nThen delete both copies of {PLAIN}.",
+                    std::env::current_exe()?.display()
+                )
+            }
+            Ok(()) if Path::new(&format!("{dir}/{STORE_KEY}")).try_exists()? => println!(
+                "To use its settings on a new Pi, run as root:\n  \
+                 systemd-creds encrypt --name=trine-store {dir}/{STORE_KEY} /etc/trine/app-store.cred\n  \
+                 install -m 600 {dir}/{SECRETS} {VAULT}\n  \
+                 {} verify-store\nThen delete {dir}/{STORE_KEY}.",
+                std::env::current_exe()?.display()
+            ),
+            Ok(()) => (),
+        }
         Ok(())
     })();
     if result.is_err() {
