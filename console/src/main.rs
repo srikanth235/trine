@@ -21,7 +21,11 @@ use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{UnixListener, UnixStream},
 };
-use trine_control::{listener, manifest::Manifest, mem, valid};
+use trine_control::{
+    listener,
+    manifest::{BOOT_BUDGET_MIB, Manifest},
+    mem, valid,
+};
 const HOST: &str = "127.0.0.1:4176";
 const ORIGIN: &str = "http://127.0.0.1:4176";
 struct App {
@@ -261,6 +265,83 @@ fn record_sample(db: &Connection, minute: i64, host: u64, workers: u64) -> rusql
     )?;
     tx.commit()
 }
+/// Adds a finished job or backup to the activity list once.
+fn record_result(db: &Connection, at: &Value, action: &str, vm: &Value, ok: bool) {
+    let Some(at) = at.as_i64() else { return };
+    if let Err(e) = db.execute(
+        "INSERT INTO events(vm,action,result,at) SELECT ?1,?2,?3,?4
+         WHERE NOT EXISTS(SELECT 1 FROM events WHERE action=?2 AND at=?4)",
+        params![vm.as_i64(), action, if ok { "ok" } else { "error" }, at],
+    ) {
+        eprintln!("Activity: {e}");
+    }
+}
+fn record_work(db: &Connection, task: Option<&Value>, backup: Option<&Value>) {
+    if let Some(task) = task
+        && let Some(kind) = task["kind"].as_str()
+        && matches!(task["phase"].as_str(), Some("complete" | "failed"))
+    {
+        record_result(
+            db,
+            &task["at"],
+            kind,
+            &task["id"],
+            task["phase"] == "complete",
+        );
+    }
+    if let Some(backup) = backup {
+        match backup["phase"].as_str() {
+            Some("complete") => record_result(db, &backup["last"], "backup", &Value::Null, true),
+            Some("failed") => {
+                record_result(db, &backup["started"], "backup", &backup["slot"], false)
+            }
+            _ => {}
+        }
+    }
+}
+fn read_json(file: &str) -> Option<Value> {
+    serde_json::from_slice(&fs::read(file).ok()?).ok()
+}
+const TASK: &str = "/var/lib/trine-control/job.json";
+const BACKUP: &str = "/var/lib/trine-control/status.json";
+#[test]
+fn finished_work_is_listed_once() -> rusqlite::Result<()> {
+    let db = database(":memory:")?;
+    let done = json!({"phase":"complete","kind":"restore","id":3,"at":100});
+    let failed = json!({"phase":"failed","started":90,"slot":4});
+    for _ in 0..3 {
+        record_work(&db, Some(&done), Some(&failed));
+        record_work(
+            &db,
+            Some(&json!({"phase":"running","kind":"undo","id":3,"at":101})),
+            None,
+        );
+        record_work(
+            &db,
+            Some(&json!({"phase":"complete","message":"old","at":1})),
+            None,
+        );
+    }
+    let rows = db
+        .prepare("SELECT vm,action,result,at FROM events ORDER BY at")?
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, u8>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, u64>(3)?,
+            ))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    assert_eq!(
+        rows,
+        [
+            (4, "backup".into(), "error".into(), 90),
+            (3, "restore".into(), "ok".into(), 100)
+        ]
+    );
+    Ok(())
+}
 fn history(db: &Connection) -> rusqlite::Result<Vec<Value>> {
     db.prepare("SELECT MAX(at), MAX(host), MAX(workers) FROM samples GROUP BY at/10 ORDER BY 1")?
         .query_map([],|r|Ok(json!({"time":r.get::<_,u64>(0)?*60000,"host":r.get::<_,u64>(1)?,"workers":r.get::<_,u64>(2)?})))?.collect()
@@ -279,12 +360,11 @@ async fn collect(a: Shared) {
                 .unwrap_or_default()
                 .as_secs()
                 / 60;
-            if let Err(e) = record_sample(
-                &a.db.lock().unwrap(),
-                minute as i64,
-                total.saturating_sub(available),
-                workers,
-            ) {
+            let db = a.db.lock().unwrap();
+            record_work(&db, read_json(TASK).as_ref(), read_json(BACKUP).as_ref());
+            if let Err(e) =
+                record_sample(&db, minute as i64, total.saturating_sub(available), workers)
+            {
                 eprintln!("Memory sample: {e}");
             }
         }
@@ -317,15 +397,12 @@ async fn state(State(a): State<Shared>) -> ResultJson {
         discover(&db, &fresh).map_err(internal)?;
         *current = fresh;
     }
-    let read = |file: &str| {
-        fs::read(file)
-            .ok()
-            .and_then(|buf| serde_json::from_slice::<Value>(&buf).ok())
-    };
-    let snapshots = read("/var/lib/trine-control/snapshots.json");
-    let task = read("/var/lib/trine-control/job.json");
-    let catalog = read("/etc/trine/catalog.json");
-    let network = read("/var/lib/trine-control/network.json");
+    let snapshots = read_json("/var/lib/trine-control/snapshots.json");
+    let task = read_json(TASK);
+    let backup = read_json(BACKUP);
+    let catalog = read_json("/etc/trine/catalog.json");
+    let network = read_json("/var/lib/trine-control/network.json");
+    record_work(&db, task.as_ref(), backup.as_ref());
     let vms = db
         .prepare("SELECT id,name FROM vms ORDER BY id")
         .map_err(internal)?
@@ -346,15 +423,12 @@ async fn state(State(a): State<Shared>) -> ResultJson {
         .map_err(internal)?
         .collect::<rusqlite::Result<Vec<_>>>()
         .map_err(internal)?;
-    let events=db.prepare("SELECT name,action,result,at FROM events JOIN vms ON vms.id=events.vm ORDER BY events.id DESC LIMIT 40").map_err(internal)?.query_map([],|r|Ok(json!({"name":r.get::<_,String>(0)?,"action":r.get::<_,String>(1)?,"result":r.get::<_,String>(2)?,"at":r.get::<_,u64>(3)?}))).map_err(internal)?.collect::<rusqlite::Result<Vec<_>>>().map_err(internal)?;
+    let events=db.prepare("SELECT name,action,result,at FROM events LEFT JOIN vms ON vms.id=events.vm ORDER BY at DESC,events.id DESC LIMIT 40").map_err(internal)?.query_map([],|r|Ok(json!({"name":r.get::<_,Option<String>>(0)?,"action":r.get::<_,String>(1)?,"result":r.get::<_,String>(2)?,"at":r.get::<_,u64>(3)?}))).map_err(internal)?.collect::<rusqlite::Result<Vec<_>>>().map_err(internal)?;
     let temp = fs::read_to_string("/sys/class/thermal/thermal_zone0/temp")
         .ok()
         .and_then(|s| s.trim().parse::<u32>().ok());
-    let backup = fs::read("/var/lib/trine-control/status.json")
-        .ok()
-        .and_then(|v| serde_json::from_slice::<Value>(&v).ok());
     Ok(Json(
-        json!({"history":history(&db).map_err(internal)?,"task":task,"working":working,"network":network,"catalog":catalog,"snapshots":snapshots,"schedule":current.backups,"backup":backup,"total":total,"available":available,"vms":vms,"events":events,"temp":temp}),
+        json!({"history":history(&db).map_err(internal)?,"task":task,"working":working,"network":network,"catalog":catalog,"snapshots":snapshots,"schedule":current.backups,"backup":backup,"budget":BOOT_BUDGET_MIB,"total":total,"available":available,"vms":vms,"events":events,"temp":temp}),
     ))
 }
 async fn create(State(a): State<Shared>, Json(v): Json<Value>) -> ResultJson {
@@ -474,7 +548,7 @@ async fn asset(Path(name): Path<String>) -> Response {
     let mime = match name.as_str() {
         "app.js" => "text/javascript",
         "app.css" => "text/css",
-        "dusk.svg" => "image/svg+xml",
+        "sans.woff2" | "serif.woff2" => "font/woff2",
         "index.html" => "text/html; charset=utf-8",
         _ => return StatusCode::NOT_FOUND.into_response(),
     };

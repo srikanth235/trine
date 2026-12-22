@@ -78,6 +78,8 @@ pub struct Manifest {
     pub apps: Vec<App>,
     pub backups: Backups,
 }
+/// Memory the apps that start at boot may be promised together.
+pub const BOOT_BUDGET_MIB: u32 = 3072;
 fn normal_weight() -> u16 {
     100
 }
@@ -168,9 +170,11 @@ impl Manifest {
             .filter(|a| a.autostart)
             .map(|a| a.limit_mib)
             .sum::<u32>()
-            > 3072
+            > BOOT_BUDGET_MIB
         {
-            return Err("autostart budgets exceed 3072 MiB on this Pi".into());
+            return Err(format!(
+                "autostart budgets exceed {BOOT_BUDGET_MIB} MiB on this Pi"
+            ));
         }
         Ok(m)
     }
