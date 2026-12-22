@@ -1,7 +1,7 @@
 # How Trine works
 
 Trine turns a Linux box into a home server that an AI agent looks after. You chat with the agent
-you already use: Claude Code, OpenCode, Pi or another. It installs, updates, checks and repairs.
+you already use: Claude Code, Codex, OpenCode, Pi or another. It installs, updates, checks and repairs.
 Trine is what makes that safe, and what keeps apps running when no agent is around.
 
 Trine has no chat and no agent of its own.
@@ -11,8 +11,8 @@ Trine has no chat and no agent of its own.
 1. **Everything that alters the box is a change.** It is proposed, approved if it has to be, saved
    against, applied, checked, and then kept or undone. It is on record with who did it and why.
 2. **An agent can't do harm that can't be undone.** What can be undone, it does by itself. What
-   can't, or what widens what an app can reach, the owner approves in the dashboard. That is
-   outside the chat, so an agent can't approve its own work.
+   can't, or what widens what an app can reach, the owner approves: in the dashboard, or with a
+   code from their phone. Both are outside the chat, so an agent can't approve its own work.
 3. **Apps don't trust each other, and the box doesn't trust apps.** Each app is a microVM without a
    network card. It reaches only what its file lists.
 4. **Restarts and backups never need an AI.** Neither does undoing a change that didn't work. An
@@ -44,9 +44,27 @@ owner ── browser ── trine web ───┘                              
                                        internet ── outbound proxy ──────┘
 ```
 
-The engine trusts nobody because of where they connect from. Each request has a token: the owner's,
-from signing in with a password, or an agent's, which has a name. A person or an agent with root on
-the box can do anything; Trine's limits are for agents without it.
+A person or an agent with root on the box can do anything; Trine's limits are for agents without it.
+
+## Who is asking
+
+| Who | How the engine knows |
+|---|---|
+| The owner | A session, from signing in with the password |
+| An agent on the box | The user it runs as, which the kernel tells for each connection to `engine.sock`. The owner has let that user in |
+| An agent elsewhere | A token of its own. Over SSH it needs none, because `trine mcp` then runs on the box |
+
+`trine connect-agents` asks the password, lets in the user who runs it, and adds `trine mcp --as NAME`
+to that user's agents with the agents' own `mcp add`. In the record they are `claude@ana` or
+`codex@ana`. The user is certain. The name before it is what the program says of itself, and earns it
+nothing: every program of a user who is let in may do what an agent may, and the limits on how much
+count for the user.
+
+This only holds on the engine's own socket. What comes over HTTP all arrives from the web server's
+user, so there only a session or a token counts. Root can't be let in as an agent.
+
+A user who can read the owner's browser or password is as good as the owner. So is one with `sudo`.
+Agents are best run as a user without either.
 
 ## What an agent may do
 
@@ -64,7 +82,31 @@ the box can do anything; Trine's limits are for agents without it.
 
 A change that needs approval waits; nothing of it happens before.
 
-An agent never sees the value of a secret. Known values are cut out of logs and errors.
+### Approving from the chat
+
+The owner often isn't at the dashboard but in a chat, on their phone. When messages are on, the one
+about a waiting change says what it does, in Trine's words, and has a code of six digits. The owner
+types it in the chat, and the agent gives it to Trine (`approve`, or `trine approve ID --code CODE`).
+An agent that has the code has it from the owner, as long as only the owner can read the messages.
+
+- A code is for one change, as it was described. When the change would do something else by now, it is
+  asked again with a new code.
+- It works once, for a day. After 5 wrong ones only the dashboard approves that change, and after 10
+  in a day any change.
+- There is none for a change that needs a typed secret, or whose effects are too long for a message.
+- Only the owner sees or sets the address, `trine messages` or the Agents page. A new address ends
+  all codes. The engine keeps it where only root reads.
+
+What this doesn't stop: an agent that can read the messages can read the codes. That is so when it
+knows the address, or when the phone's notifications are also shown on the computer it runs on and it
+can see that screen. And a message is short. Who wants to see the whole file reads the dashboard.
+
+No reply of Trine's gives an agent the value of a secret, and known values are cut out of logs and
+errors. That is no wall against what an agent decides to run. For an app without network access and
+without a secret that the owner typed, an agent may change the command, environment and files by
+itself, and so have the app print a generated secret in a form that isn't recognised, or show it on
+its page. Changing how an app runs needs the owner once it has a typed secret, or another app is
+connected to it.
 
 ## A change
 
@@ -76,6 +118,14 @@ An agent never sees the value of a secret. Known values are cut out of logs and 
 5. If it isn't healthy, the previous file, images and data come back and are checked too.
 
 If the engine is killed at any point, it finishes or undoes what it was doing when it starts again.
+
+Of the copies that changes made, the 5 newest are kept for each app, and for a week also the first
+of each day (UTC). So a run of changes can't push out the data from before that day. What an app
+saved earlier on the same day can still be lost that way, and after a week so can the rest: copies
+are not a backup.
+
+Erasing a removed app deletes its data and copies on the box. What the backup has of it stays until
+the owner approves an erase with `--backup`, which also works for an app that was erased before.
 
 ## Backups
 
@@ -111,16 +161,14 @@ Restic runs with the lowest priority. The password reaches it through a pipe.
 ## When restarting doesn't help
 
 Trine restarts apps by itself, without AI. When that isn't enough, it can start the owner's own
-agent on the box, and it can send a message. Both are off until `/etc/trine/config.toml` says so,
-which only root can change:
+agent on the box, and it can send a message. Both are off until the owner turns them on: messages
+with `trine messages new` or on the dashboard, and the agent in `/etc/trine/config.toml`, which only
+root can change:
 
 ```toml
 [wake]
 user = "ana"      # an ordinary user, signed in to the tool. Never root
 run = "claude"    # or "opencode", "pi", or command = ["program", "argument"]
-
-[notify]
-url = "https://ntfy.sh/a-long-name-nobody-guesses"
 ```
 
 `trine wake --test` tries both. `trine dev --wake` has a pretend agent, and `--notify URL` sends its

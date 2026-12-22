@@ -1,5 +1,6 @@
 //! Tests of the whole engine on the simulated machine.
 mod backup;
+mod codes;
 mod crash;
 mod policy;
 mod rules;
@@ -171,7 +172,21 @@ impl Home {
     }
     fn ask(&self, token: &str, request: Request) -> Reply {
         let token = token.into();
-        self.engine.handle(Envelope { token, request }, 1000)
+        let envelope = Envelope {
+            token,
+            agent: None,
+            request,
+        };
+        self.engine.handle(envelope, 1000)
+    }
+    /// A program on the engine's own socket, without a token.
+    fn as_user(&self, uid: u32, agent: &str, request: Request) -> Reply {
+        let envelope = Envelope {
+            token: String::new(),
+            agent: Some(agent.into()),
+            request,
+        };
+        self.engine.handle(envelope, uid)
     }
     pub fn owner(&self, request: Request) -> Reply {
         self.ask(&self.owner, request)
@@ -306,8 +321,8 @@ fn a_day_with_an_agent_through_the_socket() {
     std::fs::create_dir_all(&paths.apps).unwrap();
     std::fs::write(paths.apps.join("notes.toml"), NOTES).unwrap();
     std::fs::write(paths.apps.join("broken.toml"), "name = 1").unwrap();
-    let access = crate::prepare_dev(&paths).unwrap();
-    let again = crate::prepare_dev(&paths).unwrap();
+    let access = crate::prepare_dev(&paths, None).unwrap();
+    let again = crate::prepare_dev(&paths, None).unwrap();
     assert_eq!(access.agent_token, again.agent_token);
 
     let host = Arc::new(Simulated::with_pace(&paths, 0.0));
@@ -334,7 +349,12 @@ fn a_day_with_an_agent_through_the_socket() {
     let mut stream = BufReader::new(UnixStream::connect(paths.engine()).unwrap());
     let mut ask = |token: &str, request: Request| -> Reply {
         let token = token.to_owned();
-        let mut line = serde_json::to_string(&Envelope { token, request }).unwrap();
+        let mut line = serde_json::to_string(&Envelope {
+            token,
+            agent: None,
+            request,
+        })
+        .unwrap();
         line.push('\n');
         stream.get_mut().write_all(line.as_bytes()).unwrap();
         let mut reply = String::new();

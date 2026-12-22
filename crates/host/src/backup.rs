@@ -143,8 +143,13 @@ impl Restic<'_> {
             let part = part.to_str().ok_or("Trine's folder has an odd name.")?;
             self.run(&["restore", &from, "--sparse", "--target", part], &|_| {})
                 .map_err(|e| e.say(self))?;
-            fs::rename(Path::new(part).join("disk"), to)
-                .map_err(|e| format!("The backup has no disk in it: {e}"))
+            let disk = Path::new(part).join("disk");
+            let none = |e| format!("The backup has no disk in it: {e}");
+            // A link would lead to a file of this box, which would then be taken for the disk.
+            if !fs::symlink_metadata(&disk).map_err(none)?.is_file() {
+                return Err("The disk in the backup isn't a file.".into());
+            }
+            fs::rename(disk, to).map_err(none)
         });
         let _ = fs::remove_dir_all(&part);
         done
@@ -174,6 +179,21 @@ impl Restic<'_> {
         self.run(&["prune"], &|_| {})
             .map(drop)
             .map_err(|e| e.say(self))
+    }
+
+    pub fn forget_app(&self, app: &str) -> Result {
+        let all = self.list()?;
+        let ids: Vec<_> = all
+            .iter()
+            .filter(|s| s.app.as_deref() == Some(app))
+            .map(|s| s.id.as_str())
+            .collect();
+        // Without an id it would go by other rules.
+        if ids.is_empty() {
+            return Ok(());
+        }
+        let args = [&["forget", "--prune"], &ids[..]].concat();
+        self.run(&args, &|_| {}).map(drop).map_err(|e| e.say(self))
     }
 
     pub fn check(&self) -> Result {

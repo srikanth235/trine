@@ -516,6 +516,9 @@ impl Host for Picky {
     fn fetch_back(&self, to: &Repository, id: &str, app: &str, copy: &str) -> Result {
         self.machine.fetch_back(to, id, app, copy)
     }
+    fn forget_backups(&self, to: &Repository, app: &str) -> Result {
+        self.machine.forget_backups(to, app)
+    }
     fn check_backup(&self, to: &Repository) -> Result {
         self.machine.check_backup(to)
     }
@@ -566,4 +569,90 @@ fn killed_during_a_backup() {
             last.dead.store(true, Ordering::SeqCst);
         }
     }
+}
+
+/// Someone who has the password can write any record into the backup.
+#[test]
+fn a_record_that_is_not_the_apps_own_is_passed_over() {
+    let old = home();
+    old.owner_does(apply(NOTES));
+    old.backed_up();
+    old.owner_does(Action::Stop {
+        app: "notes".into(),
+    });
+    let mut forged = old.engine.store.app("notes").unwrap().unwrap();
+    // It would start as another app, on that one's disk.
+    forged.manifest.name = "other".into();
+    let repository = old.engine.repository().unwrap().unwrap();
+    old.engine.host.copy("notes", "backup").unwrap();
+    std::thread::sleep(Duration::from_millis(1100));
+    let record = serde_json::to_string(&forged).unwrap();
+    old.engine
+        .host
+        .back_up(&repository, Some(("notes", "backup")), &record, &|_| {})
+        .unwrap();
+
+    let dir = new_dir();
+    let host = Simulated::with_pace(&Paths::inside(&dir), 0.0);
+    let new = Home::with(dir, Arc::new(host));
+    let to = old.dir.join("backup");
+    let restored = new.follow(new.restore_box(to.to_str().unwrap(), &old.password()));
+    assert_eq!(restored.state, State::Done, "{restored:#?}");
+    let apps = new.engine.store.apps().unwrap();
+    assert_eq!(apps["notes"].manifest.name, "notes");
+}
+
+#[test]
+fn erasing_an_app_can_take_its_backups_along() {
+    let home = home();
+    home.owner_does(apply(NOTES));
+    home.owner_does(apply(OTHER));
+    home.backed_up();
+    let erase = |backup| Action::Erase {
+        app: "notes".into(),
+        backup,
+    };
+    home.owner_does(Action::Remove {
+        app: "notes".into(),
+    });
+    let done = home.owner_does(erase(false));
+    assert!(done.preview.effects[0].contains("in the backup stays there"));
+    let there = |home: &Home| {
+        let to = home.engine.repository().unwrap().unwrap();
+        let found = home.engine.host.backups(&to).unwrap().into_iter();
+        found.filter_map(|s| s.app).collect::<Vec<_>>()
+    };
+    assert!(there(&home).contains(&"notes".to_owned()));
+
+    // Trine learns what is there from the next backup. An agent has to ask.
+    home.backed_up();
+    let asked = home.agent_does(erase(true));
+    assert_eq!(asked.state, State::Waiting);
+    let done = home.approve(asked.id, &[]);
+    assert_eq!(done.state, State::Done, "{done:#?}");
+    let left = there(&home);
+    assert!(
+        !left.is_empty() && left.iter().all(|app| app == "other"),
+        "{left:?}"
+    );
+    let (_, message) = error(home.owner(propose(erase(true))));
+    assert!(message.contains("nothing of an app"), "{message}");
+}
+
+#[test]
+fn a_backup_that_isnt_there_keeps_an_app_from_being_half_erased() {
+    let home = home();
+    home.owner_does(apply(NOTES));
+    home.backed_up();
+    home.owner_does(Action::Remove {
+        app: "notes".into(),
+    });
+    fs::rename(home.dir.join("backup"), home.dir.join("away")).unwrap();
+    fs::write(home.dir.join("backup"), "not a folder").unwrap();
+    let failed = home.owner_does(Action::Erase {
+        app: "notes".into(),
+        backup: true,
+    });
+    assert_eq!(failed.state, State::RolledBack, "{failed:#?}");
+    assert!(home.engine.store.app("notes").unwrap().is_some());
 }

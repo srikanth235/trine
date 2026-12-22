@@ -1,6 +1,6 @@
 #!/bin/bash
 # The owner's first day, on an emulated Ubuntu 24.04 box with systemd and KVM: install, set up,
-# add an agent, install an app, upgrade, remove. Slow: several minutes. The emulated KVM sometimes
+# add an agent, install an app, back up and restore, wake an agent, upgrade, remove. Slow: several minutes. The emulated KVM sometimes
 # stops a VM with KVM_EXIT_INTERNAL_ERROR; run it again then.
 # Needs `tests/host.sh build`, packages from `packaging/build.sh`, and internet once for the image.
 # Usage: tests/install.sh
@@ -24,6 +24,8 @@ disk = "64M"
 port = 80
 [services.web]
 image = "$image@$digest"
+# Writes a line to its disk at each start, so that a restore can be seen.
+command = ["sh", "-c", "echo start >>/keep/starts; ln -sf /keep/starts /usr/share/nginx/html/starts.txt; exec nginx -g 'daemon off;'"]
 data = ["/keep"]
 ready = 80
 T
@@ -60,6 +62,7 @@ ask() { curl -fsS -H "Authorization: Bearer ${token:-}" -d "$1" http://localhost
 field() { python3 -c 'import json,sys; print(json.load(sys.stdin)[sys.argv[1]])' "$1"; }
 page() { curl -fsS --max-time 20 -H "Host: web.localhost:7474" http://127.0.0.1:7474/; }
 process() { systemctl show -p MainPID --value trine-app@web; }
+starts() { curl -fsS --max-time 20 -H "Host: web.localhost:7474" http://127.0.0.1:7474/starts.txt | wc -l; }
 healthy() {
     for _ in $(seq 60); do
         if page >/dev/null 2>&1; then return; fi
@@ -95,17 +98,31 @@ token=$(ask "{\"op\":\"set_up\",\"code\":\"$code\",\"password\":\"$password\"}" 
 token=$(ask "{\"op\":\"sign_in\",\"password\":\"$password\"}" | field token)
 ask '{"op":"status"}' | field reply
 
-step "add an agent"
-python3 terminal.py "$password" trine agent add tester --save
+step "connect the agents of a user"
+useradd -m ana
+mkdir -p /home/ana/.local/bin
+# Stands in for Claude Code: it writes down the server that it is given.
+printf '#!/bin/sh\necho "$@" >>~/asked\n' >/home/ana/.local/bin/claude
+chmod 755 /home/ana/.local/bin/claude
+cp web.toml terminal.py /home/ana/
+chown -R ana: /home/ana
+# From here on `trine` is what ana's agents run, without a token.
+as_ana() { runuser -u ana -- env HOME=/home/ana "$@"; }
+trine() { as_ana trine "$@"; }
+no trine status
+as_ana python3 /home/ana/terminal.py "$password" trine connect-agents claude
+grep -qx "mcp add --scope user trine -- /usr/bin/trine mcp --as claude" /home/ana/asked
 trine status
-trine skill install claude
-test -f ~/.claude/skills/trine/SKILL.md
+# Root isn't let in with ana, and neither is who asks over the network.
+no command trine status
+no curl -fsS -d '{"op":"status","agent":"claude"}' http://localhost:7474/api
 # It stops when its input ends, so the input stays open for the answer.
-(echo '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'; sleep 3) | trine mcp >mcp.out
-grep -q '"status"' mcp.out
+(echo '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"status"}}'; sleep 3) | trine mcp --as claude >mcp.out
+grep -q '"claude@ana"' mcp.out
 
 step "install an app"
 cp pulled/state/images/* /var/lib/trine/images/
+cd /home/ana
 follow trine apply web.toml --why "To try the box"
 healthy
 pid=$(process)
@@ -124,18 +141,52 @@ follow trine undo "$(trine changes web --json | python3 -c 'import json,sys; pri
 healthy
 pid=$(process)
 
+step "a change whose service keeps ending is put back early"
+sed 's/^command = .*/command = ["sh", "-c", "echo broken; exit 1"]/' web.toml >broken.toml
+began=$SECONDS code=0
+follow trine apply broken.toml --why "An update that doesn't work" || code=$?
+echo "put back after $((SECONDS - began)) s"
+test "$code" = 4
+# Without that, it would take the 3 minutes that an app has to get healthy.
+test "$((SECONDS - began))" -lt 150
+healthy
+pid=$(process)
+
 step "a backup to another disk, under the engine's sandbox"
 # /share is a disk of its own.
 printf '[backup]\nto = "/share/backup"\n' >>/etc/trine/config.toml
 systemctl restart trine-engine
 sleep 3
+before=$(starts)
 follow trine backup --why "Before the upgrade"
 test -f /share/backup/config
 trine status | grep -i backup
 healthy
+
+step "restore from the backup"
+follow trine restart web --why "To write something the backup doesn't have"
+healthy
+test "$(starts)" = "$((before + 2))"
+copy=$(trine app web --json | python3 -c 'import json,sys; print([c["id"] for c in json.load(sys.stdin)["copies"] if c["kept"] == "backup"][0])')
+follow trine restore web "$copy" --why "As it was at the backup"
+healthy
+# What the backup had, and the line from this start.
+test "$(starts)" = "$((before + 1))"
+pid=$(process)
+
+step "the engine can start the owner's agent, under its sandbox"
+printf '[wake]\nuser = "ana"\ncommand = ["/bin/true"]\n' >>/etc/trine/config.toml
+systemctl restart trine-engine
+sleep 3
+python3 terminal.py "$password" trine wake --test | tee wake.out
+for _ in $(seq 30); do systemctl is-active --quiet trine-wake || break; sleep 1; done
+journalctl --no-pager --quiet -u trine-wake | tail -5
+journalctl --no-pager --quiet -u trine-wake | grep -q Started
+healthy
 pid=$(process)
 
 step "install the same package again"
+cd "$OLDPWD"
 apt-get install -y --reinstall -o Dpkg::Options::=--force-confold ./trine-amd64.deb >apt.out 2>&1 || { cat apt.out; false; }
 sleep 3
 healthy
@@ -144,8 +195,8 @@ trine status
 token=$(ask "{\"op\":\"sign_in\",\"password\":\"$password\"}" | field token)
 
 step "doctor finds nothing broken"
-trine doctor --json >doctor.json || { cat doctor.json; false; }
-trine doctor
+command trine doctor --json >doctor.json || { cat doctor.json; false; }
+command trine doctor
 
 step "remove keeps the data, purge deletes it"
 apt-get remove -y trine >apt.out 2>&1 || { cat apt.out; false; }

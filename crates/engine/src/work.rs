@@ -7,7 +7,7 @@ use crate::{
     auth,
     engine::{Engine, Held, lock},
     now,
-    policy::{Plan, Target},
+    policy::{self, Plan, Target},
     record::{App, Held as Secret, Saved, copy_id},
     store::Hidden,
     watch::{Seen, watch},
@@ -27,6 +27,9 @@ use trine_core::{
 
 /// Copies that changes made and that are kept, for each app. The newest one is what an undo needs.
 const COPIES: usize = 5;
+/// The first copy of each day is kept this many seconds as well. Otherwise a few changes in a row,
+/// which an agent may make by itself, would push out the data from before them for good.
+const DAYS_KEPT: i64 = 7 * 86400;
 /// How often putting things back is tried, should the machine refuse.
 const PUT_BACK_TRIES: u32 = 3;
 /// Left free on the box after a copy.
@@ -58,7 +61,7 @@ impl Engine {
             let _images = self.images.read().unwrap_or_else(|e| e.into_inner());
             let done = guarded(|| match plan.target.clone() {
                 Target::App(target) => self.attempt(id, &plan, *target),
-                Target::Erased => self.erase(id, &app),
+                Target::Erased => self.erase(id, &app, &plan.action),
                 Target::Backup | Target::RestoreBox(_) => unreachable!("they ran above"),
             });
             if let Err(why) = &done {
@@ -107,7 +110,10 @@ impl Engine {
         if hands_on {
             let before = self.host.state(name)?;
             if let Some(vitals) = &before.vitals {
-                target.used_mib = Some(vitals.disk_total_mib.saturating_sub(vitals.disk_free_mib));
+                // As the guest says, but no more than its disk can hold.
+                let disk = current.as_ref().unwrap_or(&target).manifest.disk.mib;
+                let used = vitals.disk_total_mib.saturating_sub(vitals.disk_free_mib);
+                target.used_mib = Some(used.min(disk.into()));
             }
             let save = current
                 .clone()
@@ -243,7 +249,7 @@ impl Engine {
                     id,
                     &format!(
                         "Note: the image of `{service}` keeps data in {}, which isn't in `data`. It is lost at each restart.",
-                        lost.join(", ")
+                        policy::list(&lost)
                     ),
                 );
             }
@@ -368,7 +374,7 @@ impl Engine {
         }
     }
     fn last_words(&self, id: u64, app: &str) {
-        let lines = self.host.logs(app, 3).unwrap_or_default();
+        let lines = self.logs_since(id, app, 3).unwrap_or_default();
         if !lines.is_empty() {
             let lines: Vec<_> = lines.into_iter().map(|line| self.cut(&line.text)).collect();
             self.note(id, &format!("The last it wrote: {}", lines.join(" / ")));
@@ -493,7 +499,14 @@ impl Engine {
         }
     }
 
-    fn erase(&self, id: u64, app: &str) -> Result {
+    fn erase(&self, id: u64, app: &str, action: &Action) -> Result {
+        // First, as it can fail: the disk may be unplugged. Then nothing here is gone yet.
+        if matches!(action, Action::Erase { backup: true, .. }) {
+            self.note(id, "Deleting its backups.");
+            let to = self.repository()?.ok_or("Backups aren't set up.")?;
+            self.host.open_backup(&to)?;
+            self.host.forget_backups(&to, app)?;
+        }
         self.store
             .edit_change(id, |_, hidden| hidden.touched = true)?;
         self.note(id, "Deleting its data and copies.");
@@ -510,8 +523,14 @@ impl Engine {
     /// Deletes copies and images that nothing needs any more.
     fn tidy(&self, app: &str) -> Result {
         let old = self.store.copies(app)?;
-        let by_changes = old.into_iter().filter(|copy| copy.change.is_some());
-        for copy in by_changes.skip(COPIES) {
+        // Newest first.
+        let by_changes: Vec<_> = old.into_iter().filter(|c| c.change.is_some()).collect();
+        for (i, copy) in by_changes.iter().enumerate().skip(COPIES) {
+            let older = by_changes.get(i + 1);
+            let first_of_its_day = older.is_none_or(|o| o.at / 86400 != copy.at / 86400);
+            if first_of_its_day && now() - copy.at < DAYS_KEPT {
+                continue;
+            }
             self.host.delete_copy(app, &copy.id)?;
             self.store.forget_copy(app, &copy.id)?;
         }
@@ -579,7 +598,7 @@ impl Engine {
                 "Not every app may be back. Run `sudo trine restore-box` again.",
             ),
             Action::Erase { .. } => {
-                if let Err(why) = guarded(|| self.erase(id, app)) {
+                if let Err(why) = guarded(|| self.erase(id, app, &change.action)) {
                     self.note(id, &why);
                     self.settle(id, app, &change.action);
                 }

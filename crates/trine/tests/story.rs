@@ -45,7 +45,7 @@ impl Server {
         paths.apps = folder.0.join("apps");
         fs::create_dir_all(&paths.apps).unwrap();
         folder.write("apps/notes.toml", NOTES);
-        let access = trine_engine::prepare_dev(&paths).unwrap();
+        let access = trine_engine::prepare_dev(&paths, None).unwrap();
         let mine = paths.clone();
         thread::spawn(move || {
             let host = Simulated::with_pace(&mine, 0.0);

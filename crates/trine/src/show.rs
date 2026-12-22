@@ -7,8 +7,8 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 use trine_core::api::{
-    Action, Actor, Agent, AppDetail, BackupState, CatalogEntry, Change, Health, Kept, LogLine,
-    Preview, State, Status, Usage,
+    Account, Action, Actor, Agent, AppDetail, BackupState, CatalogEntry, Change, Health, Kept,
+    LogLine, Preview, State, Status, Usage,
 };
 
 /// Colours only for a person: never into a pipe or for MCP.
@@ -232,7 +232,10 @@ pub fn status(s: &Status) -> String {
                 .map_or("", |i| health_colour(s.apps[i].health))
         }));
     }
-    if !s.problems.is_empty() {
+    if s.problems.is_empty() {
+        // Said, so that nobody has to go through every app's logs to be sure.
+        out.push_str("\nNo problems.\n");
+    } else {
         out.push_str("\nProblems\n");
         for p in &s.problems {
             let app = p.app.as_ref().map_or(String::new(), |a| format!("{a}: "));
@@ -515,21 +518,26 @@ pub fn change(c: &Change) -> String {
     }
     out
 }
-pub fn agents(agents: &[Agent]) -> String {
-    if agents.is_empty() {
-        return "No agent has a token.\n".into();
+pub fn agents(agents: &[Agent], accounts: &[Account]) -> String {
+    if agents.is_empty() && accounts.is_empty() {
+        return "No agent is let in yet.\n".into();
     }
-    let rows: Vec<_> = agents
-        .iter()
-        .map(|a| {
-            vec![
-                a.name.clone(),
-                format!("added {}", ago(a.added)),
-                a.last_seen
-                    .map_or("never seen".into(), |at| format!("seen {}", ago(at))),
-            ]
-        })
-        .collect();
+    let row = |name: String, how: &str, added: i64, seen: Option<i64>| {
+        vec![
+            name,
+            how.into(),
+            format!("added {}", ago(added)),
+            seen.map_or("never seen".into(), |at| format!("seen {}", ago(at))),
+        ]
+    };
+    let mut rows = vec![];
+    for a in accounts {
+        let name = format!("@{}", clean(&a.user));
+        rows.push(row(name, "all agents of this user", a.added, a.last_seen));
+    }
+    for a in agents {
+        rows.push(row(a.name.clone(), "with a token", a.added, a.last_seen));
+    }
     table(&rows, "", |_| "")
 }
 

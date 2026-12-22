@@ -1,0 +1,36 @@
+name = "immich"
+title = "Immich"
+about = "Backs up and sorts the photos from your phone."
+website = "https://immich.app"
+memory = "3G"
+disk = "200G"
+cpus = 2
+
+[web]
+port = 2283
+health = "/api/server/ping"
+
+[secrets.db_password]
+generate = 32
+
+[services.immich]
+image = "ghcr.io/immich-app/immich-server:v2.4.1"
+data = ["/data"]
+after = ["db", "cache"]
+
+[services.immich.env]
+DB_HOSTNAME = "db"
+DB_PASSWORD = "{{secret.db_password}}"
+REDIS_HOSTNAME = "cache"
+
+[services.db]
+image = "ghcr.io/immich-app/postgres:14-vectorchord0.4.3"
+data = ["/var/lib/postgresql/data"]
+ready = 5432
+
+[services.db.env]
+POSTGRES_PASSWORD = "{{secret.db_password}}"
+
+[services.cache]
+image = "docker.io/valkey/valkey:8-alpine"
+ready = 6379

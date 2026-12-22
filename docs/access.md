@@ -136,21 +136,26 @@ password. Better, let only your VPN or home network reach the proxy.
 
 ## Agents on another computer
 
-An agent only needs to run `trine`. Two ways:
+The easiest is not to need this: run the agent on the box, and reach the agent from elsewhere with its
+own app or website. Otherwise there are two ways.
 
-**MCP over SSH.** Works from any computer, and the token stays on the box. On the box, as the user
-you sign in as: `trine agent add laptop --save`. Then on the laptop:
+**MCP over SSH.** Works from any computer, and there is no token. On the box, as the user you sign in
+as, run `trine connect-agents` once, which lets that user in. Then on the laptop:
 
 ```sh
-claude mcp add --scope user trine -- ssh you@box trine mcp
+claude mcp add --scope user trine -- ssh you@box trine mcp --as laptop
 ```
 
-This needs an SSH key, because there is nowhere to type a password.
+Codex, OpenCode and Pi have the same `mcp add trine -- …`. This needs an SSH key, because there is
+nowhere to type a password.
 
-**`trine` on the laptop** (Linux), over the tunnel or any of the addresses above:
+**`trine` on the laptop** (Linux), over the tunnel or any of the addresses above. Trine can't tell who
+runs it there, so this needs a token:
 
 ```sh
 export TRINE_URL=http://localhost:7474    # your `url`, if not the tunnel
 trine agent add laptop --save             # asks your password
-trine skill install claude                # or opencode, pi
+claude mcp add --scope user trine -- env TRINE_URL=$TRINE_URL trine mcp
 ```
+
+Everything that runs as you on the laptop can read the token.

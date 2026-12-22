@@ -112,8 +112,8 @@ away. Never write a default password in the file without telling the owner to ch
 
 ## Updating
 
-1. Compare the tag in `trine app NAME` with the project's releases. Read the notes of every release in between, for
-   breaking changes, new settings and required stops on the way.
+1. Compare the tag in `trine app NAME` with the project's releases. Look through the list of releases for breaking
+   changes, new settings and required stops on the way, and open only the notes that have them.
 2. Go one major version at a time, checking the app in between.
 3. Change one image per change. Leave the database alone when you update the app.
 4. **Postgres, MariaDB and MySQL**: a new minor version (17.4 to 17.5) is only a new tag. Postgres can't read the data

@@ -11,7 +11,7 @@ use std::{
     time::Duration,
 };
 use trine_core::{
-    api::{Actor, Agent, Change, State, Step},
+    api::{Account, Actor, Agent, Change, State, Step},
     paths::Paths,
 };
 
@@ -19,6 +19,9 @@ const SCHEMA: &str = "
 create table if not exists setting (name text primary key, value text not null);
 create table if not exists agent (
     name text primary key, token text not null, added integer not null, last_seen integer);
+-- Users of the box whose programs need no token.
+create table if not exists account (
+    user text primary key, uid integer not null unique, added integer not null, last_seen integer);
 create table if not exists session (token text primary key, expires integer not null);
 create table if not exists app (name text primary key, record text not null);
 create table if not exists copy (
@@ -73,6 +76,10 @@ fn word(state: State) -> &'static str {
         State::Failed => "failed",
         State::Rejected => "rejected",
     }
+}
+/// `@ana` of `claude@ana`. Empty for an agent with a token.
+pub fn account_of(agent: &str) -> &str {
+    agent.find('@').map_or("", |at| &agent[at..])
 }
 fn write_copy(db: &Connection, app: &str, copy: &Saved) -> Result {
     db.execute(
@@ -194,6 +201,38 @@ impl Store {
     }
     pub fn remove_agent(&self, name: &str) -> Result<bool> {
         Ok(self.run("delete from agent where name = ?1", [name])? > 0)
+    }
+    pub fn accounts(&self) -> Result<Vec<Account>> {
+        self.all(
+            "select user, uid, added, last_seen from account order by user",
+            [],
+            |r| {
+                Ok(Account {
+                    user: r.get(0)?,
+                    uid: r.get(1)?,
+                    added: r.get(2)?,
+                    last_seen: r.get(3)?,
+                })
+            },
+        )
+    }
+    pub fn put_account(&self, user: &str, uid: u32, now: i64) -> Result {
+        self.run(
+            "insert or replace into account (user, uid, added) values (?1, ?2, ?3)",
+            params![user, uid, now],
+        )
+        .map(drop)
+    }
+    pub fn saw_account(&self, uid: u32, now: i64) -> Result {
+        self.run(
+            "update account set last_seen = ?2
+             where uid = ?1 and (last_seen is null or last_seen < ?2 - 60)",
+            params![uid, now],
+        )
+        .map(drop)
+    }
+    pub fn remove_account(&self, user: &str) -> Result<bool> {
+        Ok(self.run("delete from account where user = ?1", [user])? > 0)
     }
     pub fn sessions(&self, now: i64) -> Result<Vec<String>> {
         self.all("select token from session where expires > ?1", [now], |r| {
@@ -419,11 +458,13 @@ impl Store {
             )
             .map_err(fail)
     }
+    /// All agents of one account count as one: they choose their names themselves.
     pub fn count_of_agent(&self, agent: &str, since: i64) -> Result<u32> {
         self.db()
             .query_row(
-                "select count(*) from change where agent = ?1 and created > ?2",
-                params![agent, since],
+                "select count(*) from change where created > ?2 and (agent = ?1
+                 or (instr(agent, '@') > 0 and substr(agent, instr(agent, '@')) = ?3))",
+                params![agent, since, account_of(agent)],
                 |r| r.get(0),
             )
             .map_err(fail)

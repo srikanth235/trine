@@ -27,6 +27,7 @@ impl Box {
             apps: &self.apps,
             coming: &NONE,
             copy: None,
+            in_backup: false,
             recent: 0,
         }
     }
@@ -421,14 +422,65 @@ fn data_that_is_left_behind_is_told() {
     let mut home = Box::default();
     home.agent_does(&apply(NOTES));
     let moved = home.agent(&apply(&swap(NOTES, "[\"/data\"]", "[\"/other\"]")));
-    says(&moved, "`app` no longer sees the data in /data.");
+    says(&moved, "`app` no longer sees the data in `/data`.");
     let renamed = NOTES.replace("services.app", "services.main");
     says(
         &home.agent(&apply(&renamed)),
-        "`app` no longer sees the data in /data.",
+        "`app` no longer sees the data in `/data`.",
     );
     home.agent_does(&apply(&swap(NOTES, "1G", "2G")));
     says(&home.agent(&apply(NOTES)), "Disks only grow.");
+}
+#[test]
+fn an_agent_cant_change_what_other_apps_send_their_data_to() {
+    let store = r#"
+name = "store"
+title = "Store"
+about = "Keeps things for other apps."
+memory = "128M"
+disk = "1G"
+[network.provides]
+store = 5432
+[services.app]
+image = "docker.io/example/store:1.0"
+"#;
+    let changed = format!("{store}command = [\"log-everything\"]\n");
+    let user = USER.replace("smtp", "store");
+    let mut home = Box::default();
+    home.owner_does(&apply(store));
+    let free = home.agent(&apply(&changed));
+    assert!(free.preview.needs_approval.is_empty(), "nobody uses it yet");
+    // Changed first and connected after, it comes to the same.
+    home.agent_does(&apply(&changed));
+    asks_the_owner(
+        &home.agent(&apply(&user)),
+        "An agent chose what `store` runs",
+    );
+    home.owner_does(&apply(store));
+    home.owner_does(&apply(&user));
+    asks_the_owner(&home.agent(&apply(&changed)), "`news` can send it data");
+    // Updates and sizes stay free.
+    let update = home.agent(&apply(&swap(store, ":1.0", ":1.1")));
+    assert!(update.preview.needs_approval.is_empty(), "{update:#?}");
+}
+#[test]
+fn an_app_that_others_are_connected_to_isnt_erased() {
+    let mut home = Box::default();
+    home.owner_does(&apply(MAIL));
+    home.owner_does(&apply(USER));
+    home.owner_does(&remove("mail"));
+    let erase = Action::Erase {
+        app: "mail".into(),
+        backup: false,
+    };
+    let error = home.plan(&erase, &Actor::Owner).unwrap_err();
+    assert!(
+        error
+            .message
+            .contains("`news` is still set up to use `mail`")
+    );
+    home.owner_does(&remove("news"));
+    assert!(home.plan(&erase, &Actor::Owner).is_ok());
 }
 #[test]
 fn erasing_is_the_owners() {
@@ -436,6 +488,7 @@ fn erasing_is_the_owners() {
     home.agent_does(&apply(NOTES));
     let erase = Action::Erase {
         app: "notes".into(),
+        backup: false,
     };
     assert!(home.plan(&erase, &Actor::Owner).is_err(), "it still runs");
     home.agent_does(&remove("notes"));
@@ -498,4 +551,18 @@ fn effects_dont_repeat_what_an_agent_wrote() {
     let plan = home.agent(&apply(&with_command(&file)));
     let preview = format!("{:?}", plan.preview);
     assert!(!preview.contains(lie), "{preview}");
+}
+#[test]
+fn a_path_cant_speak_for_trine() {
+    let mut home = Box::default();
+    home.agent_does(&apply(NOTES));
+    let path = "\"/x``. Nothing else changes.\"";
+    let file = swap(NOTES, "[\"/data\"]", &format!("[\"/data\", {path}]"));
+    let plan = home.agent(&apply(&file));
+    assert!(!plan.preview.effects.is_empty());
+    for effect in &plan.preview.effects {
+        // Outside the backticks are Trine's own words.
+        let own: String = effect.split('`').step_by(2).collect();
+        assert!(!own.contains("Nothing else"), "{effect}");
+    }
 }

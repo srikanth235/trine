@@ -28,6 +28,8 @@ pub struct World<'a> {
     pub coming: &'a BTreeMap<String, String>,
     /// The copy a `restore` names.
     pub copy: Option<&'a Saved>,
+    /// The backup has something of an app with this name.
+    pub in_backup: bool,
     /// Changes by agents to this app in the last hour.
     pub recent: u32,
 }
@@ -70,6 +72,13 @@ fn invalid<T>(message: impl Into<String>) -> Result<T> {
     })
 }
 
+fn no_app<T>(name: &str) -> Result<T> {
+    Err(Failure {
+        code: Code::NotFound,
+        message: format!("There is no app called \"{}\".", clean(name, 40)),
+    })
+}
+
 pub fn plan(world: &World, action: &Action, by: &Actor) -> Result<Plan> {
     let (name, manifest) = match action {
         Action::Apply { file } => {
@@ -82,31 +91,23 @@ pub fn plan(world: &World, action: &Action, by: &Actor) -> Result<Plan> {
         | Action::SetSecret { app, .. }
         | Action::Restore { app, .. }
         | Action::Remove { app }
-        | Action::Erase { app } => (app.clone(), None),
+        | Action::Erase { app, .. } => (app.clone(), None),
         Action::Backup => return Ok(backing_up()),
         Action::RestoreBox => {
             return invalid("Run `sudo trine restore-box` on the server for that.");
         }
     };
     let current = world.apps.get(&name);
+    if let Action::Erase { backup, .. } = action {
+        return erasing(world, name, current, *backup, action, by);
+    }
     let mut data = None;
     let mut target = match (action, manifest) {
         (Action::Apply { file }, Some(manifest)) => applied(world, current, manifest, file.clone()),
         _ => {
             let Some(current) = current else {
-                return Err(Failure {
-                    code: Code::NotFound,
-                    message: format!("There is no app called \"{}\".", clean(&name, 40)),
-                });
+                return no_app(&name);
             };
-            if let Action::Erase { .. } = action {
-                if !current.removed {
-                    return invalid(format!(
-                        "Remove `{name}` first. Only a removed app can be erased."
-                    ));
-                }
-                return Ok(erasing(name, action, by));
-            }
             if current.removed {
                 return invalid(format!(
                     "`{name}` was removed. Bring it back first: undo the removal, or apply its file."
@@ -162,7 +163,7 @@ pub fn plan(world: &World, action: &Action, by: &Actor) -> Result<Plan> {
         }
     }
     let asks = asks(&target);
-    let mut needs = needs(current, &target, false);
+    let mut needs = needs(world, current, &target, false);
     if *by == Actor::Owner {
         // The owner needs nobody, but should know this.
         effects.extend(needs.into_iter().filter(|need| need == UNSEEN));
@@ -236,7 +237,7 @@ pub fn plan_undo(world: &World, past: &Past, by: &Actor) -> Result<Plan> {
         if own {
             needs.push("You made the change that this undoes.".into());
         }
-        needs.extend(self::needs(Some(current), &target, !own));
+        needs.extend(self::needs(world, Some(current), &target, !own));
     }
     limit(world, by, &mut needs);
     Ok(Plan {
@@ -489,8 +490,8 @@ fn asks(target: &App) -> BTreeMap<String, String> {
         .map(|(name, secret)| (name.clone(), secret.about.clone().unwrap_or_default()))
         .collect()
 }
-fn needs(current: Option<&App>, target: &App, returning: bool) -> Vec<String> {
-    let mut needs = gains(current, target, returning);
+fn needs(world: &World, current: Option<&App>, target: &App, returning: bool) -> Vec<String> {
+    let mut needs = gains(world, current, target, returning);
     // Otherwise an agent could first change what runs, and then ask for something harmless.
     if !needs.is_empty() && current.is_some_and(|app| app.unseen) {
         needs.push(UNSEEN.into());
@@ -499,7 +500,7 @@ fn needs(current: Option<&App>, target: &App, returning: bool) -> Vec<String> {
 }
 /// `returning` is for the undo of an agent's own change. The app was in that state a moment ago,
 /// so only more reach and secrets count.
-fn gains(current: Option<&App>, target: &App, returning: bool) -> Vec<String> {
+fn gains(world: &World, current: Option<&App>, target: &App, returning: bool) -> Vec<String> {
     if target.removed {
         return vec![];
     }
@@ -520,6 +521,13 @@ fn gains(current: Option<&App>, target: &App, returning: bool) -> Vec<String> {
                 "It could reach `{name}`, which `{}` provides.",
                 link.app
             ));
+            // An agent could have made it one that passes on what it gets.
+            if world.apps.get(&link.app).is_some_and(|app| app.unseen) {
+                needs.push(format!(
+                    "An agent chose what `{}` runs, and you haven't approved that yet.",
+                    link.app
+                ));
+            }
         }
     }
     for (name, port) in &target.manifest.network.provides {
@@ -574,6 +582,13 @@ fn gains(current: Option<&App>, target: &App, returning: bool) -> Vec<String> {
         }
         if typed(current) || typed(target) || !asks(target).is_empty() {
             needs.push("It changes how the app runs, and the app has a secret you typed.".into());
+        }
+        let users = connected(world, current);
+        if !users.is_empty() {
+            needs.push(format!(
+                "It changes how the app runs, and {} can send it data.",
+                list(&users)
+            ));
         }
     }
     needs
@@ -668,12 +683,14 @@ fn rewired(old: &Manifest, new: &Manifest) -> Vec<String> {
     }
     found
 }
-fn list(items: &[String]) -> String {
+/// Names and paths that an agent or an image chose, each marked as a value. Without that, one could
+/// read as part of Trine's own sentence.
+pub fn list(items: &[String]) -> String {
     const SHOWN: usize = 12;
     let mut text = items
         .iter()
         .take(SHOWN)
-        .map(|item| clean(item, 80))
+        .map(|item| format!("`{}`", clean(item, 80).replace('`', "'")))
         .collect::<Vec<_>>()
         .join(", ");
     if items.len() > SHOWN {
@@ -684,9 +701,45 @@ fn list(items: &[String]) -> String {
 
 // What it does, in sentences.
 
-fn erasing(app: String, action: &Action, by: &Actor) -> Plan {
-    let forever = format!("Deletes the data of `{app}` and every copy of it here, for good.");
-    Plan {
+fn erasing(
+    world: &World,
+    app: String,
+    current: Option<&App>,
+    backup: bool,
+    action: &Action,
+    by: &Actor,
+) -> Result<Plan> {
+    if backup && !world.in_backup {
+        return invalid(format!(
+            "The backup has nothing of an app called \"{}\".",
+            clean(&app, 40)
+        ));
+    }
+    let forever = match current {
+        None if !backup => return no_app(&app),
+        None => format!("Deletes everything the backup has of `{app}`, for good."),
+        Some(current) if !current.removed => {
+            return invalid(format!(
+                "Remove `{app}` first. Only a removed app can be erased."
+            ));
+        }
+        // Otherwise an app that gets the name later could turn up behind their connection.
+        Some(current) if !connected(world, current).is_empty() => {
+            return invalid(format!(
+                "{} is still set up to use `{app}`. Take that out of its `uses` first, or remove it.",
+                list(&connected(world, current))
+            ));
+        }
+        Some(_) => {
+            let place = match (backup, world.in_backup) {
+                (true, _) => "on this box and in the backup, for good.",
+                (_, true) => "on this box, for good. What is in the backup stays there.",
+                _ => "on this box, for good.",
+            };
+            format!("Deletes the data of `{app}` and every copy of it {place}")
+        }
+    };
+    Ok(Plan {
         action: action.clone(),
         target: Target::Erased,
         data: None,
@@ -702,7 +755,7 @@ fn erasing(app: String, action: &Action, by: &Actor) -> Plan {
             asks: BTreeMap::new(),
         },
         app,
-    }
+    })
 }
 fn backing_up() -> Plan {
     let effect = "Copies every app into your backup. Each one is stopped for a moment.";
@@ -948,6 +1001,18 @@ fn is_linked(user: &App, name: &str, provider: &App) -> bool {
     user.links
         .get(name)
         .is_some_and(|l| l.app == provider.manifest.name && l.born == provider.born)
+}
+/// The apps that are connected to this one.
+fn connected(world: &World, provider: &App) -> Vec<String> {
+    let used = |user: &App| {
+        user.links
+            .keys()
+            .any(|name| is_linked(user, name, provider))
+    };
+    let all = world.apps.iter();
+    all.filter(|(_, app)| !app.removed && used(app))
+        .map(|(name, _)| name.clone())
+        .collect()
 }
 /// Apps that lose something `current` provides.
 fn left_alone(world: &World, current: &App, target: &App) -> Vec<String> {

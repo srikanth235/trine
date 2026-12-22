@@ -4,12 +4,14 @@ use std::{
     io::{BufRead, BufReader, Write},
     os::unix::{fs::PermissionsExt, net::UnixStream},
     path::PathBuf,
+    sync::OnceLock,
     thread,
     time::{Duration, Instant},
 };
 use trine_core::{
     api::{Action, Change, Code, Envelope, Failure, Reply, Request, State, Step},
     config::Config,
+    manifest::is_name,
     paths::Paths,
 };
 
@@ -56,8 +58,15 @@ impl Client {
             token: String::new(),
         }
     }
+    /// On the box itself, the engine knows the caller by the user it runs as. The saved token is
+    /// for elsewhere.
     pub fn agent() -> Result<Self> {
-        Ok(Self::nobody().with(token()?))
+        let client = Self::nobody();
+        let elsewhere = matches!(client.way, Way::Http(_));
+        Ok(client.with(token(elsewhere)?))
+    }
+    pub fn is_elsewhere(&self) -> bool {
+        matches!(self.way, Way::Http(_))
     }
     pub fn with(mut self, token: String) -> Self {
         self.token = token;
@@ -86,6 +95,7 @@ impl Client {
         stream.set_read_timeout(Some(PATIENCE)).map_err(away)?;
         let mut line = serde_json::to_string(&Envelope {
             token: self.token.clone(),
+            agent: Some(name()),
             request,
         })
         .expect("requests are plain data");
@@ -179,8 +189,24 @@ pub fn token_file() -> Option<PathBuf> {
         .or_else(|| Some(PathBuf::from(set("HOME")?).join(".config")))
         .map(|dir| dir.join("trine/token"))
 }
-/// Empty when there is none. The engine then says that one is needed.
-fn token() -> Result<String> {
+static NAME: OnceLock<String> = OnceLock::new();
+/// What this agent is called in Trine's record, from `trine mcp --as NAME`.
+pub fn call_me(name: &str) {
+    let _ = NAME.set(name.into());
+}
+/// In a shell, some agents say who they are.
+fn name() -> String {
+    NAME.get().cloned().unwrap_or_else(|| {
+        if set("CLAUDECODE").is_some() {
+            return "claude".into();
+        }
+        set("AI_AGENT")
+            .filter(|n| is_name(n))
+            .unwrap_or("shell".into())
+    })
+}
+/// Empty when there is none.
+fn token(elsewhere: bool) -> Result<String> {
     if let Some(token) = set("TRINE_TOKEN") {
         return Ok(token);
     }
@@ -191,7 +217,7 @@ fn token() -> Result<String> {
             Err(e) => Err(internal(format!("{file}: {e}"))),
         };
     }
-    let Some(path) = token_file() else {
+    let Some(path) = token_file().filter(|_| elsewhere) else {
         return Ok(String::new());
     };
     let text = match fs::read_to_string(&path) {
@@ -209,5 +235,10 @@ fn token() -> Result<String> {
 }
 
 /// What to do when the engine doesn't know the caller.
-pub const NO_TOKEN: &str =
-    "An agent needs a token. The owner makes one here with: trine agent add NAME --save";
+pub fn how_to_get_in() -> &'static str {
+    if Client::nobody().is_elsewhere() {
+        "An agent on another computer needs a token. The owner makes one there with: trine agent add NAME --save"
+    } else {
+        "The owner lets this user's agents in once, in a terminal: trine connect-agents"
+    }
+}

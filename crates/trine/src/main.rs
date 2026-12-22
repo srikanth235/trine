@@ -1,5 +1,6 @@
 //! The `trine` program.
 mod advice;
+mod agents;
 mod args;
 mod client;
 mod commands;
@@ -81,7 +82,14 @@ fn run(command: &'static Command, rest: &[String]) -> ExitCode {
         .and_then(|args| {
             json = args.has("json");
             match command.name {
-                "mcp" => mcp::serve().map_err(Problem::Failed),
+                "mcp" => {
+                    if let Some(name) = args.get("as") {
+                        client::call_me(name);
+                    }
+                    mcp::serve().map_err(Problem::Failed)
+                }
+                "connect-agents" => agents::connect(&args),
+                "approve" if args.get("code").is_some() => commands::run(command, &args),
                 "doctor" => Ok(doctor::run(json)),
                 "skill" => install_skill(&args),
                 "connect" => connect_box(&args),
@@ -101,7 +109,7 @@ fn run(command: &'static Command, rest: &[String]) -> ExitCode {
             } else {
                 eprintln!("{}", failure.message.trim_end());
                 if failure.code == Code::SignIn && !for_owner {
-                    eprintln!("{}", client::NO_TOKEN);
+                    eprintln!("{}", client::how_to_get_in());
                 }
             }
             ExitCode::FAILURE
@@ -120,7 +128,7 @@ fn install_skill(args: &args::Args) -> commands::Result {
         commands::print(&serde_json::json!({ "installed": dir }).to_string());
     } else {
         commands::print(&format!(
-            "The skill is in {}. Start your agent again to load it.\nIf it has no token yet: trine agent add NAME --save",
+            "The skill is in {}. Start your agent again to load it.",
             dir.display()
         ));
     }

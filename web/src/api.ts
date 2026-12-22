@@ -2,7 +2,8 @@
 export type Actor = { is: "owner" } | { is: "agent"; name: string } | { is: "trine" };
 export type Action =
   | { do: "apply"; file: string }
-  | { do: "start" | "stop" | "restart" | "remove" | "erase"; app: string }
+  | { do: "start" | "stop" | "restart" | "remove"; app: string }
+  | { do: "erase"; app: string; backup?: boolean }
   | { do: "set_secret"; app: string; secret: string; value?: string }
   | { do: "restore"; app: string; copy: string }
   | { do: "backup" | "restore_box" };
@@ -28,6 +29,8 @@ export type Change = {
   undoes: number | null;
   undone_by: number | null;
   can_undo: boolean;
+  /** The owner got a code for it on their phone. */
+  code: boolean;
 };
 export type Health = "healthy" | "starting" | "unwell" | "down" | "stopped" | "removed";
 export type Usage = { total_mib: number; used_mib: number };
@@ -99,6 +102,9 @@ export type AppDetail = {
 export type LogLine = { at: number; service: string | null; text: string };
 export type CatalogEntry = { manifest: Manifest; file: string; installed: boolean };
 export type Agent = { name: string; added: number; last_seen: number | null };
+/** A user of the server whose agents need no token. */
+export type Account = { user: string; uid: number; added: number; last_seen: number | null };
+export type Messages = { url: string | null };
 
 /** Every request, with what it answers. */
 type Api = {
@@ -114,7 +120,10 @@ type Api = {
   approve: [{ id: number; secrets: Record<string, string> }, Change];
   reject: [{ id: number; reason: string }, unknown];
   reveal: [{ app: string; secret: string }, { value: string }];
-  agents: [{}, { agents: Agent[] }];
+  agents: [{}, { agents: Agent[]; accounts: Account[] }];
+  remove_account: [{ user: string }, unknown];
+  messages: [{}, Messages];
+  send_messages: [{ to: "nowhere" | "new" | { url: string } }, Messages];
   add_agent: [{ name: string }, { token: string }];
   remove_agent: [{ name: string }, unknown];
   sign_out: [{}, unknown];

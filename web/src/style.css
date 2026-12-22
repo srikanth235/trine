@@ -225,9 +225,10 @@ main .needs-you { gap: 8px; }
 .steps time { flex: none; color: var(--mute); font-size: 13px; line-height: 23px; }
 .working { padding: 20px 24px; border-radius: 12px; background: var(--soft); }
 .file { max-height: 640px; overflow: auto; padding: 14px 0; border: 1px solid var(--line); border-radius: 12px; background: var(--side); line-height: 1.65; }
-.file > div { display: flex; width: max-content; min-width: 100%; padding: 0 20px; }
+.file > div { display: flex; padding: 0 20px; }
 .file > div > span[aria-hidden] { flex: none; width: 20px; font: 13.5px ui-monospace, Menlo, monospace; line-height: inherit; user-select: none; }
-.file code { white-space: pre; overflow-wrap: normal; }
+/* Long lines wrap: nothing may wait out of sight to the side of what the owner approves. */
+.file code { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .file .added { background: var(--goodbg); color: var(--acct); }
 .file .gone { background: var(--badbg); color: var(--bad); }
 .file .skipped { color: var(--mute); }
@@ -259,6 +260,8 @@ main .connect { gap: 18px; }
 .connect li::before { content: counter(step); position: absolute; left: 0; top: -2px; width: 26px; height: 26px; border-radius: 50%; background: var(--pick); font-size: 13.5px; font-weight: 600; line-height: 26px; text-align: center; }
 
 /* Dialogs, toast and sign-in */
+.tick { display: flex; align-items: center; gap: 10px; }
+.tick input { width: 18px; height: 18px; margin: 0; accent-color: var(--acct); }
 .backdrop { position: fixed; inset: 0; z-index: 30; background: rgb(12 15 14 / .38); backdrop-filter: blur(6px); }
 .dialog { position: fixed; z-index: 31; top: 50%; left: 50%; transform: translate(-50%, -50%); width: min(480px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); overflow: auto; padding: 30px; border: 1px solid var(--line); border-radius: 18px; background: var(--bg); box-shadow: 0 30px 80px -20px rgb(6 14 10 / .35); }
 .dialog form { display: flex; flex-direction: column; gap: 18px; }
@@ -307,8 +310,7 @@ main .connect { gap: 18px; }
   .hero .controls .primary { order: -1; min-width: 120px; }
   .hero .controls .icon { background: var(--soft); }
   .secret > span { flex-basis: 100%; }
-  .file code { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
-  .file > div { width: 100%; padding: 0 14px; }
+  .file > div { padding: 0 14px; }
   .tabs { gap: 24px; margin: 0 -20px -16px; padding: 0 20px; }
   .tabs a { padding: 12px 0; font-size: 15px; }
   .pick { flex: 1 1 100%; }

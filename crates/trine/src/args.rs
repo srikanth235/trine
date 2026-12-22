@@ -170,11 +170,13 @@ Example: trine restore miniflux 2026-12-01-1 --why \"The database is damaged sin
     },
     Command {
         name: "erase",
-        usage: "NAME --why \"…\"",
+        usage: "NAME [--backup] --why \"…\"",
         about: "Deletes a removed app's data for good, if the owner approves",
-        more: "Example: trine erase miniflux --why \"The owner wants the space back\"",
+        more: "  --backup  deletes what the backup has of it too, also when it was erased before
+
+Example: trine erase miniflux --why \"The owner wants the space back\"",
         words: (1, 1),
-        switches: PROPOSE,
+        switches: &["preview", "no-wait", "backup"],
         values: WHY,
     },
     Command {
@@ -214,12 +216,15 @@ Example: trine undo 12 --why \"Feeds stopped refreshing after the update\"",
 pub const OWNER: &[Command] = &[
     Command {
         name: "approve",
-        usage: "ID",
+        usage: "ID [--code CODE]",
         about: "Shows a waiting change and asks whether to go ahead",
-        more: "Example: trine approve 12",
+        more: "--code CODE  the code for it that Trine sent to the owner's phone. An agent that got it from the
+             owner may use it. It asks for no password then
+
+Example: trine approve 12",
         words: (1, 1),
         switches: &[],
-        values: &[],
+        values: &["code"],
     },
     Command {
         name: "reject",
@@ -233,13 +238,15 @@ pub const OWNER: &[Command] = &[
     Command {
         name: "agent",
         usage: "add NAME [--save] | list | remove NAME",
-        about: "Lets an agent in, or no longer",
-        more: "add NAME     makes a token and shows it once
-  --save     puts it in ~/.config/trine/token instead, where `trine` finds it
-list         who has a token
-remove NAME  makes its token useless
+        about: "Agents that are let in, and tokens for those on other computers",
+        more: "Agents on this computer need no token: see `trine connect-agents`.
 
-Example: trine agent add claude --save",
+add NAME     makes a token and shows it once
+  --save     puts it in ~/.config/trine/token instead, where `trine` finds it
+list         who is let in
+remove NAME  makes its token useless. With @USER, no longer lets in what runs as that user
+
+Example: trine agent add laptop --save",
         words: (1, 2),
         switches: &["save"],
         values: &[],
@@ -262,20 +269,37 @@ Example: sudo trine restore-box",
         usage: "--test",
         about: "Tries the agent that Trine wakes, and the messages to you",
         more: "Trine wakes your agent when restarting doesn't cure a problem, if /etc/trine/config.toml says
-who and how. It also sends messages, if it says where:
+who and how:
 
 [wake]
 user = \"ana\"      # an ordinary user, signed in to the tool. Never root
 run = \"claude\"    # or \"opencode\", \"pi\", or command = [\"program\", \"argument\"]
 
-[notify]
-url = \"https://ntfy.sh/a-long-name-nobody-guesses\"
-
---test  starts the agent once, which only looks, and sends a test message
+--test  starts the agent once, which only looks, and sends a message if `trine messages` says where
 
 Example: trine wake --test",
         words: (0, 0),
         switches: &["test"],
+        values: &[],
+    },
+    Command {
+        name: "messages",
+        usage: "[new | to URL | off]",
+        about: "Messages on your phone, with codes to approve changes from the chat",
+        more: "Trine tells you when a change waits for you, when something stays broken and when backups fail.
+A message about a change has a code. Type it in the chat with your agent to allow that change.
+
+new     makes an address on ntfy.sh. Subscribe to it in the ntfy app on your phone
+to URL  sends to an address of yours, as a plain POST
+off     sends nothing any more
+        With none of these, shows the address
+
+Keep the address to yourself. An agent that knows it could read the codes, and approve its own
+changes. So don't do this where an agent sees the screen.
+
+Example: trine messages new",
+        words: (0, 2),
+        switches: &[],
         values: &[],
     },
     Command {
@@ -299,18 +323,36 @@ Example: trine wake --test",
 ];
 pub const RUN: &[Command] = &[
     Command {
-        name: "mcp",
-        usage: "",
-        about: "Serves the same to an agent as MCP tools, on standard input and output",
-        more: "Example: claude mcp add --scope user trine -- trine mcp",
-        words: (0, 0),
+        name: "connect-agents",
+        usage: "[claude|codex|opencode|pi]…",
+        about: "Gives your agents on this computer Trine's tools",
+        more: "Run it as the user your agents run as, without sudo. It finds Claude Code, Codex, OpenCode and Pi
+and adds Trine to each as an MCP server. The first time it asks for your Trine password, to let in
+what runs as this user. No agent gets a password or token.
+
+Example: trine connect-agents",
+        words: (0, 4),
         switches: &[],
         values: &[],
     },
     Command {
+        name: "mcp",
+        usage: "[--as NAME]",
+        about: "Serves an agent Trine's tools, on standard input and output",
+        more: "`trine connect-agents` sets this up. For another agent that speaks MCP over standard input and
+output, give it this command.
+
+--as NAME  what the agent is called in Trine's record
+
+Example: trine mcp --as claude",
+        words: (0, 0),
+        switches: &[],
+        values: &["as"],
+    },
+    Command {
         name: "skill",
         usage: "install claude|opencode|pi",
-        about: "Teaches an agent of yours to use Trine well",
+        about: "Teaches an agent to use the `trine` command, instead of MCP",
         more: "Puts the skill in the folder where Claude Code, OpenCode or Pi reads skills, for the user who
 runs this. An older copy is replaced. Start the agent again afterwards.
 
@@ -464,7 +506,7 @@ Exit codes: 0 good, 1 error, 2 typed wrong, 3 waits for the owner,
             4 it didn't work or was turned down, 5 still going
 
 TRINE_URL    the dashboard's address, when the box is another computer
-TRINE_TOKEN  who you are. Otherwise ~/.config/trine/token
+TRINE_TOKEN  who you are, with TRINE_URL. Otherwise ~/.config/trine/token
 TRINE_SOCKET the engine's socket, if it isn't /run/trine/engine.sock",
     );
     page

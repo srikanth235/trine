@@ -17,8 +17,6 @@ pub struct Config {
     pub backup: Option<Backup>,
     /// The agent to start when something stays broken. None unless said.
     pub wake: Option<Wake>,
-    /// Where to send what the owner should hear about. Nowhere unless said.
-    pub notify: Option<Notify>,
 }
 /// `[backup]`. It is the owner's business where this is, so no agent can change it.
 #[derive(Deserialize, Debug, Clone, PartialEq)]
@@ -41,12 +39,6 @@ pub struct Wake {
     #[serde(default)]
     pub command: Vec<String>,
 }
-#[derive(Deserialize, Debug, Clone, PartialEq)]
-#[serde(deny_unknown_fields)]
-pub struct Notify {
-    /// Gets a plain POST, as ntfy takes it.
-    pub url: String,
-}
 impl Default for Config {
     fn default() -> Self {
         Self {
@@ -54,7 +46,6 @@ impl Default for Config {
             url: "http://localhost:7474".into(),
             backup: None,
             wake: None,
-            notify: None,
         }
     }
 }
@@ -93,12 +84,7 @@ impl Config {
                 return Err("`wake` needs `run` or `command`, and only one of them.");
             }
         }
-        match &self.notify {
-            Some(n) if !n.url.starts_with("https://") && !n.url.starts_with("http://") => {
-                Err("`notify.url` must begin with https:// or http://.")
-            }
-            _ => Ok(()),
-        }
+        Ok(())
     }
     fn split(&self) -> Option<(&str, &str)> {
         let (scheme, host) = self.url.split_once("://")?;
@@ -130,7 +116,6 @@ mod tests {
         assert!(check("[wake]\nuser = \"root\"\nrun = \"claude\"").is_err());
         assert!(check("[wake]\nuser = \"ana\"").is_err());
         assert!(check("[wake]\nuser = \"ana\"\nrun = \"pi\"\ncommand = [\"x\"]").is_err());
-        assert!(check("[notify]\nurl = \"ntfy.sh/x\"").is_err());
     }
     #[test]
     fn apps_get_a_name_below_the_box() {

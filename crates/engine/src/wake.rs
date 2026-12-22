@@ -2,6 +2,7 @@
 //! Restarting itself never needs this, and nothing here runs unless the config asks for it.
 use crate::{
     auth,
+    codes::print_of,
     engine::{Engine, lock},
     now,
     outside::Message,
@@ -14,7 +15,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 use trine_core::{
-    api::{Actor, Health, Run, State},
+    api::{Actor, Change, Health, Run, State},
     config::Wake,
     wake::{AGENT, Job},
 };
@@ -132,6 +133,21 @@ impl Memory {
     }
 }
 
+impl Memory {
+    fn tell_test(&mut self) {
+        self.tell(
+            format!("test:{}", millis()),
+            "Trine test".into(),
+            "Messages from your home server arrive here.".into(),
+            String::new(),
+        );
+    }
+}
+/// A change that is no longer what it was is told of again.
+fn waiting_key(change: &Change) -> String {
+    format!("waiting:{}:{}", change.id, print_of(change))
+}
+
 impl Engine {
     fn save(&self, memory: &Memory) -> Result<(), String> {
         let text = serde_json::to_string(memory).map_err(|e| e.to_string())?;
@@ -140,18 +156,19 @@ impl Engine {
 
     /// Looks once, after supervision has.
     pub(crate) fn follow_up(self: &Arc<Self>) -> Result<(), String> {
-        if self.config.wake.is_none() && self.config.notify.is_none() {
+        let tells = self.address()?.is_some();
+        if self.config.wake.is_none() && !tells {
             return Ok(());
         }
         let mut memory = lock(&self.memory);
         let before = memory.clone();
         self.end_run(&mut memory)?;
         let ailments = self.ailments(&mut memory)?;
-        self.note_troubles(&mut memory, &ailments);
+        self.note_troubles(&mut memory, &ailments, tells);
         if let Some(wake) = &self.config.wake {
             self.wake_for(wake, &mut memory, &ailments)?;
         }
-        if self.config.notify.is_some() {
+        if tells {
             self.decide_what_to_tell(&mut memory, &ailments)?;
         }
         let extra = memory.runs.len().saturating_sub(KEPT);
@@ -240,7 +257,7 @@ impl Engine {
     }
 
     /// Keeps when each began, and ends those that have been well for a while.
-    fn note_troubles(&self, memory: &mut Memory, ailments: &[Ailment]) {
+    fn note_troubles(&self, memory: &mut Memory, ailments: &[Ailment], tells: bool) {
         let now = millis();
         let settled = self.timing.settled.as_millis() as i64;
         for ailment in ailments {
@@ -267,8 +284,7 @@ impl Engine {
             // A failed change needs its look even when the app is well.
             let waits = trouble.change.is_some()
                 && !trouble.told
-                && (self.config.wake.is_some() && trouble.runs == 0
-                    || self.config.notify.is_some());
+                && (self.config.wake.is_some() && trouble.runs == 0 || tells);
             if !well || waits || open.as_ref() == Some(&ailment.key) {
                 continue;
             }
@@ -485,9 +501,10 @@ impl Engine {
     /// Once, for the owner, to see that it all works.
     pub(crate) fn wake_test(self: &Arc<Self>) -> Result<Result<(), String>, String> {
         let mut memory = lock(&self.memory);
-        if self.config.wake.is_none() && self.config.notify.is_none() {
+        let tells = self.address()?.is_some();
+        if self.config.wake.is_none() && !tells {
             return Ok(Err(
-                "Neither waking nor messages are set up. Add `[wake]` or `[notify]` to /etc/trine/config.toml and restart Trine.".into(),
+                "Neither waking nor messages are set up. Add `[wake]` to /etc/trine/config.toml and restart Trine, or run `trine messages new`.".into(),
             ));
         }
         if let Some(wake) = &self.config.wake {
@@ -500,18 +517,26 @@ impl Engine {
             let prompt = "Trine, the home server on this machine, started you as a test. Call the `status` tool once. Change nothing. Then say in one sentence, for the owner, what you see.";
             self.start_run(wake, &mut memory, None, None, why, prompt)?;
         }
-        if self.config.notify.is_some() {
-            memory.tell(
-                format!("test:{}", millis()),
-                "Trine test".into(),
-                "Messages from your home server arrive here.".into(),
-                String::new(),
-            );
+        if tells {
+            memory.tell_test();
         }
         self.save(&memory)?;
         drop(memory);
         self.send_messages();
         Ok(Ok(()))
+    }
+    /// Forgets what was sent to the old address, so that what still waits is told at the new one.
+    pub(crate) fn change_address(self: &Arc<Self>, url: Option<&str>) -> Result<(), String> {
+        let mut memory = lock(&self.memory);
+        self.set_address(url)?;
+        memory.notes.clear();
+        if url.is_some() {
+            memory.tell_test();
+        }
+        self.save(&memory)?;
+        drop(memory);
+        self.send_messages();
+        Ok(())
     }
     /// For the status: the newest runs, and why the last message didn't go out.
     pub(crate) fn runs(&self) -> Result<(Vec<Run>, Option<String>), String> {
@@ -530,23 +555,21 @@ impl Engine {
 
     fn decide_what_to_tell(&self, memory: &mut Memory, ailments: &[Ailment]) -> Result<(), String> {
         let now = millis();
-        for change in self.store.changes_in(State::Waiting)? {
-            if change.by == Actor::Owner {
+        let waiting = self.store.changes_in(State::Waiting)?;
+        self.drop_codes(&waiting)?;
+        for change in &waiting {
+            let key = waiting_key(change);
+            if change.by == Actor::Owner || memory.notes.iter().any(|n| n.key == key) {
                 continue;
             }
-            let what = match change.app {
-                Some(app) => format!("A change to {app}"),
-                None => "A change".into(),
-            };
             memory.tell(
-                format!("waiting:{}", change.id),
+                key,
                 "Trine needs your decision".into(),
-                format!("{what} waits for you. Nothing happens until you decide."),
+                self.ask_owner(change)?,
                 format!("/changes/{}", change.id),
             );
         }
         let can_run = self.config.wake.is_some() && self.budget_left(memory);
-        let waiting = self.store.changes_in(State::Waiting)?;
         let open = memory.open_run().and_then(|r| r.about.clone());
         let grace = self.timing.grace.as_millis() as i64;
         for ailment in ailments {
@@ -600,12 +623,7 @@ impl Engine {
         }
         // Old ones go. Those about a change that still waits stay, so that it is told only once.
         let mut extra = memory.notes.len().saturating_sub(KEPT);
-        let waiting: BTreeSet<_> = self
-            .store
-            .changes_in(State::Waiting)?
-            .iter()
-            .map(|c| format!("waiting:{}", c.id))
-            .collect();
+        let waiting: BTreeSet<_> = waiting.iter().map(waiting_key).collect();
         memory.notes.retain(|n| {
             let goes = extra > 0 && n.next.is_none() && !waiting.contains(&n.key);
             extra -= usize::from(goes);
@@ -616,7 +634,7 @@ impl Engine {
 
     /// In a thread of its own, so that a slow server never holds up supervision.
     fn send_messages(self: &Arc<Self>) {
-        if self.config.notify.is_none() || self.sending.swap(true, Ordering::SeqCst) {
+        if self.sending.swap(true, Ordering::SeqCst) {
             return;
         }
         let engine = self.clone();
@@ -631,15 +649,18 @@ impl Engine {
         }
     }
     fn send_due(&self) -> Result<(), String> {
-        let Some(notify) = &self.config.notify else {
-            return Ok(());
-        };
         loop {
-            let due = lock(&self.memory)
+            // Together, so that nothing goes to an address that was just given up.
+            let memory = lock(&self.memory);
+            let Some(url) = self.address()? else {
+                return Ok(());
+            };
+            let due = memory
                 .notes
                 .iter()
                 .find(|n| n.next.is_some_and(|at| at <= millis()))
                 .cloned();
+            drop(memory);
             let Some(note) = due else {
                 return Ok(());
             };
@@ -648,7 +669,7 @@ impl Engine {
                 body: note.body,
                 link: format!("{}{}", self.config.url, note.path),
             };
-            let sent = self.outside.send(&notify.url, &message);
+            let sent = self.outside.send(&url, &message);
             let mut memory = lock(&self.memory);
             if let Some(kept) = memory.notes.iter_mut().find(|n| n.key == note.key) {
                 kept.tries += 1;
@@ -657,6 +678,10 @@ impl Engine {
                     * [1, 10, 60][(kept.tries as usize - 1).min(2)];
                 kept.next = (sent.is_err() && kept.tries < TRIES).then(|| millis() + wait);
                 kept.error = sent.err();
+                // It may hold a code, which isn't needed here any more.
+                if kept.next.is_none() {
+                    kept.body.clear();
+                }
             }
             self.save(&memory)?;
         }

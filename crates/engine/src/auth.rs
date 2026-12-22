@@ -7,7 +7,7 @@ use std::{
     sync::Mutex,
     time::{Duration, Instant},
 };
-use trine_core::api::Actor;
+use trine_core::{api::Actor, manifest::is_name};
 
 const SESSION_DAYS: i64 = 30;
 const PASSWORD: &str = "password";
@@ -44,11 +44,21 @@ pub fn hash(token: &str) -> String {
     hex(&Sha256::digest(token))
 }
 /// Takes as long whether or not they are the same.
-fn same(a: &str, b: &str) -> bool {
+pub fn same(a: &str, b: &str) -> bool {
     a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0, |d, (a, b)| d | (a ^ b)) == 0
 }
 
-pub fn who(store: &Store, token: &str) -> Result<Option<Actor>, String> {
+/// `agent` is what the caller calls itself, if it is on the engine's socket itself, as the box's
+/// user `uid`.
+pub fn who(
+    store: &Store,
+    token: &str,
+    agent: Option<&str>,
+    uid: u32,
+) -> Result<Option<Actor>, String> {
+    if let (true, Some(agent)) = (token.is_empty(), agent) {
+        return by_account(store, agent, uid);
+    }
     let hash = hash(token);
     if store.sessions(now())?.iter().any(|s| same(s, &hash)) {
         return Ok(Some(Actor::Owner));
@@ -63,6 +73,42 @@ pub fn who(store: &Store, token: &str) -> Result<Option<Actor>, String> {
             Ok(Some(Actor::Agent { name }))
         }
         None => Ok(None),
+    }
+}
+
+/// The agent `claude` of the user `ana` is `claude@ana`. No agent with a token has an `@`.
+fn by_account(store: &Store, agent: &str, uid: u32) -> Result<Option<Actor>, String> {
+    let Some(account) = store.accounts()?.into_iter().find(|a| a.uid == uid) else {
+        return Ok(None);
+    };
+    // A user made later can have the number of one that is gone.
+    if user_name(uid).as_ref() != Some(&account.user) {
+        return Ok(None);
+    }
+    let agent = if is_name(agent) { agent } else { "agent" };
+    let name = format!("{agent}@{}", account.user);
+    store.saw_account(uid, now())?;
+    Ok(Some(Actor::Agent { name }))
+}
+pub fn user_name(uid: u32) -> Option<String> {
+    let mut buffer = vec![0; 16384];
+    // SAFETY: the struct is plain data, and the pointers in it point into `buffer`, which outlives
+    // their use.
+    unsafe {
+        let mut entry: libc::passwd = std::mem::zeroed();
+        let mut found = std::ptr::null_mut();
+        libc::getpwuid_r(
+            uid,
+            &raw mut entry,
+            buffer.as_mut_ptr(),
+            buffer.len(),
+            &raw mut found,
+        );
+        if found.is_null() {
+            return None;
+        }
+        let name = std::ffi::CStr::from_ptr(entry.pw_name);
+        Some(name.to_string_lossy().into_owned())
     }
 }
 

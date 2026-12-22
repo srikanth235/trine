@@ -58,7 +58,12 @@ pub fn unmount(at: &str, flags: i32) -> io::Result<()> {
 /// The kernel opens no console for a program in an initramfs, so take it here. Raw, so that a line
 /// arrives as it was written.
 pub fn console() -> io::Result<()> {
-    let fd = check(unsafe { libc::open(c"/dev/hvc0".as_ptr(), libc::O_RDWR | libc::O_NOCTTY) })?;
+    let fd = check(unsafe {
+        libc::open(
+            c"/dev/hvc0".as_ptr(),
+            libc::O_RDWR | libc::O_NOCTTY | libc::O_CLOEXEC,
+        )
+    })?;
     unsafe {
         let mut settings: libc::termios = std::mem::zeroed();
         libc::tcgetattr(fd, &mut settings);

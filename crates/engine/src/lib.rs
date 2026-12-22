@@ -7,6 +7,7 @@
 //! - `backup`: the nightly backup, and bringing a box back from it.
 //! - `wake`: hands what restarting can't cure to the owner's agent, and tells the owner.
 //! - `outside`: starts that agent and sends those messages.
+//! - `codes`: approving one change from the chat, with a code from the owner's phone.
 //! - `store`: the database. It always describes the last state that worked.
 use engine::{Engine, Timing};
 use std::{
@@ -20,6 +21,7 @@ use trine_core::{config::Config, host::Host, paths::Paths};
 mod auth;
 mod backup;
 mod catalog;
+mod codes;
 mod engine;
 mod outside;
 mod policy;
@@ -83,9 +85,13 @@ pub struct DevAccess {
     pub password: String,
     pub agent_token: String,
 }
-/// Sets the password `trine` and an agent whose token stays the same in this folder.
-pub fn prepare_dev(paths: &Paths) -> Result<DevAccess, String> {
+/// Sets the password `trine`, an agent whose token stays the same in this folder, and where
+/// messages go.
+pub fn prepare_dev(paths: &Paths, messages: Option<&str>) -> Result<DevAccess, String> {
     let store = store::Store::open(paths)?;
+    if let Some(url) = messages {
+        store.set(codes::ADDRESS, Some(url))?;
+    }
     let password = "trine".to_owned();
     if !auth::is_password(&store, &password)? {
         auth::set_password(&store, &password)?;

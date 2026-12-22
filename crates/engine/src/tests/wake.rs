@@ -16,7 +16,7 @@ use std::{
 };
 use trine_core::{
     api::{Action, Code, Fault, Health, Reply, Request, Run, State},
-    config::{Config, Notify, Wake},
+    config::{Config, Wake},
     paths::Paths,
     wake::Job,
 };
@@ -27,7 +27,7 @@ pub struct Fake {
     jobs: Mutex<Vec<(String, Job, String)>>,
     running: AtomicBool,
     /// Titles and bodies of the messages that arrived.
-    sent: Mutex<Vec<(String, String, String)>>,
+    pub sent: Mutex<Vec<(String, String, String)>>,
     refuse_messages: AtomicBool,
     tries: Mutex<u32>,
 }
@@ -75,30 +75,33 @@ impl Fake {
     }
 }
 
-fn config(wake: bool, notify: bool) -> Config {
+fn config(wake: bool) -> Config {
     Config {
         wake: wake.then(|| Wake {
             user: "ana".into(),
             run: None,
             command: vec!["agent".into()],
         }),
-        notify: notify.then(|| Notify {
-            url: "https://ntfy.example/x".into(),
-        }),
         ..Config::default()
     }
 }
 /// A home with `notes` installed.
-fn home(wake: bool, notify: bool) -> (Home, Arc<Fake>) {
+pub fn home(wake: bool, notify: bool) -> (Home, Arc<Fake>) {
     let dir = new_dir();
     let host = Arc::new(Simulated::with_pace(&Paths::inside(&dir), 0.0));
     let fake = Arc::new(Fake::default());
     let mut home = Home::with(dir, host.clone());
-    home.restart_with(host, &config(wake, notify), fake.clone());
+    if notify {
+        // Without the message that tries it.
+        home.engine
+            .set_address(Some("https://ntfy.example/x"))
+            .unwrap();
+    }
+    home.restart_with(host, &config(wake), fake.clone());
     home.owner_does(apply(NOTES));
     (home, fake)
 }
-fn until(what: &str, is: impl Fn() -> bool) {
+pub fn until(what: &str, is: impl Fn() -> bool) {
     let start = Instant::now();
     while !is() {
         assert!(start.elapsed() < Duration::from_secs(10), "no {what}");
@@ -106,7 +109,7 @@ fn until(what: &str, is: impl Fn() -> bool) {
     }
 }
 /// Long enough for anything that was going to happen.
-fn a_while() {
+pub fn a_while() {
     sleep(Duration::from_millis(600));
 }
 fn newest(home: &Home) -> Run {
@@ -236,7 +239,7 @@ fn an_engine_that_was_killed_during_a_run_still_ends_it() {
     home.fault("notes", Fault::OutOfMemory);
     until("run", || fake.jobs() == 1);
     let host = home.engine.host.clone();
-    home.restart_with(host.clone(), &config(true, false), fake.clone());
+    home.restart_with(host.clone(), &config(true), fake.clone());
     a_while();
     assert_eq!(fake.jobs(), 1, "it still runs");
     assert_eq!(newest(&home).ended, None);
@@ -278,7 +281,7 @@ fn a_change_that_waits_is_told_of_once_without_its_reason() {
     assert_eq!(waiting.state, State::Waiting);
     until("message", || !fake.titles().is_empty());
     let host = home.engine.host.clone();
-    home.restart_with(host, &config(false, true), fake.clone());
+    home.restart_with(host, &config(false), fake.clone());
     a_while();
     assert_eq!(fake.titles(), ["Trine needs your decision"]);
     assert!(!lock(&fake.sent)[0].1.contains("A test."));
@@ -338,7 +341,7 @@ fn an_overdue_backup_is_for_the_owner_and_wakes_no_agent() {
             to: "/backups".into(),
             credentials: None,
         }),
-        ..config(true, true)
+        ..config(true)
     };
     let fake = Arc::new(Fake::default());
     home.restart_with(home.engine.host.clone(), &config, fake.clone());
