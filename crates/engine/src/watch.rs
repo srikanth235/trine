@@ -1,0 +1,190 @@
+//! Keeps apps running without an AI. The next stage also makes nightly copies here, and wakes an
+//! agent when starting an app again doesn't help.
+use crate::{
+    engine::{Engine, lock},
+    now,
+    record::App,
+};
+use std::{collections::BTreeMap, sync::Arc, time::Instant};
+use trine_core::{
+    api::{Health, Problem, Usage},
+    vm::Vitals,
+};
+
+/// What the last look at an app found.
+#[derive(Debug, Clone)]
+pub struct Seen {
+    pub health: Health,
+    pub vitals: Option<Vitals>,
+    /// What is wrong, and since when.
+    problem: Option<(String, i64)>,
+    /// How often it was started again without becoming healthy.
+    tries: u32,
+    /// When it may be started again.
+    next: Instant,
+    /// Since when it runs without being healthy.
+    unwell_since: Option<Instant>,
+}
+impl Default for Seen {
+    fn default() -> Self {
+        Self {
+            health: Health::Starting,
+            vitals: None,
+            problem: None,
+            tries: 0,
+            next: Instant::now(),
+            unwell_since: None,
+        }
+    }
+}
+impl Seen {
+    pub fn healthy(vitals: Option<Vitals>) -> Self {
+        Self {
+            health: Health::Healthy,
+            vitals,
+            ..Self::default()
+        }
+    }
+}
+
+impl Engine {
+    pub(crate) fn watch(self: Arc<Self>) {
+        loop {
+            match self.store.apps() {
+                Ok(apps) => {
+                    for (name, app) in apps.iter().filter(|(_, app)| !app.removed) {
+                        if self.is_busy(name) {
+                            continue;
+                        }
+                        if let Err(e) = self.look_after(name, app) {
+                            eprintln!("{name}: {}", self.cut(&e));
+                        }
+                    }
+                }
+                Err(e) => eprintln!("{e}"),
+            }
+            std::thread::sleep(self.timing.watch);
+        }
+    }
+    fn look_after(self: &Arc<Self>, name: &str, app: &App) -> Result<(), String> {
+        let running = self.host.state(name)?;
+        if !app.wanted {
+            if running.up
+                && let Some(_held) = self.try_hold(name, None)
+                && self.store.app(name)?.is_some_and(|app| !app.wanted)
+            {
+                self.host.stop(name)?;
+            }
+            return Ok(());
+        }
+        let look = self.look(&app.manifest, &running);
+        let mut seen = lock(&self.seen).get(name).cloned().unwrap_or_default();
+        seen.vitals = running.vitals.clone();
+        let why = match look {
+            Ok(()) => {
+                let since = seen.tries;
+                seen = Seen::healthy(running.vitals);
+                // One that ends again right away should still wait longer each time.
+                seen.tries = since.saturating_sub(1);
+                return self.remember(name, seen);
+            }
+            Err(why) => why,
+        };
+        if running.up {
+            let since = *seen.unwell_since.get_or_insert_with(Instant::now);
+            if since.elapsed() < self.timing.healthy && seen.health != Health::Healthy {
+                if seen.health != Health::Unwell {
+                    seen.health = Health::Starting;
+                }
+            } else {
+                seen.health = Health::Unwell;
+                seen.set_problem(format!("It runs, but isn't healthy. {why}"));
+            }
+            return self.remember(name, seen);
+        }
+        seen.unwell_since = None;
+        seen.health = Health::Down;
+        // The first start after the box or Trine started isn't a problem.
+        if running.crashed || seen.tries > 0 {
+            seen.set_problem("It ended by itself. Trine starts it again.".into());
+        }
+        if Instant::now() >= seen.next {
+            let Some(_held) = self.try_hold(name, None) else {
+                return Ok(());
+            };
+            // A change may have finished since the look.
+            let Some(app) = self.store.app(name)?.filter(|a| a.wanted && !a.removed) else {
+                return Ok(());
+            };
+            if self.host.state(name)?.up {
+                return Ok(());
+            }
+            seen.tries += 1;
+            let wait = self.timing.retry * 2_u32.pow((seen.tries - 1).min(10));
+            seen.next = Instant::now() + wait.min(self.timing.retry_most);
+            match self
+                .launch(&app)
+                .and_then(|launch| self.host.start(&launch))
+            {
+                Ok(()) => seen.health = Health::Starting,
+                Err(e) => seen.set_problem(format!("It doesn't start: {}", self.cut(&e))),
+            }
+        }
+        if seen.tries > 3 {
+            seen.set_problem(format!(
+                "It keeps ending by itself. Trine started it {} times. Its logs may say why.",
+                seen.tries
+            ));
+        }
+        self.remember(name, seen)
+    }
+    /// Unless a change took over in the meantime.
+    fn remember(&self, name: &str, seen: Seen) -> Result<(), String> {
+        lock(&self.seen).insert(name.into(), seen);
+        Ok(())
+    }
+
+    /// What is wrong now, in sentences.
+    pub(crate) fn problems(&self, apps: &BTreeMap<String, App>, disk: Usage) -> Vec<Problem> {
+        let mut out = vec![];
+        let free = disk.total_mib.saturating_sub(disk.used_mib);
+        if free < disk.total_mib / 20 {
+            out.push(Problem {
+                app: None,
+                text: format!("The box's disk is almost full: {free} MiB are free."),
+                since: now(),
+            });
+        }
+        let seen = lock(&self.seen);
+        for (name, app) in apps.iter().filter(|(_, app)| app.wanted && !app.removed) {
+            let Some(seen) = seen.get(name) else { continue };
+            if let Some((text, since)) = &seen.problem {
+                out.push(Problem {
+                    app: Some(name.clone()),
+                    text: text.clone(),
+                    since: *since,
+                });
+            }
+            if let Some(vitals) = &seen.vitals
+                && vitals.disk_free_mib < vitals.disk_total_mib / 20
+            {
+                out.push(Problem {
+                    app: Some(name.clone()),
+                    text: format!(
+                        "Its disk is almost full: {} MiB are free. Give it a bigger `disk`, which is {} now.",
+                        vitals.disk_free_mib, app.manifest.disk
+                    ),
+                    since: now(),
+                });
+            }
+        }
+        out
+    }
+}
+impl Seen {
+    /// Keeps the time at which it began.
+    fn set_problem(&mut self, text: String) {
+        let since = self.problem.as_ref().map_or_else(now, |(_, since)| *since);
+        self.problem = Some((text, since));
+    }
+}

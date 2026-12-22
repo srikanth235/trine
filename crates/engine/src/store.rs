@@ -1,0 +1,428 @@
+//! The database. An app's record in here always describes the last state that worked: it is only
+//! replaced in the same transaction that says a change is done.
+use crate::record::{App, Saved};
+use rusqlite::{Connection, OptionalExtension, Row, params};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::BTreeMap,
+    fs::{self, DirBuilder, OpenOptions, Permissions},
+    os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt},
+    sync::{Mutex, MutexGuard},
+    time::Duration,
+};
+use trine_core::{
+    api::{Actor, Agent, Change, State, Step},
+    paths::Paths,
+};
+
+const SCHEMA: &str = "
+create table if not exists setting (name text primary key, value text not null);
+create table if not exists agent (
+    name text primary key, token text not null, added integer not null, last_seen integer);
+create table if not exists session (token text primary key, expires integer not null);
+create table if not exists app (name text primary key, record text not null);
+create table if not exists copy (
+    app text not null, id text not null, at integer not null, change integer,
+    record text not null, primary key (app, id));
+-- `shown` is what the API gives. `hidden` holds secrets.
+create table if not exists change (
+    id integer primary key autoincrement, app text, agent text, created integer not null,
+    state text not null, shown text not null, hidden text not null);
+create index if not exists change_app on change (app, id);
+create index if not exists change_state on change (state);
+-- Every secret value an app has had, to cut out of its logs.
+create table if not exists secret (
+    app text not null, value text not null, primary key (app, value));
+";
+
+pub struct Store(Mutex<Connection>);
+
+/// What the engine needs to carry a change out, put it back or undo it.
+#[derive(Serialize, Deserialize, Debug, Clone, Default)]
+pub struct Hidden {
+    /// The app before the change. Absent when it didn't exist.
+    pub before: Option<App>,
+    /// The value in a `set_secret`, until the change is final.
+    pub given: Option<String>,
+    /// The app may have been stopped or altered.
+    pub touched: bool,
+    pub was_healthy: bool,
+    /// Undoing it takes the data back too.
+    pub data_back: bool,
+}
+type Result<T = ()> = std::result::Result<T, String>;
+
+fn fail(e: impl std::fmt::Display) -> String {
+    format!("Trine's database: {e}")
+}
+fn json<T: Serialize>(value: &T) -> Result<String> {
+    serde_json::to_string(value).map_err(fail)
+}
+fn parse<T: for<'a> Deserialize<'a>>(text: &str) -> Result<T> {
+    serde_json::from_str(text).map_err(fail)
+}
+fn word(state: State) -> &'static str {
+    match state {
+        State::Waiting => "waiting",
+        State::Running => "running",
+        State::Done => "done",
+        State::RolledBack => "rolled_back",
+        State::Failed => "failed",
+        State::Rejected => "rejected",
+    }
+}
+fn write_copy(db: &Connection, app: &str, copy: &Saved) -> Result {
+    db.execute(
+        "insert or replace into copy values (?1, ?2, ?3, ?4, ?5)",
+        params![
+            app,
+            copy.id,
+            copy.at,
+            copy.change.map(|id| id as i64),
+            json(&copy.app)?
+        ],
+    )
+    .map(drop)
+    .map_err(fail)
+}
+
+impl Store {
+    pub fn open(paths: &Paths) -> Result<Self> {
+        let state = &paths.state;
+        let at = |e| format!("{}: {e}", state.display());
+        DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(state)
+            .map_err(at)?;
+        fs::set_permissions(state, Permissions::from_mode(0o700)).map_err(at)?;
+        let file = state.join("trine.db");
+        // SQLite gives its other files the same mode.
+        OpenOptions::new()
+            .create(true)
+            .append(true)
+            .mode(0o600)
+            .open(&file)
+            .map_err(at)?;
+        let db = Connection::open(&file).map_err(fail)?;
+        db.busy_timeout(Duration::from_secs(10)).map_err(fail)?;
+        db.pragma_update(None, "journal_mode", "wal")
+            .map_err(fail)?;
+        // A step that is on record must survive a power cut.
+        db.pragma_update(None, "synchronous", "full")
+            .map_err(fail)?;
+        db.pragma_update(None, "secure_delete", "on")
+            .map_err(fail)?;
+        db.execute_batch(SCHEMA).map_err(fail)?;
+        Ok(Self(Mutex::new(db)))
+    }
+    fn db(&self) -> MutexGuard<'_, Connection> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+    fn run(&self, sql: &str, params: impl rusqlite::Params) -> Result<usize> {
+        self.db().execute(sql, params).map_err(fail)
+    }
+    fn all<T>(
+        &self,
+        sql: &str,
+        params: impl rusqlite::Params,
+        read: impl FnMut(&Row) -> rusqlite::Result<T>,
+    ) -> Result<Vec<T>> {
+        let db = self.db();
+        let mut query = db.prepare(sql).map_err(fail)?;
+        let rows = query.query_map(params, read).map_err(fail)?;
+        rows.collect::<rusqlite::Result<_>>().map_err(fail)
+    }
+
+    // Settings, agents and sessions.
+
+    pub fn get(&self, name: &str) -> Result<Option<String>> {
+        self.db()
+            .query_row("select value from setting where name = ?1", [name], |r| {
+                r.get(0)
+            })
+            .optional()
+            .map_err(fail)
+    }
+    pub fn set(&self, name: &str, value: Option<&str>) -> Result {
+        match value {
+            Some(value) => self.run(
+                "insert or replace into setting values (?1, ?2)",
+                [name, value],
+            ),
+            None => self.run("delete from setting where name = ?1", [name]),
+        }
+        .map(drop)
+    }
+    pub fn agents(&self) -> Result<Vec<Agent>> {
+        self.all(
+            "select name, added, last_seen from agent order by name",
+            [],
+            |r| {
+                Ok(Agent {
+                    name: r.get(0)?,
+                    added: r.get(1)?,
+                    last_seen: r.get(2)?,
+                })
+            },
+        )
+    }
+    pub fn agent_hashes(&self) -> Result<Vec<(String, String)>> {
+        self.all("select name, token from agent", [], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
+    }
+    pub fn put_agent(&self, name: &str, token: &str, now: i64) -> Result {
+        self.run(
+            "insert into agent (name, token, added) values (?1, ?2, ?3)
+             on conflict (name) do update set token = ?2",
+            params![name, token, now],
+        )
+        .map(drop)
+    }
+    /// Once a minute is often enough to know.
+    pub fn saw_agent(&self, name: &str, now: i64) -> Result {
+        self.run(
+            "update agent set last_seen = ?2
+             where name = ?1 and (last_seen is null or last_seen < ?2 - 60)",
+            params![name, now],
+        )
+        .map(drop)
+    }
+    pub fn remove_agent(&self, name: &str) -> Result<bool> {
+        Ok(self.run("delete from agent where name = ?1", [name])? > 0)
+    }
+    pub fn sessions(&self, now: i64) -> Result<Vec<String>> {
+        self.all("select token from session where expires > ?1", [now], |r| {
+            r.get(0)
+        })
+    }
+    pub fn add_session(&self, token: &str, expires: i64) -> Result {
+        self.run("delete from session where expires < unixepoch()", params![])?;
+        self.run(
+            "insert into session values (?1, ?2)",
+            params![token, expires],
+        )
+        .map(drop)
+    }
+    pub fn end_session(&self, token: &str) -> Result {
+        self.run("delete from session where token = ?1", [token])
+            .map(drop)
+    }
+    pub fn end_sessions(&self) -> Result {
+        self.run("delete from session", []).map(drop)
+    }
+
+    // Apps, their secrets and their copies.
+
+    pub fn apps(&self) -> Result<BTreeMap<String, App>> {
+        self.all("select name, record from app", [], |r| {
+            Ok((r.get(0)?, r.get::<_, String>(1)?))
+        })?
+        .into_iter()
+        .map(|(name, record)| Ok((name, parse(&record)?)))
+        .collect()
+    }
+    pub fn app(&self, name: &str) -> Result<Option<App>> {
+        self.apps().map(|mut apps| apps.remove(name))
+    }
+    pub fn remember_secrets(&self, app: &str, record: &App) -> Result {
+        for held in record.secrets.values() {
+            self.run(
+                "insert or ignore into secret values (?1, ?2)",
+                [app, &held.value],
+            )?;
+        }
+        Ok(())
+    }
+    /// The values of every app. One app may show another's.
+    pub fn secrets(&self) -> Result<Vec<String>> {
+        self.all("select value from secret", [], |r| r.get(0))
+    }
+    /// Newest first.
+    pub fn copies(&self, app: &str) -> Result<Vec<Saved>> {
+        self.all(
+            "select id, at, change, record from copy where app = ?1 order by at desc, change desc",
+            [app],
+            |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get::<_, Option<i64>>(2)?,
+                    r.get::<_, String>(3)?,
+                ))
+            },
+        )?
+        .into_iter()
+        .map(|(id, at, change, record)| {
+            Ok(Saved {
+                id,
+                at,
+                change: change.map(|id| id as u64),
+                app: parse(&record)?,
+            })
+        })
+        .collect()
+    }
+    pub fn put_copy(&self, app: &str, copy: &Saved) -> Result {
+        write_copy(&self.db(), app, copy)
+    }
+    pub fn forget_copy(&self, app: &str, id: &str) -> Result {
+        self.run("delete from copy where app = ?1 and id = ?2", [app, id])
+            .map(drop)
+    }
+
+    // Changes.
+
+    /// Gives the change its number.
+    pub fn add_change(&self, change: &mut Change, hidden: &Hidden) -> Result {
+        let agent = match &change.by {
+            Actor::Agent { name } => Some(name),
+            _ => None,
+        };
+        let db = self.db();
+        db.execute(
+            "insert into change (app, agent, created, state, shown, hidden)
+             values (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                change.app,
+                agent,
+                change.created,
+                word(change.state),
+                json(change)?,
+                json(hidden)?
+            ],
+        )
+        .map_err(fail)?;
+        change.id = db.last_insert_rowid() as u64;
+        Ok(())
+    }
+    fn read_change(r: &Row) -> rusqlite::Result<(u64, String)> {
+        Ok((r.get::<_, i64>(0)? as u64, r.get(1)?))
+    }
+    fn parse_change((id, shown): (u64, String)) -> Result<Change> {
+        let mut change: Change = parse(&shown)?;
+        change.id = id;
+        Ok(change)
+    }
+    pub fn change(&self, id: u64) -> Result<Option<(Change, Hidden)>> {
+        let row = self
+            .db()
+            .query_row(
+                "select id, shown, hidden from change where id = ?1",
+                [id as i64],
+                |r| Ok((Self::read_change(r)?, r.get::<_, String>(2)?)),
+            )
+            .optional()
+            .map_err(fail)?;
+        row.map(|(shown, hidden)| Ok((Self::parse_change(shown)?, parse(&hidden)?)))
+            .transpose()
+    }
+    /// Newest first.
+    pub fn changes(
+        &self,
+        app: Option<&str>,
+        before: Option<u64>,
+        limit: u32,
+    ) -> Result<Vec<Change>> {
+        self.all(
+            "select id, shown from change
+             where (?1 is null or app = ?1) and id < ?2 order by id desc limit ?3",
+            params![app, before.map_or(i64::MAX, |id| id as i64), limit],
+            Self::read_change,
+        )?
+        .into_iter()
+        .map(Self::parse_change)
+        .collect()
+    }
+    pub fn changes_in(&self, state: State) -> Result<Vec<Change>> {
+        self.all(
+            "select id, shown from change where state = ?1 order by id",
+            [word(state)],
+            Self::read_change,
+        )?
+        .into_iter()
+        .map(Self::parse_change)
+        .collect()
+    }
+    /// How many changes agents made to an app since a time, whether or not they worked.
+    pub fn count_by_agents(&self, app: &str, since: i64) -> Result<u32> {
+        self.db()
+            .query_row(
+                "select count(*) from change where app = ?1 and agent is not null
+                 and created > ?2 and state not in ('waiting', 'rejected')",
+                params![app, since],
+                |r| r.get(0),
+            )
+            .map_err(fail)
+    }
+    /// Changes both halves of a change, or neither.
+    pub fn edit_change(&self, id: u64, edit: impl FnOnce(&mut Change, &mut Hidden)) -> Result {
+        self.finish(id, None, edit)
+    }
+    /// Also replaces the app's record in the same transaction, with the copy the change made.
+    pub fn finish(
+        &self,
+        id: u64,
+        result: Option<(&str, &App, Option<&Saved>)>,
+        edit: impl FnOnce(&mut Change, &mut Hidden),
+    ) -> Result {
+        let (mut change, mut hidden) = self
+            .change(id)?
+            .ok_or_else(|| fail(format!("change {id} is gone")))?;
+        edit(&mut change, &mut hidden);
+        let mut db = self.db();
+        let tx = db.transaction().map_err(fail)?;
+        tx.execute(
+            "update change set state = ?2, shown = ?3, hidden = ?4 where id = ?1",
+            params![
+                id as i64,
+                word(change.state),
+                json(&change)?,
+                json(&hidden)?
+            ],
+        )
+        .map_err(fail)?;
+        if let (State::Done, Some(undone)) = (change.state, change.undoes) {
+            tx.execute(
+                "update change set shown = json_set(shown, '$.undone_by', ?2) where id = ?1",
+                [undone as i64, id as i64],
+            )
+            .map_err(fail)?;
+        }
+        if let Some((name, app, copy)) = result {
+            tx.execute(
+                "insert or replace into app values (?1, ?2)",
+                [name, &json(app)?],
+            )
+            .map_err(fail)?;
+            if let Some(copy) = copy {
+                write_copy(&tx, name, copy)?;
+            }
+        }
+        tx.commit().map_err(fail)
+    }
+    pub fn add_step(&self, id: u64, step: Step, replace_last: bool) -> Result {
+        self.edit_change(id, |change, _| {
+            if replace_last {
+                change.steps.pop();
+            }
+            change.steps.push(step);
+        })
+    }
+    /// Forgets an erased app, with every secret in its history.
+    pub fn forget_app(&self, name: &str) -> Result {
+        let ids: Vec<i64> =
+            self.all("select id from change where app = ?1", [name], |r| r.get(0))?;
+        for id in ids {
+            self.edit_change(id as u64, |_, hidden| {
+                hidden.before = None;
+                hidden.given = None;
+            })?;
+        }
+        self.run("delete from copy where app = ?1", [name])?;
+        self.run("delete from secret where app = ?1", [name])?;
+        self.run("delete from app where name = ?1", [name])
+            .map(drop)
+    }
+}
