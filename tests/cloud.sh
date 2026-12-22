@@ -4,7 +4,8 @@
 # Usage: tests/cloud.sh IMAGE DIR [SECS]
 #
 # IMAGE is a qcow2 file, which stays as it is. DIR becomes /share, and /share/run runs as root once
-# the system is up. `HOST_MEMORY` sets MiB (4096).
+# the system is up. `HOST_MEMORY` sets MiB (4096), `HOST_CPUS` the processors (3). Older kernels, like those of
+# Debian 12 and Ubuntu 22.04, need 1, since they don't accept that the emulator's clocks aren't in step.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 work=$(mktemp -d)
@@ -23,7 +24,7 @@ while [ "$code" = again ]; do
     # into the bigger disk by itself.
     qemu-img create -q -f qcow2 -F qcow2 -b "$(realpath "$1")" "$work/system" 24G
     timeout "${3:-1200}" qemu-system-x86_64 -M q35 -accel tcg,thread=multi \
-        -cpu EPYC-v1 -smp 3 -m "${HOST_MEMORY:-4096}" \
+        -cpu EPYC-v1 -smp "${HOST_CPUS:-3}" -m "${HOST_MEMORY:-4096}" \
         -drive "file=$work/system,format=qcow2,if=virtio" \
         -drive "file=$work/share,format=raw,if=virtio" \
         -drive "file=$work/seed,format=raw,if=virtio" \

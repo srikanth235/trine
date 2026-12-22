@@ -59,8 +59,9 @@ for good, with `--backup` from the backup too, and needs the owner. Only erase w
 Exit code 3 means that nothing has happened yet. Tell the owner in one message: what you want to do, why, what it
 allows, and how they decide. Trine's reasons say "you" and mean the owner.
 
-- With Trine's MCP tools, the answer may tell you to call `approve`. Do that once, with its words exactly: your
-  app then asks the owner. If they say no, `reject` the change.
+- With Trine's MCP tools, the answer may tell you to call `approve`. Do that once and at once, with its words
+  exactly: that call is what makes your app ask the owner, so don't wait for a yes before it. If they say no,
+  `reject` the change.
 - When it needs a secret that they type, give them the link from the answer. Never take a secret in the chat.
 - Otherwise they decide in the dashboard. Stop there. When they say that it is approved, run `trine wait ID`.
 

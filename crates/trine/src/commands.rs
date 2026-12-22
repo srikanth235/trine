@@ -182,7 +182,7 @@ pub fn next(client: &Client, change: &Change, way: Way) -> String {
         State::Waiting => {
             let how = match &change.allows {
                 Some(allows) if way == Way::Tools { asks: true } => format!(
-                    "Tell the owner what you want and why. Then call `approve` with id {id} and these words, exactly, as `allows`. That asks the owner:\n{}\nThey can also decide at {link}. If they say no, call `reject`.",
+                    "Say in a sentence what you want and why, and go on at once: call `approve` with id {id} and these words, exactly, as `allows`. It is this call that asks the owner, so don't wait for a yes before it:\n{}\nThey can also decide at {link}. If they say no, call `reject`.",
                     show::clean(allows)
                 ),
                 _ if !change.preview.asks.is_empty() => format!(

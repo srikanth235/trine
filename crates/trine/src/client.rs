@@ -1,7 +1,7 @@
 //! Sends requests to the engine: over its socket on the box itself, or over HTTP from elsewhere.
 use std::{
     env, fs,
-    io::{BufRead, BufReader, Write},
+    io::{BufRead, BufReader, ErrorKind, Write},
     os::unix::{fs::PermissionsExt, net::UnixStream},
     path::PathBuf,
     sync::OnceLock,
@@ -27,13 +27,21 @@ enum Way {
     Socket(PathBuf),
     Http(String),
 }
-const PATIENCE: Duration = Duration::from_secs(60);
+const PATIENCE: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 60 });
+/// It had been sent, so asking again could do it twice.
+const LEFT_OPEN: &str = "What was asked may still have been done: look at `trine status` and `trine changes` before asking again.";
 
 pub fn internal(message: String) -> Failure {
     Failure {
         code: Code::Internal,
         message,
     }
+}
+fn no_answer() -> Failure {
+    internal(format!(
+        "Trine didn't answer within {} seconds, so the box may be very busy. {LEFT_OPEN}",
+        PATIENCE.as_secs()
+    ))
 }
 pub fn unexpected() -> Failure {
     internal(
@@ -117,16 +125,24 @@ impl Client {
         line.push('\n');
         stream.write_all(line.as_bytes()).map_err(away)?;
         let mut reply = String::new();
-        BufReader::new(stream).read_line(&mut reply).map_err(away)?;
-        Ok(reply)
+        match BufReader::new(stream).read_line(&mut reply) {
+            Ok(0) => Err(internal(format!(
+                "Trine stopped before it answered. {LEFT_OPEN}"
+            ))),
+            Ok(_) => Ok(reply),
+            Err(e) if e.kind() == ErrorKind::WouldBlock => Err(no_answer()),
+            Err(e) => Err(away(e)),
+        }
     }
     fn over_http(&self, url: &str, request: Request) -> Result<String> {
-        let away = |e: ureq::Error| {
-            internal(format!(
+        let away = |e: ureq::Error| match e {
+            ureq::Error::Timeout(ureq::Timeout::Global) => no_answer(),
+            e => internal(format!(
                 "Can't reach Trine at {url}: {e}. Check TRINE_URL, and that the box is on."
-            ))
+            )),
         };
         let agent: ureq::Agent = ureq::Agent::config_builder()
+            .timeout_connect(Some(Duration::from_secs(10)))
             .timeout_global(Some(PATIENCE))
             // Errors have a reply in the body too.
             .http_status_as_error(false)
@@ -252,5 +268,46 @@ pub fn how_to_get_in() -> &'static str {
         "An agent on another computer needs a token. The owner makes one there with: trine add-agent NAME --owner --save"
     } else {
         "The owner lets this user's agents in once, in a terminal: trine connect-agents"
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{net::TcpListener, os::unix::net::UnixListener, thread};
+
+    fn said(client: Client) -> String {
+        client.send(Request::Status).unwrap_err().message
+    }
+
+    #[test]
+    fn no_answer_is_told_from_nobody_there() {
+        let path = env::temp_dir().join(format!("trine-door-{}", std::process::id()));
+        let _ = fs::remove_file(&path);
+        assert!(said(Client::at(path.clone())).starts_with("Can't reach Trine"));
+
+        let door = UnixListener::bind(&path).unwrap();
+        let busy = said(Client::at(path.clone()));
+        assert!(busy.starts_with("Trine didn't answer within"), "{busy}");
+        let stops = thread::spawn(move || {
+            for visitor in door.incoming().take(2) {
+                let _ = BufReader::new(visitor.unwrap()).read_line(&mut String::new());
+            }
+        });
+        let gone = said(Client::at(path.clone()));
+        assert!(gone.starts_with("Trine stopped before"), "{gone}");
+        stops.join().unwrap();
+        fs::remove_file(&path).unwrap();
+
+        let door = TcpListener::bind("127.0.0.1:0").unwrap();
+        let elsewhere = Client {
+            way: Way::Http(format!("http://{}", door.local_addr().unwrap())),
+            token: String::new(),
+            is_agent: false,
+        };
+        let busy = said(elsewhere.clone());
+        assert!(busy.starts_with("Trine didn't answer within"), "{busy}");
+        drop(door);
+        assert!(said(elsewhere).starts_with("Can't reach Trine"));
     }
 }
