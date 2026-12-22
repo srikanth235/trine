@@ -11,7 +11,7 @@ What can't be undone, or lets an app reach further, waits until the owner approv
 
 Use the `trine` command, or the MCP tools with the same names (`run` starts, stops and restarts;
 `new_secret` is `secret --new`; `changes` with an id is `change ID`). Not Docker, not systemd, not files
-under `/var/lib/trine`. `trine COMMAND --help` explains each command.
+under `/var/lib/trine`, and not `/etc/trine`, which is the owner's. `trine COMMAND --help` explains each command.
 
 ## The loop
 
@@ -66,6 +66,17 @@ allows, and that they decide in the dashboard. Trine's reasons say "you" and mea
 - Never ask for a password, token or key in the chat, and never repeat one that you come across.
   Declare it as a secret with `about` and without `generate`: the dashboard then asks the owner.
 - To show the owner a generated password, point to the app's page in the dashboard. You can't see it.
+
+## When Trine woke you
+
+Trine starts you when restarting didn't cure a problem. Nobody is watching, so don't ask questions.
+
+1. The message names the app and what is wrong. Look first: `status`, `app`, `logs`, `changes`.
+2. Make the smallest repair that can work. Don't update, tidy or improve anything else.
+3. If it needs the owner, propose it once, with a reason that stands on its own, and stop. They get told.
+4. Stop after two attempts that didn't work.
+5. End with one or two sentences for the owner: what was wrong, what you did, whether it works now.
+   The owner reads them on the dashboard.
 
 ## Limits
 
