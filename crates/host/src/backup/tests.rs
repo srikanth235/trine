@@ -288,3 +288,24 @@ fn errors_do_not_repeat_secrets() {
         "Fatal: https://me:[secret]@host said no to [secret] and [secret]"
     );
 }
+
+#[test]
+fn a_disk_that_is_a_link_to_somewhere_on_the_box_is_refused() {
+    let folder = Folder::new();
+    let to = folder.repository();
+    let restic = Restic {
+        to: &to,
+        work: &folder.0.join("work"),
+        gentle: true,
+    };
+    restic.open(None).unwrap();
+    // Whoever made the backup chose where it points, such as at another app's disk.
+    let theirs = folder.disk("another", b"their secrets");
+    let link = folder.0.join("link");
+    std::os::unix::fs::symlink(&theirs, &link).unwrap();
+    let id = save(&restic, Some("notes"), Some(&link), "{}");
+
+    let back = folder.0.join("back");
+    assert!(restic.fetch(&id, &back).is_err());
+    assert!(fs::symlink_metadata(&back).is_err());
+}

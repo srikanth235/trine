@@ -143,8 +143,13 @@ impl Restic<'_> {
             let part = part.to_str().ok_or("Trine's folder has an odd name.")?;
             self.run(&["restore", &from, "--sparse", "--target", part], &|_| {})
                 .map_err(|e| e.say(self))?;
-            fs::rename(Path::new(part).join("disk"), to)
-                .map_err(|e| format!("The backup has no disk in it: {e}"))
+            let disk = Path::new(part).join("disk");
+            let none = |e| format!("The backup has no disk in it: {e}");
+            // A link would lead to a file of this box, which would then be taken for the disk.
+            if !fs::symlink_metadata(&disk).map_err(none)?.is_file() {
+                return Err("The disk in the backup isn't a file.".into());
+            }
+            fs::rename(disk, to).map_err(none)
         });
         let _ = fs::remove_dir_all(&part);
         done
