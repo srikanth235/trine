@@ -81,7 +81,15 @@ export function headline(c: Change, name: string) {
   if (state === "rejected") return "Asked to " + verb[0].toLowerCase() + " " + name + rest;
   return "Tried to " + verb[0].toLowerCase() + " " + name + rest;
 }
-export const titleOf = (app: string | null, status: Status) => status.apps.find((a) => a.name === app)?.title ?? app ?? "the server";
+/**
+ * What Trine's own sentences call an app. Agents may change a title at will, so it only counts when
+ * it spells the name: "Uptime Kuma" for uptime-kuma. Otherwise it could say anything.
+ */
+export const called = ({ name, title }: { name: string; title: string }) => (title.toLowerCase().replace(/ /g, "-") === name ? title : name);
+export function titleOf(app: string | null, status: Status) {
+  const found = status.apps.find((a) => a.name === app);
+  return found ? called(found) : (app ?? "the server");
+}
 export const stateWord: Record<Change["state"], string> = {
   waiting: "Waiting for you",
   running: "In progress",

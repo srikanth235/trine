@@ -3,7 +3,7 @@ import type { CatalogEntry } from "../api";
 import { lookOf } from "../art";
 import { link } from "../route";
 import { useAsk, useTrine } from "../state";
-import { AppIcon, Back, Button, Facts, FileText, Problem, Shapes, Tell, appLink, Says } from "../ui";
+import { AppIcon, Back, Button, Facts, FileText, Problem, Shapes, Tell, Website, appLink, Says } from "../ui";
 import { list, written } from "../words";
 
 function Banner({ name }: { name: string }) {
@@ -180,16 +180,7 @@ export function CatalogApp({ name }: { name: string }) {
                     ],
                   ] as [string, string][])
                 : []),
-              ...(m.website
-                ? ([
-                    [
-                      "Website",
-                      <a href={m.website} target="_blank" rel="noopener noreferrer">
-                        {m.website.replace("https://", "")}
-                      </a>,
-                    ],
-                  ] as [string, React.ReactNode][])
-                : []),
+              ...(m.website ? ([["Website", <Website address={m.website} />]] as [string, React.ReactNode][]) : []),
             ]}
           />
         </section>
