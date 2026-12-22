@@ -135,6 +135,18 @@ trine status | grep -i backup
 healthy
 pid=$(process)
 
+step "the engine can start the owner's agent, under its sandbox"
+useradd -m ana
+printf '[wake]\nuser = "ana"\ncommand = ["/bin/true"]\n' >>/etc/trine/config.toml
+systemctl restart trine-engine
+sleep 3
+python3 terminal.py "$password" trine wake --test | tee wake.out
+for _ in $(seq 30); do systemctl is-active --quiet trine-wake || break; sleep 1; done
+journalctl --no-pager --quiet -u trine-wake | tail -5
+journalctl --no-pager --quiet -u trine-wake | grep -q Started
+healthy
+pid=$(process)
+
 step "install the same package again"
 apt-get install -y --reinstall -o Dpkg::Options::=--force-confold ./trine-amd64.deb >apt.out 2>&1 || { cat apt.out; false; }
 sleep 3
