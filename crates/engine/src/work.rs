@@ -349,7 +349,7 @@ impl Engine {
                 .vitals
                 .iter()
                 .flat_map(|v| &v.services)
-                .any(|s| s.restarts >= 6);
+                .any(|s| s.restarts >= 5);
             match look {
                 Ok(()) => good += 1,
                 Err(why) => {
