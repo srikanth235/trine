@@ -71,8 +71,15 @@ pub fn run(args: &[String]) -> Result<(), String> {
     result
 }
 
+/// Linux allows no longer path for a socket, and an app's name takes up to 32 of it.
+const SOCKET_PATH: usize = 107;
+
 fn serve(dir: &Path, port: u16, pages: PathBuf, demo: bool) -> Result<(), String> {
     let paths = Paths::inside(dir);
+    let longest = paths.web().join(format!("{}.sock", "a".repeat(32)));
+    if longest.as_os_str().len() > SOCKET_PATH {
+        return Err("The path of that folder is too long. Choose a shorter one with --dir.".into());
+    }
     for folder in [&paths.state, &paths.run, &paths.web()] {
         fs::create_dir_all(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
     }

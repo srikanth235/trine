@@ -3,7 +3,7 @@ import type { CatalogEntry } from "../api";
 import { lookOf } from "../art";
 import { link } from "../route";
 import { useAsk, useTrine } from "../state";
-import { AppIcon, Back, Button, Facts, FileText, Problem, Shapes, Tell, appLink } from "../ui";
+import { AppIcon, Back, Button, Facts, FileText, Problem, Shapes, Tell, appLink, Says } from "../ui";
 import { list, written } from "../words";
 
 function Banner({ name }: { name: string }) {
@@ -28,7 +28,7 @@ function Banner({ name }: { name: string }) {
 }
 const Get = ({ entry: { installed, manifest: m }, kind = "outline" }: { entry: CatalogEntry; kind?: "outline" | "primary" }) =>
   installed ? (
-    <a className="btn soft" href={appLink(m.name)} aria-label={"Go to " + m.title}>
+    <a className="btn soft" href={appLink(m.name)} aria-label={"Installed. Go to " + m.title}>
       Installed
     </a>
   ) : (
@@ -47,8 +47,14 @@ export function Catalog() {
           <p>These are ready to install. Your agent can add anything else that comes as a container.</p>
         </div>
       </section>
-      <Tell label="For something that isn’t here, tell your agent">Install an app for my recipes on my Trine server. Compare a few and tell me which you’d pick.</Tell>
-      {error && <p>{error.message}</p>}
+      <Tell label="For something that isn’t here, tell your agent">
+        Install an app for my recipes on my Trine server. Compare a few and tell me which you’d pick.
+      </Tell>
+      {error && (
+        <p>
+          <Says>{error.message}</Says>
+        </p>
+      )}
       {top && (
         <article className="feature">
           <a href={link("catalog", top.manifest.name)} tabIndex={-1} aria-hidden>
@@ -64,7 +70,8 @@ export function Catalog() {
           </div>
         </article>
       )}
-      {data && (
+      {data && !data.apps.length && <p className="mute">The catalog is empty on this server.</p>}
+      {!!data?.apps.length && (
         <section>
           <h2>In the catalog</h2>
           <div className="shelf">
@@ -155,9 +162,34 @@ export function CatalogApp({ name }: { name: string }) {
             rows={[
               ["Memory", "Up to " + written(m.memory)],
               ["Disk", "Up to " + written(m.disk)],
-              ["May reach", outbound.length || uses.length ? list([...outbound.map((o) => (o === "https" ? "any website" : o)), ...uses.map((u) => u + " from another app")]) : "Nothing outside itself"],
-              ...(typed ? ([["Asks you for", list(Object.entries(m.secrets!).filter(([, s]) => !s.generate).map(([n]) => n))]] as [string, string][]) : []),
-              ...(m.website ? ([["Website", <a href={m.website} target="_blank" rel="noopener noreferrer">{m.website.replace("https://", "")}</a>]] as [string, React.ReactNode][]) : []),
+              [
+                "May reach",
+                outbound.length || uses.length
+                  ? list([...outbound.map((o) => (o === "https" ? "any website" : o)), ...uses.map((u) => u + " from another app")])
+                  : "Nothing outside itself",
+              ],
+              ...(typed
+                ? ([
+                    [
+                      "Asks you for",
+                      list(
+                        Object.entries(m.secrets!)
+                          .filter(([, s]) => !s.generate)
+                          .map(([n]) => n),
+                      ),
+                    ],
+                  ] as [string, string][])
+                : []),
+              ...(m.website
+                ? ([
+                    [
+                      "Website",
+                      <a href={m.website} target="_blank" rel="noopener noreferrer">
+                        {m.website.replace("https://", "")}
+                      </a>,
+                    ],
+                  ] as [string, React.ReactNode][])
+                : []),
             ]}
           />
         </section>

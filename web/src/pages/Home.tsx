@@ -1,8 +1,8 @@
 import { useAsk, useTrine } from "../state";
 import type { App, Change } from "../api";
 import { glyphs } from "../art";
-import { AppIcon, By, Glyph, HealthWord, Meter, OpenApp, Tell, appLink } from "../ui";
-import { capital, count, headline, list, plainly, when } from "../words";
+import { AppIcon, By, Glyph, HealthWord, Meter, OpenApp, Tell, appLink, Says } from "../ui";
+import { capital, count, headline, list, titleOf, when } from "../words";
 import { link } from "../route";
 import { ChangeList } from "./Activity";
 
@@ -37,17 +37,20 @@ export function Home() {
             <div key={(p.app ?? "") + p.text} className="trouble">
               {p.app && <AppIcon name={p.app} size={44} />}
               <div>
+                <strong>{p.app ? titleOf(p.app, status) : "The server"}</strong>
                 <p>
-                  <strong>{p.text}</strong>
+                  <Says>{p.text}</Says>
                 </p>
                 <small>Since {when(p.since)}</small>
               </div>
               {p.app && (
-                <a className="btn outline" href={appLink(p.app)} aria-label={"Look at " + p.app}>
+                <a className="btn outline" href={appLink(p.app)} aria-label={"Look at it: " + titleOf(p.app, status)}>
                   Look at it
                 </a>
               )}
-              <Tell>{p.app ? "The app " + p.app + " on my Trine server has a problem. Find out why and fix it." : "Check my Trine server. It reports a problem."}</Tell>
+              <Tell>
+                {p.app ? "The app " + p.app + " on my Trine server has a problem. Find out why and fix it." : "Check my Trine server. It reports a problem."}
+              </Tell>
             </div>
           ))}
         </section>
@@ -66,7 +69,8 @@ export function Home() {
         ) : (
           <>
             <p className="mute">
-              Tell your agent what you’d like to host, or pick something from <a href="/catalog">the catalog</a>. If no agent is connected yet, <a href="/agents">connect one</a> first.
+              Tell your agent what you’d like to host, or pick something from <a href="/catalog">the catalog</a>. If no agent is connected yet,{" "}
+              <a href="/agents">connect one</a> first.
             </p>
             <Tell label="For example">Install a feed reader on my Trine server.</Tell>
           </>
@@ -112,7 +116,11 @@ function Waiting({ change }: { change: Change }) {
         <small>
           <By by={change.by} /> asked {when(change.created)}
         </small>
-        {change.preview.effects[0] && <p>{plainly(change.preview.effects[0])}</p>}
+        {change.preview.effects[0] && (
+          <p>
+            <Says>{change.preview.effects[0]}</Says>
+          </p>
+        )}
       </span>
       <span className="btn primary">Decide</span>
     </a>

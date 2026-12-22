@@ -13,7 +13,8 @@ if (code) history.replaceState(null, "", "/set-up");
 export function Enter({ gate }: { gate: Gate }) {
   const [page] = useRoute();
   const setUp = page === "set-up" && gate.is === "signed-out";
-  const title = gate.is === "unreachable" ? "Trine isn’t answering" : gate.is === "connecting" ? "One moment…" : setUp ? "Welcome to Trine" : "Sign in to Trine";
+  const title =
+    gate.is === "unreachable" ? "Trine isn’t answering" : gate.is === "connecting" ? "One moment…" : setUp ? "Welcome to Trine" : "Sign in to Trine";
   useEffect(() => {
     document.title = title === "Sign in to Trine" ? title : title + " · Trine";
   }, [title]);
@@ -67,7 +68,8 @@ function SignIn({ gate }: { gate: Gate }) {
         </Button>
       </form>
       <p className="small">
-        New here? <a href="/set-up">Set up this server</a>
+        New here? <a href="/set-up">Set up this server</a>. If you forgot the password, run <code>sudo trine setup-code</code> on the server, then set it up
+        again.
       </p>
     </>
   );
@@ -81,16 +83,15 @@ function SetUp({ enter }: { enter: (token: string) => void }) {
       <p>Choose the password that only you know. You’ll use it here to approve what your agent wants to do.</p>
       <form
         onSubmit={send(async () => {
-          await ask("set_up", { code: typed.trim(), password });
-          enter((await ask("sign_in", { password })).token);
+          enter((await ask("set_up", { code: typed.trim(), password })).token);
           go("/");
         })}
       >
-        <Field label="Code" hint="The installer printed it.">
+        <Field label="Code" hint="The installer printed it, or trine setup-code did.">
           <Input autoFocus={!code} required value={typed} onChange={(e) => setTyped(e.target.value)} />
         </Field>
         <input hidden readOnly autoComplete="username" value="owner" />
-        <Field label="New password" hint="Don’t give it to an agent.">
+        <Field label="New password" hint="At least 10 characters. Don’t give it to an agent.">
           <Input autoFocus={!!code} required type="password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} />
         </Field>
         <Problem>{error}</Problem>

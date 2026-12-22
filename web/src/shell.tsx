@@ -3,7 +3,7 @@ import { Popover } from "@base-ui/react/popover";
 import { glyphs } from "./art";
 import { useRoute } from "./route";
 import { refresh, useTrine } from "./state";
-import { AppIcon, Button, Glyph, Mark, appLink } from "./ui";
+import { AppIcon, Button, Glyph, Mark, Says, appLink } from "./ui";
 import { healthWord, when } from "./words";
 
 const pages = [
@@ -121,7 +121,12 @@ export function Shell({ children }: { children: ReactNode }) {
               .map((a) => {
                 const h = a.change !== null ? { word: "Working", tone: "off" } : healthWord[a.health];
                 return (
-                  <a key={a.name} className={"nav-item app " + h.tone} href={appLink(a.name)} aria-current={route[0] === "apps" && route[1] === a.name ? "page" : undefined}>
+                  <a
+                    key={a.name}
+                    className={"nav-item app " + h.tone}
+                    href={appLink(a.name)}
+                    aria-current={route[0] === "apps" && route[1] === a.name ? "page" : undefined}
+                  >
                     <AppIcon name={a.name} size={24} />
                     <span>{a.title}</span>
                     {h.tone === "ok" ? <i className="dot" role="img" aria-label="Healthy" /> : <small>{h.word}</small>}
@@ -147,7 +152,7 @@ export function Shell({ children }: { children: ReactNode }) {
           {notice && (
             <div className="banner warn" role="alert">
               <span>
-                {notice.text}{" "}
+                <Says>{notice.text}</Says>{" "}
                 {notice.href && (
                   <a href={notice.href} onClick={() => setNotice(null)}>
                     See what happened

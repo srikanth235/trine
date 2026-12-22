@@ -36,14 +36,40 @@ const vault: Look = {
   b: dot(50, 45, 8) + "M46 48H54L57 65H43Z",
   bFill: "#1F4FA3",
 };
-const bookmark: Look = { tile: "#6A4BA6", a: "M31 19H69A4 4 0 0 1 73 23V82L50 65L27 82V23A4 4 0 0 1 31 19Z", aFill: "#FFFFFF", b: "M39 36H61M39 48H53", bFill: "#6A4BA6", stroke: 6 };
+const bookmark: Look = {
+  tile: "#6A4BA6",
+  a: "M31 19H69A4 4 0 0 1 73 23V82L50 65L27 82V23A4 4 0 0 1 31 19Z",
+  aFill: "#FFFFFF",
+  b: "M39 36H61M39 48H53",
+  bFill: "#6A4BA6",
+  stroke: 6,
+};
 const film: Look = { tile: "#3A2A5E", a: box(18, 26, 64, 48, 9), aFill: "#FFFFFF", b: "M43 38L62 50L43 62Z", bFill: "#7A4FC9" };
-const music: Look = { tile: "#B8336A", a: "M40 27L74 20V31L49 36V69H40Z", aFill: "#FFFFFF", b: dot(37, 69, 12) + dot(65, 62, 9) + "M66 28H74V62H66Z", bFill: "#FFFFFF" };
+const music: Look = {
+  tile: "#B8336A",
+  a: "M40 27L74 20V31L49 36V69H40Z",
+  aFill: "#FFFFFF",
+  b: dot(37, 69, 12) + dot(65, 62, 9) + "M66 28H74V62H66Z",
+  bFill: "#FFFFFF",
+};
 const pulse: Look = { tile: "#14785A", a: "", aFill: "none", b: "M15 53H32L42 28L56 74L65 53H85", bFill: "#FFFFFF", stroke: 9 };
-const bell: Look = { tile: "#2F7F79", a: "M50 19C36 19 29 30 29 43C29 58 22 62 22 68H78C78 62 71 58 71 43C71 30 64 19 50 19Z", aFill: "#FFFFFF", b: "M42 76a8 8 0 0 0 16 0Z", bFill: "#BFE8E2" };
+const bell: Look = {
+  tile: "#2F7F79",
+  a: "M50 19C36 19 29 30 29 43C29 58 22 62 22 68H78C78 62 71 58 71 43C71 30 64 19 50 19Z",
+  aFill: "#FFFFFF",
+  b: "M42 76a8 8 0 0 0 16 0Z",
+  bFill: "#BFE8E2",
+};
 const home: Look = { tile: "#2A83B8", a: "M50 19L83 48H74V79H26V48H17Z", aFill: "#FFFFFF", b: "M43 79V60A7 7 0 0 1 57 60V79Z", bFill: "#2A83B8" };
 const cloud: Look = { tile: "#2461A8", a: "M33 70A15 15 0 0 1 32 40A20 20 0 0 1 70 43A14 14 0 0 1 69 70Z", aFill: "#FFFFFF", b: "", bFill: "none" };
-const pot: Look = { tile: "#C4562B", a: "M24 46H76V66A12 12 0 0 1 64 78H36A12 12 0 0 1 24 66Z", aFill: "#FFFFFF", b: "M20 38H80M50 38V29", bFill: "#FFE1D2", stroke: 7 };
+const pot: Look = {
+  tile: "#C4562B",
+  a: "M24 46H76V66A12 12 0 0 1 64 78H36A12 12 0 0 1 24 66Z",
+  aFill: "#FFFFFF",
+  b: "M20 38H80M50 38V29",
+  bFill: "#FFE1D2",
+  stroke: 7,
+};
 const note: Look = { tile: "#E8C24A", a: box(24, 21, 52, 58, 7), aFill: "#FFFFFF", b: "M35 38H65M35 50H65M35 62H53", bFill: "#8A6A0A", stroke: 5 };
 
 const looks: [RegExp, Look][] = [

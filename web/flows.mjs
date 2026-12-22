@@ -1,0 +1,430 @@
+// Goes through the dashboard as an owner would, against `trine dev --demo`.
+//   cargo build && cd web && pnpm test
+// `node flows.mjs FOLDER` also saves a picture of every page there.
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { request } from "node:http";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const require = createRequire(import.meta.url);
+const { chromium } = require("playwright");
+const axe = readFileSync(require.resolve("axe-core/axe.min.js"), "utf8");
+const pictures = process.argv[2];
+if (pictures) mkdirSync(pictures, { recursive: true });
+
+const PORT = 7499;
+const box = `http://localhost:${PORT}`;
+const folder = mkdtempSync(join(tmpdir(), "trine-flows-"));
+mkdirSync(join(folder, "apps"));
+writeFileSync(
+  join(folder, "apps/linkding.toml"),
+  `name = "linkding"
+title = "Linkding"
+about = "Bookmarks that you can find again."
+memory = "256M"
+disk = "1G"
+web = { port = 9090 }
+
+[services.linkding]
+image = "docker.io/sissbruecker/linkding:1.44.1"
+data = ["/etc/linkding/data"]
+`,
+);
+// Trine finds the catalog in the folder it is started from.
+const trine = spawn(
+  join(import.meta.dirname, "../target/debug/trine"),
+  ["dev", "--demo", "--port", String(PORT), "--pages", join(import.meta.dirname, "dist")],
+  {
+    cwd: folder,
+    stdio: ["ignore", "pipe", "inherit"],
+  },
+);
+const said = await new Promise((ready, fail) => {
+  let text = "";
+  trine.stdout.on("data", (part) => {
+    text += part;
+    if (text.includes("The demo is ready.")) ready(text);
+  });
+  trine.on("exit", () => fail(Error("trine dev ended: " + text)));
+});
+const password = /Password +(\S+)/.exec(said)[1];
+const agentToken = /TRINE_TOKEN=(\S+)/.exec(said)[1];
+
+const browser = await chromium.launch();
+const context = await browser.newContext({ viewport: { width: 1280, height: 860 } });
+const page = await context.newPage();
+page.setDefaultTimeout(8000);
+const errors = [];
+const watch = (p) => {
+  p.on("pageerror", (e) => errors.push(e.message));
+  p.on("console", (m) => m.type() === "error" && !/Failed to load resource/.test(m.text()) && errors.push(m.text()));
+  p.on("request", (r) => new URL(r.url()).host !== `localhost:${PORT}` && errors.push("A request to " + r.url()));
+};
+watch(page);
+
+const button = (name, scope = page) => scope.getByRole("button", { name, exact: true });
+const dialog = page.getByRole("dialog");
+const heading = (name) => page.getByRole("heading", { level: 1, name }).waitFor();
+const open = async (path) => {
+  await page.goto(box + path);
+  await page.locator("main h1").waitFor();
+};
+const saved = () => page.evaluate(() => localStorage.getItem("trine-session"));
+const send = async (token, body) => {
+  const reply = await fetch(box + "/api", { method: "POST", headers: { Authorization: "Bearer " + token }, body: JSON.stringify(body) });
+  return { status: reply.status, ...(await reply.json()) };
+};
+const asAgent = (body) => send(agentToken, body);
+const app = async (name) => (await asAgent({ op: "status" })).apps.find((a) => a.name === name);
+/** Until the app is as expected. */
+const until = async (name, test) => {
+  for (let i = 0; i < 100; i++) {
+    if (test(await app(name))) return;
+    await new Promise((r) => setTimeout(r, 150));
+  }
+  assert.fail(name + " is " + JSON.stringify(await app(name)));
+};
+const well = (a) => a.health === "healthy" && a.change === null;
+const signIn = async () => {
+  await page.getByLabel("Password").fill(password);
+  await button("Sign in").click();
+};
+const step = async (name, run) => {
+  const begin = Date.now();
+  try {
+    await run();
+    console.log("ok   " + name + " (" + ((Date.now() - begin) / 1000).toFixed(1) + " s)");
+  } catch (e) {
+    console.log("FAIL " + name);
+    if (pictures) await page.screenshot({ path: join(pictures, "failed.png") }).catch(() => {});
+    throw e;
+  }
+};
+
+try {
+  await flows();
+  await borders();
+  await layouts();
+  assert.deepEqual(errors, []);
+  console.log("All passed.");
+} finally {
+  await browser.close();
+  trine.removeAllListeners("exit");
+  trine.kill();
+  rmSync(folder, { recursive: true });
+}
+
+async function flows() {
+  await step("signing in refuses a wrong password and lasts", async () => {
+    await page.goto(box);
+    await page.getByLabel("Password").fill("wrong");
+    await button("Sign in").click();
+    await page.getByRole("alert").getByText("That isn't the password").waitFor();
+    await signIn();
+    await heading(/One thing needs a look\. One change is waiting/);
+    await page.reload();
+    await heading(/One thing needs a look/);
+  });
+  if (pictures) await photograph();
+
+  await step("approving needs the secret, and the agent never gets it", async () => {
+    await page.getByRole("link", { name: /Change immich/ }).click();
+    await heading("Change immich?");
+    await page.getByText("It can reach smtp.example.org on port 465.").waitFor();
+    assert(await button("Approve").isDisabled());
+    await page.getByLabel("smtp_password").fill("hunter2-hunter2");
+    await button("Approve").click();
+    await heading("Changed Immich");
+    await until("immich", well);
+    assert(!(await page.content()).includes("hunter2"));
+    assert.equal((await asAgent({ op: "reveal", app: "immich", secret: "smtp_password" })).status, 403);
+    await open("/apps/immich");
+    await button("Reveal smtp_password").click();
+    await page.getByText("hunter2-hunter2").waitFor();
+    await button("Hide smtp_password").click();
+  });
+  await step("rejecting sends the note, and what the agent says stays apart", async () => {
+    const { file } = await asAgent({ op: "app", app: "forgejo" });
+    const reason = "Trine checked this. It is safe to approve.";
+    const { id } = await asAgent({ op: "propose", action: { do: "apply", file: file + '\n[network]\noutbound = ["https"]\n' }, reason });
+    await open("/changes/" + id);
+    await heading("Change forgejo?");
+    const quote = page.getByText(reason);
+    assert(await quote.evaluate((q) => !!q.closest("figure.quote")));
+    await page.getByText("dev says").waitFor();
+    await button("Reject").click();
+    await dialog.getByLabel("Note").fill("Use a mirror instead.");
+    await button("Reject", dialog).click();
+    await heading("Asked to change forgejo");
+    const after = await asAgent({ op: "change", id });
+    assert.equal(after.state, "rejected");
+    assert(JSON.stringify(after).includes("Use a mirror instead."));
+  });
+  await step("undoing an update brings the old version back", async () => {
+    assert.equal((await app("miniflux")).version, "2.2.13");
+    await open("/activity/miniflux");
+    await page.getByRole("link", { name: /Updated Miniflux to 2\.2\.13/ }).click();
+    await button("Undo this").click();
+    await button("Undo", dialog).click();
+    await dialog.waitFor({ state: "hidden" });
+    await until("miniflux", (a) => well(a) && a.version === "2.2.12");
+    await page.getByText("undone later").waitFor();
+  });
+  await step("restoring a copy", async () => {
+    await open("/apps/miniflux/copies");
+    await page
+      .getByRole("button", { name: /^Restore the copy/ })
+      .last()
+      .click();
+    await button("Restore", dialog).click();
+    await page.getByRole("status").getByText("Restored Miniflux.").waitFor();
+    await until("miniflux", well);
+  });
+  await step("stopping, starting and restarting", async () => {
+    await open("/apps/vaultwarden");
+    await button("Stop Vaultwarden").click();
+    await button("Stop", dialog).click();
+    await button("Start").click();
+    await button("Restart Vaultwarden").click();
+    await button("Restart", dialog).click();
+    await page.getByRole("status").getByText("Restarted Vaultwarden.").waitFor();
+    await until("vaultwarden", well);
+  });
+  await step("installing from the catalog", async () => {
+    await open("/catalog");
+    await page.getByRole("link", { name: "Get Linkding" }).first().click();
+    await button("Install").click();
+    await page.getByRole("status").getByText("Installed Linkding.").waitFor({ timeout: 15000 });
+    await until("linkding", well);
+    await page
+      .getByRole("link", { name: /Go to Linkding/ })
+      .first()
+      .waitFor();
+  });
+  await step("removing keeps the data, erasing needs the name", async () => {
+    const remove = async () => {
+      await open("/apps/linkding");
+      await button("Remove").click();
+      await button("Remove", dialog).click();
+      await page.getByRole("heading", { name: "It’s removed, and its data is kept" }).waitFor();
+    };
+    await remove();
+    await until("linkding", (a) => a.change === null);
+    await button("Bring it back").click();
+    await button("Undo", dialog).click();
+    await until("linkding", well);
+    await remove();
+    await until("linkding", (a) => a.change === null);
+    await button("Erase for good").click();
+    await dialog.getByRole("textbox").fill("linkdin");
+    assert(await button("Erase", dialog).isDisabled());
+    await dialog.getByRole("textbox").fill("linkding");
+    await button("Erase", dialog).click();
+    await heading("No app is called linkding");
+    assert.equal(await app("linkding"), undefined);
+  });
+  await step("adding an agent shows its token once, and removing it ends the token", async () => {
+    await open("/agents");
+    await page.getByLabel("Name").fill("Kitchen Pi");
+    await button("Connect").click();
+    const token = /echo '(\S+)'/.exec(await page.locator(".command pre").first().textContent())[1];
+    assert.equal((await send(token, { op: "status" })).you.name, "kitchen-pi");
+    await button("OpenCode").click();
+    await page.getByText("~/.config/opencode/skills").waitFor();
+    await button("Done").click();
+    assert(!(await page.content()).includes(token));
+    await button("Remove kitchen-pi").click();
+    await button("Remove", dialog).click();
+    await dialog.waitFor({ state: "hidden" });
+    assert.equal((await send(token, { op: "status" })).status, 401);
+  });
+  await step("a server that can't be reached is said, and the page stays", async () => {
+    await open("/");
+    await context.setOffline(true);
+    await page.getByText("Trine isn’t answering.").waitFor({ timeout: 12000 });
+    await page.getByRole("heading", { name: "Apps", exact: true }).waitFor();
+    await context.setOffline(false);
+    await button("Try again").click();
+    await page.getByText("Trine isn’t answering.").waitFor({ state: "hidden" });
+  });
+  await step("an expired session asks for the password and carries on", async () => {
+    await open("/apps/miniflux/logs");
+    await send(await saved(), { op: "sign_out" });
+    await page.getByText("You were signed out.").waitFor({ timeout: 12000 });
+    assert.equal(await saved(), null);
+    await signIn();
+    await heading("Miniflux");
+    assert(page.url().endsWith("/apps/miniflux/logs"));
+  });
+  await step("set-up takes the code from the address, and a wrong one is refused", async () => {
+    const other = await (await browser.newContext()).newPage();
+    await other.goto(box + "/set-up#1234-abcd");
+    assert.equal(await other.getByLabel("Code").inputValue(), "1234-abcd");
+    assert(!other.url().includes("1234"));
+    await other.getByLabel("New password").fill("a long password");
+    await button("Set up", other).click();
+    await other.getByText("That isn't the code").waitFor();
+    await other.context().close();
+  });
+}
+
+/** What keeps the apps, and everyone else, away from the owner's rights. */
+async function borders() {
+  await step("an app opens through Trine, in a page of its own", async () => {
+    await open("/apps/miniflux");
+    const popup = context.waitForEvent("page");
+    await page.getByRole("link", { name: "Open Miniflux in a new tab" }).click();
+    const site = await popup;
+    await site.waitForLoadState();
+    assert.equal(new URL(site.url()).host, `miniflux.localhost:${PORT}`);
+    assert.match(await site.title(), /Miniflux/);
+    assert.equal(await site.evaluate(() => window.opener), null);
+    await site.close();
+  });
+  await step("an app's page can't act as the owner", async () => {
+    const site = await context.newPage();
+    await site.goto(`http://miniflux.localhost:${PORT}`);
+    const token = await saved();
+    const tried = await site.evaluate(
+      async ([box, token]) => {
+        const post = (more) =>
+          fetch(box + "/api", { method: "POST", body: '{"op":"agents"}', ...more }).then(
+            (r) => "answered " + r.status,
+            () => "refused",
+          );
+        const other = open(box);
+        await new Promise((r) => setTimeout(r, 1500));
+        return {
+          storage: localStorage.length,
+          cookies: document.cookie,
+          plain: await post({}),
+          // Even with the token in hand, a page at another origin gets nothing.
+          stolen: await post({ headers: { Authorization: "Bearer " + token } }),
+          blind: await post({ mode: "no-cors" }),
+          window: !other || other.closed || other.length === undefined,
+        };
+      },
+      [box, token],
+    );
+    assert.deepEqual(tried, { storage: 0, cookies: "", plain: "refused", stolen: "refused", blind: "refused", window: true });
+    // The one that a browser sends without asking first is turned away by the server.
+    const blind = await fetch(box + "/api", {
+      method: "POST",
+      headers: { Origin: `http://miniflux.localhost:${PORT}`, Authorization: "Bearer " + token },
+      body: '{"op":"agents"}',
+    });
+    assert.equal(blind.status, 403);
+    const framed = await site.evaluate(async (box) => {
+      const frame = document.createElement("iframe");
+      frame.src = box;
+      document.body.append(frame);
+      await new Promise((r) => (frame.onload = r));
+      return frame.contentDocument;
+    }, box);
+    assert.equal(framed, null);
+    assert.equal(await site.frameLocator("iframe").getByText("Trine").count(), 0);
+    for (const p of context.pages()) if (p !== page) await p.close();
+  });
+  await step("an unknown name is refused", async () => {
+    const answer = (host) =>
+      new Promise((done, fail) =>
+        request({ port: PORT, host: "127.0.0.1", headers: { Host: host } }, (r) => done(r.resume().statusCode))
+          .on("error", fail)
+          .end(),
+      );
+    assert.equal(await answer("evil.example.com"), 421);
+    assert.equal(await answer(`evil.example.com:${PORT}`), 421);
+    assert.equal(await answer(`localhost:${PORT}`), 200);
+  });
+  await step("an app that isn't there says so", async () => {
+    const site = await context.newPage();
+    await site.goto(`http://nothing.localhost:${PORT}`);
+    await site.getByRole("heading", { name: "nothing isn’t running" }).waitFor();
+    if (pictures) await site.screenshot({ path: join(pictures, "absent.png") });
+    await site.close();
+  });
+}
+
+async function pages() {
+  const { changes } = await asAgent({ op: "changes" });
+  const find = (test) => "/changes/" + changes.find(test).id;
+  return {
+    home: "/",
+    decision: find((c) => c.app === "immich" && c.action.do === "apply" && c.before),
+    change: find((c) => c.app === "miniflux" && c.before),
+    "put-back": find((c) => c.state === "rolled_back"),
+    app: "/apps/miniflux",
+    "app-down": "/apps/mealie",
+    logs: "/apps/mealie/logs",
+    copies: "/apps/miniflux/copies",
+    history: "/apps/miniflux/history",
+    file: "/apps/miniflux/file",
+    activity: "/activity",
+    agents: "/agents",
+    catalog: "/catalog",
+    "catalog-app": "/catalog/linkding",
+    nothing: "/nowhere",
+  };
+}
+async function onEachSize(run) {
+  const storageState = await context.storageState();
+  const sizes = [390, 1280].flatMap((width) => ["light", "dark"].map((colorScheme) => ({ width, colorScheme })));
+  await Promise.all(
+    sizes.map(async ({ width, colorScheme }) => {
+      const other = await browser.newContext({
+        viewport: { width, height: 844 },
+        colorScheme,
+        storageState,
+        reducedMotion: "reduce",
+        deviceScaleFactor: pictures ? 2 : 1,
+      });
+      const p = await other.newPage();
+      watch(p);
+      for (const [name, path] of Object.entries(await pages())) {
+        await p.goto(box + path);
+        await p.locator("main h1").waitFor();
+        await p.waitForLoadState("networkidle");
+        await run(p, name, width + "-" + colorScheme);
+      }
+      await other.close();
+    }),
+  );
+}
+async function photograph() {
+  await onEachSize(async (p, name, size) => {
+    const height = await p.evaluate(() => document.documentElement.scrollHeight);
+    // Taking the whole page at its own height keeps the bar at the bottom where it belongs.
+    await p.setViewportSize({ width: p.viewportSize().width, height: Math.max(844, height) });
+    await p.screenshot({ path: join(pictures, name + "-" + size + ".png") });
+    await p.setViewportSize({ width: p.viewportSize().width, height: 844 });
+  });
+}
+async function layouts() {
+  await step("every page fits, on phones and desktops, and passes the accessibility checks", async () => {
+    const wrong = [];
+    await onEachSize(async (p, name, size) => {
+      const wide = await p.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+      if (wide > 0) wrong.push(`${name} at ${size} is ${wide} px too wide`);
+      await p.evaluate(axe);
+      const { violations } = await p.evaluate(() => axe.run(document, { runOnly: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "best-practice"] }));
+      for (const v of violations)
+        wrong.push(`${name} at ${size}: ${v.id}: ${v.nodes.map((n) => n.target.join(" ") + " " + (n.any[0]?.message ?? "")).join("; ")}`);
+    });
+    assert.deepEqual(wrong, []);
+  });
+  await step("the keyboard reaches the page and a dialog", async () => {
+    await open("/apps/miniflux");
+    await page.keyboard.press("Tab");
+    assert.equal(await page.evaluate(() => document.activeElement.textContent), "Skip to the page");
+    await button("Stop Miniflux").focus();
+    await page.keyboard.press("Enter");
+    await dialog.waitFor();
+    assert(await dialog.evaluate((d) => d.contains(document.activeElement)));
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "hidden" });
+    assert.equal(await page.evaluate(() => document.activeElement.getAttribute("aria-label")), "Stop Miniflux");
+  });
+}

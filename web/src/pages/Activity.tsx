@@ -3,7 +3,7 @@ import type { Change } from "../api";
 import { glyphs } from "../art";
 import { go, link } from "../route";
 import { useAsk, useTrine } from "../state";
-import { AppIcon, Button, By, Glyph, Logo } from "../ui";
+import { AppIcon, Button, By, Glyph, Logo, Says } from "../ui";
 import { capital, headline, stateWord, titleOf, when } from "../words";
 
 const PAGE = 30;
@@ -40,7 +40,12 @@ export function Activity({ app }: { app?: string }) {
 }
 function Older({ app, before, more }: { app?: string; before?: number; more?: (before: number) => void }) {
   const { data, error } = useAsk("changes", { app, before, limit: PAGE });
-  if (error) return <p>{error.message}</p>;
+  if (error)
+    return (
+      <p>
+        <Says>{error.message}</Says>
+      </p>
+    );
   if (!data) return <p className="mute">Loading…</p>;
   if (!data.changes.length) return before ? null : <p className="mute">Nothing has changed yet.</p>;
   return (
@@ -77,4 +82,11 @@ export function ChangeList({ changes }: { changes: Change[] }) {
     </ul>
   );
 }
-export const stateGlyph = { waiting: glyphs.clock, running: glyphs.clock, done: glyphs.check, rolled_back: glyphs.undo, failed: glyphs.alert, rejected: glyphs.close };
+export const stateGlyph = {
+  waiting: glyphs.clock,
+  running: glyphs.clock,
+  done: glyphs.check,
+  rolled_back: glyphs.undo,
+  failed: glyphs.alert,
+  rejected: glyphs.close,
+};

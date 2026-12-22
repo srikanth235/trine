@@ -92,7 +92,7 @@ type Api = {
   preview: [{ action: Action }, Preview];
   propose: [{ action: Action; reason: string }, Change];
   undo: [{ id: number; reason: string }, Change];
-  approve: [{ id: number; secrets: Record<string, string> }, unknown];
+  approve: [{ id: number; secrets: Record<string, string> }, Change];
   reject: [{ id: number; reason: string }, unknown];
   reveal: [{ app: string; secret: string }, { value: string }];
   agents: [{}, { agents: Agent[] }];
@@ -100,7 +100,7 @@ type Api = {
   remove_agent: [{ name: string }, unknown];
   sign_out: [{}, unknown];
   sign_in: [{ password: string }, { token: string }];
-  set_up: [{ code: string; password: string }, unknown];
+  set_up: [{ code: string; password: string }, { token: string }];
 };
 export type Op = keyof Api;
 export type Ask<O extends Op> = Api[O][0];
@@ -123,20 +123,21 @@ export const whenSignedOut = (fn: () => void) => {
   signedOut = fn;
 };
 
+const reads: Op[] = ["status", "app", "changes", "change", "agents"];
 export async function ask<O extends Op>(op: O, body: Ask<O>): Promise<Answer<O>> {
   const token = session.get();
   const reply = await fetch("/api", {
     method: "POST",
     headers: { "Content-Type": "application/json", ...(token ? { Authorization: "Bearer " + token } : {}) },
     body: JSON.stringify({ op, ...body }),
-    signal: AbortSignal.timeout(65000),
+    signal: AbortSignal.timeout(reads.includes(op) ? 10000 : 65000),
   }).catch(() => {
     throw new Unreachable("Trine didn’t answer. Check that your server is on and that you can reach it.");
   });
   const answer = await reply.json().catch(() => null);
   if (reply.ok && answer) return answer;
   const message = answer?.message ?? "Something went wrong. Try again.";
-  if (reply.status === 401 && token && op !== "sign_in") {
+  if (reply.status === 401 && token && op !== "sign_in" && op !== "set_up") {
     session.clear();
     signedOut();
     throw new SignedOut(message);
