@@ -1,1 +1,719 @@
-//! A machine that only exists in memory, for `trine dev` and tests.
+//! A pretend machine for `trine dev` and tests. No app really runs, but everything the engine can
+//! see behaves as if one did: images take a moment, services become ready one after the other, each
+//! app with a web page has a real socket, and data and copies can be told apart.
+use crate::{now, text::clean};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    io::{BufRead, BufReader, Write},
+    os::unix::net::{UnixListener, UnixStream},
+    path::PathBuf,
+    sync::{
+        Arc, Mutex, MutexGuard,
+        atomic::{AtomicBool, Ordering},
+    },
+    thread::sleep,
+    time::Duration,
+};
+use trine_core::{
+    api::{Fault, LogLine, Usage},
+    config::Config,
+    host::{Facts, Fetched, Host, Launch, Result, Running},
+    manifest::{Image, Manifest},
+    paths::Paths,
+    vm::{Vital, Vitals},
+};
+
+const LOG_LINES: usize = 400;
+
+pub struct Simulated {
+    inner: Arc<Inner>,
+}
+struct Inner {
+    /// Everything is written here after each change, so that it survives a restart.
+    file: PathBuf,
+    web: PathBuf,
+    /// 1 is believable, 0 is as fast as possible.
+    pace: f64,
+    world: Mutex<World>,
+    pages: Mutex<BTreeMap<String, Arc<AtomicBool>>>,
+}
+#[derive(Serialize, Deserialize, Default)]
+struct World {
+    images: BTreeSet<String>,
+    apps: BTreeMap<String, Machine>,
+}
+#[derive(Serialize, Deserialize, Default)]
+struct Machine {
+    manifest: Option<Manifest>,
+    up: bool,
+    crashed: bool,
+    /// Milliseconds since 1970.
+    started: i64,
+    data: Data,
+    copies: BTreeMap<String, Data>,
+    logs: Vec<LogLine>,
+    trouble: Trouble,
+}
+/// What stands for an app's data. Each visit to its page adds one entry.
+#[derive(Serialize, Deserialize, Default, Clone)]
+struct Data {
+    created: i64,
+    entries: u64,
+    damaged: bool,
+}
+#[derive(Serialize, Deserialize, Default)]
+struct Trouble {
+    unwell: bool,
+    /// It needs more memory than this.
+    memory_over: Option<u32>,
+    /// Images newer than these don't start, by service.
+    good: Option<BTreeMap<String, String>>,
+}
+/// Why a service doesn't stay up.
+enum Broken {
+    Memory,
+    Update { service: String, tag: String },
+    Data,
+}
+
+fn millis() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as i64)
+}
+fn guard<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+impl Simulated {
+    pub fn new(paths: &Paths, _config: &Config) -> Self {
+        Self::with_pace(paths, 1.0)
+    }
+    /// With a pace of 0 nothing takes any time.
+    pub fn with_pace(paths: &Paths, pace: f64) -> Self {
+        let file = paths.state.join("simulated.json");
+        let world = fs::read(&file)
+            .ok()
+            .and_then(|text| serde_json::from_slice(&text).ok())
+            .unwrap_or_default();
+        let inner = Arc::new(Inner {
+            file,
+            web: paths.web(),
+            pace,
+            world: Mutex::new(world),
+            pages: Mutex::default(),
+        });
+        let up: Vec<_> = guard(&inner.world)
+            .apps
+            .iter()
+            .filter(|(_, app)| app.up)
+            .filter_map(|(name, app)| Some((name.clone(), app.manifest.clone()?)))
+            .collect();
+        for (name, manifest) in up {
+            if manifest.web.is_some()
+                && let Err(e) = open_page(&inner, &name)
+            {
+                eprintln!("{e}");
+            }
+        }
+        Self { inner }
+    }
+    fn wait(&self, milliseconds: u64) {
+        sleep(Duration::from_millis(milliseconds).mul_f64(self.inner.pace));
+    }
+    /// Looks at or alters one app that has a disk.
+    fn with<T>(&self, app: &str, work: impl FnOnce(&mut Machine) -> Result<T>) -> Result<T> {
+        let mut world = guard(&self.inner.world);
+        let machine = world
+            .apps
+            .get_mut(app)
+            .ok_or_else(|| format!("`{app}` has no disk here."))?;
+        let result = work(machine)?;
+        self.inner.save(&world)?;
+        Ok(result)
+    }
+}
+impl Inner {
+    fn save(&self, world: &World) -> Result {
+        let new = self.file.with_extension("new");
+        let text = serde_json::to_vec(world).map_err(|e| e.to_string())?;
+        fs::create_dir_all(self.file.parent().unwrap_or(&self.file))
+            .and_then(|()| fs::write(&new, text))
+            .and_then(|()| fs::rename(&new, &self.file))
+            .map_err(|e| format!("{}: {e}", self.file.display()))
+    }
+}
+
+impl Host for Simulated {
+    fn facts(&self) -> Result<Facts> {
+        let world = guard(&self.inner.world);
+        let (mut memory, mut disk) = (1900, 21_000 + 180 * world.images.len() as u64);
+        for app in world.apps.values() {
+            if let (true, Some(manifest)) = (app.up, &app.manifest) {
+                memory += memory_used(manifest);
+            }
+            let size = |data: &Data| 40 + data.entries / 50;
+            disk += size(&app.data) + app.copies.values().map(size).sum::<u64>();
+        }
+        Ok(Facts {
+            name: "homebox".into(),
+            memory: Usage {
+                total_mib: 15_900,
+                used_mib: memory,
+            },
+            disk: Usage {
+                total_mib: 476_000,
+                used_mib: disk,
+            },
+        })
+    }
+
+    fn fetch(&self, image: &Image, progress: &dyn Fn(&str)) -> Result<Fetched> {
+        let address = format!("{}:{}", image.source(), image.tag);
+        if image.repository.rsplit('/').next() == Some("missing") {
+            self.wait(300);
+            return Err(format!(
+                "{address} doesn't exist. Check the name and the tag."
+            ));
+        }
+        let digest = image
+            .digest
+            .clone()
+            .unwrap_or_else(|| format!("sha256:{}", hex(&Sha256::digest(&address))));
+        if !guard(&self.inner.world).images.contains(&digest) {
+            let size = 20 + u64::from(digest.as_bytes()[8]) * 2;
+            for part in 1..=4 {
+                self.wait(350);
+                progress(&format!("{} of {size} MiB", size * part / 4));
+            }
+            let mut world = guard(&self.inner.world);
+            world.images.insert(digest.clone());
+            self.inner.save(&world)?;
+        }
+        let known = image.repository.rsplit('/').next().unwrap_or_default();
+        Ok(Fetched {
+            digest,
+            entrypoint: vec![],
+            command: vec![format!("/usr/bin/{known}")],
+            env: BTreeMap::from([("PATH".into(), "/usr/bin:/bin".into())]),
+            cwd: "/".into(),
+            user: String::new(),
+            volumes: match known {
+                "postgres" => vec!["/var/lib/postgresql/data".into()],
+                "mariadb" => vec!["/var/lib/mysql".into()],
+                _ => vec![],
+            },
+        })
+    }
+    fn keep_images(&self, keep: &[String]) -> Result {
+        let mut world = guard(&self.inner.world);
+        world.images.retain(|digest| keep.contains(digest));
+        self.inner.save(&world)
+    }
+
+    fn start(&self, launch: &Launch) -> Result {
+        let name = launch.manifest.name.clone();
+        self.wait(400);
+        let mut world = guard(&self.inner.world);
+        for service in launch.manifest.services.keys() {
+            let image = launch.images.get(service);
+            if image.is_none_or(|image| !world.images.contains(&image.digest)) {
+                return Err(format!("The image of `{service}` isn't on this box."));
+            }
+        }
+        let app = world.apps.entry(name.clone()).or_default();
+        if app.up {
+            return Err(format!("`{name}` runs already."));
+        }
+        if app.data.created == 0 {
+            app.data.created = now();
+        }
+        app.manifest = Some(launch.manifest.clone());
+        app.up = true;
+        app.crashed = false;
+        app.started = millis();
+        app.trouble.unwell = false;
+        app.write_start(self.inner.pace);
+        self.inner.save(&world)?;
+        drop(world);
+        if launch.manifest.web.is_some() {
+            open_page(&self.inner, &name)?;
+        }
+        Ok(())
+    }
+    fn stop(&self, app: &str) -> Result {
+        close_page(&self.inner, app);
+        let mut world = guard(&self.inner.world);
+        let Some(machine) = world.apps.get_mut(app) else {
+            return Ok(());
+        };
+        machine.end_if_broken(self.inner.pace);
+        machine.crashed = false;
+        if !machine.up {
+            return Ok(());
+        }
+        machine.up = false;
+        machine.log(None, "Stopping. Disk unmounted.");
+        self.inner.save(&world)?;
+        drop(world);
+        self.wait(500);
+        Ok(())
+    }
+    fn state(&self, app: &str) -> Result<Running> {
+        let mut world = guard(&self.inner.world);
+        let Some(machine) = world.apps.get_mut(app) else {
+            return Ok(Running::default());
+        };
+        if machine.end_if_broken(self.inner.pace) {
+            self.inner.save(&world)?;
+            drop(world);
+            close_page(&self.inner, app);
+            return Ok(Running {
+                crashed: true,
+                ..Running::default()
+            });
+        }
+        Ok(Running {
+            up: machine.up,
+            crashed: machine.crashed,
+            vitals: machine
+                .up
+                .then(|| machine.vitals(self.inner.pace))
+                .flatten(),
+        })
+    }
+    fn answers(&self, app: &str, port: u16, _path: &str) -> bool {
+        let world = guard(&self.inner.world);
+        world.apps.get(app).is_some_and(|machine| {
+            let web = machine.manifest.as_ref().and_then(|m| m.web.as_ref());
+            web.is_some_and(|web| web.port == port) && machine.works(self.inner.pace)
+        })
+    }
+    fn logs(&self, app: &str, lines: u32) -> Result<Vec<LogLine>> {
+        let world = guard(&self.inner.world);
+        let now = now();
+        let logs: Vec<_> = world.apps.get(app).map_or_else(Vec::new, |machine| {
+            let written = machine.logs.iter().filter(|line| line.at <= now);
+            written.cloned().collect()
+        });
+        Ok(logs[logs.len().saturating_sub(lines as usize)..].to_vec())
+    }
+
+    fn copy(&self, app: &str, id: &str) -> Result {
+        self.wait(500);
+        self.with(app, |machine| {
+            if machine.up {
+                return Err(format!("`{app}` has to be stopped to copy its data."));
+            }
+            machine.copies.insert(id.into(), machine.data.clone());
+            Ok(())
+        })
+    }
+    fn restore(&self, app: &str, id: &str) -> Result {
+        self.wait(500);
+        self.with(app, |machine| {
+            if machine.up {
+                return Err(format!("`{app}` has to be stopped to replace its data."));
+            }
+            machine.data = machine
+                .copies
+                .get(id)
+                .cloned()
+                .ok_or_else(|| format!("`{app}` has no copy {id}."))?;
+            Ok(())
+        })
+    }
+    fn has_copy(&self, app: &str, id: &str) -> bool {
+        let world = guard(&self.inner.world);
+        world
+            .apps
+            .get(app)
+            .is_some_and(|machine| machine.copies.contains_key(id))
+    }
+    fn delete_copy(&self, app: &str, id: &str) -> Result {
+        self.with(app, |machine| {
+            machine.copies.remove(id);
+            Ok(())
+        })
+    }
+    fn erase(&self, app: &str) -> Result {
+        close_page(&self.inner, app);
+        let mut world = guard(&self.inner.world);
+        world.apps.remove(app);
+        self.inner.save(&world)
+    }
+
+    fn fault(&self, app: &str, fault: Fault) -> Result {
+        let pace = self.inner.pace;
+        self.with(app, |machine| {
+            let manifest = machine.manifest.clone().ok_or("It never ran.")?;
+            if !machine.up && matches!(fault, Fault::Crash | Fault::Unwell) {
+                return Err(format!("`{app}` isn't running, so it can't do that."));
+            }
+            let main = main_service(&manifest);
+            match fault {
+                Fault::Crash => {
+                    machine.log(Some(&main), "fatal error: unexpected signal SIGSEGV");
+                    machine.log(
+                        None,
+                        &format!("{main} ended with exit code 139. Powering off."),
+                    );
+                    machine.up = false;
+                    machine.crashed = true;
+                }
+                Fault::Unwell => {
+                    machine.trouble.unwell = true;
+                    machine.log(
+                        Some(&main),
+                        "ERROR worker pool exhausted, 0 of 16 workers idle",
+                    );
+                    machine.log(Some(&main), "GET / 503 30001ms");
+                }
+                Fault::OutOfMemory => {
+                    machine.trouble.memory_over = Some(manifest.memory.mib);
+                    machine.started = millis();
+                }
+                Fault::BadUpdate => {
+                    let tags = manifest.services.iter().filter_map(|(name, service)| {
+                        Some((name.clone(), Image::parse(&service.image)?.tag))
+                    });
+                    machine.trouble.good = Some(tags.collect());
+                }
+                Fault::DamagedData => {
+                    machine.data.damaged = true;
+                    machine.started = millis();
+                }
+            }
+            machine.end_if_broken(pace);
+            Ok(())
+        })?;
+        if fault == Fault::Crash {
+            close_page(&self.inner, app);
+        }
+        Ok(())
+    }
+}
+
+impl Machine {
+    fn log(&mut self, service: Option<&str>, text: &str) {
+        self.log_at(now(), service, text);
+    }
+    fn log_at(&mut self, at: i64, service: Option<&str>, text: &str) {
+        self.logs.push(LogLine {
+            at,
+            service: service.map(Into::into),
+            text: text.into(),
+        });
+        let extra = self.logs.len().saturating_sub(LOG_LINES);
+        self.logs.drain(..extra);
+    }
+    fn elapsed(&self) -> i64 {
+        millis() - self.started
+    }
+    fn broken(&self) -> Option<Broken> {
+        let manifest = self.manifest.as_ref()?;
+        if self.data.damaged {
+            return Some(Broken::Data);
+        }
+        if self
+            .trouble
+            .memory_over
+            .is_some_and(|mib| manifest.memory.mib <= mib)
+        {
+            return Some(Broken::Memory);
+        }
+        let good = self.trouble.good.as_ref()?;
+        manifest.services.iter().find_map(|(name, service)| {
+            let tag = Image::parse(&service.image)?.tag;
+            is_newer(&tag, good.get(name)?).then(|| Broken::Update {
+                service: name.clone(),
+                tag,
+            })
+        })
+    }
+    /// The logs of a start, some of them a little in the future.
+    fn write_start(&mut self, pace: f64) {
+        let Some(manifest) = self.manifest.clone() else {
+            return;
+        };
+        let begin = now();
+        self.log(None, "Booting. Disk mounted, 0 errors.");
+        for (n, name) in manifest.order().unwrap_or_default().into_iter().enumerate() {
+            let at = begin + (ready_after(n, pace) / 1000);
+            let service = &manifest.services[name];
+            let version = Image::parse(&service.image).map_or_else(String::new, |i| i.tag);
+            self.log(Some(name), &format!("starting version {version}"));
+            if self.broken().is_some() {
+                continue;
+            }
+            let entries = self.data.entries;
+            if !service.data.is_empty() {
+                self.log_at(
+                    at,
+                    Some(name),
+                    &format!("opened the data, {entries} entries"),
+                );
+            }
+            let port = service.ready.or(manifest.web.as_ref().map(|web| web.port));
+            if let Some(port) = port {
+                self.log_at(at, Some(name), &format!("listening on 0.0.0.0:{port}"));
+            }
+        }
+        if let Some(broken) = self.broken() {
+            let main = main_service(&manifest);
+            let (service, lines): (&str, Vec<String>) = match &broken {
+                Broken::Memory => (
+                    &main,
+                    vec![format!("loading, {} MiB in use", manifest.memory.mib)],
+                ),
+                Broken::Update { service, tag } => (
+                    service,
+                    vec![
+                        format!("version {tag}: running migrations"),
+                        "panic: migration 118 failed: column \"position\" does not exist".into(),
+                    ],
+                ),
+                Broken::Data => (
+                    data_service(&manifest).unwrap_or(&main),
+                    vec![
+                        "ERROR: invalid page in block 1187 of relation base/16384/2619".into(),
+                        "PANIC: could not read the data: checksum mismatch".into(),
+                    ],
+                ),
+            };
+            for line in lines {
+                self.log(Some(service), &line);
+            }
+        }
+    }
+    /// The kernel ends an app that runs out of memory. Says whether it did just now.
+    fn end_if_broken(&mut self, pace: f64) -> bool {
+        let due = self.elapsed() >= (900.0 * pace) as i64;
+        if !self.up || !due || !matches!(self.broken(), Some(Broken::Memory)) {
+            return false;
+        }
+        let manifest = self.manifest.clone().expect("a broken app has a file");
+        let main = main_service(&manifest);
+        let kib = u64::from(manifest.memory.mib) * 1000;
+        self.log(
+            None,
+            &format!(
+                "Out of memory: Killed process 71 ({main}) total-vm:{kib}kB, anon-rss:{}kB",
+                kib * 9 / 10
+            ),
+        );
+        self.log(
+            None,
+            &format!("{main} ended with exit code 137. Powering off."),
+        );
+        self.up = false;
+        self.crashed = true;
+        true
+    }
+    fn vitals(&self, pace: f64) -> Option<Vitals> {
+        let manifest = self.manifest.as_ref()?;
+        let elapsed = self.elapsed();
+        if elapsed < (300.0 * pace) as i64 {
+            return None;
+        }
+        let broken = match self.broken() {
+            Some(Broken::Update { service, .. }) => Some(service),
+            Some(Broken::Data) => {
+                Some(data_service(manifest).map_or_else(|| main_service(manifest), Into::into))
+            }
+            _ => None,
+        };
+        let mut services = vec![];
+        for (n, name) in manifest.order().ok()?.into_iter().enumerate() {
+            let fails = broken.as_deref() == Some(name);
+            services.push(Vital {
+                name: name.into(),
+                running: !fails,
+                ready: !fails && elapsed >= ready_after(n, pace),
+                restarts: if fails { (elapsed / 2000) as u32 } else { 0 },
+                exit: fails.then_some(1),
+            });
+            // Those that wait for it haven't started.
+            if fails {
+                break;
+            }
+        }
+        let memory = u64::from(manifest.memory.mib);
+        let disk = u64::from(manifest.disk.mib);
+        let used = (40 + self.data.entries / 50).min(disk);
+        Some(Vitals {
+            services,
+            memory_total_kib: memory * 1024,
+            memory_available_kib: (memory - memory_used(manifest)) * 1024,
+            disk_total_mib: disk,
+            disk_free_mib: disk - used,
+        })
+    }
+    fn works(&self, pace: f64) -> bool {
+        let services = self.vitals(pace).map_or_else(Vec::new, |v| v.services);
+        self.up
+            && !self.trouble.unwell
+            && self.broken().is_none()
+            && !services.is_empty()
+            && services.iter().all(|s| s.running && s.ready)
+    }
+}
+fn ready_after(n: usize, pace: f64) -> i64 {
+    (900.0 * (n + 1) as f64 * pace) as i64
+}
+/// The same for the same app, and between a third and two thirds.
+fn memory_used(manifest: &Manifest) -> u64 {
+    let part = 33 + u64::from(Sha256::digest(&manifest.name)[0]) / 8;
+    u64::from(manifest.memory.mib) * part / 100
+}
+fn main_service(manifest: &Manifest) -> String {
+    let order = manifest.order().unwrap_or_default();
+    order.last().map_or_else(String::new, |s| (*s).into())
+}
+fn data_service(manifest: &Manifest) -> Option<&str> {
+    let mut services = manifest.services.iter();
+    services
+        .find(|(_, service)| !service.data.is_empty())
+        .map(|(name, _)| name.as_str())
+}
+/// Compares the numbers in two tags. Tags without numbers count as newer when they differ.
+fn is_newer(tag: &str, than: &str) -> bool {
+    let numbers = |tag: &str| -> Vec<u64> {
+        tag.split(|c: char| !c.is_ascii_digit())
+            .filter_map(|part| part.parse().ok())
+            .collect()
+    };
+    let (new, old) = (numbers(tag), numbers(than));
+    if new.is_empty() || old.is_empty() {
+        tag != than
+    } else {
+        new > old
+    }
+}
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+// The page of each running app.
+
+fn open_page(inner: &Arc<Inner>, app: &str) -> Result {
+    close_page(inner, app);
+    let socket = inner.web.join(format!("{app}.sock"));
+    let at = |e: std::io::Error| format!("{}: {e}", socket.display());
+    fs::create_dir_all(&inner.web).map_err(at)?;
+    let _ = fs::remove_file(&socket);
+    let listener = UnixListener::bind(&socket).map_err(at)?;
+    let ended = Arc::new(AtomicBool::new(false));
+    guard(&inner.pages).insert(app.into(), ended.clone());
+    let (inner, app) = (inner.clone(), app.to_owned());
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            if ended.load(Ordering::SeqCst) {
+                break;
+            }
+            let Ok(stream) = stream else { continue };
+            let (inner, app) = (inner.clone(), app.clone());
+            std::thread::spawn(move || {
+                let _ = serve(&inner, &app, stream);
+            });
+        }
+    });
+    Ok(())
+}
+fn close_page(inner: &Inner, app: &str) {
+    let Some(ended) = guard(&inner.pages).remove(app) else {
+        return;
+    };
+    ended.store(true, Ordering::SeqCst);
+    let socket = inner.web.join(format!("{app}.sock"));
+    // One last connection, so that the listener notices.
+    let _ = UnixStream::connect(&socket);
+    let _ = fs::remove_file(&socket);
+}
+fn serve(inner: &Inner, app: &str, stream: UnixStream) -> std::io::Result<()> {
+    stream.set_read_timeout(Some(Duration::from_secs(5)))?;
+    let mut lines = BufReader::new(&stream);
+    let mut first = String::new();
+    lines.read_line(&mut first)?;
+    let mut line = String::new();
+    while lines.read_line(&mut line)? > 2 {
+        line.clear();
+    }
+    let path = clean(first.split(' ').nth(1).unwrap_or("/"), 200);
+    let (status, page) = {
+        let mut world = guard(&inner.world);
+        let Some(machine) = world.apps.get_mut(app) else {
+            return Ok(());
+        };
+        let Some(manifest) = machine.manifest.clone() else {
+            return Ok(());
+        };
+        let main = main_service(&manifest);
+        if machine.works(inner.pace) {
+            let health = manifest.web.as_ref().is_some_and(|w| w.health == path);
+            if path == "/" || !health {
+                machine.data.entries += u64::from(path == "/");
+                machine.log(Some(&main), &format!("GET {path} 200 3ms"));
+            }
+            let page = page(&manifest, &machine.data);
+            let _ = inner.save(&world);
+            ("200 OK", page)
+        } else {
+            machine.log(Some(&main), &format!("GET {path} 503"));
+            let text = "Service unavailable. The app doesn't work at the moment.";
+            ("503 Service Unavailable", text.to_owned())
+        }
+    };
+    write!(
+        &stream,
+        "HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{page}",
+        page.len()
+    )
+}
+fn escape(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+fn page(manifest: &Manifest, data: &Data) -> String {
+    let title = escape(&manifest.title);
+    let about = escape(&manifest.about);
+    let version = Image::parse(&manifest.services[&main_service(manifest)].image)
+        .map_or_else(String::new, |image| escape(&image.tag));
+    let hue = u32::from(Sha256::digest(&manifest.name)[1]) * 360 / 256;
+    let since = crate::text::time(data.created);
+    let entries = data.entries;
+    format!(
+        r#"<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>{title}</title>
+<style>
+:root {{ color-scheme: light dark; --accent: hsl({hue} 55% 45%); }}
+body {{ margin: 0; min-height: 100vh; display: grid; place-items: center; font: 16px/1.5 system-ui, sans-serif; }}
+main {{ max-width: 26rem; padding: 2rem; border-top: 4px solid var(--accent); }}
+h1 {{ margin: 0; font-size: 1.6rem; }}
+p {{ margin: .5rem 0; }}
+dl {{ display: grid; grid-template-columns: auto 1fr; gap: .25rem 1rem; margin: 1.5rem 0; }}
+dt, small {{ opacity: .65; }}
+dd {{ margin: 0; }}
+</style>
+<main>
+<h1>{title}</h1>
+<p>{about}</p>
+<dl>
+<dt>Version</dt><dd>{version}</dd>
+<dt>Entries</dt><dd>{entries}</dd>
+<dt>Data since</dt><dd>{since}</dd>
+</dl>
+<small>This page stands in for {title}. In <code>trine dev</code> no app really runs. Each visit adds an entry, so you can see data come and go.</small>
+</main>
+</html>
+"#
+    )
+}

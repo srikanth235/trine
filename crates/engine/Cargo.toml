@@ -10,3 +10,8 @@ publish.workspace = true
 trine-core = { workspace = true, features = ["manifest"] }
 serde.workspace = true
 serde_json.workspace = true
+libc.workspace = true
+rusqlite = { version = "0.44.0", features = ["bundled"] }
+argon2 = { version = "0.6.0", default-features = false, features = ["alloc"] }
+sha2 = "0.11.3"
+getrandom = "0.4.4"
