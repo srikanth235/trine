@@ -127,6 +127,17 @@ follow trine undo "$(trine changes web --json | python3 -c 'import json,sys; pri
 healthy
 pid=$(process)
 
+step "a change whose service keeps ending is put back early"
+sed 's/^command = .*/command = ["sh", "-c", "echo broken; exit 1"]/' web.toml >broken.toml
+began=$SECONDS code=0
+follow trine apply broken.toml --why "An update that doesn't work" || code=$?
+echo "put back after $((SECONDS - began)) s"
+test "$code" = 4
+# Without that, it would take the 3 minutes that an app has to get healthy.
+test "$((SECONDS - began))" -lt 150
+healthy
+pid=$(process)
+
 step "a backup to another disk, under the engine's sandbox"
 # /share is a disk of its own.
 printf '[backup]\nto = "/share/backup"\n' >>/etc/trine/config.toml
