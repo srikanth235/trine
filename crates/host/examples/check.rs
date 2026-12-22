@@ -138,7 +138,10 @@ impl Box {
                 return self.vitals(app);
             }
             if state.crashed || since.elapsed() > PATIENCE {
-                self.show(app, 200);
+                self.show(app, 400);
+                let vitals = self.host.state(app)?.vitals;
+                println!("the box sees: {vitals:?}");
+                let _ = self.vitals(app);
                 let why = if state.crashed {
                     "it crashed"
                 } else {

@@ -53,7 +53,8 @@ function attempt() {
   socket.onmessage = ({ data }) => {
     if (data === '2') socket.send('3');
     else if (data.startsWith('0')) socket.send('40');
-    else if (data.startsWith('40')) socket.send('420["needSetup"]');
+    // Kuma listens to nothing until it has sent this.
+    else if (data.startsWith('42["loginRequired"')) socket.send('420["needSetup"]');
     else if (data === '430[false]') process.exit(0);
     else if (data === '430[true]') socket.send('421' + JSON.stringify(['setup', 'admin', process.env.ADMIN_PASSWORD]));
     else if (data.startsWith('431')) process.exit(JSON.parse(data.slice(3))[0].ok ? 0 : 1);

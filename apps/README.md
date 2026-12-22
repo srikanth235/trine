@@ -1,0 +1,39 @@
+# The apps Trine ships
+
+One file per app, `NAME.toml`. What a file may say is in `crates/core/src/manifest.rs` and, with
+examples, in `skill/trine/references/app-files.md`.
+
+## What we ask of a file
+
+- Start from the app's own container documentation for the version you name.
+- The official image with an exact tag that exists. Never `latest`.
+- Every folder that matters is in `data`. Nothing else is kept.
+- Nobody but the owner can make the first account. If the app gives it to whoever comes first, make it
+  from the file, before the web page is up.
+- Passwords and keys are generated secrets.
+- The least network reach that makes the app useful, with a comment that says why. An app without any
+  has a line that starts `# No network.`
+- `health` is a path that answers below 400 without signing in.
+- `first_use` is what the owner does first, and it is true.
+
+`cargo test` checks what it can of this.
+
+## Add or update one
+
+1. Write `NAME.toml`.
+2. Write `checks/NAME.sh` with two functions: `seed` signs in and makes something, `verify` signs in
+   and finds it again.
+3. Run it for real: `apps/check.sh NAME`. It installs the app on an emulated box, stops and starts it,
+   and lists what it wrote outside `data`. Look through that list.
+4. For an update, also start from the version before: `apps/check.sh NAME app=OLD_TAG`, where `app` is
+   the service.
+
+`check.sh` needs root, `tests/host.sh build`, `kernel/build.sh build/vmlinux` and internet for the
+images. It is slow: minutes for a small app. Run one at a time.
+
+## Left out
+
+- **A mail server** (Stalwart and others): mail needs ports open to the internet and to mail programs,
+  and Trine opens none.
+- **Jellyfin**: nothing can put films or music into it yet.
+- **A static site**: nothing can put a folder into an app, and the Zola image has no git.

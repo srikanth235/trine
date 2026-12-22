@@ -19,7 +19,8 @@ class Kuma:
         self.count = 0
         self.wait(lambda m: m.startswith("0"))
         self.send("40")
-        self.wait(lambda m: m.startswith("40"))
+        # Kuma listens to nothing until it has sent this.
+        self.wait(lambda m: m.startswith('42["loginRequired"'))
 
     def send(self, text):
         data, mask = text.encode(), os.urandom(4)
