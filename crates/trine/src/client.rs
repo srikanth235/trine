@@ -78,7 +78,7 @@ impl Client {
     fn over_socket(&self, path: &PathBuf, request: Request) -> Result<String> {
         let away = |e: std::io::Error| {
             internal(format!(
-                "Can't reach Trine at {}: {e}. Is it running here? `systemctl status trine-engine` tells. From another computer, set TRINE_URL to the dashboard's address.",
+                "Can't reach Trine at {}: {e}. Is it running here? `systemctl status 'trine*'` tells. From another computer, set TRINE_URL to the dashboard's address.",
                 path.display()
             ))
         };
@@ -117,7 +117,14 @@ impl Client {
             post = post.header("Authorization", format!("Bearer {}", self.token));
         }
         post.send(body)
-            .and_then(|mut reply| reply.body_mut().read_to_string())
+            .and_then(|mut reply| {
+                // An app file and long logs fit; the default is less than Trine sends.
+                reply
+                    .body_mut()
+                    .with_config()
+                    .limit(32 << 20)
+                    .read_to_string()
+            })
             .map_err(away)
     }
 
