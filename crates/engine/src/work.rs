@@ -110,7 +110,10 @@ impl Engine {
         if hands_on {
             let before = self.host.state(name)?;
             if let Some(vitals) = &before.vitals {
-                target.used_mib = Some(vitals.disk_total_mib.saturating_sub(vitals.disk_free_mib));
+                // As the guest says, but no more than its disk can hold.
+                let disk = current.as_ref().unwrap_or(&target).manifest.disk.mib;
+                let used = vitals.disk_total_mib.saturating_sub(vitals.disk_free_mib);
+                target.used_mib = Some(used.min(disk.into()));
             }
             let save = current
                 .clone()

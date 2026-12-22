@@ -478,13 +478,17 @@ impl Engine {
         copies.extend(self.in_backup(&app)?);
         copies.sort_by_key(|copy| std::cmp::Reverse(copy.at));
         let seen = lock(&self.seen).get(name).cloned().unwrap_or_default();
+        let vitals = seen.vitals.filter(|_| app.wanted);
+        // The guest says these. Only the services that the app has are passed on, by their names.
+        let services = vitals.map_or_else(Vec::new, |vitals| {
+            let names = app.manifest.order().unwrap_or_default().into_iter();
+            names
+                .filter_map(|name| vitals.services.iter().find(|s| s.name == name).cloned())
+                .collect()
+        });
         Ok(Reply::App(AppDetail {
             app: self.summary(&app),
-            services: seen
-                .vitals
-                .filter(|_| app.wanted)
-                .map(|v| v.services)
-                .unwrap_or_default(),
+            services,
             secrets: app
                 .manifest
                 .secrets

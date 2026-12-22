@@ -384,7 +384,10 @@ impl Engine {
         let free = facts.disk.total_mib.saturating_sub(facts.disk.used_mib);
         let size = running.vitals.as_ref().map_or_else(
             || app.used_mib.unwrap_or(app.manifest.disk.mib.into()),
-            |v| v.disk_total_mib.saturating_sub(v.disk_free_mib),
+            |v| {
+                let used = v.disk_total_mib.saturating_sub(v.disk_free_mib);
+                used.min(app.manifest.disk.mib.into())
+            },
         );
         if size + SPARE_MIB > free {
             return Err(format!(
