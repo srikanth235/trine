@@ -2,6 +2,7 @@
 //! apps, so that the box doesn't have to offer them to any network.
 use std::{
     net::{TcpListener, TcpStream},
+    os::unix::process::CommandExt,
     process::{Child, Command},
     thread,
     time::{Duration, Instant},
@@ -22,6 +23,14 @@ fn ssh(target: &str, port: u16) -> Command {
         &format!("{port}:127.0.0.1:{port}"),
         target,
     ]);
+    // Ctrl-C reaches both. This also ends the tunnel when only `trine` is killed.
+    // SAFETY: prctl is safe to call between fork and exec.
+    unsafe {
+        command.pre_exec(|| {
+            libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM);
+            Ok(())
+        })
+    };
     command
 }
 /// Whether the tunnel got as far as listening, before `ssh` ended.
