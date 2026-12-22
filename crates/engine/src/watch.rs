@@ -150,7 +150,9 @@ impl Engine {
     }
     /// Unless a change took over in the meantime.
     fn remember(&self, name: &str, seen: Seen) -> Result<(), String> {
-        lock(&self.seen).insert(name.into(), seen);
+        if !self.is_busy(name) {
+            lock(&self.seen).insert(name.into(), seen);
+        }
         Ok(())
     }
 
