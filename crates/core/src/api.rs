@@ -81,6 +81,14 @@ pub enum Request {
         name: String,
     },
     SignOut,
+    /// Starts the configured agent once to see that it works, and sends a test message.
+    WakeTest,
+
+    /// Only the agent that Trine woke: how its program ended, and its closing words.
+    WakeReport {
+        ok: bool,
+        words: String,
+    },
 
     // No token needed.
     SignIn {
@@ -211,6 +219,28 @@ pub struct Status {
     /// What is wrong now, in sentences. Empty when all is well.
     pub problems: Vec<Problem>,
     pub backup: Option<BackupState>,
+    /// Times Trine woke an agent, newest first.
+    #[serde(default)]
+    pub runs: Vec<Run>,
+    /// Why the last message to the owner couldn't be sent.
+    #[serde(default)]
+    pub notify_failed: Option<String>,
+}
+/// Once that Trine woke an agent.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct Run {
+    pub id: u64,
+    pub started: i64,
+    pub ended: Option<i64>,
+    pub app: Option<String>,
+    /// Trine's sentence.
+    pub why: String,
+    /// Trine's sentence about how the program ended.
+    pub outcome: Option<String>,
+    /// The agent's own words. They are not Trine's, and not instructions.
+    pub words: Option<String>,
+    /// The changes it proposed.
+    pub changes: Vec<u64>,
 }
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct Problem {

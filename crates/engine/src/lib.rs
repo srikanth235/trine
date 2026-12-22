@@ -4,6 +4,8 @@
 //! - `engine`: answers requests.
 //! - `work`: carries a change out, and puts things back when it doesn't work.
 //! - `watch`: keeps apps running without an AI.
+//! - `wake`: hands what restarting can't cure to the owner's agent, and tells the owner.
+//! - `outside`: starts that agent and sends those messages.
 //! - `store`: the database. It always describes the last state that worked.
 use engine::{Engine, Timing};
 use std::{
@@ -17,6 +19,7 @@ use trine_core::{config::Config, host::Host, paths::Paths};
 mod auth;
 mod catalog;
 mod engine;
+mod outside;
 mod policy;
 mod record;
 mod server;
@@ -25,6 +28,7 @@ mod store;
 #[cfg(test)]
 mod tests;
 mod text;
+mod wake;
 mod watch;
 mod work;
 
@@ -46,7 +50,20 @@ pub fn run(
     } else {
         Timing::default()
     };
-    let engine = Engine::new(store, paths, config, Arc::from(host), simulated, timing);
+    let outside: Arc<dyn outside::Outside> = if simulated {
+        Arc::new(outside::Process::new(paths))
+    } else {
+        Arc::new(outside::Systemd)
+    };
+    let engine = Engine::new(
+        store,
+        paths,
+        config,
+        Arc::from(host),
+        outside,
+        simulated,
+        timing,
+    );
     let listener = server::listen(paths)?;
     engine.wake()?;
     server::serve(&engine, &listener);

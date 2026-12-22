@@ -184,6 +184,13 @@ fn token() -> Result<String> {
     if let Some(token) = set("TRINE_TOKEN") {
         return Ok(token);
     }
+    // The agent that Trine woke gets its token this way.
+    if let Some(file) = set("TRINE_TOKEN_FILE") {
+        return match fs::read_to_string(&file) {
+            Ok(token) => Ok(token.trim().into()),
+            Err(e) => Err(internal(format!("{file}: {e}"))),
+        };
+    }
     let Some(path) = token_file() else {
         return Ok(String::new());
     };

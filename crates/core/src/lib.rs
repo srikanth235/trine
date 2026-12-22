@@ -10,3 +10,5 @@ pub mod manifest;
 #[cfg(feature = "manifest")]
 pub mod paths;
 pub mod vm;
+#[cfg(feature = "manifest")]
+pub mod wake;

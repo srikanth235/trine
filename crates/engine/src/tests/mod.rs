@@ -2,6 +2,7 @@
 mod crash;
 mod policy;
 mod rules;
+mod wake;
 
 use crate::{
     auth,
@@ -66,6 +67,12 @@ fn quick() -> Timing {
         watch: Duration::from_millis(10),
         retry: Duration::from_millis(20),
         retry_most: Duration::from_millis(100),
+        patience: Duration::from_millis(150),
+        settled: Duration::from_millis(200),
+        pause: Duration::from_millis(200),
+        grace: Duration::from_millis(50),
+        quiet: Duration::from_millis(400),
+        resend: Duration::from_millis(20),
     }
 }
 fn new_dir() -> PathBuf {
@@ -76,9 +83,17 @@ fn new_dir() -> PathBuf {
     dir
 }
 fn engine_in(dir: &std::path::Path, host: Arc<dyn Host>) -> Arc<Engine> {
+    engine_parts(dir, host, &Config::default(), Arc::default())
+}
+fn engine_parts(
+    dir: &std::path::Path,
+    host: Arc<dyn Host>,
+    config: &Config,
+    outside: Arc<wake::Fake>,
+) -> Arc<Engine> {
     let paths = Paths::inside(dir);
     let store = Store::open(&paths).unwrap();
-    Engine::new(store, &paths, &Config::default(), host, true, quick())
+    Engine::new(store, &paths, config, host, outside, true, quick())
 }
 impl Home {
     pub fn new() -> Self {
@@ -106,6 +121,42 @@ impl Home {
     fn restart(&mut self, host: Arc<dyn Host>) {
         self.engine = engine_in(&self.dir, host);
         self.engine.wake().unwrap();
+    }
+    fn restart_with(&mut self, host: Arc<dyn Host>, config: &Config, fake: Arc<wake::Fake>) {
+        // Nothing of the old engine goes on, as if its process had ended. An idle one stands in
+        // until its threads have let go.
+        let idle = new_dir();
+        let stand_in = engine_in(&idle, host.clone());
+        let gone = Arc::downgrade(&std::mem::replace(&mut self.engine, stand_in));
+        while gone.strong_count() > 0 {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        self.engine = engine_parts(&self.dir, host, config, fake);
+        let _ = std::fs::remove_dir_all(idle);
+        self.engine.wake().unwrap();
+    }
+    /// As many runs as a day allows, all of them over.
+    fn fill_the_days_runs(&self) {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis();
+        let runs: Vec<_> = (1..=6)
+            .map(|id| {
+                serde_json::json!({
+                    "run": {"id": id, "started": 0, "ended": 0, "app": null, "why": "", "outcome": null, "words": null, "changes": []},
+                    "about": "app:other", "after": 0, "started": now, "ok": true,
+                })
+            })
+            .collect();
+        let memory = serde_json::json!({"troubles": {}, "runs": runs, "failed": [], "notes": []});
+        *crate::engine::lock(&self.engine.memory) = serde_json::from_value(memory).unwrap();
+    }
+    fn fail_on_record(&self, id: u64) {
+        self.engine
+            .store
+            .edit_change(id, |change, _| change.state = State::Failed)
+            .unwrap();
     }
     fn newest(&self) -> u64 {
         self.engine.store.changes(None, None, 1).unwrap()[0].id
@@ -251,7 +302,16 @@ fn a_day_with_an_agent_through_the_socket() {
 
     let host = Arc::new(Simulated::with_pace(&paths, 0.0));
     let store = Store::open(&paths).unwrap();
-    let engine = Engine::new(store, &paths, &Config::default(), host, true, quick());
+    let outside = Arc::new(wake::Fake::default());
+    let engine = Engine::new(
+        store,
+        &paths,
+        &Config::default(),
+        host,
+        outside,
+        true,
+        quick(),
+    );
     let listener = server::listen(&paths).unwrap();
     engine.wake().unwrap();
     std::thread::spawn(move || server::serve(&engine, &listener));

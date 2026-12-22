@@ -1,5 +1,5 @@
-//! Keeps apps running without an AI. The next stage also makes nightly copies here, and wakes an
-//! agent when starting an app again doesn't help.
+//! Keeps apps running without an AI. The next stage also makes nightly copies here. `wake` takes
+//! over when starting an app again doesn't help.
 use crate::{
     engine::{Engine, lock},
     now,
@@ -57,6 +57,9 @@ pub fn watch(engine: &Weak<Engine>) {
     while let Some(engine) = engine.upgrade() {
         if let Err(e) = engine.look_after_all() {
             eprintln!("{e}");
+        }
+        if let Err(e) = guarded(|| engine.follow_up()) {
+            eprintln!("Waking: {e}");
         }
         let pause = engine.timing.watch;
         drop(engine);
@@ -194,6 +197,9 @@ impl Engine {
     }
 }
 impl Seen {
+    pub fn has_problem(&self) -> bool {
+        self.problem.is_some()
+    }
     /// Keeps the time at which it began.
     fn set_problem(&mut self, text: String) {
         let since = self.problem.as_ref().map_or_else(now, |(_, since)| *since);

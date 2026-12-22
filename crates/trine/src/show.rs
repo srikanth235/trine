@@ -42,6 +42,10 @@ pub fn clean(text: &str) -> String {
     }
     out
 }
+/// Like [`clean`], line by line.
+pub fn clean_lines(text: &str) -> String {
+    text.lines().map(clean).collect::<Vec<_>>().join("\n")
+}
 fn short(text: &str, max: usize) -> String {
     let text = clean(text);
     match text.char_indices().nth(max) {
@@ -241,6 +245,33 @@ pub fn status(s: &Status) -> String {
             let app = p.app.as_ref().map_or(String::new(), |a| format!("{a}: "));
             let _ = writeln!(out, "  {app}{} ({})", clean(&p.text), ago(p.since));
         }
+    }
+    if !s.runs.is_empty() {
+        out.push_str("\nTrine woke an agent\n");
+        for run in s.runs.iter().take(3) {
+            let state = run.outcome.as_deref().unwrap_or("It is at work now.");
+            let _ = writeln!(
+                out,
+                "  {}: {} {}",
+                ago(run.started),
+                clean(&run.why),
+                clean(state)
+            );
+            if !run.changes.is_empty() {
+                let ids: Vec<_> = run.changes.iter().map(u64::to_string).collect();
+                let _ = writeln!(out, "    Its changes: {}", ids.join(", "));
+            }
+            if let Some(words) = &run.words {
+                let _ = writeln!(out, "    The agent's words, not Trine's: {}", clean(words));
+            }
+        }
+    }
+    if let Some(why) = &s.notify_failed {
+        let _ = writeln!(
+            out,
+            "\nA message to the owner couldn't be sent. {}",
+            clean(why)
+        );
     }
     if !s.waiting.is_empty() {
         out.push_str("\nWaiting for the owner\n");

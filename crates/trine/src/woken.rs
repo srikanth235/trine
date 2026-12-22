@@ -1,0 +1,193 @@
+//! `trine woken`: what Trine runs, as the owner's ordinary user, when it wakes their agent. It
+//! starts the agent's program so that it can use Trine's tools and nothing else, and tells Trine
+//! how it ended.
+use crate::client::Client;
+use serde_json::json;
+use std::{
+    env, fs,
+    io::{BufRead, BufReader},
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+};
+use trine_core::{
+    api::Request,
+    wake::{Job, Tool},
+};
+
+/// The same text that an agent with the skill installed reads.
+const SKILL: &str = concat!(
+    include_str!("../../../skill/trine/SKILL.md"),
+    "\n",
+    include_str!("../../../skill/trine/references/fixing.md")
+);
+/// A repair takes a few dozen calls. More means it is going round in circles.
+const TURNS: &str = "40";
+/// How much of the end of what it said is kept.
+const WORDS: usize = 600;
+
+pub fn run(args: &[String]) -> Result<(), String> {
+    let job: Job = args
+        .first()
+        .and_then(|job| serde_json::from_str(job).ok())
+        .ok_or("Only Trine runs this.")?;
+    let token_file = env::var_os("TRINE_TOKEN_FILE")
+        .map(PathBuf::from)
+        .or_else(|| Some(Path::new(&env::var_os("CREDENTIALS_DIRECTORY")?).join("trine-token")))
+        .ok_or("There is no token. Only Trine runs this.")?;
+    let token =
+        fs::read_to_string(&token_file).map_err(|e| format!("{}: {e}", token_file.display()))?;
+    // An empty folder, so that no project's settings or instructions come along.
+    let folder = env::temp_dir().join(format!("trine-woken-{}", std::process::id()));
+    fs::create_dir_all(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
+    let outcome = start(&job, &token_file, &folder);
+    let _ = fs::remove_dir_all(&folder);
+    let (ok, words) = outcome.unwrap_or_else(|e| {
+        eprintln!("{e}");
+        (false, String::new())
+    });
+    Client::nobody()
+        .with(token.trim().into())
+        .send(Request::WakeReport { ok, words })
+        .map(drop)
+        .map_err(|e| e.message)
+}
+
+/// Runs the program. Says whether it ended well, and what it said last.
+fn start(job: &Job, token_file: &Path, folder: &Path) -> Result<(bool, String), String> {
+    let trine = env::current_exe().map_err(|e| format!("Where is `trine`: {e}"))?;
+    let mut tools_env = vec![(
+        "TRINE_TOKEN_FILE",
+        token_file.to_string_lossy().into_owned(),
+    )];
+    if let Ok(socket) = env::var("TRINE_SOCKET") {
+        tools_env.push(("TRINE_SOCKET", socket));
+    }
+    let mut command = command(job, &trine, &tools_env, folder)?;
+    command
+        .current_dir(folder)
+        .env("PATH", path())
+        .env("TRINE_TOKEN_FILE", token_file)
+        .env_remove("TRINE_TOKEN")
+        .env_remove("TRINE_URL")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped());
+    let program = command.get_program().to_string_lossy().into_owned();
+    let mut child = command
+        .spawn()
+        .map_err(|e| format!("`{program}` can't be run: {e}"))?;
+    let mut said = String::new();
+    if let Some(out) = child.stdout.take() {
+        for line in BufReader::new(out).split(b'\n') {
+            let Ok(line) = line else { break };
+            let line = String::from_utf8_lossy(&line).into_owned();
+            // The journal gets all of it.
+            println!("{line}");
+            said.push_str(&line);
+            said.push('\n');
+            if said.len() > 16 * WORDS {
+                said = tail(&said, 8 * WORDS);
+            }
+        }
+    }
+    let status = child.wait().map_err(|e| format!("`{program}`: {e}"))?;
+    Ok((status.success(), last_words(&said)))
+}
+fn tail(text: &str, bytes: usize) -> String {
+    let mut from = text.len().saturating_sub(bytes);
+    while !text.is_char_boundary(from) {
+        from += 1;
+    }
+    text[from..].into()
+}
+/// The last paragraph, which is where an agent sums up.
+fn last_words(said: &str) -> String {
+    let said = crate::show::clean_lines(said);
+    let last = said.trim_end().rsplit("\n\n").next().unwrap_or_default();
+    tail(last.trim(), WORDS)
+}
+/// Where the tools' installers put them, before the usual folders.
+fn path() -> String {
+    let home = env::var("HOME").unwrap_or_default();
+    let mine = [".local/bin", ".npm-global/bin", ".bun/bin", ".opencode/bin"]
+        .map(|folder| format!("{home}/{folder}"))
+        .join(":");
+    let usual = env::var("PATH").unwrap_or_else(|_| "/usr/local/bin:/usr/bin:/bin".into());
+    format!("{mine}:{usual}")
+}
+
+/// How each tool is run without anyone watching, with Trine's MCP tools as its only tools. None of
+/// them gets a shell or can read or write files.
+fn command(
+    job: &Job,
+    trine: &Path,
+    tools_env: &[(&str, String)],
+    folder: &Path,
+) -> Result<Command, String> {
+    let prompt = &job.prompt;
+    let env: serde_json::Map<_, _> = tools_env
+        .iter()
+        .map(|(name, value)| ((*name).into(), value.clone().into()))
+        .collect();
+    Ok(match job.tool {
+        None => {
+            let (program, args) = job.command.split_first().ok_or("There is no command.")?;
+            let mut command = Command::new(program);
+            command.args(args).arg(format!("{prompt}\n\n{SKILL}"));
+            command
+        }
+        Some(Tool::Claude) => {
+            let servers =
+                json!({"mcpServers": {"trine": {"command": trine, "args": ["mcp"], "env": env}}});
+            let mut command = Command::new("claude");
+            command
+                .args(["-p", prompt])
+                // No built-in tools at all, and no MCP server but this one.
+                .args(["--tools", ""])
+                .args(["--strict-mcp-config", "--mcp-config", &servers.to_string()])
+                .args(["--allowedTools", "mcp__trine"])
+                .args(["--permission-mode", "dontAsk"])
+                .args(["--max-turns", TURNS])
+                .args(["--disable-slash-commands", "--no-session-persistence"])
+                .args(["--append-system-prompt", SKILL]);
+            command
+        }
+        Some(Tool::Opencode) => {
+            // An agent of its own, so that what the user allows elsewhere doesn't count here.
+            let config = json!({
+                "mcp": {"trine": {"type": "local", "command": [trine, "mcp"], "environment": env, "enabled": true}},
+                "agent": {"trine-wake": {
+                    "mode": "primary",
+                    "steps": 40,
+                    "prompt": SKILL,
+                    "permission": {"*": "deny", "trine_*": "allow"},
+                }},
+            });
+            let mut command = Command::new("opencode");
+            command
+                .args(["run", "--pure", "--agent", "trine-wake", prompt])
+                .env("OPENCODE_CONFIG_CONTENT", config.to_string());
+            command
+        }
+        Some(Tool::Pi) => {
+            let server =
+                json!({"command": trine, "args": ["mcp"], "env": env, "exposure": "direct"});
+            let extension = folder.join("trine.js");
+            fs::write(
+                &extension,
+                format!("export default (pi) => pi.registerMcpServer(\"trine\", {server});\n"),
+            )
+            .map_err(|e| format!("{}: {e}", extension.display()))?;
+            let mut command = Command::new("pi");
+            command
+                .args(["-p", "--no-session", "--no-approve"])
+                .args(["--no-context-files", "--no-skills", "--no-prompt-templates"])
+                .arg("-e")
+                .arg(extension)
+                // Only the tools of this server.
+                .args(["--tools", "mcp__trine__*"])
+                .args(["--append-system-prompt", SKILL])
+                .arg(prompt);
+            command
+        }
+    })
+}
