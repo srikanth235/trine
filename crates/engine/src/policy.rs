@@ -685,7 +685,9 @@ fn list(items: &[String]) -> String {
 // What it does, in sentences.
 
 fn erasing(app: String, action: &Action, by: &Actor) -> Plan {
-    let forever = format!("Deletes the data of `{app}` and every copy of it here, for good.");
+    let forever = format!(
+        "Deletes the data of `{app}` and every copy of it on this box, for good. What is in the backup stays there."
+    );
     Plan {
         action: action.clone(),
         target: Target::Erased,

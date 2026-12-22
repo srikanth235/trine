@@ -1,0 +1,39 @@
+name = "miniflux"
+title = "Miniflux"
+about = "A calm reader for news and blogs."
+website = "https://miniflux.app"
+first_use = "Sign in as admin. The password is the secret admin_password on this page."
+memory = "512M"
+disk = "4G"
+
+[web]
+port = 8080
+health = "/healthcheck"
+
+[secrets.admin_password]
+generate = 24
+about = "The password of the user admin."
+
+[secrets.db_password]
+generate = 32
+
+[services.miniflux]
+image = "docker.io/miniflux/miniflux:2.2.13"
+after = ["db"]
+
+[services.miniflux.env]
+BASE_URL = "{{url}}"
+CREATE_ADMIN = "1"
+ADMIN_USERNAME = "admin"
+ADMIN_PASSWORD = "{{secret.admin_password}}"
+DATABASE_URL = "postgres://miniflux:{{secret.db_password}}@db/miniflux?sslmode=disable"
+RUN_MIGRATIONS = "1"
+
+[services.db]
+image = "docker.io/library/postgres:17-alpine"
+data = ["/var/lib/postgresql/data"]
+ready = 5432
+
+[services.db.env]
+POSTGRES_USER = "miniflux"
+POSTGRES_PASSWORD = "{{secret.db_password}}"
