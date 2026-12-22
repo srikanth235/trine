@@ -1,0 +1,27 @@
+name = "vaultwarden"
+title = "Vaultwarden"
+about = "A password manager that works with the Bitwarden apps and browser add-ons."
+website = "https://github.com/dani-garcia/vaultwarden"
+first_use = "Nobody can sign up until you invite them. Open /admin at this address, sign in with the admin token under Secrets, and invite your email address. Then choose Create account."
+memory = "256M"
+disk = "2G"
+
+[web]
+port = 80
+health = "/alive"
+
+# No network. Website icons aren't downloaded, and no mail or push messages are sent.
+
+[secrets]
+admin = { generate = 48, about = "Token for the admin page at /admin" }
+
+[services.app]
+image = "docker.io/vaultwarden/server:1.38.0"
+data = ["/data"]
+
+[services.app.env]
+DOMAIN = "{{url}}"
+SIGNUPS_ALLOWED = "false"
+SHOW_PASSWORD_HINT = "false"
+DISABLE_ICON_DOWNLOAD = "true"
+ADMIN_TOKEN = "{{secret.admin}}"
