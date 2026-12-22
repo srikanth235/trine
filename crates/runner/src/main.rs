@@ -4,7 +4,7 @@
 //!     trine-runner stop        ask the guest to stop its services and wait until it has
 use krun::{
     BlockDevice, ConsoleDevice, DeviceManager, DiskFormat, KernelFormat, MmioDeviceManager,
-    Payload, RngDevice, TsiFlags, VmmBuilder, VsockDevice,
+    Payload, RngDevice, TermSize, TsiFlags, VmmBuilder, VsockDevice,
 };
 use std::{
     env, fs,
@@ -72,14 +72,12 @@ fn main() -> Result {
         }
     });
 
-    let (stdin, stdout, stderr) = (io::stdin(), io::stdout(), io::stderr());
+    let stdout = io::stdout();
     let mut devices = MmioDeviceManager::new();
     let mut console = ConsoleDevice::builder();
-    console.add_default_console(
-        Some(stdin.as_fd()),
-        Some(stdout.as_fd()),
-        Some(stderr.as_fd()),
-    )?;
+    // With a size, it is the guest's `/dev/hvc0`. Without an input, nothing can type into it.
+    let size = TermSize { cols: 0, rows: 0 };
+    console.add_inout_port("console", None, Some(stdout.as_fd()), Some(&size))?;
     devices.add(console.build()?);
     for (i, image) in machine.images.iter().enumerate() {
         let mut disk = BlockDevice::new(&format!("image{i}"), Path::new(image), DiskFormat::Raw)?;

@@ -13,7 +13,9 @@ host=build/host
 case "${1:-}" in
 build)
     mkdir -p "$host"
-    if [ ! -f "$host/vmlinux" ]; then kernel/build.sh "$host/vmlinux" "$PWD/tests/host/config"; fi
+    if [ ! -f "$host/vmlinux" ]; then
+        PATCH=$PWD/tests/host/kvm.patch kernel/build.sh "$host/vmlinux" "$PWD/tests/host/config"
+    fi
     if [ ! -d "$host/root" ]; then
         debootstrap --components=main,universe --variant=minbase \
             --include=systemd,systemd-sysv,dbus,udev,python3-minimal,libpython3-stdlib,e2fsprogs,squashfs-tools,restic,curl,ca-certificates,iproute2,acl \
@@ -42,15 +44,18 @@ run)
         net=(-netdev user,id=n -device virtio-net-device,netdev=n)
         ip=ip=dhcp
     fi
-    # Other CPU types, and nested paging, make KVM guests hang or stop in QEMU's emulation.
-    timeout "${3:-100}" qemu-system-x86_64 -M microvm,acpi=off,pit=on,pic=on,rtc=on -accel tcg,thread=multi \
-        -cpu EPYC-v1 -smp 3 -m "${HOST_MEMORY:-3072}" -kernel "$host/vmlinux" \
-        -append "console=ttyS0 root=/dev/vda rw panic=-1 reboot=t quiet systemd.show_status=0 $ip kvm_amd.npt=0" \
-        -drive "id=d,file=$host/root.img,format=raw,if=none,snapshot=on" -device virtio-blk-device,drive=d \
-        -drive "id=s,file=$work/share,format=raw,if=none" -device virtio-blk-device,drive=s \
-        "${net[@]}" -device virtio-rng-device -nodefaults -no-user-config -nographic -serial stdio -no-reboot \
-        </dev/null 2> >(grep -v "TCG doesn't support" >&2) | tee "$work/log" || :
-    code=$(tr -d '\r' <"$work/log" | sed -n 's/^test ended with //p' | tail -1)
+    code=again
+    while [ "$code" = again ]; do
+        # Other CPU types, and nested paging, make KVM guests hang or stop in QEMU's emulation.
+        timeout "${3:-100}" qemu-system-x86_64 -M microvm,acpi=off,pit=on,pic=on,rtc=on -accel tcg,thread=multi \
+            -cpu EPYC-v1 -smp 3 -m "${HOST_MEMORY:-3072}" -kernel "$host/vmlinux" \
+            -append "console=ttyS0 root=/dev/vda rw panic=-1 reboot=t quiet systemd.show_status=0 $ip kvm_amd.npt=0 tsc=reliable" \
+            -drive "id=d,file=$host/root.img,format=raw,if=none,snapshot=on" -device virtio-blk-device,drive=d \
+            -drive "id=s,file=$work/share,format=raw,if=none" -device virtio-blk-device,drive=s \
+            "${net[@]}" -device virtio-rng-device -nodefaults -no-user-config -nographic -serial stdio -no-reboot \
+            </dev/null 2> >(grep -v "TCG doesn't support" >&2) | tee "$work/log" || :
+        code=$(tr -d '\r' <"$work/log" | sed -n 's/^test ended with //p' | tail -1)
+    done
     if [ -z "$code" ]; then echo "The host didn't finish in time." >&2; fi
     exit "${code:-124}"
     ;;

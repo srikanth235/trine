@@ -11,6 +11,8 @@ CONFIG_HYPERVISOR_GUEST=y
 CONFIG_PARAVIRT=y
 CONFIG_KVM_GUEST=y
 CONFIG_X86_MPPARSE=y
+# Signals between CPUs without memory-mapped registers, which a hypervisor has to emulate
+CONFIG_X86_X2APIC=y
 CONFIG_ACPI=n
 CONFIG_PCI=n
 CONFIG_HIGH_RES_TIMERS=y

@@ -70,7 +70,7 @@ fn boot() -> io::Result<Guest> {
         libc::MS_NODEV | libc::MS_NOATIME,
         options,
     )?;
-    keep::scratch(&guest.services).during("clearing the last run's files")?;
+    service::clear()?;
 
     fs::write("/proc/sys/kernel/hostname", &guest.hostname)?;
     // What container images are used to.
@@ -116,7 +116,7 @@ fn power_off() -> ! {
 }
 fn stop(keeper: &Keeper) -> ! {
     keeper.stop();
-    let clean = keep::clear_scratch().and_then(|_| sys::unmount("/disk", 0));
+    let clean = service::clear().and_then(|_| sys::unmount("/disk", 0));
     match clean {
         Ok(()) => println!("trine: stopped"),
         Err(e) => println!("trine: stopped, but {e}"),

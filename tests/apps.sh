@@ -44,14 +44,12 @@ one() {
     echo "$1" >"build/apps/$1/what"
     tests/host.sh run "build/apps/$1" "${APPS_TIME:-600}" 2>&1 | sed "s/^/$1: /"
 }
-running=()
 if [ $# = 0 ]; then set -- web miniflux; fi
 for what in "$@"; do
     case $what in
     web) prepare web mirror.gcr.io/library/nginx:1.28-alpine ;;
     miniflux) prepare miniflux ghcr.io/miniflux/miniflux:2.2.5 mirror.gcr.io/library/postgres:17 ;;
     esac
-    one "$what" &
-    running+=($!)
+    # One at a time: an emulated box that has to share the CPUs is too slow to be right.
+    one "$what"
 done
-for job in "${running[@]}"; do wait "$job"; done

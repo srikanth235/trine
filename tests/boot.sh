@@ -21,8 +21,8 @@ cat >"$work/machine.json" <<J
 J
 RUNTIME_DIRECTORY=$work "$runner" "$work/machine.json" </dev/null &
 vm=$!
-python3 - "$work/control.sock" <<'P'
-import json, socket, sys, time
+python3 - "$work/control.sock" $vm <<'P'
+import json, os, socket, sys, time
 def ask(what):
     s = socket.socket(socket.AF_UNIX); s.settimeout(3); s.connect(sys.argv[1])
     s.sendall((json.dumps({"ask": what}) + "\n").encode())
@@ -33,7 +33,9 @@ while True:
         vitals = ask("status")
         if vitals["services"][0]["running"]: break
     except (OSError, ValueError):
-        if time.time() - start > float(__import__("os").environ.get("BOOT_WAIT", 30)): raise SystemExit("the VM did not answer")
+        with open(f"/proc/{sys.argv[2]}/stat") as stat:
+            if ") Z " in stat.read(): raise SystemExit("the VM ended by itself")
+        if time.time() - start > float(os.environ.get("BOOT_WAIT", 30)): raise SystemExit("the VM did not answer")
         time.sleep(0.05)
 print(f"answered after {time.time() - start:.2f}s", vitals)
 service = vitals["services"][0]

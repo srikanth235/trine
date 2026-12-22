@@ -125,9 +125,7 @@ fn data(root: &Root, service: &Service, owner: (u32, u32)) -> io::Result<()> {
         let disk = kept(&service.name, folder);
         if !Path::new(&disk).exists() {
             let part = format!("{disk}.part");
-            if Path::new(&part).exists() {
-                fs::remove_dir_all(&part)?;
-            }
+            remove(part.as_ref())?;
             fs::create_dir_all(format!("/disk/data/{}", service.name))?;
             match root.find(folder) {
                 Ok(found) => root::copy(&root::path(&found), part.as_ref())
@@ -202,10 +200,28 @@ fn env_path(env: &[CString]) -> String {
         .into()
 }
 
+/// Everything services write outside their data folders is in here.
+const SCRATCH: &str = "/disk/scratch";
+
+/// Removes what services wrote, for all of them.
+pub fn clear() -> io::Result<()> {
+    remove(SCRATCH.as_ref()).during("clearing what services wrote")
+}
+fn remove(folder: &Path) -> io::Result<()> {
+    match fs::remove_dir_all(folder) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
+}
 /// Only returns when something went wrong.
 pub fn run(guest: &Guest, service: &Service) -> io::Result<()> {
     mount("", "/", "", libc::MS_REC | libc::MS_PRIVATE, "")?;
-    let scratch = format!("/disk/scratch/{}", service.name);
+    // Each start gets a fresh writable layer. That it is lost anyway makes `volatile` safe.
+    let scratch = format!("{SCRATCH}/{}", service.name);
+    remove(scratch.as_ref())?;
+    for part in ["upper", "work"] {
+        fs::create_dir_all(format!("{scratch}/{part}"))?;
+    }
     let options = format!(
         "lowerdir=/images/{},upperdir={scratch}/upper,workdir={scratch}/work,volatile",
         service.image

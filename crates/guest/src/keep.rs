@@ -5,7 +5,6 @@ use std::{
     fs, io,
     net::{Ipv4Addr, TcpStream},
     os::fd::{AsRawFd, FromRawFd, OwnedFd},
-    path::Path,
     sync::{Arc, Mutex},
     thread,
     time::{Duration, Instant},
@@ -198,20 +197,4 @@ impl Keeper {
         };
         self.services.iter().map(one).collect()
     }
-}
-/// A fresh writable layer for each service.
-pub fn scratch(services: &[Service]) -> io::Result<()> {
-    clear_scratch()?;
-    for service in services {
-        for part in ["upper", "work"] {
-            fs::create_dir_all(format!("/disk/scratch/{}/{part}", service.name))?;
-        }
-    }
-    Ok(())
-}
-pub fn clear_scratch() -> io::Result<()> {
-    if Path::new("/disk/scratch").exists() {
-        fs::remove_dir_all("/disk/scratch")?;
-    }
-    Ok(())
 }

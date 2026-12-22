@@ -26,7 +26,7 @@ type Result<T = ()> = std::result::Result<T, String>;
 const STAND_IN: IpAddr = IpAddr::V4(std::net::Ipv4Addr::new(127, 0, 0, 9));
 const REFS: &str = "refs.json";
 /// Everything is slow in an emulated box.
-const LONG: u64 = 150;
+const LONG: u64 = 60;
 
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
@@ -88,7 +88,8 @@ fn wait(what: &str, seconds: u64, mut done: impl FnMut() -> bool) -> Result {
 }
 impl Box {
     fn new() -> Result<Self> {
-        let refs = fs::read_to_string(Path::new("pulled").join(REFS)).map_err(|e| format!("{REFS}: {e}"))?;
+        let refs = fs::read_to_string(Path::new("pulled").join(REFS))
+            .map_err(|e| format!("{REFS}: {e}"))?;
         Ok(Self {
             host: Machines::new(&Paths::default())?,
             refs: serde_json::from_str(&refs).map_err(|e| e.to_string())?,
@@ -384,8 +385,8 @@ fn apart() -> Result {
         "it reads its own disk",
     )?;
     for path in [
-        "/var/lib/trine/apps/front/disk",
-        "/var/lib/trine/apps",
+        "/var/lib/trine/apps/front",
+        "/var/lib/trine/copies",
         "/run/trine/apps/front",
         "/run/trine/machines",
         "/run/trine/web",
