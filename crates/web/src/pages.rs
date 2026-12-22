@@ -43,8 +43,8 @@ impl Pages {
         let headers = response.headers_mut();
         protect(headers);
         headers.insert(CONTENT_TYPE, HeaderValue::from_static(kind(name)));
-        // Built files have a hash in their name, so they never change.
-        let cache = match name.starts_with("assets/") {
+        // Built files have a hash in their name, and the letters stay the same.
+        let cache = match name.starts_with("assets/") || name.ends_with(".woff2") {
             true => "public, max-age=31536000, immutable",
             false => "no-cache",
         };
