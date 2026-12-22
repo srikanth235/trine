@@ -315,7 +315,8 @@ impl Engine {
                 format!("There is no agent called \"{}\".", clean(name, 40)),
             );
         }
-        for change in self.waiting_of(name).map_err(internal)? {
+        let agent = Actor::Agent { name: name.into() };
+        for change in self.waiting_of(&agent).map_err(internal)? {
             self.turn_down(change.id, "Its agent was removed.")
                 .map_err(internal)?;
         }
@@ -528,16 +529,16 @@ impl Engine {
         let apps = self.store.apps().map_err(internal)?;
         let name = change.app.clone().unwrap_or_default();
         if !can_undo(&change, apps.get(&name)) {
-            return fail(
-                Code::Invalid,
-                if change.state != State::Done {
-                    "Only a change that is done can be undone."
-                } else if !change.preview.undoable {
-                    "This kind of change can't be undone."
-                } else {
-                    "Only the newest change of an app can be undone. To go back further, restore a copy or apply an older file."
-                },
-            );
+            let why = if change.state != State::Done {
+                "Only a change that is done can be undone.".into()
+            } else if !change.preview.undoable {
+                "This kind of change can't be undone.".into()
+            } else if let Some(app) = apps.get(&name) {
+                self.other_way_back(&change, app).map_err(internal)?
+            } else {
+                format!("`{name}` was erased, so this can't be undone.")
+            };
+            return fail(Code::Invalid, why);
         }
         if hidden.data_back && !self.host.has_copy(&name, &copy_id(id)) {
             return fail(
@@ -561,6 +562,25 @@ impl Engine {
             recent: self.recent(&name)?,
         };
         policy::plan_undo(&world, &past, by)
+    }
+    /// What to do instead of undoing a change that isn't the app's newest.
+    fn other_way_back(&self, change: &Change, app: &App) -> Result<String, String> {
+        let (id, name) = (change.id, &app.manifest.name);
+        let copy = copy_id(id);
+        let copied = self.store.copies(name)?.iter().any(|c| c.id == copy);
+        let instead = if app.removed {
+            format!("`{name}` was removed since. Bring it back first.")
+        } else if copied {
+            format!("To go back to before change {id}, restore the copy `{copy}`.")
+        } else if change.before.is_some() {
+            format!("The app file from before it is in `before` of change {id}. Apply that.")
+        } else {
+            "Make a new change that does the opposite.".into()
+        };
+        Ok(format!(
+            "Only an app's newest change can be undone, which is change {}. {instead}",
+            app.last
+        ))
     }
     fn recent(&self, app: &str) -> Result<u32, Failure> {
         self.store
@@ -640,9 +660,10 @@ impl Engine {
             undone_by: None,
             can_undo: false,
         };
-        let replaced = match &change.by {
-            Actor::Agent { name } if waits => self.make_room(name, &change)?,
-            _ => vec![],
+        let replaced = if waits {
+            self.make_room(&change)?
+        } else {
+            vec![]
         };
         let hidden = Hidden {
             before: current,
@@ -659,13 +680,14 @@ impl Engine {
         let ready = (!waits).then(|| self.ready(busy, change.id, plan));
         Ok((change.id, ready))
     }
-    /// The agent's waiting changes that a new one replaces. Refuses when too many are left.
-    fn make_room(&self, agent: &str, new: &Change) -> Result<Vec<u64>, Failure> {
-        let waiting = self.waiting_of(agent).map_err(internal)?;
+    /// Waiting changes by the same agent, or the owner, that a new one replaces. Refuses when an
+    /// agent has too many others.
+    fn make_room(&self, new: &Change) -> Result<Vec<u64>, Failure> {
+        let waiting = self.waiting_of(&new.by).map_err(internal)?;
         let (same, others): (Vec<_>, Vec<_>) = waiting
             .into_iter()
             .partition(|c| c.app == new.app && c.action.kind() == new.action.kind());
-        if others.len() >= WAITING_PER_AGENT {
+        if new.by != Actor::Owner && others.len() >= WAITING_PER_AGENT {
             return fail(
                 Code::Invalid,
                 format!(
@@ -675,9 +697,9 @@ impl Engine {
         }
         Ok(same.iter().map(|c| c.id).collect())
     }
-    fn waiting_of(&self, agent: &str) -> Result<Vec<Change>, String> {
+    fn waiting_of(&self, by: &Actor) -> Result<Vec<Change>, String> {
         let mut waiting = self.store.changes_in(State::Waiting)?;
-        waiting.retain(|c| matches!(&c.by, Actor::Agent { name } if name == agent));
+        waiting.retain(|c| c.by == *by);
         Ok(waiting)
     }
     fn turn_down(&self, id: u64, why: &str) -> Result<(), String> {

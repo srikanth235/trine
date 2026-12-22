@@ -19,6 +19,8 @@ use trine_core::{
 /// Changes an agent may make to one app in an hour.
 const PER_HOUR: u32 = 6;
 
+const UNSEEN: &str = "An agent chose what the app runs, and you haven't approved that yet.";
+
 /// What the box looks like now.
 pub struct World<'a> {
     pub apps: &'a BTreeMap<String, App>,
@@ -137,13 +139,23 @@ pub fn plan(world: &World, action: &Action, by: &Actor) -> Result<Plan> {
     let mut effects = effects(world, action, current, &target);
     if let Some(copy) = world.copy.filter(|_| data.is_some()) {
         effects.extend(data_goes_back(copy.at));
+        let size = |m: &Manifest| (m.memory, m.disk, m.cpus);
+        if size(&target.manifest) != size(&copy.app.manifest) {
+            let Manifest {
+                memory, disk, cpus, ..
+            } = &target.manifest;
+            effects.push(format!(
+                "It had less when the copy was made. It keeps {memory} of memory, {disk} of disk and {cpus} CPUs."
+            ));
+        }
     }
     let asks = asks(&target);
-    let mut needs = if *by == Actor::Owner {
-        vec![]
-    } else {
-        needs(current, &target, false)
-    };
+    let mut needs = needs(current, &target, false);
+    if *by == Actor::Owner {
+        // The owner needs nobody, but should know this.
+        effects.extend(needs.into_iter().filter(|need| need == UNSEEN));
+        needs = vec![];
+    }
     // The owner has seen it when they apply it, or approve it knowing that they haven't yet.
     let rewires = current.is_none_or(|app| !rewired(&app.manifest, &target.manifest).is_empty());
     let agent = *by != Actor::Owner;
@@ -340,7 +352,11 @@ fn applied(world: &World, current: Option<&App>, manifest: Manifest, file: Strin
     }
 }
 fn restored(world: &World, current: &App, copy: &Saved) -> App {
-    let manifest = copy.app.manifest.clone();
+    let mut manifest = copy.app.manifest.clone();
+    // What it was given since then, it may need by now.
+    manifest.memory = manifest.memory.max(current.manifest.memory);
+    manifest.disk = manifest.disk.max(current.manifest.disk);
+    manifest.cpus = manifest.cpus.max(current.manifest.cpus);
     let mut secrets = copy.app.secrets.clone();
     // Generated values belong to the data, such as a database's password. What someone typed is
     // newer than the copy.
@@ -353,7 +369,11 @@ fn restored(world: &World, current: &App, copy: &Saved) -> App {
         }
     }
     App {
-        file: copy.app.file.clone(),
+        file: if manifest == copy.app.manifest {
+            copy.app.file.clone()
+        } else {
+            manifest.to_toml()
+        },
         images: copy.app.images.clone(),
         secrets: declared(secrets, &manifest),
         links: links(world, Some(current), &manifest),
@@ -459,7 +479,7 @@ fn needs(current: Option<&App>, target: &App, returning: bool) -> Vec<String> {
     let mut needs = gains(current, target, returning);
     // Otherwise an agent could first change what runs, and then ask for something harmless.
     if !needs.is_empty() && current.is_some_and(|app| app.unseen) {
-        needs.push("An agent chose what the app runs, and you haven't approved that yet.".into());
+        needs.push(UNSEEN.into());
     }
     needs
 }

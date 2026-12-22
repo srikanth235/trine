@@ -240,6 +240,15 @@ fn two_free_steps_dont_add_up_to_one_that_isnt() {
     assert_eq!(back.preview.needs_approval.len(), 1);
 }
 #[test]
+fn the_owner_is_told_before_giving_a_secret_to_an_agents_command() {
+    let mut home = Box::default();
+    home.agent_does(&apply(&with_command(NOTES)));
+    let action = set_secret("notes", "session", Some("typed by the owner"));
+    let plan = home.plan(&action, &Actor::Owner).unwrap();
+    is_free(&plan);
+    says(&plan, "An agent chose what the app runs");
+}
+#[test]
 fn a_name_taken_over_gives_no_more_than_an_update() {
     let mut home = Box::default();
     home.owner_does(&apply(MAIL));
@@ -465,6 +474,17 @@ fn hidden_characters_are_refused_however_they_are_written() {
         let error = home.plan(&apply(&swap(NOTES, from, to)), &agent());
         assert!(error.is_err(), "{to:?}");
     }
+}
+#[test]
+fn a_file_that_is_nested_very_deep_is_only_an_error() {
+    let home = Box::default();
+    for (open, close) in [("[", "]"), ("{a=", "}")] {
+        let deep = format!("a = {}1{}", open.repeat(15_000), close.repeat(15_000));
+        assert!(home.plan(&apply(&deep), &agent()).is_err());
+    }
+    let keys = vec!["a"; 30_000].join(".");
+    assert!(home.plan(&apply(&format!("{keys} = 1")), &agent()).is_err());
+    assert!(home.plan(&apply(&format!("[{keys}]")), &agent()).is_err());
 }
 #[test]
 fn effects_dont_repeat_what_an_agent_wrote() {

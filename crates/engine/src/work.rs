@@ -10,9 +10,10 @@ use crate::{
     policy::{Plan, Target},
     record::{App, Held as Secret, Saved, copy_id},
     store::Hidden,
-    watch::Seen,
+    watch::{Seen, watch},
 };
 use std::{
+    cell::Cell,
     collections::BTreeMap,
     panic::{AssertUnwindSafe, catch_unwind},
     sync::Arc,
@@ -26,6 +27,8 @@ use trine_core::{
 
 /// Copies that changes made and that are kept, for each app. The newest one is what an undo needs.
 const COPIES: usize = 5;
+/// How often putting things back is tried, should the machine refuse.
+const PUT_BACK_TRIES: u32 = 3;
 /// Left free on the box after a copy.
 const SPARE_MIB: u64 = 1024;
 /// With this much data, a new version may have to convert it before it answers.
@@ -35,7 +38,7 @@ type Result<T = ()> = std::result::Result<T, String>;
 
 /// Runs one step to its end even when the code has a bug, so that the change still gets a true
 /// final state.
-fn guarded<T>(work: impl FnOnce() -> Result<T>) -> Result<T> {
+pub(crate) fn guarded<T>(work: impl FnOnce() -> Result<T>) -> Result<T> {
     catch_unwind(AssertUnwindSafe(work))
         .unwrap_or_else(|_| Err("Trine has a bug here. The engine's log says more.".into()))
 }
@@ -169,24 +172,35 @@ impl Engine {
         )
     }
 
-    /// Gets the image of each service. Those that the target already names are exactly those.
+    /// Gets the image of each service. One that the target already names is exactly that one, and
+    /// is most likely here. An app that won't run doesn't need it, so stopping and removing an app
+    /// never depends on a registry.
     fn images_of(&self, id: u64, target: &App) -> Result<BTreeMap<String, Fetched>> {
         let mut images = BTreeMap::new();
         for (service, wants) in &target.manifest.services {
             let mut image = target
                 .image(service)
                 .ok_or_else(|| format!("`{service}` has no usable image."))?;
-            if let Some(pinned) = target.images.get(service) {
+            let pinned = target.images.get(service);
+            if let Some(pinned) = pinned {
+                if !target.wanted {
+                    images.insert(service.clone(), pinned.clone());
+                    continue;
+                }
                 image.digest = Some(pinned.digest.clone());
             }
             let label = &wants.image;
-            self.note(id, &format!("Getting {label}."));
-            let last = std::cell::Cell::new(Instant::now());
+            let said = Cell::new(None);
+            if pinned.is_none() {
+                self.note(id, &format!("Getting {label}."));
+                said.set(Some(Instant::now()));
+            }
             let fetched = self.host.fetch(&image, &|progress| {
-                if last.get().elapsed().as_millis() > 500 {
-                    last.set(Instant::now());
+                let last = said.get();
+                if last.is_none_or(|at| at.elapsed().as_millis() > 500) {
+                    said.set(Some(Instant::now()));
                     let step = self.step(&format!("Getting {label}: {progress}"));
-                    let _ = self.store.add_step(id, step, true);
+                    let _ = self.store.add_step(id, step, last.is_some());
                 }
             })?;
             let lost: Vec<_> = fetched
@@ -334,15 +348,21 @@ impl Engine {
 
     /// Gives a change that didn't get to its end its final state, whatever was going on.
     pub(crate) fn settle(&self, id: u64, app: &str, action: &Action) {
-        let outcome = guarded(|| match action {
-            // Half of the data may be gone, so there is no way back.
-            Action::Erase { .. } => Err("Its data may be partly erased. Erase it again.".into()),
-            _ => self.put_back(id, app, action),
-        });
-        let (state, text) = match outcome {
-            Ok(text) => (State::RolledBack, text),
-            Err(why) => (State::Failed, why),
+        let mut tries = 1;
+        let (state, mut text) = loop {
+            match guarded(|| self.put_back(id, app, action)) {
+                Ok(outcome) => break outcome,
+                Err(why) if tries == PUT_BACK_TRIES => break (State::Failed, why),
+                Err(why) => {
+                    self.note(id, &format!("{why} Trying again."));
+                    std::thread::sleep(self.timing.watch);
+                    tries += 1;
+                }
+            }
         };
+        if state == State::Failed {
+            text.push_str(&self.keep_copy(id, app));
+        }
         let end = self.step(&text);
         // The app stays locked until this is written down. Otherwise other changes could follow,
         // and the next start would take this one up again and put older data over newer.
@@ -353,19 +373,50 @@ impl Engine {
             std::thread::sleep(self.timing.watch);
         }
     }
-    /// Makes the machine match the app's record again. Says how that went.
-    fn put_back(&self, id: u64, name: &str, action: &Action) -> Result<String> {
+    /// When things can't be put back, the copy is what the next attempt needs. Says so.
+    fn keep_copy(&self, id: u64, name: &str) -> String {
+        let copy = copy_id(id);
+        let kept = guarded(|| {
+            let Some(app) = self.store.app(name)? else {
+                return Ok(false);
+            };
+            let known = self.host.has_copy(name, &copy);
+            if known {
+                let saved = Saved {
+                    id: copy.clone(),
+                    at: now(),
+                    change: Some(id),
+                    app,
+                };
+                self.store.put_copy(name, &saved)?;
+            }
+            Ok(known)
+        });
+        match kept {
+            Ok(true) => format!(" Its data from before is in the copy `{copy}`."),
+            _ => String::new(),
+        }
+    }
+    /// Makes the machine match the app's record again, and says how that went. After an error it
+    /// can be done again from the beginning.
+    fn put_back(&self, id: u64, name: &str, action: &Action) -> Result<(State, String)> {
+        let back = |text: &str| Ok((State::RolledBack, text.to_owned()));
         let (_, hidden) = self
             .store
             .change(id)?
             .ok_or("The change is gone from the database.")?;
         if !hidden.touched {
-            return Ok("Nothing was changed.".into());
+            return back("Nothing was changed.");
+        }
+        if matches!(action, Action::Erase { .. }) {
+            let text = "Its data may be partly erased, so there is no way back. Erase it again.";
+            return Ok((State::Failed, text.into()));
         }
         let current = self.store.app(name)?;
         let same = matches!(action, Action::Restart { .. } | Action::Start { .. });
         if same && current.as_ref().is_some_and(|c| c.wanted) {
-            return Err("Nothing about it was changed, but it needs a look. Trine keeps trying to start it.".into());
+            let text = "Nothing about it was changed, but it needs a look. Trine keeps trying to start it.";
+            return Ok((State::Failed, text.into()));
         }
         self.note(id, "Putting things back.");
         self.host
@@ -377,22 +428,12 @@ impl Engine {
             self.host
                 .erase(name)
                 .map_err(|e| format!("What was installed can't be cleaned up: {e}"))?;
-            return Ok("The app isn't installed.".into());
+            return back("The app isn't installed.");
         };
         if self.host.has_copy(name, &copy) {
-            if let Err(e) = self.host.restore(name, &copy) {
-                let saved = Saved {
-                    id: copy,
-                    at: now(),
-                    change: Some(id),
-                    app: current,
-                };
-                self.store.put_copy(name, &saved)?;
-                return Err(format!(
-                    "Its data can't be put back: {e} The copy `{}` still has it.",
-                    saved.id
-                ));
-            }
+            self.host
+                .restore(name, &copy)
+                .map_err(|e| format!("Its data can't be put back: {e}"))?;
             self.note(id, "Its data is back.");
         }
         if current.wanted {
@@ -401,19 +442,18 @@ impl Engine {
                 .map_err(|e| format!("The version from before doesn't start: {e}"))?;
             if let Err(why) = self.wait_until_healthy(id, &current, false) {
                 if hidden.was_healthy {
-                    return Err(format!(
-                        "Everything is back as it was, but it doesn't work: {why}"
-                    ));
+                    let text = format!("Everything is back as it was, but it doesn't work: {why}");
+                    return Ok((State::Failed, text));
                 }
                 self.drop_copy(name, &copy);
-                return Ok(format!(
+                return back(&format!(
                     "Everything is back as it was. It wasn't healthy before either: {why}"
                 ));
             }
         }
         // Its data is the same as the copy.
         self.drop_copy(name, &copy);
-        Ok("Everything is back as it was.".into())
+        back("Everything is back as it was.")
     }
     fn drop_copy(&self, app: &str, id: &str) {
         if self.host.has_copy(app, id)
@@ -484,8 +524,8 @@ impl Engine {
         if let Err(e) = guarded(|| self.tidy_images()) {
             eprintln!("Tidying up: {e}");
         }
-        let engine = self.clone();
-        std::thread::spawn(move || engine.watch());
+        let engine = Arc::downgrade(self);
+        std::thread::spawn(move || watch(&engine));
         Ok(())
     }
     fn take_up(self: &Arc<Self>, change: &Change, app: &str) {
