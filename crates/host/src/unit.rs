@@ -13,7 +13,9 @@ pub struct State {
     pub up: bool,
     /// Something of it is running, or is about to.
     pub active: bool,
-    /// It ended without being told to.
+    /// It ended, and systemd will start it again in a moment.
+    pub waits: bool,
+    /// It ended by itself too often, so systemd has given up.
     pub crashed: bool,
 }
 fn read(said: &str) -> State {
@@ -22,12 +24,11 @@ fn read(said: &str) -> State {
         pairs.find(|(k, _)| *k == key).map_or("", |(_, v)| v)
     };
     let (state, sub) = (value("ActiveState"), value("SubState"));
-    // systemd is waiting to start it again.
-    let again = sub.starts_with("auto-restart");
     State {
         up: state == "active",
         active: !matches!(state, "inactive" | "failed"),
-        crashed: state == "failed" || again,
+        waits: sub.starts_with("auto-restart"),
+        crashed: state == "failed",
     }
 }
 pub fn state(app: &str) -> Result<State> {
@@ -123,35 +124,36 @@ mod tests {
 
     #[test]
     fn what_systemd_says() {
-        let state = |up, active, crashed| State {
+        let state = |up, active, waits, crashed| State {
             up,
             active,
+            waits,
             crashed,
         };
         for (said, means) in [
             (
                 "ActiveState=active\nSubState=running\n",
-                state(true, true, false),
+                state(true, true, false, false),
             ),
             (
                 "ActiveState=activating\nSubState=auto-restart\n",
-                state(false, true, true),
+                state(false, true, true, false),
             ),
             (
                 "ActiveState=activating\nSubState=start\n",
-                state(false, true, false),
+                state(false, true, false, false),
             ),
             (
                 "ActiveState=deactivating\nSubState=stop\n",
-                state(false, true, false),
+                state(false, true, false, false),
             ),
             (
                 "ActiveState=failed\nSubState=failed\n",
-                state(false, false, true),
+                state(false, false, false, true),
             ),
             (
                 "ActiveState=inactive\nSubState=dead\n",
-                state(false, false, false),
+                state(false, false, false, false),
             ),
         ] {
             assert_eq!(read(said), means, "{said}");

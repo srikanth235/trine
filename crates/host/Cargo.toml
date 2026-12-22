@@ -11,7 +11,7 @@ trine-core = { workspace = true, features = ["manifest"] }
 serde.workspace = true
 serde_json.workspace = true
 libc.workspace = true
-ureq = { version = "3.3", default-features = false, features = ["rustls", "platform-verifier"] }
+ureq = { workspace = true, features = ["platform-verifier"] }
 sha2 = "0.11"
 tar = { version = "0.4.45", default-features = false }
 flate2 = "1.1"

@@ -363,7 +363,7 @@ uses = ["page"]"#;
     let pid = answer("systemctl show -P MainPID trine-app@front.service");
     check(shell(&format!("kill -9 {pid}")), "the VM is killed")?;
     wait("the box sees that", 10, || {
-        on.host.state("front").is_ok_and(|s| s.crashed && !s.up)
+        on.host.state("front").is_ok_and(|s| !s.up)
     })?;
     on.healthy(&front)?;
 

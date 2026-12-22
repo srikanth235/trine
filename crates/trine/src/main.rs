@@ -1,19 +1,121 @@
 //! The `trine` program.
+mod advice;
+mod args;
+mod client;
+mod commands;
 mod dev;
+mod mcp;
+mod owner;
+mod pretend;
+mod show;
+mod woken;
 
-use std::{env, process::ExitCode};
+use args::Command;
+use commands::Problem;
+use std::{env, path::Path, process::ExitCode};
+use trine_core::{
+    api::{Code, Reply},
+    config::Config,
+    paths::Paths,
+};
 
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
-    let result = match args.first().map(String::as_str) {
-        Some("dev") => dev::run(&args[1..]),
-        _ => Err("Usage: trine dev".into()),
+    let (name, rest) = match args.split_first() {
+        Some((name, rest)) => (name.as_str(), rest),
+        None => ("--help", &[][..]),
     };
+    // systemd and developers run these. They stay out of the help.
+    let part = match name {
+        "dev" => Some(dev::run(rest)),
+        "engine" => Some(engine()),
+        "web" => Some(web()),
+        "proxy" => Some(proxy()),
+        "woken" => Some(woken::run(rest)),
+        "pretend-agent" => Some(pretend::run(rest)),
+        _ => None,
+    };
+    if let Some(result) = part {
+        return match result {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("{e}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+    if matches!(name, "--version" | "-V") {
+        println!("trine {}", env!("CARGO_PKG_VERSION"));
+        return ExitCode::SUCCESS;
+    }
+    let asked = matches!(name, "--help" | "-h" | "help");
+    let topic = if asked {
+        rest.first().map(String::as_str)
+    } else {
+        Some(name)
+    };
+    let Some(topic) = topic else {
+        commands::print(&args::front_page());
+        return ExitCode::SUCCESS;
+    };
+    let Some(command) = Command::find(topic) else {
+        eprintln!("There is no command \"{topic}\". `trine --help` lists them all.");
+        return ExitCode::from(2);
+    };
+    if asked || rest.iter().any(|a| matches!(a.as_str(), "--help" | "-h")) {
+        commands::print(&command.help());
+        return ExitCode::SUCCESS;
+    }
+    run(command, rest)
+}
+
+fn run(command: &'static Command, rest: &[String]) -> ExitCode {
+    let mut json = false;
+    let for_owner = args::OWNER.iter().any(|c| c.name == command.name);
+    let result = command
+        .parse(rest)
+        .map_err(Problem::Usage)
+        .and_then(|args| {
+            json = args.has("json");
+            if command.name == "mcp" {
+                mcp::serve().map_err(Problem::Failed)
+            } else if for_owner {
+                owner::run(command, &args)
+            } else {
+                commands::run(command, &args)
+            }
+        });
     match result {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(e) => {
-            eprintln!("{e}");
+        Ok(code) => code,
+        Err(Problem::Usage(text)) => {
+            eprintln!("{text}\nUsage: {}", command.line());
+            ExitCode::from(2)
+        }
+        Err(Problem::Failed(failure)) => {
+            if json {
+                commands::print_json(&Reply::Error(failure));
+            } else {
+                eprintln!("{}", failure.message.trim_end());
+                if failure.code == Code::SignIn && !for_owner {
+                    eprintln!("{}", client::NO_TOKEN);
+                }
+            }
             ExitCode::FAILURE
         }
     }
+}
+
+fn engine() -> Result<(), String> {
+    let paths = Paths::default();
+    let config = Config::load(&paths.config)?;
+    let host = trine_host::Machines::new(&paths)?;
+    trine_engine::run(&paths, &config, Box::new(host), false)
+}
+fn web() -> Result<(), String> {
+    let paths = Paths::default();
+    let config = Config::load(&paths.config)?;
+    trine_web::run(&paths, &config, Path::new("/usr/share/trine/web"))
+}
+fn proxy() -> Result<(), String> {
+    trine_host::proxy(&Paths::default())
 }

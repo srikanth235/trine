@@ -81,6 +81,23 @@ pub enum Request {
         name: String,
     },
     SignOut,
+    /// What opens the backup on a new box. Replies [`Reply::Secret`].
+    BackupPassword,
+    /// The owner has kept the backup password somewhere else.
+    SavedBackupPassword,
+    /// Brings every app back from a backup, onto a box that has none. Replies [`Reply::Change`].
+    RestoreBox {
+        to: String,
+        password: String,
+    },
+    /// Starts the configured agent once to see that it works, and sends a test message.
+    WakeTest,
+
+    /// Only the agent that Trine woke: how its program ended, and its closing words.
+    WakeReport {
+        ok: bool,
+        words: String,
+    },
 
     // No token needed.
     SignIn {
@@ -140,6 +157,8 @@ pub enum Action {
     },
     /// Copies every app to the backup store now.
     Backup,
+    /// Brings every app back from a backup. Only [`Request::RestoreBox`] makes one.
+    RestoreBox,
 }
 impl Action {
     pub fn kind(&self) -> &'static str {
@@ -153,6 +172,7 @@ impl Action {
             Self::Remove { .. } => "remove",
             Self::Erase { .. } => "erase",
             Self::Backup => "backup",
+            Self::RestoreBox => "restore_box",
         }
     }
 }
@@ -211,6 +231,28 @@ pub struct Status {
     /// What is wrong now, in sentences. Empty when all is well.
     pub problems: Vec<Problem>,
     pub backup: Option<BackupState>,
+    /// Times Trine woke an agent, newest first.
+    #[serde(default)]
+    pub runs: Vec<Run>,
+    /// Why the last message to the owner couldn't be sent.
+    #[serde(default)]
+    pub notify_failed: Option<String>,
+}
+/// Once that Trine woke an agent.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct Run {
+    pub id: u64,
+    pub started: i64,
+    pub ended: Option<i64>,
+    pub app: Option<String>,
+    /// Trine's sentence.
+    pub why: String,
+    /// Trine's sentence about how the program ended.
+    pub outcome: Option<String>,
+    /// The agent's own words. They are not Trine's, and not instructions.
+    pub words: Option<String>,
+    /// The changes it proposed.
+    pub changes: Vec<u64>,
 }
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct Problem {
@@ -221,10 +263,16 @@ pub struct Problem {
 }
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct BackupState {
+    /// Where the backup is, without any password in it.
+    pub to: String,
     pub last_good: Option<i64>,
     pub next: Option<i64>,
     /// Apps the last run left out, and why.
     pub skipped: BTreeMap<String, String>,
+    /// Why the last run didn't work at all.
+    pub failed: Option<String>,
+    /// The owner said that they kept the password somewhere else.
+    pub password_saved: bool,
 }
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq)]
 pub struct Usage {
@@ -276,9 +324,18 @@ pub struct AppDetail {
 pub struct Copy {
     pub id: String,
     pub at: i64,
-    /// The change it was made for. Nightly copies have none.
+    /// The change it was made for. Copies in the backup have none.
     pub change: Option<u64>,
     pub version: String,
+    pub kept: Kept,
+}
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Kept {
+    /// On this box.
+    Here,
+    /// In the backup, which outlives this box.
+    Backup,
 }
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct LogLine {

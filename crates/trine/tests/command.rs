@@ -1,0 +1,270 @@
+//! How the command and the MCP server behave towards any engine, with a fake one.
+mod common;
+use common::{Folder, Mcp, fake, in_terminal, said, trine};
+use serde_json::{Value, json};
+use std::{
+    fs,
+    io::{Read, Write},
+    net::TcpListener,
+    os::unix::fs::PermissionsExt,
+    path::PathBuf,
+    thread,
+};
+
+fn change(state: &str) -> Value {
+    json!({
+        "reply": "change", "id": 7, "app": "notes", "by": {"is": "agent", "name": "claude"},
+        "action": {"do": "restart", "app": "notes"}, "reason": "It hangs",
+        "preview": {"effects": ["Restarts notes."], "needs_approval": [], "undoable": false, "asks": {}},
+        "before": null, "state": state, "steps": [{"at": 100, "text": "Stopped"}],
+        "created": 90, "finished": null, "undoes": null, "undone_by": null, "can_undo": false,
+    })
+}
+fn engine(answer: impl Fn(Value) -> Value + Send + 'static) -> (Folder, PathBuf) {
+    let folder = Folder::new();
+    let socket = folder.0.join("engine.sock");
+    fake(&socket, answer);
+    (folder, socket)
+}
+
+#[test]
+fn the_exit_code_tells_how_a_change_ended() {
+    for (state, code, says) in [
+        ("done", 0, "Done."),
+        ("waiting", 3, "trine wait 7"),
+        ("rolled_back", 4, "trine logs notes"),
+        ("failed", 4, "needs a look"),
+        ("rejected", 4, "Turned down"),
+    ] {
+        let (_folder, socket) = engine(move |ask| match ask["request"]["op"].as_str().unwrap() {
+            "propose" => change("running"),
+            "change" => change(state),
+            _ => json!({"reply": "error", "code": "not_found", "message": "No."}),
+        });
+        let restart = ["restart", "notes", "--why", "It hangs"];
+        let (exit, out, _) = said(trine(&socket, "t").args(restart).output().unwrap());
+        assert_eq!(exit, code, "{state}");
+        assert!(out.contains(says), "{state}: {out}");
+        assert_eq!(out.matches("+10s Stopped").count(), 1, "{out}");
+    }
+}
+#[test]
+fn json_is_the_reply_as_it_is_and_nothing_else() {
+    let (_folder, socket) = engine(|ask| {
+        assert_eq!(ask["token"], "t");
+        match ask["request"]["op"].as_str().unwrap() {
+            "propose" => change("rolled_back"),
+            _ => json!({"reply": "error", "code": "not_found", "message": "There is no app x."}),
+        }
+    });
+    let run = |args: &[&str]| said(trine(&socket, "t").args(args).output().unwrap());
+    let (exit, out, _) = run(&["stop", "notes", "--why", "Asked", "--json"]);
+    assert_eq!(exit, 4);
+    assert_eq!(
+        serde_json::from_str::<Value>(&out).unwrap(),
+        change("rolled_back")
+    );
+    let (exit, out, err) = run(&["app", "x", "--json"]);
+    assert_eq!((exit, err.as_str()), (1, ""));
+    assert_eq!(
+        serde_json::from_str::<Value>(&out).unwrap()["message"],
+        "There is no app x."
+    );
+    let (exit, out, err) = run(&["app", "x"]);
+    assert_eq!(
+        (exit, out.as_str(), err.as_str()),
+        (1, "", "There is no app x.\n")
+    );
+}
+#[test]
+fn nothing_is_sent_when_it_was_typed_wrong() {
+    let folder = Folder::new();
+    let socket = folder.0.join("nobody-listens");
+    for (args, says) in [
+        (&["restart", "notes"][..], "Say why"),
+        (&["wait", "last"], "not the number of a change"),
+        (&["frob"], "no command"),
+        (&["secret", "notes", "key", "--why", "x"], "never typed"),
+        (&["secret", "notes", "key", "value"], "one word too many"),
+        (&["apply", "missing.toml", "--why", "x"], "Can't read"),
+    ] {
+        let (exit, out, err) = said(trine(&socket, "t").args(args).output().unwrap());
+        assert_eq!((exit, out.as_str()), (2, ""), "{args:?}");
+        assert!(err.contains(says), "{args:?}: {err}");
+    }
+    let (exit, _, err) = said(trine(&socket, "t").arg("status").output().unwrap());
+    assert!(exit == 1 && err.contains("Is it running"), "{err}");
+}
+#[test]
+fn owner_commands_refuse_without_a_terminal() {
+    let (_folder, socket) = engine(|ask| panic!("asked for {ask}"));
+    for args in [
+        &["approve", "7"][..],
+        &["reject", "7"],
+        &["agent", "add", "me"],
+        &["set-up"],
+    ] {
+        let (exit, _, err) = said(trine(&socket, "t").args(args).output().unwrap());
+        assert_eq!(exit, 1);
+        assert!(err.contains("Only the owner"), "{err}");
+    }
+}
+#[test]
+fn the_owner_approves_with_a_password_and_types_what_is_asked() {
+    let (_folder, socket) = engine(|ask| {
+        let request = &ask["request"];
+        match request["op"].as_str().unwrap() {
+            "sign_in" if request["password"] == "correct horse" => {
+                json!({"reply": "token", "token": "owner"})
+            }
+            "sign_in" => json!({"reply": "error", "code": "sign_in", "message": "Wrong password."}),
+            "sign_out" => json!({"reply": "done"}),
+            _ if ask["token"] != "owner" => panic!("{ask}"),
+            "approve" => {
+                assert_eq!(request["secrets"], json!({"mail": "s3cret"}));
+                change("done")
+            }
+            "change" => {
+                let mut waiting = change("waiting");
+                waiting["preview"]["asks"] = json!({"mail": "Password of the mail account"});
+                waiting
+            }
+            _ => json!({"reply": "error", "code": "not_found", "message": "No."}),
+        }
+    });
+    let approve = |answers: &[(&str, &str)]| {
+        let mut command = trine(&socket, "agent");
+        command.args(["approve", "7"]);
+        in_terminal(command, answers)
+    };
+    let (exit, screen) = approve(&[
+        ("password: ", "correct horse"),
+        ("Go ahead? [y/N] ", "y"),
+        ("mail account: ", "s3cret"),
+    ]);
+    assert_eq!(exit, 0, "{screen}");
+    assert!(screen.contains("Restarts notes.") && screen.contains("Done."));
+    assert!(!screen.contains("correct horse") && !screen.contains("s3cret"));
+    let (exit, screen) = approve(&[("password: ", "correct horse"), ("[y/N] ", "")]);
+    assert!(exit == 1 && screen.contains("still waits"), "{screen}");
+    let (exit, screen) = approve(&[("password: ", "guess")]);
+    assert!(exit == 1 && screen.contains("Wrong password."), "{screen}");
+    assert!(!screen.contains("agent add"), "{screen}");
+}
+#[test]
+fn a_new_agent_token_is_saved_for_this_user_only() {
+    let (folder, socket) = engine(|ask| match ask["request"]["op"].as_str().unwrap() {
+        "sign_in" | "add_agent" => json!({"reply": "token", "token": "abc"}),
+        _ => json!({"reply": "done"}),
+    });
+    let add = || {
+        let mut command = trine(&socket, "");
+        command.args(["agent", "add", "claude", "--save"]);
+        command
+    };
+    let (exit, screen) = in_terminal(add(), &[("password: ", "x")]);
+    assert!(exit == 0 && !screen.contains("abc"), "{screen}");
+    let path = folder.0.join(".config/trine/token");
+    assert_eq!(fs::read_to_string(&path).unwrap(), "abc\n");
+    assert_eq!(
+        fs::metadata(path).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    let (exit, screen) = in_terminal(add(), &[]);
+    assert!(exit == 1 && screen.contains("already"), "{screen}");
+}
+#[test]
+fn the_token_comes_from_a_file_that_others_should_not_read() {
+    let (folder, socket) = engine(
+        |ask| json!({"reply": "error", "code": "sign_in", "message": format!("Got {}.", ask["token"])}),
+    );
+    fs::create_dir_all(folder.0.join(".config/trine")).unwrap();
+    let file = folder.write(".config/trine/token", "from-file\n");
+    let run = || said(trine(&socket, "").arg("status").output().unwrap()).2;
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
+    let err = run();
+    assert!(err.contains("chmod 600") && err.contains("from-file"));
+    assert!(err.contains("trine agent add"), "{err}");
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
+    assert!(!run().contains("chmod"));
+}
+#[test]
+fn over_http_the_token_is_a_header() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/", listener.local_addr().unwrap());
+    let server = thread::spawn(move || {
+        let mut stream = listener.accept().unwrap().0;
+        let mut ask = String::new();
+        while !ask.ends_with('}') {
+            let mut buffer = [0; 1024];
+            let n = stream.read(&mut buffer).unwrap();
+            ask.push_str(std::str::from_utf8(&buffer[..n]).unwrap());
+        }
+        let body = r#"{"reply":"error","code":"not_found","message":"There is no app x."}"#;
+        write!(
+            stream,
+            "HTTP/1.1 404 Not Found\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        )
+        .unwrap();
+        ask
+    });
+    let mut command = trine(&PathBuf::from("/nowhere/x"), "secret-token");
+    let output = command.env("TRINE_URL", url).args(["app", "x"]).output();
+    assert_eq!(
+        said(output.unwrap()),
+        (1, "".into(), "There is no app x.\n".into())
+    );
+    let ask = server.join().unwrap();
+    assert!(ask.starts_with("POST /api HTTP/1.1"), "{ask}");
+    assert!(
+        ask.to_lowercase()
+            .contains("authorization: bearer secret-token")
+    );
+    assert!(ask.ends_with(r#"{"op":"app","app":"x"}"#), "{ask}");
+}
+
+#[test]
+fn mcp_speaks_with_old_and_new_clients() {
+    let (_folder, socket) = engine(|_| json!({"reply": "done"}));
+    let mut mcp = Mcp::start(trine(&socket, "t"));
+    for (wanted, given) in [("2025-06-18", "2025-06-18"), ("1999-01-01", "2025-11-25")] {
+        let hello = mcp.ask("initialize", json!({"protocolVersion": wanted}));
+        assert_eq!(hello["result"]["protocolVersion"], given);
+        assert_eq!(hello["result"]["serverInfo"]["name"], "trine");
+    }
+    mcp.send(&json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
+    let old = mcp.ask("tools/list", json!({}));
+    assert!(old["result"].get("resultType").is_none());
+
+    let meta = |version| json!({"_meta": {"io.modelcontextprotocol/protocolVersion": version}});
+    let found = mcp.ask("server/discover", meta("2026-07-28"));
+    assert_eq!(found["result"]["supportedVersions"], json!(["2026-07-28"]));
+    let new = mcp.ask("tools/list", meta("2026-07-28"));
+    assert_eq!(new["result"]["resultType"], "complete");
+    assert_eq!(new["result"]["tools"], old["result"]["tools"]);
+    let refused = mcp.ask("tools/list", meta("2030-01-01"));
+    assert_eq!(refused["error"]["code"], -32022);
+    mcp.end();
+}
+#[test]
+fn mcp_mistakes_are_told_so_that_a_model_can_correct_them() {
+    let (_folder, socket) = engine(|ask| match ask["request"]["op"].as_str().unwrap() {
+        "propose" => change("waiting"),
+        _ => json!({"reply": "error", "code": "not_found", "message": "There is no app x."}),
+    });
+    let mut mcp = Mcp::start(trine(&socket, "t"));
+    let (error, text, data) = mcp.call("app", json!({"app": "x"}));
+    assert!(error && text == "There is no app x.");
+    assert_eq!(data["code"], "not_found");
+    let (error, text, _) = mcp.call("run", json!({"app": "x", "do": "stop"}));
+    assert!(error && text == "`why` is missing.");
+    let (error, text, data) = mcp.call("run", json!({"app": "x", "do": "stop", "why": "Asked"}));
+    assert!(!error && text.contains("`wait` with id 7"), "{text}");
+    assert_eq!(data["state"], "waiting");
+    let unknown = mcp.ask("tools/call", json!({"name": "approve", "arguments": {}}));
+    assert_eq!(unknown["error"]["code"], -32602);
+    let unknown = mcp.ask("resources/list", json!({}));
+    assert_eq!(unknown["error"]["code"], -32601);
+    mcp.end();
+}

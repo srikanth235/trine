@@ -92,6 +92,9 @@ impl Images {
             .dir
             .join(format!("{}.squashfs", registry::hex(digest)?)))
     }
+    fn index(&self, digest: &str) -> Result<PathBuf> {
+        Ok(self.file(digest)?.with_extension("index"))
+    }
     pub fn stored(&self, digest: &str) -> Result<Option<Stored>> {
         let path = self.file(digest)?.with_extension("json");
         match fs::read(&path) {
@@ -103,14 +106,21 @@ impl Images {
         }
     }
     pub fn fetch(&self, image: &Image, progress: &dyn Fn(&str)) -> Result<Fetched> {
-        if let Some(digest) = &image.digest
-            && let Some(stored) = self.stored(&digest.to_ascii_lowercase())?
-        {
-            return Ok(stored.fetched);
+        let wanted = image.digest.as_ref().map(|d| d.to_ascii_lowercase());
+        if let Some(wanted) = &wanted {
+            // It may name an index, which leads to the image for this kind of computer.
+            let leads = fs::read_to_string(self.index(wanted)?);
+            let leads = leads.ok().filter(|l| registry::hex(l).is_ok());
+            if let Some(stored) = self.stored(leads.as_ref().unwrap_or(wanted))? {
+                return Ok(stored.fetched);
+            }
         }
         let mut source = Source::new(image);
-        let wanted = image.digest.as_ref().map(|d| d.to_ascii_lowercase());
         let (digest, contents) = source.manifest(wanted.as_ref().unwrap_or(&image.tag))?;
+        if let Some(wanted) = wanted.filter(|w| *w != digest) {
+            let index = self.index(&wanted)?;
+            fs::write(&index, &digest).map_err(failed(&index))?;
+        }
         if let Some(stored) = self.stored(&digest)? {
             return Ok(stored.fetched);
         }
@@ -172,6 +182,13 @@ impl Images {
             {
                 let path = entry.path();
                 let name = path.file_stem().unwrap_or_default().to_string_lossy();
+                if kind == "json" && path.extension().is_some_and(|e| e == "index") {
+                    let leads = fs::read_to_string(&path).unwrap_or_default();
+                    if !keep.iter().any(|k| leads.ends_with(k)) {
+                        fs::remove_file(&path).map_err(failed(&path))?;
+                    }
+                    continue;
+                }
                 if path.extension().is_some_and(|e| e == kind) && !keep.contains(&&*name) {
                     fs::remove_file(&path).map_err(failed(&path))?;
                 }

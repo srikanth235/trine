@@ -2,6 +2,7 @@
 //!
 //! The unit file for an app is `packaging/systemd/trine-app@.service`. It knows the same places as
 //! [`Paths::default`], so apps only start on an installed box.
+pub mod backup;
 mod disks;
 mod images;
 mod layers;
@@ -11,6 +12,7 @@ mod registry;
 mod run;
 mod unit;
 
+use backup::Restic;
 use disks::{Disks, failed, private};
 use images::Images;
 use std::{
@@ -21,12 +23,12 @@ use std::{
         fs::{OpenOptionsExt, symlink},
         net::UnixStream,
     },
-    path::Path,
-    time::{Duration, Instant},
+    path::{Path, PathBuf},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use trine_core::{
     api::{LogLine, Usage},
-    host::{Facts, Fetched, Host, Launch, Result, Running},
+    host::{Facts, Fetched, Host, Launch, Repository, Result, Running, Snapshot},
     manifest::{Image, is_name},
     paths::Paths,
     vm::{Ask, CONTROL_SOCKET, Vitals, WEB_SOCKET},
@@ -42,6 +44,8 @@ pub struct Machines {
     paths: Paths,
     images: Images,
     disks: Disks,
+    /// Where restic keeps what it needs. On the disk of the copies, so that it can link them.
+    backup: PathBuf,
 }
 /// Names become parts of paths and unit names, so they are checked here again.
 fn named(app: &str) -> Result {
@@ -114,11 +118,19 @@ impl Machines {
         Ok(Self {
             images: Images::new(paths.state.join("images"))?,
             disks: Disks::new(&paths.state)?,
+            backup: paths.state.join("backup"),
             paths: paths.clone(),
         })
     }
+    fn restic<'a>(&'a self, to: &'a Repository) -> Restic<'a> {
+        Restic {
+            to,
+            work: &self.backup,
+            gentle: true,
+        }
+    }
     /// Where the app's sockets are while it runs.
-    fn sockets(&self, app: &str) -> std::path::PathBuf {
+    fn sockets(&self, app: &str) -> PathBuf {
         self.paths.run.join("apps").join(app)
     }
     fn vitals(&self, app: &str) -> Option<Vitals> {
@@ -129,7 +141,12 @@ impl Machines {
     }
     fn stopped(&self, app: &str) -> Result {
         named(app)?;
-        if unit::state(app)?.active {
+        let state = unit::state(app)?;
+        if state.waits {
+            // systemd is about to start it again. Whoever asks wants something else.
+            return unit::stop(app);
+        }
+        if state.active {
             return Err(format!("{app} is running. Stop it first."));
         }
         Ok(())
@@ -269,12 +286,54 @@ impl Host for Machines {
         self.stop(app)?;
         self.disks.erase(app)
     }
+
+    fn open_backup(&self, to: &Repository) -> Result {
+        self.restic(to).open(Some(&self.paths.state))
+    }
+    fn back_up(
+        &self,
+        to: &Repository,
+        disk: Option<(&str, &str)>,
+        record: &str,
+        progress: &dyn Fn(&str),
+    ) -> Result<String> {
+        let now = SystemTime::now().duration_since(UNIX_EPOCH);
+        let now = now.map_or(0, |d| d.as_secs() as i64);
+        let copy = match disk {
+            Some((app, id)) => {
+                named(app)?;
+                numbered(id)?;
+                Some(self.disks.copy_of(app, id))
+            }
+            None => None,
+        };
+        let app = disk.map(|(app, _)| app);
+        self.restic(to)
+            .save(app, now, copy.as_deref(), record, progress)
+    }
+    fn backups(&self, to: &Repository) -> Result<Vec<Snapshot>> {
+        self.restic(to).list()
+    }
+    fn backup_record(&self, to: &Repository, id: &str) -> Result<String> {
+        self.restic(to).record(id)
+    }
+    fn fetch_back(&self, to: &Repository, id: &str, app: &str, copy: &str) -> Result {
+        named(app)?;
+        numbered(copy)?;
+        self.restic(to).fetch(id, &self.disks.new_copy(app, copy)?)
+    }
+    fn prune_backups(&self, to: &Repository, apps: &[Option<String>]) -> Result {
+        self.restic(to).prune(apps)
+    }
+    fn check_backup(&self, to: &Repository) -> Result {
+        self.restic(to).check()
+    }
 }
 impl Machines {
-    fn machine_file(&self, app: &str) -> std::path::PathBuf {
+    fn machine_file(&self, app: &str) -> PathBuf {
         self.paths.run.join("machines").join(app)
     }
-    fn web_link(&self, app: &str) -> std::path::PathBuf {
+    fn web_link(&self, app: &str) -> PathBuf {
         self.paths.web().join(format!("{app}.sock"))
     }
 }

@@ -15,7 +15,8 @@ Trine has no chat and no agent of its own.
    outside the chat, so an agent can't approve its own work.
 3. **Apps don't trust each other, and the box doesn't trust apps.** Each app is a microVM without a
    network card. It reaches only what its file lists.
-4. **Restarts and backups never need an AI.** Neither does undoing a change that didn't work.
+4. **Restarts and backups never need an AI.** Neither does undoing a change that didn't work. An
+   agent is woken only for what those can't cure.
 5. **One file describes an app.** `app.toml` is all there is to installing one, and an agent can
    write it.
 
@@ -57,8 +58,9 @@ the box can do anything; Trine's limits are for agents without it.
 | Command, environment, files | The same, when the app has network access or a secret the owner typed |
 | Start, stop, restart, a new generated secret | Setting a secret's value; a secret the owner has to type |
 | Remove, which keeps the data | Erase |
-| Undo, and restore a copy (the present data is copied first) | |
+| Undo, and restore a copy or a backup (the present data is copied first) | An undo or restore that gives back reach or a typed secret, or undoes what the owner did |
 | Up to 6 changes an hour to one app | More than that |
+| Back up now, once an hour | |
 
 A change that needs approval waits; nothing of it happens before.
 
@@ -74,6 +76,89 @@ An agent never sees the value of a secret. Known values are cut out of logs and 
 5. If it isn't healthy, the previous file, images and data come back and are checked too.
 
 If the engine is killed at any point, it finishes or undoes what it was doing when it starts again.
+
+## Backups
+
+`[backup]` in `/etc/trine/config.toml` names a place: a folder on another disk, or any restic
+address. Credentials for it are `NAME=value` lines in `/etc/trine/backup.env`, which only root
+reads. Agents can't change either.
+
+```toml
+[backup]
+to = "/mnt/usb/trine"
+```
+
+A folder has to be on another disk than the apps and the system. An unplugged disk leaves an empty
+folder behind, so this is how Trine tells.
+
+Each night, between 01:00 and 05:00, each app in turn is stopped, its disk is copied on the box, and
+it is started again. The copy goes to the backup with the app's record: its file, image digests and
+secrets. A box that was off catches up. An app that can't be copied is left out and said so, and
+its older backups are kept. So are those of an app that wasn't healthy, whose data may be damaged.
+Otherwise 7 daily, 4 weekly and 6 monthly ones are kept. Once a week a part is read back.
+
+Status has a problem when nothing, or one app, wasn't backed up for two days, or the check failed.
+
+Trine makes the password of the backup. The dashboard shows it to the owner and asks them to keep it
+elsewhere until they say they did. Without it nothing can be read back.
+
+A copy in the backup is restored like one on the box. On a new box, `sudo trine restore-box` asks for
+the address and the password and brings every app back, with those that provide something first.
+Agents' tokens, the history of changes and the owner's password aren't in the backup.
+
+Restic runs with the lowest priority. The password reaches it through a pipe.
+
+## When restarting doesn't help
+
+Trine restarts apps by itself, without AI. When that isn't enough, it can start the owner's own
+agent on the box, and it can send a message. Both are off until `/etc/trine/config.toml` says so,
+which only root can change:
+
+```toml
+[wake]
+user = "ana"      # an ordinary user, signed in to the tool. Never root
+run = "claude"    # or "opencode", "pi", or command = ["program", "argument"]
+
+[notify]
+url = "https://ntfy.sh/a-long-name-nobody-guesses"
+```
+
+`trine wake --test` tries both. `trine dev --wake` has a pretend agent, and `--notify URL` sends its
+messages somewhere.
+
+**When.** An app has been down or unwell for 3 minutes, or a change ended `failed`. Never for an app
+that someone stopped, during a change, or while a change about it waits for the owner. A problem is
+over once its app has been well for 5 minutes, so an app that comes and goes stays one problem.
+
+**How much.** One run at a time. Two for one problem, half an hour apart, and the second only if
+something was changed since the first. Six in a day. A run ends after 15 minutes.
+
+**How it runs.** `systemd-run` starts `trine woken` as `trine-wake.service`, as that user, with their
+own HOME so that the tool's sign-in works, with limits on memory, CPU and time, without a way to
+`sudo`, and with its output in the journal. It is the agent `wake`, with no more rights than any
+agent. Its token is made for each run, handed over as a systemd credential, and dead afterwards.
+
+| `run` | How Trine starts it |
+|---|---|
+| `claude` | `claude -p` with `--tools ""`, `--strict-mcp-config` with `trine mcp`, `--allowedTools mcp__trine`, `--permission-mode dontAsk` |
+| `opencode` | `opencode run --pure --agent trine-wake`, an agent that denies everything but `trine_*` |
+| `pi` | `pi -p --tools 'mcp__trine__*'`, with an extension that adds `trine mcp` |
+| `command` | The program as written, with the prompt as its last argument. What it may do is its own affair |
+
+The first three get Trine's tools and nothing else: no shell, no files. So whatever an app writes in
+its log, the woken agent can do no more with it than Trine allows. The prompt is Trine's fixed text
+with the app's name, what is wrong and the change's number, never a log line or a reason that someone
+wrote. The Trine skill comes with it.
+
+**What the owner sees.** Every run is on record: when, why, how it ended, the changes it made, and
+its closing words, shown as the agent's and not Trine's. They are in the dashboard and in
+`trine status`.
+
+**Messages** are a plain POST, as ntfy takes it, with a title and a link to the dashboard. One for
+each of these: a change waits for the owner; the backup is overdue or damaged, for which no agent is
+woken, since it can't plug in a disk; something is wrong and neither restarting nor the agent
+cured it; it is well again after such a message. They hold no text from apps or agents. One that
+can't be sent is tried 4 times, and the failure is shown.
 
 ## An app's VM
 

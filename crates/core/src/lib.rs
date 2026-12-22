@@ -11,3 +11,5 @@ pub mod manifest;
 pub mod paths;
 pub mod relay;
 pub mod vm;
+#[cfg(feature = "manifest")]
+pub mod wake;

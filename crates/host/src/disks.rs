@@ -84,8 +84,13 @@ impl Disks {
     pub fn disk(&self, app: &str) -> PathBuf {
         self.apps.join(app).join("disk")
     }
-    fn copy_of(&self, app: &str, id: &str) -> PathBuf {
+    pub fn copy_of(&self, app: &str, id: &str) -> PathBuf {
         self.copies.join(app).join(id)
+    }
+    /// Where a copy goes that is still to be made.
+    pub fn new_copy(&self, app: &str, id: &str) -> Result<PathBuf> {
+        private(&self.copies.join(app))?;
+        Ok(self.copy_of(app, id))
     }
     /// Makes the disk, or grows it. It never shrinks.
     pub fn ensure(&self, app: &str, size: Size) -> Result {
@@ -122,8 +127,7 @@ impl Disks {
         if !disk.exists() {
             return Err(format!("{app} has no data to copy."));
         }
-        private(&self.copies.join(app))?;
-        copy(&disk, &self.copy_of(app, id))
+        copy(&disk, &self.new_copy(app, id)?)
     }
     pub fn restore(&self, app: &str, id: &str) -> Result {
         if !self.has_copy(app, id) {

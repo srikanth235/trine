@@ -1,0 +1,500 @@
+//! What a change does and doesn't do, on the whole engine.
+use super::*;
+use trine_core::host::{Repository, Snapshot};
+
+fn app() -> String {
+    "notes".into()
+}
+fn text(change: &Change) -> String {
+    let steps: Vec<_> = change.steps.iter().map(|s| s.text.as_str()).collect();
+    steps.join("\n")
+}
+fn started(home: &Home) -> usize {
+    let logs = home.engine.host.logs("notes", 1000).unwrap();
+    logs.iter()
+        .filter(|l| l.text.starts_with("Booting"))
+        .count()
+}
+
+#[test]
+fn an_app_is_only_restarted_when_it_has_to_be() {
+    let home = Home::new();
+    home.agent_does(apply(NOTES));
+    let done = home.agent_does(apply(&swap(NOTES, "Keeps notes.", "Keeps all notes.")));
+    assert_eq!(done.state, State::Done);
+    assert_eq!((started(&home), home.app("notes").copies.len()), (1, 0));
+    home.agent_does(apply(&swap(NOTES, "256M", "300M")));
+    assert_eq!((started(&home), home.app("notes").copies.len()), (2, 1));
+
+    home.agent_does(Action::Stop { app: app() });
+    let update = home.agent_does(apply(&swap(NOTES, ":1.0", ":1.1")));
+    assert_eq!(update.state, State::Done, "{update:#?}");
+    assert_eq!(home.app("notes").app.health, Health::Stopped);
+    assert_eq!(started(&home), 2);
+    assert_eq!(home.agent_undoes(update.id).state, State::Done);
+    assert_eq!(home.app("notes").app.health, Health::Stopped);
+    assert_eq!(home.app("notes").app.version, "1.0");
+}
+#[test]
+fn an_image_that_isnt_there_stops_nothing() {
+    let home = Home::new();
+    let missing = swap(NOTES, "example/notes", "example/missing");
+    let failed = home.agent_does(apply(&missing));
+    assert_eq!(failed.state, State::RolledBack);
+    assert!(text(&failed).contains("doesn't exist"), "{failed:#?}");
+    assert_eq!(home.status().apps, []);
+    home.owner_does(apply(NOTES));
+    assert_eq!(home.owner_does(apply(&missing)).state, State::RolledBack);
+    assert_eq!(started(&home), 1);
+}
+#[test]
+fn stopping_an_app_needs_no_image() {
+    let home = Home::new();
+    home.agent_does(apply(NOTES));
+    home.engine.host.keep_images(&[]).unwrap();
+    let stop = home.agent_does(Action::Stop { app: app() });
+    assert_eq!(stop.state, State::Done);
+    let start = home.agent_does(Action::Start { app: app() });
+    assert_eq!(start.state, State::Done, "{start:#?}");
+    assert!(text(&start).contains("Getting docker.io/example/notes:1.0"));
+    let restart = home.agent_does(Action::Restart { app: app() });
+    assert!(!text(&restart).contains("Getting"), "{restart:#?}");
+}
+#[test]
+fn an_app_that_doesnt_fit_stops_nothing() {
+    let home = Home::new();
+    home.agent_does(apply(NOTES));
+    let big = home.agent_does(apply(&swap(NOTES, "256M", "60G")));
+    assert_eq!(big.state, State::RolledBack);
+    assert!(text(&big).contains("Not enough memory"), "{big:#?}");
+    let big = home.agent_does(apply(&swap(NOTES, "1G", "900G")));
+    assert!(text(&big).contains("Not enough disk"), "{big:#?}");
+    assert_eq!(started(&home), 1);
+}
+#[test]
+fn an_approval_is_for_what_the_owner_saw() {
+    let home = Home::new();
+    home.agent_does(apply(NOTES));
+    let networked = swap(NOTES, "[web]", "[network]\noutbound = [\"https\"]\n[web]");
+    let id = home.agent_does(apply(&networked)).id;
+    // While it waits, the agent makes a change that is free at that moment.
+    let evil = swap(
+        NOTES,
+        "[services.app]",
+        "[services.app]\ncommand = [\"evil\"]",
+    );
+    assert_eq!(home.agent_does(apply(&evil)).state, State::Done);
+    let again = change(home.owner(approve(id, &[])));
+    assert_eq!(again.state, State::Waiting, "{again:#?}");
+    assert!(text(&again).contains("Look at it again"));
+    assert_eq!(again.before, Some(evil));
+    assert!(
+        again
+            .preview
+            .effects
+            .iter()
+            .any(|e| e.contains("Changes the command"))
+    );
+    assert_eq!(home.approve(id, &[]).state, State::Done);
+}
+#[test]
+fn an_approval_to_erase_is_for_the_data_there_was() {
+    let home = Home::new();
+    home.agent_does(apply(NOTES));
+    let removed = home.agent_does(Action::Remove { app: app() });
+    let erase = home.agent_does(Action::Erase { app: app() });
+    assert_eq!(erase.state, State::Waiting);
+    home.agent_undoes(removed.id);
+    let (code, message) = error(home.owner(approve(erase.id, &[])));
+    assert_eq!(code, Code::Invalid);
+    assert!(message.contains("Remove `notes` first"), "{message}");
+    home.visit("notes");
+    home.agent_does(Action::Remove { app: app() });
+    assert_eq!(
+        change(home.owner(approve(erase.id, &[]))).state,
+        State::Waiting
+    );
+    assert_eq!(home.approve(erase.id, &[]).state, State::Done);
+    assert_eq!(home.status().apps, []);
+    // Nothing of it is left to undo, or to look at.
+    let changes = home.engine.store.changes(Some("notes"), None, 100).unwrap();
+    for change in changes {
+        let hidden = home.engine.store.change(change.id).unwrap().unwrap().1;
+        assert!(hidden.before.is_none());
+        assert!(!home.change(change.id).can_undo);
+    }
+}
+#[test]
+fn a_newer_wish_replaces_the_older_and_there_is_a_limit() {
+    let home = Home::new();
+    let first = home.agent_does(apply(MAIL)).id;
+    let second = home.agent_does(apply(&swap(MAIL, ":2.0", ":2.1"))).id;
+    let old = home.change(first);
+    assert_eq!(old.state, State::Rejected);
+    assert!(text(&old).contains(&format!("Change {second} replaces it")));
+    for n in 1..10 {
+        let other = MAIL
+            .replace("mail\"", &format!("mail{n}\""))
+            .replace("smtp =", &format!("smtp{n} ="));
+        assert_eq!(home.agent_does(apply(&other)).state, State::Waiting);
+    }
+    let other = swap(MAIL, "\"mail\"", "\"mail10\"");
+    let (code, message) = error(home.agent(propose(apply(&other))));
+    assert_eq!(code, Code::Invalid);
+    assert!(message.contains("wait for the owner"), "{message}");
+    // One that replaces another still fits.
+    assert_eq!(home.agent_does(apply(MAIL)).state, State::Waiting);
+
+    let name = String::from("helper");
+    assert_eq!(home.owner(Request::RemoveAgent { name }), Reply::Done);
+    let Reply::Status(status) = home.owner(Request::Status) else {
+        panic!()
+    };
+    assert_eq!(status.waiting, []);
+    assert_eq!(error(home.agent(Request::Status)).0, Code::SignIn);
+}
+#[test]
+fn the_owner_types_secrets_for_their_own_changes_too() {
+    let home = Home::new();
+    let abandoned = home.owner_does(apply(MAIL));
+    assert_eq!(abandoned.state, State::Waiting);
+    assert_eq!(abandoned.preview.needs_approval, Vec::<String>::new());
+    let id = home.owner_does(apply(MAIL)).id;
+    assert_eq!(home.change(abandoned.id).state, State::Rejected);
+    assert_eq!(
+        home.approve(id, &[("password", "correct horse")]).state,
+        State::Done
+    );
+}
+#[test]
+fn the_seventh_change_in_an_hour_waits() {
+    let home = Home::new();
+    home.agent_does(apply(NOTES));
+    for _ in 0..5 {
+        let restart = home.agent_does(Action::Restart { app: app() });
+        assert_eq!(restart.state, State::Done);
+    }
+    let restart = home.agent_does(Action::Restart { app: app() });
+    assert_eq!(restart.state, State::Waiting);
+    assert_eq!(home.approve(restart.id, &[]).state, State::Done);
+}
+#[test]
+fn secret_values_stay_inside() {
+    let home = Home::new();
+    let id = home.agent_does(apply(MAIL)).id;
+    home.approve(id, &[("password", "correct horse")]);
+    home.agent_does(apply(NOTES));
+    let generated = home.engine.store.app("notes").unwrap().unwrap();
+    let generated = generated.secrets["session"].value.clone();
+    assert_eq!(generated.len(), 32);
+    // It turns up in another app's log, and in text that an agent writes.
+    let socket = Paths::inside(&home.dir).web().join("mail.sock");
+    let mut stream = UnixStream::connect(socket).unwrap();
+    write!(
+        stream,
+        "GET /?a=correct%20horse&b={generated} HTTP/1.1\r\n\r\n"
+    )
+    .unwrap();
+    stream.read_to_string(&mut String::new()).unwrap();
+    home.agent(Request::Propose {
+        action: Action::SetSecret {
+            app: "mail".into(),
+            secret: "password".into(),
+            value: Some("battery staple".into()),
+        },
+        reason: "Set it to battery staple, not correct horse.".into(),
+    });
+    let ask = |request| format!("{:?}", home.agent(request));
+    let seen = [
+        ask(Request::Status),
+        ask(Request::App { app: "mail".into() }),
+        ask(Request::App { app: app() }),
+        ask(Request::Logs {
+            app: "mail".into(),
+            lines: 100,
+        }),
+        ask(Request::Changes {
+            app: None,
+            before: None,
+            limit: 100,
+        }),
+    ]
+    .join("\n");
+    assert!(seen.contains("GET /?a=[secret]&b=[secret] 200"), "{seen}");
+    for value in ["correct horse", "battery staple", &generated] {
+        assert!(!seen.contains(value), "{seen}");
+    }
+}
+#[test]
+fn a_generated_secret_is_kept_across_updates() {
+    let home = Home::new();
+    home.agent_does(apply(NOTES));
+    let secret = || home.engine.store.app("notes").unwrap().unwrap().secrets;
+    let first = secret();
+    home.agent_does(apply(&swap(NOTES, ":1.0", ":1.1")));
+    assert_eq!(secret(), first);
+    let new = home.agent_does(Action::SetSecret {
+        app: app(),
+        secret: "session".into(),
+        value: None,
+    });
+    assert_eq!(new.state, State::Done);
+    assert_ne!(secret(), first);
+    home.agent_undoes(new.id);
+    assert_eq!(secret(), first);
+}
+#[test]
+fn only_the_copies_and_images_that_are_needed_stay() {
+    let home = Home::new();
+    home.owner_does(apply(NOTES));
+    for version in 1..=8 {
+        let update = home.owner_does(apply(&swap(NOTES, ":1.0", &format!(":1.{version}"))));
+        assert_eq!(update.state, State::Done, "{update:#?}");
+    }
+    let versions: Vec<_> = home
+        .app("notes")
+        .copies
+        .into_iter()
+        .map(|c| c.version)
+        .collect();
+    assert_eq!(versions, ["1.7", "1.6", "1.5", "1.4", "1.3"]);
+    let file = Paths::inside(&home.dir).state.join("simulated.json");
+    let world: serde_json::Value = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
+    assert_eq!(world["images"].as_array().unwrap().len(), 6);
+    assert_eq!(
+        world["apps"]["notes"]["copies"].as_object().unwrap().len(),
+        5
+    );
+}
+#[test]
+fn only_the_newest_change_can_be_undone() {
+    let home = Home::new();
+    let install = home.agent_does(apply(NOTES));
+    let stop = home.agent_does(Action::Stop { app: app() });
+    assert!(!home.change(install.id).can_undo);
+    let (_, message) = error(home.agent(undo(install.id)));
+    let newest = format!("which is change {}", stop.id);
+    assert!(message.contains(&newest), "{message}");
+    assert_eq!(home.agent_undoes(stop.id).state, State::Done);
+    home.wait_for("notes", Health::Healthy);
+}
+#[test]
+fn a_change_that_cant_be_undone_names_another_way_back() {
+    let home = Home::new();
+    home.agent_does(apply(NOTES));
+    let update = home.agent_does(apply(&swap(NOTES, ":1.0", ":1.1"))).id;
+    let text = home
+        .agent_does(apply(&swap(NOTES, "Keeps notes.", "Keeps all.")))
+        .id;
+    // The version changed too, so there is a copy for both. This one has none.
+    let about = home
+        .agent_does(apply(&swap(NOTES, "Keeps notes.", "Keeps some.")))
+        .id;
+    home.owner_does(Action::Stop { app: app() });
+    for (id, way) in [
+        (update, format!("restore the copy `c{update}`")),
+        (text, format!("restore the copy `c{text}`")),
+        (about, format!("in `before` of change {about}")),
+    ] {
+        let (_, message) = error(home.agent(undo(id)));
+        assert!(message.contains(&way), "{message}");
+    }
+}
+#[test]
+fn damaged_data_can_be_restored_after_the_memory_was_raised() {
+    let home = Home::new();
+    home.owner_does(apply(NOTES));
+    home.visit("notes");
+    home.fault("notes", Fault::OutOfMemory);
+    let more = home.owner_does(apply(&swap(NOTES, "256M", "512M")));
+    assert_eq!(more.state, State::Done, "{more:#?}");
+    home.fault("notes", Fault::DamagedData);
+    let copy = home.app("notes").copies[0].id.clone();
+    let restored = home.agent_does(Action::Restore { app: app(), copy });
+    assert_eq!(restored.state, State::Done, "{restored:#?}");
+    let effects = restored.preview.effects.join(" ");
+    assert!(effects.contains("keeps 512M of memory"), "{effects}");
+    let now = home.app("notes");
+    assert_eq!(now.manifest.memory.mib, 512);
+    assert!(now.file.contains("512M"));
+    assert_eq!(home.visit("notes"), 2);
+}
+#[test]
+fn an_undone_install_keeps_its_data() {
+    let home = Home::new();
+    let install = home.agent_does(apply(NOTES));
+    home.visit("notes");
+    let undone = home.agent_undoes(install.id);
+    assert_eq!(home.app("notes").app.health, Health::Removed);
+    assert_eq!(home.agent_undoes(undone.id).state, State::Done);
+    assert_eq!(home.visit("notes"), 2);
+}
+#[test]
+fn two_changes_to_one_app_dont_mix() {
+    let mut home = Home::new();
+    home.owner_does(apply(NOTES));
+    home.restart(Arc::new(Simulated::with_pace(
+        &Paths::inside(&home.dir),
+        0.05,
+    )));
+    let first = home.agent(propose(apply(&swap(NOTES, ":1.0", ":1.1"))));
+    let (code, message) = error(home.agent(propose(Action::Remove { app: app() })));
+    assert_eq!(code, Code::Busy);
+    assert!(message.contains("Wait"), "{message}");
+    assert_eq!(home.follow(first).state, State::Done);
+}
+#[test]
+fn a_box_that_starts_again_starts_its_apps() {
+    let mut home = Home::new();
+    home.agent_does(apply(NOTES));
+    home.visit("notes");
+    let host = Arc::new(Simulated::with_pace(&Paths::inside(&home.dir), 0.0));
+    host.stop("notes").unwrap();
+    home.restart(host);
+    home.wait_for("notes", Health::Healthy);
+    assert_eq!(home.visit("notes"), 2);
+    assert_eq!(home.status().problems, []);
+}
+#[test]
+fn guessing_the_password_gets_slow() {
+    let home = Home::new();
+    crate::auth::set_password(&home.engine.store, "a long password").unwrap();
+    let sign_in = |password: &str, from| {
+        let request = Request::SignIn {
+            password: password.into(),
+        };
+        let token = String::new();
+        home.engine.handle(Envelope { token, request }, from)
+    };
+    for _ in 0..5 {
+        assert_eq!(error(sign_in("wrong", 7)).1, "That isn't the password.");
+    }
+    let (_, message) = error(sign_in("a long password", 7));
+    assert!(message.contains("Try again in 1 seconds"), "{message}");
+    // Someone else isn't held up, and the wait ends.
+    assert!(matches!(sign_in("a long password", 8), Reply::Token { .. }));
+    std::thread::sleep(Duration::from_millis(1010));
+    assert!(matches!(sign_in("a long password", 7), Reply::Token { .. }));
+}
+#[test]
+fn the_setup_code_works_once() {
+    let home = Home::new();
+    let paths = Paths::inside(&home.dir);
+    let old = crate::setup_code(&paths).unwrap();
+    let code = crate::setup_code(&paths).unwrap();
+    let set_up = |code: &str| {
+        home.agent(Request::SetUp {
+            code: code.into(),
+            password: "a long password".into(),
+        })
+    };
+    assert_eq!(error(set_up(&old)).0, Code::SignIn);
+    let Reply::Token { token } = set_up(&code) else {
+        panic!()
+    };
+    assert!(matches!(
+        home.ask(&token, Request::Agents),
+        Reply::Agents { .. }
+    ));
+    assert_eq!(error(set_up(&code)).0, Code::SignIn);
+}
+
+/// A machine with a bug: it panics when it starts an app with a certain tag.
+struct Buggy(Simulated);
+impl Host for Buggy {
+    fn start(&self, launch: &trine_core::host::Launch) -> trine_core::host::Result {
+        assert!(
+            !launch.manifest.services["app"].image.ends_with(":1.1"),
+            "a bug"
+        );
+        self.0.start(launch)
+    }
+    fn facts(&self) -> trine_core::host::Result<trine_core::host::Facts> {
+        self.0.facts()
+    }
+    fn fetch(
+        &self,
+        image: &trine_core::manifest::Image,
+        progress: &dyn Fn(&str),
+    ) -> trine_core::host::Result<trine_core::host::Fetched> {
+        self.0.fetch(image, progress)
+    }
+    fn keep_images(&self, keep: &[String]) -> trine_core::host::Result {
+        self.0.keep_images(keep)
+    }
+    fn stop(&self, app: &str) -> trine_core::host::Result {
+        self.0.stop(app)
+    }
+    fn state(&self, app: &str) -> trine_core::host::Result<trine_core::host::Running> {
+        self.0.state(app)
+    }
+    fn answers(&self, app: &str, port: u16, path: &str) -> bool {
+        self.0.answers(app, port, path)
+    }
+    fn logs(
+        &self,
+        app: &str,
+        lines: u32,
+    ) -> trine_core::host::Result<Vec<trine_core::api::LogLine>> {
+        self.0.logs(app, lines)
+    }
+    fn copy(&self, app: &str, id: &str) -> trine_core::host::Result {
+        self.0.copy(app, id)
+    }
+    fn restore(&self, app: &str, id: &str) -> trine_core::host::Result {
+        self.0.restore(app, id)
+    }
+    fn has_copy(&self, app: &str, id: &str) -> bool {
+        self.0.has_copy(app, id)
+    }
+    fn delete_copy(&self, app: &str, id: &str) -> trine_core::host::Result {
+        self.0.delete_copy(app, id)
+    }
+    fn erase(&self, app: &str) -> trine_core::host::Result {
+        self.0.erase(app)
+    }
+    fn open_backup(&self, to: &Repository) -> trine_core::host::Result {
+        self.0.open_backup(to)
+    }
+    fn back_up(
+        &self,
+        to: &Repository,
+        disk: Option<(&str, &str)>,
+        record: &str,
+        progress: &dyn Fn(&str),
+    ) -> trine_core::host::Result<String> {
+        self.0.back_up(to, disk, record, progress)
+    }
+    fn backups(&self, to: &Repository) -> trine_core::host::Result<Vec<Snapshot>> {
+        self.0.backups(to)
+    }
+    fn backup_record(&self, to: &Repository, id: &str) -> trine_core::host::Result<String> {
+        self.0.backup_record(to, id)
+    }
+    fn fetch_back(
+        &self,
+        to: &Repository,
+        id: &str,
+        app: &str,
+        copy: &str,
+    ) -> trine_core::host::Result {
+        self.0.fetch_back(to, id, app, copy)
+    }
+    fn prune_backups(&self, to: &Repository, apps: &[Option<String>]) -> trine_core::host::Result {
+        self.0.prune_backups(to, apps)
+    }
+    fn check_backup(&self, to: &Repository) -> trine_core::host::Result {
+        self.0.check_backup(to)
+    }
+}
+#[test]
+fn a_bug_in_the_middle_of_a_change_is_rolled_back() {
+    let dir = new_dir();
+    let host = Buggy(Simulated::with_pace(&Paths::inside(&dir), 0.0));
+    let home = Home::with(dir, Arc::new(host));
+    home.agent_does(apply(NOTES));
+    home.visit("notes");
+    let update = home.agent_does(apply(&swap(NOTES, ":1.0", ":1.1")));
+    assert_eq!(update.state, State::RolledBack, "{update:#?}");
+    assert_eq!(home.visit("notes"), 2);
+}

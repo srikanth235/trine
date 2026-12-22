@@ -14,9 +14,29 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: Swatinem/rust-cache@v2
+      # The backup tests use the real one.
+      - run: sudo apt-get update -q && sudo apt-get install -yq restic
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
+  dashboard:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: sudo apt-get update -q && sudo apt-get install -yq restic
+      - run: cargo build --locked
+      - run: pnpm install --frozen-lockfile && pnpm build
+        working-directory: web
+      - run: npm install --no-save --prefix /tmp/pw playwright && /tmp/pw/node_modules/.bin/playwright install --with-deps chromium
+      - run: NODE_PATH=/tmp/pw/node_modules node flows.mjs
+        working-directory: web
   vm:
     runs-on: ubuntu-24.04
     steps:

@@ -1,5 +1,6 @@
 //! Downloads from container registries, without an account. Everything is checked against the digest
 //! that named it.
+use crate::outbound::public;
 use serde::Deserialize;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -12,8 +13,13 @@ use std::{
 use trine_core::{host::Result, manifest::Image};
 use ureq::{
     Agent, Body,
-    http::{Response, StatusCode, header},
+    config::Config,
+    http::{Response, StatusCode, Uri, header},
     tls::{RootCerts, TlsConfig},
+    unversioned::{
+        resolver::{DefaultResolver, ResolvedSocketAddrs, Resolver},
+        transport::{DefaultConnector, NextTimeout},
+    },
 };
 
 const DOCKER: &str = "docker.io";
@@ -45,10 +51,36 @@ pub struct Source {
     base: String,
     token: Option<String>,
 }
+/// Agents choose registries, and a registry can send us on, so each address is checked like those
+/// that apps connect to. Only a proxy that root has set may be private; it then looks up names.
+#[derive(Debug)]
+struct PublicOnly(DefaultResolver);
+const PRIVATE: &str = "it has no public address";
+impl Resolver for PublicOnly {
+    fn resolve(
+        &self,
+        uri: &Uri,
+        config: &Config,
+        timeout: NextTimeout,
+    ) -> std::result::Result<ResolvedSocketAddrs, ureq::Error> {
+        let found = self.0.resolve(uri, config, timeout)?;
+        if config.proxy().is_some_and(|p| Some(p.host()) == uri.host()) {
+            return Ok(found);
+        }
+        let mut public_ones = self.empty();
+        for address in found.iter().filter(|a| public(a.ip())) {
+            public_ones.push(*address);
+        }
+        if public_ones.is_empty() {
+            return Err(io::Error::other(PRIVATE).into());
+        }
+        Ok(public_ones)
+    }
+}
 fn agent() -> Agent {
     let tls = TlsConfig::builder().root_certs(RootCerts::PlatformVerifier);
     // The proxy settings in the environment apply by themselves.
-    Agent::config_builder()
+    let config = Agent::config_builder()
         .tls_config(tls.build())
         .https_only(true)
         .http_status_as_error(false)
@@ -56,8 +88,12 @@ fn agent() -> Agent {
         .timeout_connect(Some(Duration::from_secs(20)))
         .timeout_recv_response(Some(Duration::from_secs(60)))
         .timeout_per_read(Some(Duration::from_secs(60)))
-        .build()
-        .into()
+        .build();
+    Agent::with_parts(
+        config,
+        DefaultConnector::default(),
+        PublicOnly(DefaultResolver::default()),
+    )
 }
 /// The hexadecimal part, when it is a digest we can check. It becomes part of file names.
 pub fn hex(digest: &str) -> Result<&str> {
@@ -317,6 +353,20 @@ mod tests {
         assert!(get(b"laye", piece(b"layer", 5)).is_err());
         assert!(get(b"layers", piece(b"layer", 5)).is_err());
         assert!(get(b"layer", piece(b"layer", 9)).is_err());
+    }
+    #[test]
+    fn registries_on_the_own_network_are_refused() {
+        let config = Agent::config_builder().proxy(None).build();
+        let resolver = PublicOnly(DefaultResolver::default());
+        let agent = Agent::with_parts(config, DefaultConnector::default(), resolver);
+        for url in [
+            "https://localhost/v2/",
+            "https://127.0.0.1:5000/v2/",
+            "https://[::1]/",
+        ] {
+            let error = agent.get(url).call().unwrap_err().to_string();
+            assert!(error.contains(PRIVATE), "{url}: {error}");
+        }
     }
     #[test]
     fn digests_are_safe_as_file_names() {
