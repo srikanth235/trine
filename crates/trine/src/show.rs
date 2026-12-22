@@ -232,7 +232,10 @@ pub fn status(s: &Status) -> String {
                 .map_or("", |i| health_colour(s.apps[i].health))
         }));
     }
-    if !s.problems.is_empty() {
+    if s.problems.is_empty() {
+        // Said, so that nobody has to go through every app's logs to be sure.
+        out.push_str("\nNo problems.\n");
+    } else {
         out.push_str("\nProblems\n");
         for p in &s.problems {
             let app = p.app.as_ref().map_or(String::new(), |a| format!("{a}: "));
