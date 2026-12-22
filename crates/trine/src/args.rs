@@ -137,9 +137,9 @@ Example: trine apply miniflux.toml --preview
     Command {
         name: "secret",
         usage: "NAME KEY --new --why \"…\"",
-        about: "Makes a new value for a generated secret",
-        more: "You never give or see a value. When the owner has to type one, declare the secret with
-`about` in the app's file and apply it: the dashboard asks the owner.
+        about: "Replaces a secret's value: Trine makes it, or asks the owner for it",
+        more: "You never give or see a value. For a secret that the file says to `generate`, Trine makes a
+new one. For any other, the dashboard asks the owner to type it.
 
 Example: trine secret miniflux admin --new --why \"The old password was shared\"",
         words: (2, 2),
@@ -178,8 +178,9 @@ Example: trine restore miniflux 2026-12-01-1 --why \"The database is damaged sin
     Command {
         name: "undo",
         usage: "ID --why \"…\"",
-        about: "Takes an app back to before a change, with its data as it was",
-        more: "What the app saved since that change goes too. `trine change ID` says if it can be undone.
+        about: "Takes an app back to before its newest change",
+        more: "Its data goes back too when the change altered what runs: what was saved since is then gone from
+the app. To go further back, restore a copy. `trine change ID` says if it can be undone.
 
 Example: trine undo 12 --why \"Feeds stopped refreshing after the update\"",
         words: (1, 1),
@@ -234,6 +235,15 @@ Example: trine agent add claude --save",
         usage: "",
         about: "Sets the owner's password, with the code from the installer",
         more: "Example: trine set-up",
+        words: (0, 0),
+        switches: &[],
+        values: &[],
+    },
+    Command {
+        name: "setup-code",
+        usage: "",
+        about: "Makes a new code for `set-up`, as root. Also for a forgotten password",
+        more: "Example: sudo trine setup-code",
         words: (0, 0),
         switches: &[],
         values: &[],

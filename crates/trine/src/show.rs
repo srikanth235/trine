@@ -420,7 +420,7 @@ pub fn preview(p: &Preview) -> String {
 fn approval(out: &mut String, p: &Preview) {
     list(
         out,
-        "The owner has to approve, because",
+        "The owner (\"you\" below) has to approve, because",
         p.needs_approval.iter().cloned(),
     );
     list(

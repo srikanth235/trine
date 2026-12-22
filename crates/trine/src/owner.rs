@@ -13,10 +13,22 @@ use std::{
     os::{fd::AsRawFd, unix::fs::OpenOptionsExt},
     process::ExitCode,
 };
-use trine_core::api::{Reply, Request, State};
+use trine_core::{
+    api::{Reply, Request, State},
+    paths::Paths,
+};
 
 pub fn run(command: &Command, args: &Args) -> Result {
     let json = args.has("json");
+    if command.name == "setup-code" {
+        // Reading the engine's own database takes root, which is what makes this the owner's.
+        let code = trine_engine::setup_code(&Paths::default())
+            .map_err(|e| internal(format!("{e} Run this as root: sudo trine setup-code")))?;
+        print(&format!(
+            "{code}\n\nGive it to `trine set-up` or the dashboard. It works once."
+        ));
+        return Ok(ExitCode::SUCCESS);
+    }
     let mut terminal = Terminal::open()?;
     if command.name == "set-up" {
         return set_up(&mut terminal, json);
@@ -127,10 +139,15 @@ fn approve(terminal: &mut Terminal, client: &Client, id: u64, json: bool) -> Res
         let value = terminal.ask_hidden(&format!("{}: ", show::clean(about)))?;
         secrets.insert(name.clone(), value);
     }
-    match client.send(Request::Approve { id, secrets })? {
-        Reply::Change(change) => follow(json, client, change),
-        _ => follow(json, client, client.change(id)?),
+    let change = client.expect_change(Request::Approve { id, secrets })?;
+    if change.state == State::Waiting {
+        terminal.say(&show::change(&change));
+        return Err(internal(format!(
+            "The app changed meanwhile, so this would now do something else. Look at it again, then: trine approve {id}"
+        ))
+        .into());
     }
+    follow(json, client, change)
 }
 fn set_up(terminal: &mut Terminal, json: bool) -> Result {
     let code = terminal.ask("Code from the installer: ")?;

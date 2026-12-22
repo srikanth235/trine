@@ -233,7 +233,7 @@ fn tools() -> Value {
         ),
         tool(
             "new_secret",
-            "Makes a new value for a generated secret. You never see values. When the owner has to type one, declare it with `about` in the app.toml and apply that.",
+            "Replaces a secret's value: Trine makes it, or the dashboard asks the owner for it when the app.toml has no `generate` for it. You never see values.",
             &safe,
             json!({"app": app, "secret": {"type": "string"}, "why": why}),
             &["app", "secret", "why"]
@@ -247,7 +247,7 @@ fn tools() -> Value {
         ),
         tool(
             "undo",
-            "Takes an app back to before a change, with its data as it was then. What it saved since goes.",
+            "Takes an app back to before its newest change. Its data goes back too when the change altered what runs: what was saved since is then gone from the app.",
             &harsh,
             json!({"id": id, "why": why}),
             &["id", "why"]
