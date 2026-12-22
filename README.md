@@ -63,6 +63,11 @@ The installer checks the box, installs, and prints a link to set your password.
 
 If something is wrong, `trine doctor` says what and how to mend it.
 
+Two things are worth setting up after that, both in `/etc/trine/config.toml`: `[backup]`, to
+another disk or place, and `[wake]`, which starts your agent when restarting doesn't cure a problem.
+Nothing is backed up until `[backup]` is set. The dashboard then shows the backup password: keep it
+somewhere other than the server. Without it a backup can't be read.
+
 ## Connect an agent
 
 The agent needs the `trine` command, a token and the skill that teaches it Trine. The dashboard's

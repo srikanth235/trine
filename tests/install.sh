@@ -1,6 +1,6 @@
 #!/bin/bash
 # The owner's first day, on an emulated Ubuntu 24.04 box with systemd and KVM: install, set up,
-# add an agent, install an app, upgrade, remove. Slow: several minutes. The emulated KVM sometimes
+# add an agent, install an app, back up and restore, wake an agent, upgrade, remove. Slow: several minutes. The emulated KVM sometimes
 # stops a VM with KVM_EXIT_INTERNAL_ERROR; run it again then.
 # Needs `tests/host.sh build`, packages from `packaging/build.sh`, and internet once for the image.
 # Usage: tests/install.sh
@@ -24,6 +24,8 @@ disk = "64M"
 port = 80
 [services.web]
 image = "$image@$digest"
+# Writes a line to its disk at each start, so that a restore can be seen.
+command = ["sh", "-c", "echo start >>/keep/starts; ln -sf /keep/starts /usr/share/nginx/html/starts.txt; exec nginx -g 'daemon off;'"]
 data = ["/keep"]
 ready = 80
 T
@@ -60,6 +62,7 @@ ask() { curl -fsS -H "Authorization: Bearer ${token:-}" -d "$1" http://localhost
 field() { python3 -c 'import json,sys; print(json.load(sys.stdin)[sys.argv[1]])' "$1"; }
 page() { curl -fsS --max-time 20 -H "Host: web.localhost:7474" http://127.0.0.1:7474/; }
 process() { systemctl show -p MainPID --value trine-app@web; }
+starts() { curl -fsS --max-time 20 -H "Host: web.localhost:7474" http://127.0.0.1:7474/starts.txt | wc -l; }
 healthy() {
     for _ in $(seq 60); do
         if page >/dev/null 2>&1; then return; fi
@@ -129,9 +132,32 @@ step "a backup to another disk, under the engine's sandbox"
 printf '[backup]\nto = "/share/backup"\n' >>/etc/trine/config.toml
 systemctl restart trine-engine
 sleep 3
+before=$(starts)
 follow trine backup --why "Before the upgrade"
 test -f /share/backup/config
 trine status | grep -i backup
+healthy
+
+step "restore from the backup"
+follow trine restart web --why "To write something the backup doesn't have"
+healthy
+test "$(starts)" = "$((before + 2))"
+copy=$(trine app web --json | python3 -c 'import json,sys; print([c["id"] for c in json.load(sys.stdin)["copies"] if c["kept"] == "backup"][0])')
+follow trine restore web "$copy" --why "As it was at the backup"
+healthy
+# What the backup had, and the line from this start.
+test "$(starts)" = "$((before + 1))"
+pid=$(process)
+
+step "the engine can start the owner's agent, under its sandbox"
+useradd -m ana
+printf '[wake]\nuser = "ana"\ncommand = ["/bin/true"]\n' >>/etc/trine/config.toml
+systemctl restart trine-engine
+sleep 3
+python3 terminal.py "$password" trine wake --test | tee wake.out
+for _ in $(seq 30); do systemctl is-active --quiet trine-wake || break; sleep 1; done
+journalctl --no-pager --quiet -u trine-wake | tail -5
+journalctl --no-pager --quiet -u trine-wake | grep -q Started
 healthy
 pid=$(process)
 
