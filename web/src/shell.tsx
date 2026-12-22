@@ -3,7 +3,7 @@ import { Popover } from "@base-ui/react/popover";
 import { glyphs } from "./art";
 import { useRoute } from "./route";
 import { refresh, useTrine } from "./state";
-import { AppIcon, Button, Glyph, Mark, appLink } from "./ui";
+import { AppIcon, Button, Glyph, Mark, Says, appLink } from "./ui";
 import { healthWord, when } from "./words";
 
 const pages = [
@@ -147,7 +147,7 @@ export function Shell({ children }: { children: ReactNode }) {
           {notice && (
             <div className="banner warn" role="alert">
               <span>
-                {notice.text}{" "}
+                <Says>{notice.text}</Says>{" "}
                 {notice.href && (
                   <a href={notice.href} onClick={() => setNotice(null)}>
                     See what happened

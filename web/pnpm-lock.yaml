@@ -24,6 +24,9 @@ importers:
       '@types/react-dom':
         specifier: ^19.2.0
         version: 19.3.0(@types/react@19.3.4)
+      axe-core:
+        specifier: ^4.14.1
+        version: 4.14.1
       typescript:
         specifier: ^5.9.0
         version: 5.9.3
@@ -254,6 +257,10 @@ packages:
 
   '@types/react@19.3.4':
     resolution: {integrity: sha512-T+yZThgNTZ3fbdj82vUZZMO8JtHd6YiHXHhd65LkIyi8wrWmc3rMXgQsFM0M7AqNqkr+A0Yvvg9+Do6MlK5GbA==}
+
+  axe-core@4.14.1:
+    resolution: {integrity: sha512-FHfa+lmNjQZfJz1q8wKqIDwC6DExcHt/pkjNQb09a3NPjCKg2rhu5qb2S4r76ASyFNNtuFooJpZe37OgudVGtQ==}
+    engines: {node: '>=4'}
 
   csstype@3.2.4:
     resolution: {integrity: sha512-PoKaoPzQapnEoqUSnHx1u6W6ku8CVEgKsnpmmzU3m1nwkidpPBQ8V/Zq2+bWNrsOKoKLwTGdbx6xF7BXP1zLVQ==}
@@ -507,6 +514,8 @@ snapshots:
   '@types/react@19.3.4':
     dependencies:
       csstype: 3.2.4
+
+  axe-core@4.14.1: {}
 
   csstype@3.2.4: {}
 

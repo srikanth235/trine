@@ -81,8 +81,7 @@ function SetUp({ enter }: { enter: (token: string) => void }) {
       <p>Choose the password that only you know. You’ll use it here to approve what your agent wants to do.</p>
       <form
         onSubmit={send(async () => {
-          await ask("set_up", { code: typed.trim(), password });
-          enter((await ask("sign_in", { password })).token);
+          enter((await ask("set_up", { code: typed.trim(), password })).token);
           go("/");
         })}
       >
@@ -90,7 +89,7 @@ function SetUp({ enter }: { enter: (token: string) => void }) {
           <Input autoFocus={!code} required value={typed} onChange={(e) => setTyped(e.target.value)} />
         </Field>
         <input hidden readOnly autoComplete="username" value="owner" />
-        <Field label="New password" hint="Don’t give it to an agent.">
+        <Field label="New password" hint="At least 10 characters. Don’t give it to an agent.">
           <Input autoFocus={!!code} required type="password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} />
         </Field>
         <Problem>{error}</Problem>

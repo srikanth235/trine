@@ -1,8 +1,8 @@
 import { useAsk, useTrine } from "../state";
 import type { App, Change } from "../api";
 import { glyphs } from "../art";
-import { AppIcon, By, Glyph, HealthWord, Meter, OpenApp, Tell, appLink } from "../ui";
-import { capital, count, headline, list, plainly, when } from "../words";
+import { AppIcon, By, Glyph, HealthWord, Meter, OpenApp, Tell, appLink, Says } from "../ui";
+import { capital, count, headline, list, titleOf, when } from "../words";
 import { link } from "../route";
 import { ChangeList } from "./Activity";
 
@@ -37,13 +37,14 @@ export function Home() {
             <div key={(p.app ?? "") + p.text} className="trouble">
               {p.app && <AppIcon name={p.app} size={44} />}
               <div>
+                <strong>{p.app ? titleOf(p.app, status) : "The server"}</strong>
                 <p>
-                  <strong>{p.text}</strong>
+                  <Says>{p.text}</Says>
                 </p>
                 <small>Since {when(p.since)}</small>
               </div>
               {p.app && (
-                <a className="btn outline" href={appLink(p.app)} aria-label={"Look at " + p.app}>
+                <a className="btn outline" href={appLink(p.app)} aria-label={"Look at it: " + titleOf(p.app, status)}>
                   Look at it
                 </a>
               )}
@@ -112,7 +113,7 @@ function Waiting({ change }: { change: Change }) {
         <small>
           <By by={change.by} /> asked {when(change.created)}
         </small>
-        {change.preview.effects[0] && <p>{plainly(change.preview.effects[0])}</p>}
+        {change.preview.effects[0] && <p><Says>{change.preview.effects[0]}</Says></p>}
       </span>
       <span className="btn primary">Decide</span>
     </a>

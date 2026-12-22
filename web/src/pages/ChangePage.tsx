@@ -3,14 +3,14 @@ import { ask, type Change } from "../api";
 import { glyphs } from "../art";
 import { link } from "../route";
 import { refresh, useAsk, useTrine } from "../state";
-import { AppIcon, Back, Button, By, Field, FileText, Glyph, Input, Logo, Problem, Question, Quote, appLink } from "../ui";
+import { AppIcon, Back, Button, By, Field, FileText, Glyph, Input, Logo, Problem, Question, Quote, appLink, Says } from "../ui";
 import { headline, plainly, stateWord, titleOf, when, who } from "../words";
 import { stateGlyph } from "./Activity";
 
 export function ChangePage({ id }: { id: number }) {
   const { status } = useTrine();
   const { data: c, error } = useAsk("change", { id }, 1500);
-  if (!c) return error ? <p>{error.message}</p> : <p className="mute">Loading…</p>;
+  if (!c) return error ? <p><Says>{error.message}</Says></p> : <p className="mute">Loading…</p>;
   const waiting = c.state === "waiting";
   // Until the owner agreed, an app's title is only what someone claims. Its name can't mislead.
   const name = waiting || c.state === "rejected" ? (c.app ?? "") : titleOf(c.app, status);
@@ -66,7 +66,7 @@ function Decide({ change: c }: { change: Change }) {
             <h3>Why it’s up to you</h3>
             <ul>
               {why.map((w) => (
-                <li key={w}>{plainly(w)}</li>
+                <li key={w}><Says>{w}</Says></li>
               ))}
             </ul>
           </section>
@@ -82,7 +82,7 @@ const Effects = ({ effects }: { effects: string[] }) => (
     {effects.map((e) => (
       <li key={e}>
         <Glyph d="M4 10h11M11 5.500l4.500 4.500-4.500 4.500" />
-        <span>{plainly(e)}</span>
+        <span><Says>{e}</Says></span>
       </li>
     ))}
   </ul>
@@ -113,9 +113,12 @@ function Decision({ change: c }: { change: Change }) {
         setSending(true);
         setError("");
         try {
-          await ask("approve", { id: c.id, secrets: Object.fromEntries(asks.map(([name]) => [name, values[name]])) });
-          follow(c.id);
+          const now = await ask("approve", { id: c.id, secrets: Object.fromEntries(asks.map(([name]) => [name, values[name]])) });
           refresh();
+          if (now.state === "waiting") {
+            setError("The app changed in the meantime, so this does something else now. Look at it again.");
+            setSending(false);
+          } else follow(c.id);
         } catch (e) {
           setError((e as Error).message);
           setSending(false);
@@ -141,7 +144,6 @@ function Decision({ change: c }: { change: Change }) {
           Reject
         </Button>
       </div>
-      {!c.preview.asks && <small>Nothing happens until you decide.</small>}
     </form>
   );
 }
@@ -212,7 +214,7 @@ export function Steps({ change: c }: { change: Change }) {
     <ol className={"steps " + c.state} aria-live={c.state === "running" ? "polite" : undefined}>
       {c.steps.map((s, i) => (
         <li key={i}>
-          <span>{plainly(s.text)}</span>
+          <span><Says>{s.text}</Says></span>
           <time dateTime={new Date(s.at * 1000).toISOString()}>{new Date(s.at * 1000).toLocaleTimeString("en-GB")}</time>
         </li>
       ))}

@@ -3,7 +3,7 @@ import { NotFound, ask, type App, type AppDetail, type Change, type Copy } from 
 import { glyphs } from "../art";
 import { link, useRoute } from "../route";
 import { useAsk, useTrine } from "../state";
-import { AppIcon, Back, Button, CopyButton, Facts, Field, FileText, Glyph, HealthWord, Input, Meter, OpenApp, Question, Quote, Tell, appLink } from "../ui";
+import { AppIcon, Back, Button, CopyButton, Facts, Field, FileText, Glyph, HealthWord, Input, Meter, OpenApp, Question, Quote, Tell, appLink, Says } from "../ui";
 import { capital, headline, list, plainly, when, written } from "../words";
 import { ChangeList } from "./Activity";
 import { Steps, Undo } from "./ChangePage";
@@ -119,7 +119,7 @@ function Overview({ detail, app }: { detail: AppDetail; app: App }) {
         <section className="needs-you">
           {problems.map((p) => (
             <p key={p.text}>
-              <strong>{p.text}</strong>
+              <strong><Says>{p.text}</Says></strong>
             </p>
           ))}
           <p>
@@ -234,7 +234,7 @@ function Secret({ app, name, set, about }: { app: string; name: string; set: boo
         <strong>{name}</strong>
         {about && <small>{plainly(about)}</small>}
         {value !== null && <code className="shown">{value}</code>}
-        {error && <small className="warn">{error}</small>}
+        {error && <small className="warn"><Says>{error}</Says></small>}
       </span>
       {set ? (
         <>
@@ -329,7 +329,7 @@ function Logs({ name }: { name: string }) {
   useEffect(() => {
     if (box.current && atEnd.current) box.current.scrollTop = box.current.scrollHeight;
   }, [data]);
-  if (error) return <p>{error.message}</p>;
+  if (error) return <p><Says>{error.message}</Says></p>;
   return (
     <section>
       <div

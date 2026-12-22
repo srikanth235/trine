@@ -72,10 +72,18 @@ export const Facts = ({ rows }: { rows: [string, ReactNode][] }) => (
     ))}
   </dl>
 );
-export const Problem = ({ children }: { children: ReactNode }) =>
+/** Trine's own sentences put names and values in backticks. */
+export const Says = ({ children }: { children: string }) => (
+  <>
+    {plainly(children)
+      .split("`")
+      .map((part, i) => (i % 2 ? <code key={i}>{part}</code> : part))}
+  </>
+);
+export const Problem = ({ children }: { children: string }) =>
   children ? (
     <p role="alert" className="problem">
-      {children}
+      <Says>{children}</Says>
     </p>
   ) : null;
 export const Back = ({ to, children }: { to: string; children: ReactNode }) => (

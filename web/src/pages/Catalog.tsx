@@ -3,7 +3,7 @@ import type { CatalogEntry } from "../api";
 import { lookOf } from "../art";
 import { link } from "../route";
 import { useAsk, useTrine } from "../state";
-import { AppIcon, Back, Button, Facts, FileText, Problem, Shapes, Tell, appLink } from "../ui";
+import { AppIcon, Back, Button, Facts, FileText, Problem, Shapes, Tell, appLink, Says } from "../ui";
 import { list, written } from "../words";
 
 function Banner({ name }: { name: string }) {
@@ -28,7 +28,7 @@ function Banner({ name }: { name: string }) {
 }
 const Get = ({ entry: { installed, manifest: m }, kind = "outline" }: { entry: CatalogEntry; kind?: "outline" | "primary" }) =>
   installed ? (
-    <a className="btn soft" href={appLink(m.name)} aria-label={"Go to " + m.title}>
+    <a className="btn soft" href={appLink(m.name)} aria-label={"Installed. Go to " + m.title}>
       Installed
     </a>
   ) : (
@@ -48,7 +48,7 @@ export function Catalog() {
         </div>
       </section>
       <Tell label="For something that isn’t here, tell your agent">Install an app for my recipes on my Trine server. Compare a few and tell me which you’d pick.</Tell>
-      {error && <p>{error.message}</p>}
+      {error && <p><Says>{error.message}</Says></p>}
       {top && (
         <article className="feature">
           <a href={link("catalog", top.manifest.name)} tabIndex={-1} aria-hidden>
@@ -64,7 +64,8 @@ export function Catalog() {
           </div>
         </article>
       )}
-      {data && (
+      {data && !data.apps.length && <p className="mute">The catalog is empty on this server.</p>}
+      {!!data?.apps.length && (
         <section>
           <h2>In the catalog</h2>
           <div className="shelf">

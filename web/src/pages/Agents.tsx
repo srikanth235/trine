@@ -2,7 +2,7 @@ import { useState } from "react";
 import { ask, type Agent } from "../api";
 import { glyphs } from "../art";
 import { refresh, useAsk, useTrine } from "../state";
-import { Button, Command, Field, Glyph, Input, Problem, Question, Tell } from "../ui";
+import { Button, Command, Field, Glyph, Input, Problem, Question, Tell, Says } from "../ui";
 import { when } from "../words";
 
 const kinds = [
@@ -38,7 +38,7 @@ export function Agents() {
         </div>
       </section>
       {made && <Connect {...made} done={() => setMade(null)} />}
-      {error && <p>{error.message}</p>}
+      {error && <p><Says>{error.message}</Says></p>}
       {data && data.agents.length > 0 && (
         <section className="narrow">
           <h2>Connected</h2>
@@ -76,8 +76,8 @@ function Add({ first, added }: { first: boolean; added: (made: { name: string; t
           e.preventDefault();
           setError("");
           try {
-            const { token } = await ask("add_agent", { name: name.trim() });
-            added({ name: name.trim(), token });
+            const { token } = await ask("add_agent", { name });
+            added({ name, token });
             setName("");
             refresh();
           } catch (e) {
@@ -86,11 +86,11 @@ function Add({ first, added }: { first: boolean; added: (made: { name: string; t
         }}
       >
         <Field label="Name" hint="You’ll see it next to everything the agent does.">
-          <Input required maxLength={32} placeholder="claude-laptop" value={name} onChange={(e) => setName(e.target.value)} />
+          <Input required maxLength={32} placeholder="study-laptop" value={name} onChange={(e) => setName(e.target.value.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^[-0-9]+/, ""))} />
         </Field>
         <Problem>{error}</Problem>
         <div>
-          <Button type="submit" kind="primary" disabled={!name.trim()}>
+          <Button type="submit" kind="primary" disabled={!name}>
             Connect
           </Button>
         </div>
