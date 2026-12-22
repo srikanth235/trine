@@ -7,7 +7,7 @@ use crate::{
     auth,
     engine::{Engine, Held, lock},
     now,
-    policy::{Plan, Target},
+    policy::{self, Plan, Target},
     record::{App, Held as Secret, Saved, copy_id},
     store::Hidden,
     watch::{Seen, watch},
@@ -246,7 +246,7 @@ impl Engine {
                     id,
                     &format!(
                         "Note: the image of `{service}` keeps data in {}, which isn't in `data`. It is lost at each restart.",
-                        lost.join(", ")
+                        policy::list(&lost)
                     ),
                 );
             }
