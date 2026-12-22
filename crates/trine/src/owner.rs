@@ -15,7 +15,7 @@ use std::{
     time::Duration,
 };
 use trine_core::{
-    api::{Reply, Request, State},
+    api::{Reply, Request, SendTo, State},
     paths::Paths,
 };
 
@@ -41,6 +41,7 @@ pub fn run(command: &Command, args: &Args) -> Result {
     // Find mistakes before asking for the password.
     let request = match command.name {
         "agent" => Some(agent(args)?),
+        "messages" => Some(messages(args)?),
         "wake" if args.has("test") => Some(Request::WakeTest),
         "wake" => return Err(Problem::Usage("Add --test.".into())),
         "reject" => Some(Request::Reject {
@@ -75,12 +76,26 @@ fn agent(args: &Args) -> Result<Request> {
     let name = args.words.get(1).cloned();
     match (args.words[0].as_str(), name) {
         ("add", Some(name)) => Ok(Request::AddAgent { name }),
-        ("remove", Some(name)) => Ok(Request::RemoveAgent { name }),
+        ("remove", Some(name)) => Ok(match name.strip_prefix('@') {
+            Some(user) => Request::RemoveAccount { user: user.into() },
+            None => Request::RemoveAgent { name },
+        }),
         ("list", None) => Ok(Request::Agents),
         _ => Err(Problem::Usage(
             "Say `add NAME`, `list` or `remove NAME`.".into(),
         )),
     }
+}
+fn messages(args: &Args) -> Result<Request> {
+    let words: Vec<_> = args.words.iter().map(String::as_str).collect();
+    let to = match words[..] {
+        [] => return Ok(Request::Messages),
+        ["new"] => SendTo::New,
+        ["to", url] => SendTo::Url(url.into()),
+        ["off"] => SendTo::Nowhere,
+        _ => return Err(Problem::Usage("Say `new`, `to URL` or `off`.".into())),
+    };
+    Ok(Request::SendMessages { to })
 }
 fn test(client: &Client, json: bool) -> Result {
     client.send(Request::WakeTest)?;
@@ -97,15 +112,22 @@ fn send(client: &Client, request: Request, save: Option<File>, json: bool) -> Re
     let reply = client.send(request)?;
     if let (Reply::Token { token }, Some(mut file)) = (&reply, save) {
         writeln!(file, "{token}").map_err(|e| internal(format!("Couldn't save the token: {e}")))?;
-        print("Saved. An agent that runs as you can use `trine` now.");
+        print("Saved. An agent that runs as you can use `trine` now, with TRINE_URL set.");
     } else if json {
         print_json(&reply);
     } else {
         print(&match &reply {
             Reply::Token { token } => format!(
-                "{token}\n\nThis is the only time it is shown. Put it in ~/.config/trine/token where the agent runs, readable only by that user."
+                "{token}\n\nThis is the only time it is shown. Put it in ~/.config/trine/token on the computer the agent runs on, readable only by that user."
             ),
-            Reply::Agents { agents } => show::agents(agents),
+            Reply::Agents { agents, accounts } => show::agents(agents, accounts),
+            Reply::Messages { url: None } => {
+                "No messages are sent. To start: trine messages new".into()
+            }
+            Reply::Messages { url: Some(url) } => format!(
+                "{}\n\nMessages go here. In the ntfy app on your phone, subscribe to this topic and server.\nKeep it to yourself: whoever knows it can read the codes that approve changes.",
+                show::clean(url)
+            ),
             Reply::Change(change) => show::change(change),
             Reply::Done => "Done.".into(),
             _ => return Err(unexpected().into()),
@@ -183,7 +205,9 @@ fn set_up(terminal: &mut Terminal, json: bool) -> Result {
     if json {
         print_json(&Reply::Done);
     } else {
-        print("The password is set. To let an agent in: trine agent add NAME --save");
+        print(
+            "The password is set. To connect your agents, as the user they run as: trine connect-agents",
+        );
     }
     Ok(ExitCode::SUCCESS)
 }
@@ -213,7 +237,7 @@ fn restore_box(terminal: &mut Terminal, json: bool) -> Result {
     }
     result
 }
-fn sign_in(terminal: &mut Terminal) -> Result<Client> {
+pub fn sign_in(terminal: &mut Terminal) -> Result<Client> {
     let password = terminal.ask_hidden("Your Trine password: ")?;
     match Client::nobody().send(Request::SignIn { password })? {
         Reply::Token { token } => Ok(Client::nobody().with(token)),
@@ -221,12 +245,12 @@ fn sign_in(terminal: &mut Terminal) -> Result<Client> {
     }
 }
 
-struct Terminal {
+pub struct Terminal {
     read: BufReader<File>,
     write: File,
 }
 impl Terminal {
-    fn open() -> Result<Self> {
+    pub fn open() -> Result<Self> {
         let no = || {
             Problem::Failed(internal(
                 "Only the owner can do this, by hand, in a terminal or in the dashboard. An agent can't: ask the owner.".into(),
@@ -243,10 +267,10 @@ impl Terminal {
         let read = BufReader::new(write.try_clone().map_err(|_| no())?);
         Ok(Self { read, write })
     }
-    fn say(&mut self, text: &str) {
+    pub fn say(&mut self, text: &str) {
         let _ = self.write.write_all(text.as_bytes());
     }
-    fn ask(&mut self, question: &str) -> Result<String> {
+    pub fn ask(&mut self, question: &str) -> Result<String> {
         self.say(question);
         let mut line = String::new();
         let read = self.read.read_line(&mut line);

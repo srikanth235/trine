@@ -76,7 +76,14 @@ impl Api {
                 );
             }
         };
-        match timeout(ENGINE, self.ask(&Envelope { token, request })).await {
+        // Never with a name: this process would then be let in as the box's user that it runs as,
+        // and with it everyone who reaches it.
+        let envelope = Envelope {
+            token,
+            agent: None,
+            request,
+        };
+        match timeout(ENGINE, self.ask(&envelope)).await {
             Ok(Ok((status, line))) => json(status, line),
             Ok(Err(_)) => refuse(
                 StatusCode::SERVICE_UNAVAILABLE,

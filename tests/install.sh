@@ -98,17 +98,31 @@ token=$(ask "{\"op\":\"set_up\",\"code\":\"$code\",\"password\":\"$password\"}" 
 token=$(ask "{\"op\":\"sign_in\",\"password\":\"$password\"}" | field token)
 ask '{"op":"status"}' | field reply
 
-step "add an agent"
-python3 terminal.py "$password" trine agent add tester --save
+step "connect the agents of a user"
+useradd -m ana
+mkdir -p /home/ana/.local/bin
+# Stands in for Claude Code: it writes down the server that it is given.
+printf '#!/bin/sh\necho "$@" >>~/asked\n' >/home/ana/.local/bin/claude
+chmod 755 /home/ana/.local/bin/claude
+cp web.toml terminal.py /home/ana/
+chown -R ana: /home/ana
+# From here on `trine` is what ana's agents run, without a token.
+as_ana() { runuser -u ana -- env HOME=/home/ana "$@"; }
+trine() { as_ana trine "$@"; }
+no trine status
+as_ana python3 /home/ana/terminal.py "$password" trine connect-agents claude
+grep -qx "mcp add --scope user trine -- /usr/bin/trine mcp --as claude" /home/ana/asked
 trine status
-trine skill install claude
-test -f ~/.claude/skills/trine/SKILL.md
+# Root isn't let in with ana, and neither is who asks over the network.
+no command trine status
+no curl -fsS -d '{"op":"status","agent":"claude"}' http://localhost:7474/api
 # It stops when its input ends, so the input stays open for the answer.
-(echo '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'; sleep 3) | trine mcp >mcp.out
-grep -q '"status"' mcp.out
+(echo '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"status"}}'; sleep 3) | trine mcp --as claude >mcp.out
+grep -q '"claude@ana"' mcp.out
 
 step "install an app"
 cp pulled/state/images/* /var/lib/trine/images/
+cd /home/ana
 follow trine apply web.toml --why "To try the box"
 healthy
 pid=$(process)
@@ -161,7 +175,6 @@ test "$(starts)" = "$((before + 1))"
 pid=$(process)
 
 step "the engine can start the owner's agent, under its sandbox"
-useradd -m ana
 printf '[wake]\nuser = "ana"\ncommand = ["/bin/true"]\n' >>/etc/trine/config.toml
 systemctl restart trine-engine
 sleep 3
@@ -173,6 +186,7 @@ healthy
 pid=$(process)
 
 step "install the same package again"
+cd "$OLDPWD"
 apt-get install -y --reinstall -o Dpkg::Options::=--force-confold ./trine-amd64.deb >apt.out 2>&1 || { cat apt.out; false; }
 sleep 3
 healthy
@@ -181,8 +195,8 @@ trine status
 token=$(ask "{\"op\":\"sign_in\",\"password\":\"$password\"}" | field token)
 
 step "doctor finds nothing broken"
-trine doctor --json >doctor.json || { cat doctor.json; false; }
-trine doctor
+command trine doctor --json >doctor.json || { cat doctor.json; false; }
+command trine doctor
 
 step "remove keeps the data, purge deletes it"
 apt-get remove -y trine >apt.out 2>&1 || { cat apt.out; false; }

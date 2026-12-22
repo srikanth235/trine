@@ -65,7 +65,7 @@ fn start(job: &Job, token_file: &Path, folder: &Path) -> Result<(bool, String), 
     let mut command = command(job, &trine, &tools_env, folder)?;
     command
         .current_dir(folder)
-        .env("PATH", path())
+        .env("PATH", crate::agents::search_path())
         .env("TRINE_TOKEN_FILE", token_file)
         .env_remove("TRINE_TOKEN")
         .env_remove("TRINE_URL")
@@ -105,16 +105,6 @@ fn last_words(said: &str) -> String {
     let last = said.trim_end().rsplit("\n\n").next().unwrap_or_default();
     tail(last.trim(), WORDS)
 }
-/// Where the tools' installers put them, before the usual folders.
-fn path() -> String {
-    let home = env::var("HOME").unwrap_or_default();
-    let mine = [".local/bin", ".npm-global/bin", ".bun/bin", ".opencode/bin"]
-        .map(|folder| format!("{home}/{folder}"))
-        .join(":");
-    let usual = env::var("PATH").unwrap_or_else(|_| "/usr/local/bin:/usr/bin:/bin".into());
-    format!("{mine}:{usual}")
-}
-
 /// How each tool is run without anyone watching, with Trine's MCP tools as its only tools. None of
 /// them gets a shell or can read or write files.
 fn command(

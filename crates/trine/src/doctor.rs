@@ -365,6 +365,7 @@ fn engine(socket: &Path) -> Check {
         stream.set_read_timeout(Some(Duration::from_secs(10)))?;
         let ask = Envelope {
             token: String::new(),
+            agent: None,
             request: Request::Status,
         };
         writeln!(stream, "{}", serde_json::to_string(&ask)?)?;

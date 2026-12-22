@@ -16,12 +16,11 @@
 #[backup]
 #to = "/mnt/usb/trine"
 
-# Start your agent when restarting doesn't cure a problem, and send yourself messages. Then try it:
+# Start your agent when restarting doesn't cure a problem. Then try it:
 # trine wake --test. See `trine wake --help`.
 #[wake]
 #user = "ana"       # an ordinary user, signed in to the tool. Never root
 #run = "claude"     # or "opencode" or "pi"
 
-# Every user of this box can read this file. Who knows the address can send you messages too.
-#[notify]
-#url = "https://ntfy.sh/a-long-name-nobody-guesses"
+# Messages on your phone aren't set up here, where every user can read the address, but on the
+# dashboard's Agents page or with `trine messages new`.

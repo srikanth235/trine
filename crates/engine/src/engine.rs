@@ -2,11 +2,13 @@
 //! fine alone and wrong together.
 use crate::{
     auth::{self, Attempts},
-    catalog, now,
+    catalog,
+    codes::{Codes, new_address, print_of},
+    now,
     outside::Outside,
     policy::{self, Past, Plan, Target, World},
     record::{App, Saved, copy_id},
-    store::{Hidden, Store},
+    store::{Hidden, Store, account_of},
     text::{Redactor, clean},
     wake::Memory,
     watch::Seen,
@@ -19,7 +21,7 @@ use std::{
 use trine_core::{
     api::{
         self, Action, Actor, AppDetail, CatalogEntry, Change, Code, Envelope, Failure, Health,
-        LogLine, Reply, Request, State, Status, Step,
+        LogLine, Reply, Request, SendTo, State, Status, Step,
     },
     config::Config,
     config::is_address,
@@ -124,6 +126,8 @@ pub(crate) struct Engine {
     pub(crate) outside: Arc<dyn Outside>,
     /// What `wake` remembers.
     pub(crate) memory: Mutex<Memory>,
+    /// Nothing else is locked while this is, so it can be taken at any time.
+    pub(crate) codes: Mutex<Codes>,
     /// Whether messages are being sent.
     pub(crate) sending: AtomicBool,
 }
@@ -184,6 +188,7 @@ impl Engine {
     ) -> Arc<Self> {
         Arc::new(Self {
             memory: Mutex::new(Memory::load(&store)),
+            codes: Mutex::new(Codes::load(&store)),
             sending: AtomicBool::new(false),
             outside,
             store,
@@ -209,16 +214,25 @@ impl Engine {
         })
     }
     fn answer(self: &Arc<Self>, envelope: Envelope, from: u32) -> Answer {
-        let Envelope { token, request } = envelope;
+        let Envelope {
+            token,
+            agent,
+            request,
+        } = envelope;
         match request {
             Request::SignIn { password } => return self.sign_in(&password, from),
             Request::SetUp { code, password } => return self.set_up(&code, &password, from),
             _ => {}
         }
-        let Some(you) = auth::who(&self.store, &token).map_err(internal)? else {
+        let Some(you) = auth::who(&self.store, &token, agent.as_deref(), from).map_err(internal)?
+        else {
             return fail(
                 Code::SignIn,
-                "This needs a token. The owner signs in with the password; an agent uses the token the owner made for it.",
+                if token.is_empty() && agent.is_some() {
+                    "Trine doesn't know the user that this runs as."
+                } else {
+                    "This needs a token. The owner signs in with the password; an agent uses the token the owner made for it."
+                },
             );
         };
         let owners = matches!(
@@ -229,6 +243,10 @@ impl Engine {
                 | Request::Agents
                 | Request::AddAgent { .. }
                 | Request::RemoveAgent { .. }
+                | Request::LetIn
+                | Request::RemoveAccount { .. }
+                | Request::Messages
+                | Request::SendMessages { .. }
                 | Request::SignOut
                 | Request::BackupPassword
                 | Request::SavedBackupPassword
@@ -261,15 +279,33 @@ impl Engine {
             }
             Request::Propose { action, reason } => self.propose(you, action, &reason),
             Request::Undo { id, reason } => self.undo(you, id, &reason),
-            Request::Approve { id, secrets } => self.approve(id, secrets),
+            Request::Approve { id, secrets } => self.approve(id, secrets, None),
+            Request::ApproveWithCode { id, code } => {
+                self.waiting(id)?;
+                let seen = self.check_code(id, &code)?;
+                self.approve(id, BTreeMap::new(), Some(&seen))
+            }
             Request::Reject { id, reason } => self.reject(id, &reason),
             Request::Reveal { app, secret } => self.reveal(&app, &secret),
             Request::Agents => {
                 let agents = self.store.agents().map_err(internal)?;
-                Ok(Reply::Agents { agents })
+                let accounts = self.store.accounts().map_err(internal)?;
+                Ok(Reply::Agents { agents, accounts })
             }
             Request::AddAgent { name } => self.add_agent(&name),
             Request::RemoveAgent { name } => self.remove_agent(&name),
+            // From the web server, this would let in everyone who reaches it.
+            Request::LetIn if agent.is_none() => fail(
+                Code::Invalid,
+                "Run `trine connect-agents` on the server, as the user your agents run as.",
+            ),
+            Request::LetIn => self.let_in(from),
+            Request::RemoveAccount { user } => self.remove_account(&user),
+            Request::Messages => {
+                let url = self.address().map_err(internal)?;
+                Ok(Reply::Messages { url })
+            }
+            Request::SendMessages { to } => self.send_messages_to(to),
             Request::SignOut => {
                 self.store
                     .end_session(&auth::hash(&token))
@@ -396,12 +432,65 @@ impl Engine {
                 format!("There is no agent called \"{}\".", clean(name, 40)),
             );
         }
+        self.turn_down_all_of(name)
+    }
+    /// `name` may also be `@ana`, for all agents of that account.
+    fn turn_down_all_of(&self, name: &str) -> Answer {
         let agent = Actor::Agent { name: name.into() };
         for change in self.waiting_of(&agent).map_err(internal)? {
             self.turn_down(change.id, "Its agent was removed.")
                 .map_err(internal)?;
         }
         Ok(Reply::Done)
+    }
+    fn let_in(&self, uid: u32) -> Answer {
+        if uid == 0 && !self.simulated {
+            return fail(
+                Code::Invalid,
+                "Agents don't run as root. Do this as the user yours run as, without sudo.",
+            );
+        }
+        let Some(user) = auth::user_name(uid) else {
+            return fail(Code::Invalid, "The user you run as has no name here.");
+        };
+        self.store
+            .put_account(&user, uid, now())
+            .map_err(internal)?;
+        Ok(Reply::Done)
+    }
+    fn remove_account(&self, user: &str) -> Answer {
+        let _busy = lock(&self.busy);
+        if !self.store.remove_account(user).map_err(internal)? {
+            return fail(
+                Code::NotFound,
+                format!("Agents of \"{}\" weren't let in.", clean(user, 40)),
+            );
+        }
+        self.turn_down_all_of(&format!("@{user}"))
+    }
+    fn send_messages_to(self: &Arc<Self>, to: SendTo) -> Answer {
+        let url = match to {
+            SendTo::Nowhere => None,
+            SendTo::New => Some(new_address().map_err(internal)?),
+            SendTo::Url(url) => {
+                let url = url.trim().to_owned();
+                let host = url
+                    .strip_prefix("https://")
+                    .or_else(|| url.strip_prefix("http://"));
+                if host.is_none_or(|h| h.is_empty() || h.starts_with('/'))
+                    || url.len() > 1000
+                    || !url.bytes().all(|b| b.is_ascii_graphic())
+                {
+                    return fail(
+                        Code::Invalid,
+                        "The address must look like https://ntfy.sh/a-long-name-nobody-guesses.",
+                    );
+                }
+                Some(url)
+            }
+        };
+        self.change_address(url.as_deref()).map_err(internal)?;
+        Ok(Reply::Messages { url })
     }
 
     // What is there.
@@ -594,6 +683,7 @@ impl Engine {
         for change in &mut changes {
             let app = change.app.as_ref().and_then(|name| apps.get(name));
             change.can_undo = can_undo(change, app);
+            change.code = self.takes_code(change)?;
         }
         Ok(changes)
     }
@@ -845,6 +935,7 @@ impl Engine {
             undoes,
             undone_by: None,
             can_undo: false,
+            code: false,
         };
         let replaced = if waits {
             self.make_room(&change)?
@@ -870,9 +961,9 @@ impl Engine {
     /// agent has too many others.
     fn make_room(&self, new: &Change) -> Result<Vec<u64>, Failure> {
         let waiting = self.waiting_of(&new.by).map_err(internal)?;
-        let (same, others): (Vec<_>, Vec<_>) = waiting
-            .into_iter()
-            .partition(|c| c.app == new.app && c.action.kind() == new.action.kind());
+        let (same, others): (Vec<_>, Vec<_>) = waiting.into_iter().partition(|c| {
+            c.by == new.by && c.app == new.app && c.action.kind() == new.action.kind()
+        });
         if new.by != Actor::Owner && others.len() >= WAITING_PER_AGENT {
             return fail(
                 Code::Invalid,
@@ -883,9 +974,15 @@ impl Engine {
         }
         Ok(same.iter().map(|c| c.id).collect())
     }
+    /// Those of an account's other agents too.
     fn waiting_of(&self, by: &Actor) -> Result<Vec<Change>, String> {
+        let account = |by: &Actor| match by {
+            Actor::Agent { name } => account_of(name).to_owned(),
+            _ => String::new(),
+        };
+        let mine = account(by);
         let mut waiting = self.store.changes_in(State::Waiting)?;
-        waiting.retain(|c| c.by == *by);
+        waiting.retain(|c| c.by == *by || !mine.is_empty() && account(&c.by) == mine);
         Ok(waiting)
     }
     fn turn_down(&self, id: u64, why: &str) -> Result<(), String> {
@@ -955,9 +1052,21 @@ impl Engine {
     }
     /// Begins a waiting change, if it still does what the owner saw. Otherwise it is updated and
     /// goes on waiting.
-    fn approve(self: &Arc<Self>, id: u64, given: BTreeMap<String, String>) -> Answer {
+    /// With a code, `seen` is what the change was in the message.
+    fn approve(
+        self: &Arc<Self>,
+        id: u64,
+        given: BTreeMap<String, String>,
+        seen: Option<&str>,
+    ) -> Answer {
         let mut busy = lock(&self.busy);
         let (change, hidden) = self.waiting(id)?;
+        if seen.is_some_and(|seen| *seen != print_of(&change)) {
+            return fail(
+                Code::Invalid,
+                "The change isn't what it was when the owner got that code. They get a new message about it.",
+            );
+        }
         free(&busy, change.app.as_deref().unwrap_or_default())?;
         let mut plan = match change.undoes {
             Some(past) => self.plan_undo(&busy, past, &change.by),
@@ -977,7 +1086,7 @@ impl Engine {
             ..e
         })?;
         // How many changes there were lately was settled when it was proposed.
-        let seen = &change.preview;
+        let shown = &change.preview;
         let new = &plan.preview;
         // The data to erase must be the data that the owner had in mind.
         let last = |app: Option<&App>| app.map(|app| app.last);
@@ -985,11 +1094,11 @@ impl Engine {
         let other = matches!(plan.target, Target::Erased)
             && last(hidden.before.as_ref()) != last(current.as_ref());
         let grew = other
-            || new.effects.iter().any(|e| !seen.effects.contains(e))
+            || new.effects.iter().any(|e| !shown.effects.contains(e))
             || new.needs_approval.iter().any(|n| {
-                !seen.needs_approval.contains(n) && !n.starts_with("Agents changed this app")
+                !shown.needs_approval.contains(n) && !n.starts_with("Agents changed this app")
             })
-            || new.asks != seen.asks;
+            || new.asks != shown.asks;
         if grew {
             let step = self.step("The app changed since this was proposed, so it now does something else. Look at it again.");
             self.store
@@ -1030,8 +1139,10 @@ impl Engine {
                 target.secrets.insert(name.clone(), held);
             }
         }
+        let step = seen.map(|_| self.step("The owner approved it with the code from their phone."));
         self.store
             .edit_change(id, |change, hidden| {
+                change.steps.extend(step);
                 change.state = State::Running;
                 change.preview = plan.preview.clone();
                 hidden.before = current;

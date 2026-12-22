@@ -163,6 +163,8 @@ fn post(url: &str, message: &Message) -> Result<(), String> {
         Ok(reply) if reply.status().is_success() => Ok(()),
         Ok(reply) => Err(format!("The server answered {}.", reply.status().as_u16())),
         Err(ureq::Error::StatusCode(code)) => Err(format!("The server answered {code}.")),
-        Err(_) => Err("There was no answer. Check `notify.url` and the box's network.".into()),
+        Err(_) => {
+            Err("There was no answer. Check the address for messages and the box's network.".into())
+        }
     }
 }

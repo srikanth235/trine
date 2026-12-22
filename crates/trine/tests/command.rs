@@ -17,7 +17,7 @@ fn change(state: &str) -> Value {
         "action": {"do": "restart", "app": "notes"}, "reason": "It hangs",
         "preview": {"effects": ["Restarts notes."], "needs_approval": [], "undoable": false, "asks": {}},
         "before": null, "state": state, "steps": [{"at": 100, "text": "Stopped"}],
-        "created": 90, "finished": null, "undoes": null, "undone_by": null, "can_undo": false,
+        "created": 90, "finished": null, "undoes": null, "undone_by": null, "can_undo": false, "code": false,
     })
 }
 fn engine(answer: impl Fn(Value) -> Value + Send + 'static) -> (Folder, PathBuf) {
@@ -174,19 +174,47 @@ fn a_new_agent_token_is_saved_for_this_user_only() {
     assert!(exit == 1 && screen.contains("already"), "{screen}");
 }
 #[test]
-fn the_token_comes_from_a_file_that_others_should_not_read() {
-    let (folder, socket) = engine(
-        |ask| json!({"reply": "error", "code": "sign_in", "message": format!("Got {}.", ask["token"])}),
-    );
+fn the_saved_token_is_for_another_computer_and_others_should_not_read_it() {
+    let (folder, socket) = engine(|ask| {
+        assert_eq!(
+            (&ask["token"], &ask["agent"]),
+            (&json!(""), &json!("shell"))
+        );
+        json!({"reply": "error", "code": "sign_in", "message": "Who?"})
+    });
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            let mut ask = [0; 4096];
+            let n = stream.read(&mut ask).unwrap();
+            let ask = String::from_utf8_lossy(&ask[..n]).to_lowercase();
+            assert!(ask.contains("authorization: bearer from-file"), "{ask}");
+            let body = r#"{"reply":"error","code":"sign_in","message":"Who?"}"#;
+            let head = format!("Content-Length: {}\r\nConnection: close", body.len());
+            write!(stream, "HTTP/1.1 401 No\r\n{head}\r\n\r\n{body}").unwrap();
+        }
+    });
     fs::create_dir_all(folder.0.join(".config/trine")).unwrap();
     let file = folder.write(".config/trine/token", "from-file\n");
-    let run = || said(trine(&socket, "").arg("status").output().unwrap()).2;
+    let here = || {
+        let mut command = trine(&socket, "");
+        command
+            .arg("status")
+            .env_remove("CLAUDECODE")
+            .env_remove("AI_AGENT");
+        command
+    };
+    let run = || said(here().env("TRINE_URL", &url).output().unwrap()).2;
     fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
     let err = run();
-    assert!(err.contains("chmod 600") && err.contains("from-file"));
+    assert!(err.contains("chmod 600"), "{err}");
     assert!(err.contains("trine agent add"), "{err}");
     fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
     assert!(!run().contains("chmod"));
+    let err = said(here().output().unwrap()).2;
+    assert!(err.contains("trine connect-agents"), "{err}");
 }
 #[test]
 fn over_http_the_token_is_a_header() {
@@ -262,13 +290,107 @@ fn mcp_mistakes_are_told_so_that_a_model_can_correct_them() {
     let (error, text, data) = mcp.call("run", json!({"app": "x", "do": "stop", "why": "Asked"}));
     assert!(!error && text.contains("`wait` with id 7"), "{text}");
     assert_eq!(data["state"], "waiting");
-    let unknown = mcp.ask("tools/call", json!({"name": "approve", "arguments": {}}));
+    let unknown = mcp.ask("tools/call", json!({"name": "reject", "arguments": {}}));
     assert_eq!(unknown["error"]["code"], -32602);
     let unknown = mcp.ask("resources/list", json!({}));
     assert_eq!(unknown["error"]["code"], -32601);
     mcp.end();
 }
 
+#[test]
+fn a_code_from_the_owner_approves_over_mcp_and_in_a_shell() {
+    let (_folder, socket) = engine(|ask| {
+        let request = &ask["request"];
+        match request["op"].as_str().unwrap() {
+            "propose" => {
+                let mut waiting = change("waiting");
+                waiting["code"] = true.into();
+                waiting
+            }
+            "approve_with_code" => {
+                assert_eq!(
+                    (&request["id"], &request["code"]),
+                    (&json!(7), &json!("482 913"))
+                );
+                change("done")
+            }
+            _ => json!({"reply": "error", "code": "not_found", "message": "No."}),
+        }
+    });
+    let mut mcp = Mcp::start(trine(&socket, "t"));
+    let (_, text, _) = mcp.call("run", json!({"app": "x", "do": "stop", "why": "Asked"}));
+    assert!(text.contains("`approve` with id 7"), "{text}");
+    let (error, _, data) = mcp.call("approve", json!({"id": 7, "code": "482 913"}));
+    assert!(!error && data["state"] == "done");
+    let (_, text, _) = mcp.call("guide", json!({"topic": "app_files"}));
+    assert!(text.contains("[services."), "{text}");
+    assert!(mcp.call("guide", json!({"topic": "x"})).0);
+    mcp.end();
+    let run = |args: &[&str]| said(trine(&socket, "t").args(args).output().unwrap());
+    let (exit, out, _) = run(&["restart", "notes", "--why", "It hangs"]);
+    assert!(exit == 3 && out.contains("trine approve 7 --code"), "{out}");
+    assert_eq!(run(&["approve", "7", "--code", "482 913"]).0, 0);
+}
+#[test]
+fn connecting_agents_asks_once_and_uses_their_own_commands() {
+    let known = std::sync::Mutex::new(false);
+    let (folder, socket) = engine(move |ask| {
+        let mut known = known.lock().unwrap();
+        match ask["request"]["op"].as_str().unwrap() {
+            "status" if !*known => json!({"reply": "error", "code": "sign_in", "message": "Who?"}),
+            "sign_in" => json!({"reply": "token", "token": "owner"}),
+            "let_in" => {
+                assert_eq!(ask["token"], "owner");
+                *known = true;
+                json!({"reply": "done"})
+            }
+            _ => json!({"reply": "done"}),
+        }
+    });
+    let bin = folder.0.join(".local/bin");
+    fs::create_dir_all(&bin).unwrap();
+    let program = |name: &str, text: &str| {
+        let path = bin.join(name);
+        fs::write(&path, format!("#!/bin/sh\n{text}\n")).unwrap();
+        fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    let log = folder.0.join("log");
+    let note = format!("echo \"$(basename $0) $*\" >> {}", log.display());
+    program("claude", &note);
+    program("codex", &note);
+    let connect = |args: &[&str]| {
+        let mut command = trine(&socket, "");
+        command.arg("connect-agents").args(args);
+        command.env("PATH", "/usr/bin:/bin");
+        command
+    };
+    // An agent can't let itself in.
+    let (exit, _, err) = said(connect(&["claude"]).output().unwrap());
+    assert!(exit == 1 && err.contains("only the owner"), "{err}");
+    assert!(!log.exists());
+    let (exit, screen) = in_terminal(connect(&[]), &[("[Y/n] ", ""), ("password: ", "x")]);
+    assert_eq!(exit, 0, "{screen}");
+    assert!(screen.contains("Found Claude Code, Codex."), "{screen}");
+    let server = format!(
+        "-- env TRINE_SOCKET={} {} mcp --as",
+        socket.display(),
+        env!("CARGO_BIN_EXE_trine")
+    );
+    assert_eq!(
+        fs::read_to_string(&log).unwrap(),
+        format!(
+            "claude mcp remove --scope user trine\nclaude mcp add --scope user trine {server} claude\ncodex mcp add trine {server} codex\n"
+        )
+    );
+    // Now it is let in, so this needs no owner. One that fails doesn't stop the others.
+    program("claude", "echo broken >&2; exit 1");
+    let (exit, out, err) = said(connect(&["claude", "codex"]).output().unwrap());
+    assert!(exit == 1 && out.contains("Codex: connected."), "{out}");
+    assert!(err.contains("Claude Code: couldn't") && err.contains("broken"));
+    let (exit, _, err) = said(connect(&["pi"]).output().unwrap());
+    assert!(exit == 1 && err.contains("Pi isn't here"), "{err}");
+    assert_eq!(said(connect(&["vim"]).output().unwrap()).0, 2);
+}
 #[test]
 fn doctor_looks_without_rights_and_without_a_token() {
     let folder = Folder::new();

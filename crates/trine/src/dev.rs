@@ -11,7 +11,7 @@ use std::{
 };
 use trine_core::{
     api::{Action, Change, Envelope, Fault, Reply, Request, State},
-    config::{Backup, Config, Notify, Wake},
+    config::{Backup, Config, Wake},
     paths::Paths,
 };
 use trine_engine::simulated::Simulated;
@@ -114,14 +114,13 @@ fn serve(dir: &Path, options: Options) -> Result<(), String> {
         listen: ([127, 0, 0, 1], port).into(),
         url: format!("http://localhost:{port}"),
         wake: pretend,
-        notify: options.notify.map(|url| Notify { url }),
         backup: Some(Backup {
             to: backup.to_string_lossy().into_owned(),
             credentials: None,
         }),
     };
     let pages = options.pages;
-    let access = trine_engine::prepare_dev(&paths)?;
+    let access = trine_engine::prepare_dev(&paths, options.notify.as_deref())?;
 
     // Whatever comes first ends all of it: a signal, or a part that gives up.
     let (end, ended) = mpsc::channel();
@@ -147,8 +146,11 @@ fn serve(dir: &Path, options: Options) -> Result<(), String> {
             println!(
                 "Trine runs on a pretend machine. Ctrl+C ends it.\n\n  \
                  Dashboard  {url}\n  Password   {password}\n\n\
-                 For the `trine` command, or an agent that uses it:\n\n  \
+                 To connect your own agents to it:\n\n  \
+                 TRINE_SOCKET={socket} trine connect-agents\n\n\
+                 For the `trine` command, as an agent with a token:\n\n  \
                  export TRINE_URL={url} TRINE_TOKEN={token}\n",
+                socket = paths.engine().display(),
                 url = config.url,
                 password = access.password,
                 token = access.agent_token,
@@ -200,6 +202,7 @@ impl Caller<'_> {
     fn ask(&self, request: Request) -> Result<Reply, String> {
         let envelope = Envelope {
             token: self.token.clone(),
+            agent: None,
             request,
         };
         let mut line = serde_json::to_string(&envelope).map_err(|e| e.to_string())?;

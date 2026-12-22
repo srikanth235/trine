@@ -373,7 +373,14 @@ fn guessing_the_password_gets_slow() {
             password: password.into(),
         };
         let token = String::new();
-        home.engine.handle(Envelope { token, request }, from)
+        home.engine.handle(
+            Envelope {
+                token,
+                agent: None,
+                request,
+            },
+            from,
+        )
     };
     for _ in 0..5 {
         assert_eq!(error(sign_in("wrong", 7)).1, "That isn't the password.");

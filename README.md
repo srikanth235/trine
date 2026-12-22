@@ -1,7 +1,7 @@
 # Trine
 
 Trine turns a Linux box into a home server that your AI agent looks after. You ask the agent you
-already use, such as Claude Code, OpenCode or Pi, to install, update or fix an app. Trine is what
+already use, such as Claude Code, Codex, OpenCode or Pi, to install, update or fix an app. Trine is what
 makes that safe, and it keeps the apps running when no agent is around.
 
 It is for people who want to self-host and would rather not be the system administrator.
@@ -16,7 +16,9 @@ upgrade. Don't keep data on it that you can't lose.
 - Every change is on record, with who did it and why. An app that is unwell after a change is put
   back, data included.
 - What can't be undone, or lets an app reach further than before, waits until you approve it in the
-  dashboard. An agent can't approve its own work.
+  dashboard, or with a code from your phone. An agent can't approve its own work.
+- Your agents get Trine's tools over MCP, with one command and no token. So you can also ask from
+  the phone app of the agent you use.
 
 ## What it protects against, and what it doesn't
 
@@ -29,7 +31,8 @@ It does not protect against:
 
 - **An agent with root.** If your agent runs on the box as a user who can `sudo` without a password,
   or as root, it can do anything, and none of the above holds. Give it a user without that.
-- **Anyone who knows your password.** Don't tell it to an agent or type it in a chat.
+- **Anyone who knows your password**, or the address your messages go to. Don't tell either to an
+  agent or type them in a chat.
 - **A flaw** in Linux, KVM or Trine itself that lets an app out of its virtual machine.
 - **What you allow.** An app you let reach the internet can send your data there.
 - **An agent reading an app's own data.** An agent chooses what an app without network access runs,
@@ -63,30 +66,39 @@ The installer checks the box, installs, and prints a link to set your password.
 1. On a box without a screen, open a tunnel from your laptop and leave it running:
    `ssh -N -L 7474:127.0.0.1:7474 you@box`
 2. Open the link from the installer and choose a password. Lost it? `sudo trine setup-code`.
-3. On the Agents page, connect your agent, as below.
+3. Connect your agents, as below.
 4. Ask it: "How is my Trine server doing?" Then: "Install Miniflux."
 5. Apps are at `http://NAME.localhost:7474`.
 
 If something is wrong, `trine doctor` says what and how to mend it.
 
-Two things are worth setting up after that, both in `/etc/trine/config.toml`: `[backup]`, to
+Two more things are worth setting up, both in `/etc/trine/config.toml`: `[backup]`, to
 another disk or place, and `[wake]`, which starts your agent when restarting doesn't cure a problem.
 Nothing is backed up until `[backup]` is set. The dashboard then shows the backup password: keep it
 somewhere other than the server. Without it a backup can't be read.
 
 ## Connect an agent
 
-The agent needs the `trine` command, a token and the skill that teaches it Trine. The dashboard's
-Agents page shows the steps. By hand, on the box, as the user your agent runs as:
+Install the agent on the box, and sign in to it. Then, as the user it runs as:
 
 ```sh
-trine agent add my-agent --save    # asks your password, keeps the token for this user
-trine skill install claude         # or opencode, or pi
+trine connect-agents
 ```
 
-Agents that speak MCP can use `trine mcp` as well:
-`claude mcp add --scope user trine -- trine mcp`. For an agent on another computer, see
+This finds Claude Code, Codex, OpenCode and Pi, asks your Trine password once, and adds Trine to each
+as an MCP server. There is no token to keep: Trine knows agents on the box by the user they run as.
+Start the agent again, and ask it something.
+
+Another agent that speaks MCP can run `trine mcp --as NAME`. For one on another computer, see
 [docs/access.md](docs/access.md#agents-on-another-computer).
+
+**From your phone.** Use the agent's own way to reach it from there, such as Remote Control in Claude
+Code. Trine itself stays on the box.
+
+**Approve from the chat.** Turn on messages on the dashboard's Agents page, or with
+`trine messages new`, and subscribe to the address in the [ntfy](https://ntfy.sh) app. When an agent
+wants something that needs you, your phone shows what, with a code for that one change. Type the code
+in the chat, and it goes ahead. Secrets are still typed in the dashboard only.
 
 ## Try it without a server
 
@@ -98,7 +110,7 @@ cargo build && (cd web && pnpm install && pnpm build)
 target/debug/trine dev --demo --pages web/dist
 ```
 
-It prints the address, the password and a token for an agent.
+It prints the address, the password, and how to connect your agents to it.
 
 ## Remove
 

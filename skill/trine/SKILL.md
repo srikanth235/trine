@@ -7,7 +7,7 @@ description: Look after the apps on a Trine home server with the `trine` command
 
 Trine runs each app in its own small VM, described by one file, `app.toml`.
 Every change is on record. An app that is unwell after a change is put back by itself, data included.
-What can't be undone, or lets an app reach further, waits until the owner approves it in the dashboard.
+What can't be undone, or lets an app reach further, waits until the owner approves it.
 
 Use the `trine` command, or the MCP tools with the same names (`run` starts, stops and restarts;
 `new_secret` is `secret --new`; `changes` with an id is `change ID`). Not Docker, not systemd, not files
@@ -57,10 +57,17 @@ for good, with `--backup` from the backup too, and needs the owner. Only erase w
 ## When the owner has to decide
 
 Exit code 3 means that nothing has happened yet. Tell the owner in one message: what you want to do, why, what it
-allows, and that they decide in the dashboard. Trine's reasons say "you" and mean the owner. Then stop. When they say that it is approved, run `trine wait ID`.
+allows, and how they decide. Trine's reasons say "you" and mean the owner. Then stop.
+
+- Trine's answer says when it sent a code to their phone. They type it in the chat if they agree. Then run
+  `trine approve ID --code CODE`, for that change only.
+- Otherwise they decide in the dashboard. When they say that it is approved, run `trine wait ID`.
+
+Either way:
 
 - Don't look for a way around it: no other image, no split changes, no `sudo`, no direct edits on the box.
-- Don't run `trine approve`, `reject`, `agent` or `set-up`. They are the owner's, and need their password.
+- Never guess a code, look for one, or ask where the messages go. Wrong ones shut this way for everyone.
+- Don't run `trine approve` without a code, `reject`, `agent`, `messages` or `set-up`. They are the owner's.
 - Never ask for a password, token or key in the chat, and never repeat one that you come across.
   Declare it as a secret with `about` and without `generate`: the dashboard then asks the owner.
 - To show the owner a generated password, point to the app's page in the dashboard. You can't see it.

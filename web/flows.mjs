@@ -4,9 +4,10 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { request } from "node:http";
+import { createServer, request } from "node:http";
 import { createRequire } from "node:module";
-import { tmpdir } from "node:os";
+import { connect } from "node:net";
+import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 
 const require = createRequire(import.meta.url);
@@ -68,6 +69,7 @@ const said = await new Promise((ready, fail) => {
   trine.on("exit", () => fail(Error("trine dev ended: " + text)));
 });
 const password = /Password +(\S+)/.exec(said)[1];
+const socket = /TRINE_SOCKET=(\S+)/.exec(said)[1];
 const agentToken = /TRINE_TOKEN=(\S+)/.exec(said)[1];
 
 const browser = await chromium.launch();
@@ -139,10 +141,14 @@ try {
 async function woken() {
   await step("a woken agent's run is on the home page and in the activity", async () => {
     const port = PORT - 1;
-    const other = spawn(join(import.meta.dirname, "../target/debug/trine"), ["dev", "--demo", "--wake", "--port", String(port), "--pages", join(import.meta.dirname, "dist")], {
-      cwd: folder,
-      stdio: ["ignore", "pipe", "inherit"],
-    });
+    const other = spawn(
+      join(import.meta.dirname, "../target/debug/trine"),
+      ["dev", "--demo", "--wake", "--port", String(port), "--pages", join(import.meta.dirname, "dist")],
+      {
+        cwd: folder,
+        stdio: ["ignore", "pipe", "inherit"],
+      },
+    );
     try {
       await new Promise((ready) => other.stdout.on("data", (part) => String(part).includes("The demo is ready.") && ready()));
       const sizes = await Promise.all([390, 1280].map((width) => browser.newContext({ viewport: { width, height: 844 }, reducedMotion: "reduce" })));
@@ -153,13 +159,21 @@ async function woken() {
         await p.getByLabel("Password").fill(password);
         await button("Sign in", p).click();
         await p.getByText("mealie ran out of memory. I doubled it").waitFor({ timeout: 30000 });
-        for (const [name, path] of [["woken-home", "/"], ["woken-activity", "/activity"]]) {
+        for (const [name, path] of [
+          ["woken-home", "/"],
+          ["woken-activity", "/activity"],
+        ]) {
           await p.goto(`http://localhost:${port}${path}`);
           await p.getByText("Your agent’s words, not Trine’s:").waitFor();
           assert.equal(await p.evaluate(() => document.documentElement.scrollWidth - innerWidth), 0);
           await p.evaluate(axe);
-          const { violations } = await p.evaluate(() => axe.run(document, { runOnly: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "best-practice"] }));
-          assert.deepEqual(violations.map((v) => v.id), []);
+          const { violations } = await p.evaluate(() =>
+            axe.run(document, { runOnly: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "best-practice"] }),
+          );
+          assert.deepEqual(
+            violations.map((v) => v.id),
+            [],
+          );
           if (pictures) await p.screenshot({ path: join(pictures, `${name}-${p.viewportSize().width}.png`), fullPage: true });
         }
         await own.close();
@@ -194,7 +208,10 @@ async function flows() {
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 0);
     await page.evaluate(axe);
     const { violations } = await page.evaluate(() => axe.run(document));
-    assert.deepEqual(violations.map((v) => v.id), []);
+    assert.deepEqual(
+      violations.map((v) => v.id),
+      [],
+    );
     await page.setViewportSize({ width: 1280, height: 860 });
     await button("I’ve kept it elsewhere").click();
     await button("Yes, I have it", dialog).click();
@@ -205,7 +222,10 @@ async function flows() {
     await button("Reveal the backup password").click();
     await page.getByText(password).waitFor();
     await open("/apps/miniflux/copies");
-    await page.getByText(/In your backup, version/).first().waitFor();
+    await page
+      .getByText(/In your backup, version/)
+      .first()
+      .waitFor();
     await open("/");
   });
 
@@ -365,18 +385,86 @@ async function flows() {
   });
   await step("adding an agent shows its token once, and removing it ends the token", async () => {
     await open("/agents");
+    await page.getByText("Use a token instead").click();
     await page.getByLabel("Name").fill("Kitchen Pi");
-    await button("Connect").click();
-    const token = /echo '(\S+)'/.exec(await page.locator(".command pre").first().textContent())[1];
+    await button("Make a token").click();
+    const token = /echo '(\S+)'/.exec(await page.getByRole("region", { name: "Connect kitchen-pi" }).locator(".command pre").first().textContent())[1];
     assert.equal((await send(token, { op: "status" })).you.name, "kitchen-pi");
-    await button("OpenCode").click();
-    await page.getByText("trine skill install opencode").waitFor();
     await button("Done").click();
     assert(!(await page.content()).includes(token));
     await button("Remove kitchen-pi").click();
     await button("Remove", dialog).click();
     await dialog.waitFor({ state: "hidden" });
     assert.equal((await send(token, { op: "status" })).status, 401);
+  });
+  await step("agents on this server need no token, until the owner removes them", async () => {
+    const direct = (request, token = "") =>
+      new Promise((answer, fail) => {
+        const line = connect(socket, () => line.write(JSON.stringify({ token, agent: "claude", request }) + "\n"));
+        let text = "";
+        line
+          .on("data", (part) => (text += part))
+          .on("end", () => answer(JSON.parse(text)))
+          .on("error", fail);
+      });
+    assert.equal((await direct({ op: "status" })).code, "sign_in");
+    await open("/agents");
+    await page.getByText("trine connect-agents").waitFor();
+    await direct({ op: "let_in" }, await saved());
+    const user = userInfo().username;
+    assert.equal((await direct({ op: "status" })).you.name, "claude@" + user);
+    await page.reload();
+    await page.getByText("Agents of " + user).waitFor();
+    // Over the web the same words are worth nothing: everyone's requests come from one user there.
+    const web = await fetch(box + "/api", { method: "POST", body: JSON.stringify({ op: "status", agent: "claude" }) });
+    assert.equal(web.status, 401);
+    await button("Remove Agents of " + user).click();
+    await button("Remove", dialog).click();
+    await dialog.waitFor({ state: "hidden" });
+    assert.equal((await direct({ op: "status" })).code, "sign_in");
+  });
+  await step("messages go to an address of the owner's, which no agent sees, with a code", async () => {
+    const posts = [];
+    const phone = createServer((ask, answer) => {
+      let text = "";
+      ask
+        .on("data", (part) => (text += part))
+        .on("end", () => {
+          posts.push(text);
+          answer.end();
+        });
+    }).listen(0, "127.0.0.1");
+    await new Promise((ready) => phone.on("listening", ready));
+    const url = "http://127.0.0.1:" + phone.address().port + "/topic";
+    await open("/agents");
+    await page.getByText("Use my own ntfy server").click();
+    await page.getByLabel("Address").fill(url);
+    await button("Use this address").click();
+    await page.getByText(url).waitFor();
+    assert.equal((await asAgent({ op: "messages" })).status, 403);
+    assert.equal((await asAgent({ op: "send_messages", to: { url } })).status, 403);
+    await page.reload();
+    await button("Show the address").waitFor();
+    assert(!(await page.content()).includes(url));
+    const { file } = await asAgent({ op: "app", app: "forgejo" });
+    const asked = await asAgent({ op: "propose", action: { do: "apply", file: file + '\n[network]\noutbound = ["https"]\n' }, reason: "For mirrors." });
+    assert.equal(asked.state, "waiting");
+    let code;
+    for (let i = 0; i < 80 && !code; i++) {
+      code = posts.map((p) => /\b(\d{3}) ?(\d{3})\b/.exec(p)).find(Boolean);
+      await new Promise((r) => setTimeout(r, 150));
+    }
+    assert(code, JSON.stringify(posts));
+    const wrong = code[1] + code[2] === "111111" ? "222222" : "111111";
+    assert.equal((await asAgent({ op: "approve_with_code", id: asked.id, code: wrong })).reply, "error");
+    assert.notEqual((await asAgent({ op: "approve_with_code", id: asked.id, code: code[1] + " " + code[2] })).reply, "error");
+    await open("/changes/" + asked.id);
+    await page.getByText("The owner approved it with the code from their phone.").waitFor();
+    await open("/agents");
+    await button("Turn off").click();
+    await button("Turn off", dialog).click();
+    await button("Turn on").waitFor();
+    phone.close();
   });
   await step("a server that can't be reached is said, and the page stays", async () => {
     await open("/");

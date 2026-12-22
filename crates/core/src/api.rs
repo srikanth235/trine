@@ -10,6 +10,11 @@ use std::collections::BTreeMap;
 pub struct Envelope {
     #[serde(default)]
     pub token: String,
+    /// What a program on the engine's own socket calls itself, such as `claude`. It says that the
+    /// caller may be known by the box's user it runs as, without a token. The web server never
+    /// says it, because it passes on what others ask.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
     pub request: Request,
 }
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -55,6 +60,13 @@ pub enum Request {
         reason: String,
     },
 
+    /// Approves a waiting change with the code that Trine sent to the owner's phone. Whoever has
+    /// the code has it from the owner.
+    ApproveWithCode {
+        id: u64,
+        code: String,
+    },
+
     // Only the owner may send the rest.
     Approve {
         id: u64,
@@ -79,6 +91,18 @@ pub enum Request {
     },
     RemoveAgent {
         name: String,
+    },
+    /// Lets in whatever runs as the box's user who sends this. Only on the engine's own socket.
+    LetIn,
+    /// No longer lets in what runs as this user of the box.
+    RemoveAccount {
+        user: String,
+    },
+    /// Where messages for the owner go. Replies [`Reply::Messages`].
+    Messages,
+    /// Changes that, and sends one there to try it.
+    SendMessages {
+        to: SendTo,
     },
     SignOut,
     /// What opens the backup on a new box. Replies [`Reply::Secret`].
@@ -117,6 +141,15 @@ pub enum Request {
 }
 fn lines() -> u32 {
     100
+}
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum SendTo {
+    Nowhere,
+    /// A new address on ntfy.sh that nobody can guess.
+    New,
+    /// Gets a plain POST, as ntfy takes it.
+    Url(String),
 }
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 #[serde(tag = "do", rename_all = "snake_case")]
@@ -186,14 +219,31 @@ impl Action {
 pub enum Reply {
     Status(Status),
     App(AppDetail),
-    Logs { lines: Vec<LogLine> },
-    Catalog { apps: Vec<CatalogEntry> },
-    Changes { changes: Vec<Change> },
+    Logs {
+        lines: Vec<LogLine>,
+    },
+    Catalog {
+        apps: Vec<CatalogEntry>,
+    },
+    Changes {
+        changes: Vec<Change>,
+    },
     Change(Change),
     Preview(Preview),
-    Secret { value: String },
-    Agents { agents: Vec<Agent> },
-    Token { token: String },
+    Secret {
+        value: String,
+    },
+    Agents {
+        agents: Vec<Agent>,
+        accounts: Vec<Account>,
+    },
+    /// Who knows the address reads the codes too, so it is never shown to an agent.
+    Messages {
+        url: Option<String>,
+    },
+    Token {
+        token: String,
+    },
     Done,
     Error(Failure),
 }
@@ -358,6 +408,15 @@ pub struct Agent {
     pub added: i64,
     pub last_seen: Option<i64>,
 }
+/// A user of the box whose programs may use Trine as agents, without a token. They are recorded as
+/// `claude@ana`: the user is certain, and the name before it is what the program says.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct Account {
+    pub user: String,
+    pub uid: u32,
+    pub added: i64,
+    pub last_seen: Option<i64>,
+}
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 #[serde(tag = "is", rename_all = "snake_case")]
 pub enum Actor {
@@ -403,6 +462,9 @@ pub struct Change {
     pub undone_by: Option<u64>,
     /// Whether `Undo` works on it now.
     pub can_undo: bool,
+    /// The owner gets a code for it on their phone, which works in [`Request::ApproveWithCode`].
+    #[serde(default)]
+    pub code: bool,
 }
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct Step {
