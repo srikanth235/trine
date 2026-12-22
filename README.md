@@ -108,4 +108,4 @@ It prints the address, the password and a token for an agent.
 - `trine --help`: every command.
 - [CONTRIBUTING.md](CONTRIBUTING.md): build, test and layout.
 
-Apache-2.0.
+Licensed under the [Apache License 2.0](LICENSE).
