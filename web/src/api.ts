@@ -124,7 +124,19 @@ export const whenSignedOut = (fn: () => void) => {
 };
 
 const reads: Op[] = ["status", "app", "changes", "change", "agents"];
+/** Something else has the app for a moment. Waiting is all there is to do, so do it quietly. */
+class Busy extends Error {}
 export async function ask<O extends Op>(op: O, body: Ask<O>): Promise<Answer<O>> {
+  for (let tries = 1; ; tries++) {
+    try {
+      return await once(op, body);
+    } catch (e) {
+      if (!(e instanceof Busy) || tries === 15) throw e;
+      await new Promise((again) => setTimeout(again, 1000));
+    }
+  }
+}
+async function once<O extends Op>(op: O, body: Ask<O>): Promise<Answer<O>> {
   const token = session.get();
   const reply = await fetch("/api", {
     method: "POST",
@@ -142,6 +154,7 @@ export async function ask<O extends Op>(op: O, body: Ask<O>): Promise<Answer<O>>
     signedOut();
     throw new SignedOut(message);
   }
+  if (reply.status === 409) throw new Busy(message);
   if (reply.status === 404) throw new NotFound(message);
   if (!answer || reply.status === 503 || reply.status === 504) throw new Unreachable(message);
   throw Error(message);
