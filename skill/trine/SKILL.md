@@ -1,6 +1,6 @@
 ---
 name: trine
-description: Look after the apps on a Trine home server with the `trine` command or MCP tools. Use to install, update, configure, check, fix, restore or remove a self-hosted app (Miniflux, Immich, Gitea…), to turn a Docker Compose file into a Trine app, or when the owner says that an app on their home server is broken, slow or missing.
+description: Look after the apps on a Trine home server with the `trine` command or MCP tools. Use to install, update, configure, check, fix, restore or remove a self-hosted app (Miniflux, Immich, Gitea…), to turn a Docker Compose file into a Trine app, when the owner says that an app on their home server is broken, slow or missing, or asks to undo something that you or an agent did there.
 ---
 
 # Trine
@@ -24,16 +24,8 @@ under `/var/lib/trine`, and not `/etc/trine`, which is the owner's. `trine COMMA
    trine apply NAME.toml --preview        # effects, and whether the owner has to approve
    trine apply NAME.toml --why "One sentence that the owner will understand"
    ```
-4. The command waits and prints steps. Go by its exit code:
-
-   | Code | Meaning | Do |
-   |---|---|---|
-   | 0 | Done and healthy | Verify |
-   | 1, 2 | Refused, or typed wrong | Read the message, correct it |
-   | 3 | Waits for the owner | Tell the owner, see below |
-   | 4 | Didn't work and was put back, or turned down | Find the reason in the steps and logs before another try |
-   | 5 | Still going | `trine wait ID` |
-
+4. The command waits, prints steps and ends by saying what to do. Exit code 3: nothing has happened, the owner
+   decides, see below. 4: put back or turned down. 5: still going.
 5. Verify what the owner asked for, not only the health: `trine status`, and the logs if something was wrong.
 6. Tell the owner plainly: what was wrong, what you did, whether it works, its address, and anything they must do.
 
@@ -45,11 +37,12 @@ Afterwards give the owner the address and how to sign in the first time.
 
 **Update.** Read [Updating](references/app-files.md#updating). Change only the image tag, unless the release notes ask for more.
 
-**Fix.** Read [references/fixing.md](references/fixing.md). It goes from what you see to what to change.
+**Fix.** Read [references/fixing.md](references/fixing.md).
 
-**Go back.** `trine undo ID` takes back an app's newest change. When that change altered what runs (a version,
-a setting, the services), the data goes back too, to right before it. Otherwise the data stays as it is.
-`trine restore NAME COPY` puts back a saved copy, listed by `trine app NAME`: the data, and the file of that time.
+**Go back.** You remember no earlier work, but Trine does: `trine changes` says who changed what, and when.
+`trine undo ID --why "…"` takes back an app's newest change. When that change altered a service (image, env,
+files, command), the data goes back too, to right before it. Otherwise, as for memory or network, the data stays.
+`trine restore NAME COPY --why "…"` puts back a saved copy, listed by `trine app NAME`: the data, and the file of that time.
 Tell the owner what is lost since before you do either. The state you leave is copied first, so both can be undone.
 Prefer going back to fixing forward when it worked before, the cause is a change or damaged data, and little was saved since.
 
@@ -58,8 +51,8 @@ Prefer going back to fixing forward when it worked before, the cause is a change
 copies in the backup too, and `trine restore` takes one like any other. When status says nothing is backed up
 elsewhere, or the owner hasn't kept the backup password, tell them. Both are theirs to do, not yours.
 
-**Remove.** `trine remove NAME` keeps the data. `trine erase NAME` deletes it for good and needs the owner.
-Only erase when the owner asked for exactly that.
+**Remove.** `trine remove NAME --why "…"` keeps the data. `trine erase NAME --why "…"` then deletes it from the box
+for good, not from the backup, and needs the owner. Only erase when the owner asked for exactly that.
 
 ## When the owner has to decide
 

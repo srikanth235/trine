@@ -9,9 +9,9 @@ After a start it has 3 minutes for that.
 | You see | Cause | Do |
 |---|---|---|
 | Down again and again. Exit 137, "Out of memory", "Killed" | `memory` is too small | Raise `memory` by half, or double it when it is small. Not more than the box has free |
-| Broken since a change | That change | `trine undo ID`, or fix the one setting if the logs name it |
-| Unwell, no recent change, worked before | It hangs | `trine restart NAME`, once. If it comes back, look for the reason in the logs |
-| "corrupt", "checksum", "invalid page", "malformed" | Damaged data | `trine restore NAME COPY`, with the newest copy from before the first such error |
+| Broken since a change | That change | `trine undo ID --why "…"`, or fix the one setting if the logs name it |
+| Unwell, no recent change, worked before | It hangs | `trine restart NAME --why "…"`, once. If it comes back, look for the reason in the logs |
+| "corrupt", "checksum", "invalid page", "malformed" | Damaged data | `trine restore NAME COPY --why "…"`, with the newest copy from before the first such error |
 | "no space left", disk full | `disk` is too small | Raise `disk`. It can't shrink again |
 | "connection refused" to another service at start | It isn't ready yet | Add `ready` to that service and `after` to this one |
 | "no such host", "network unreachable", timeouts to the outside | Not in `outbound` | Add that `host:port`, if the app really needs it. The owner approves |
@@ -21,8 +21,6 @@ After a start it has 3 minutes for that.
 | Logs fine, but not healthy | `web.port` or `web.health` is wrong, or needs signing in | Find the port and a health path in the app's docs |
 | "database files are incompatible" | Major version of the database changed | Back to the old tag |
 | "doesn't exist" for an image | Wrong image name or tag | Check it with the registry |
-
-**Restart or change?** A restart that helps once is fine. If the same thing comes back, a restart is not the fix.
 
 **Which copy?** Copies "before change N" are from right before it, nightly ones from the night. Take the newest from
 before the trouble began, and tell the owner what is lost since. If that one is bad too, take the one before it.
