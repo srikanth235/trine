@@ -1,0 +1,44 @@
+# The way out for apps. It checks each connection against the app's own list.
+[Unit]
+Description=Trine outbound proxy
+After=network-online.target nss-lookup.target
+Wants=network-online.target
+
+[Service]
+Type=exec
+User=trine-proxy
+ExecStart=/usr/bin/trine proxy
+Restart=always
+RestartSec=1
+
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+InaccessiblePaths=-/var/lib/trine -/run/trine/engine.sock -/run/trine/machines
+ReadWritePaths=/run/trine/proxy
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources @obsolete
+SystemCallErrorNumber=EPERM
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectProc=invisible
+LimitCORE=0
+LimitNOFILE=65536
+TasksMax=8192
+
+[Install]
+WantedBy=multi-user.target

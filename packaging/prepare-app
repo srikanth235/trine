@@ -1,0 +1,16 @@
+#!/bin/sh
+# Hands an app what is its own, each time its unit starts. Runs as root before the VM's process,
+# while nothing runs as the app's user yet. Usage: prepare-app APP
+set -eu
+app=$1
+# systemd has just made this folder for the app's user.
+cd "/run/trine/apps/$app"
+user=$(stat -c %u .)
+group=$(stat -c %g .)
+# The app's user makes sockets in here. They get the folder's group, which may connect to them.
+install -d -m 2710 -o "$user" -g trine-web web
+install -d -m 2710 -o "$user" -g trine-proxy shared
+chown "$user:$group" "/var/lib/trine/apps/$app/disk"
+if [ -d "/run/trine/proxy/$app" ]; then
+    chgrp "$group" "/run/trine/proxy/$app"
+fi

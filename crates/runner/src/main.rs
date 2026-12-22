@@ -40,7 +40,10 @@ fn fresh(path: &Path) -> io::Result<()> {
 }
 /// systemd runs this before it ends the unit, so it also happens when the host shuts down.
 fn stop(dir: &Path) -> Result {
-    let main = env::var("MAINPID")?;
+    // Without it, the VM has ended by itself.
+    let Ok(main) = env::var("MAINPID") else {
+        return Ok(());
+    };
     // A guest that is gone, or that never got this far, is systemd's to end.
     let mut guest = UnixStream::connect(dir.join(CONTROL_SOCKET))?;
     writeln!(guest, "{}", serde_json::to_string(&Ask::Stop)?)?;
