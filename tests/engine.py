@@ -85,7 +85,7 @@ time.sleep(3)
 sh("cp -r pulled/state/images /var/lib/trine/")
 code = sh("trine setup-code").split()[0]
 owner = ask(op="set_up", code=code, password="correct horse battery")["token"]
-agent = ask(owner, op="add_agent", name="tester")["token"]
+agent = ask(owner, op="propose", action={"do": "add_agent", "name": "tester"}, reason="Testing")["told"]
 os.environ["TRINE_TOKEN"] = agent
 
 ok(apply(GOOD % "one") == 0, "an agent installs an app")
