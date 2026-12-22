@@ -1,8 +1,8 @@
 #!/bin/bash
 # The owner's first day, on an emulated Ubuntu 24.04 box with systemd and KVM: install, set up,
-# add an agent, install an app, back up and restore, wake an agent, upgrade, remove. Slow: several minutes. The emulated KVM sometimes
-# stops a VM with KVM_EXIT_INTERNAL_ERROR; run it again then.
-# Needs `tests/host.sh build`, packages from `packaging/build.sh`, and internet once for the image.
+# connect an agent, install apps, back up and restore, wake an agent, upgrade, remove. Slow: several
+# minutes. The emulated KVM sometimes stops a VM with KVM_EXIT_INTERNAL_ERROR; run it again then.
+# Needs `tests/host.sh build`, packages from `packaging/build.sh`, and internet once for the images.
 # Usage: tests/install.sh
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -11,6 +11,8 @@ dir=build/apps/install
 if [ ! -f "$dir/pulled/refs.json" ]; then
     cargo run -q --release -p trine-host --example apps pull "$dir/pulled" "$image"
 fi
+# One of the apps in the catalog, as the package has it. This one needs no approval.
+cargo run -q --release -p trine-host --example check pull build/check/store "$dir/shipped" apps/vaultwarden.toml
 cp install.sh build/packages/trine-amd64.deb "$dir/"
 # By its digest, the image is found on the box without asking the registry.
 digest=$(sed 's/.*"\(sha256:[0-9a-f]*\)".*/\1/' "$dir/pulled/refs.json")
@@ -127,6 +129,17 @@ follow trine apply web.toml --why "To try the box"
 healthy
 pid=$(process)
 echo "app process $pid"
+
+step "install an app from the catalog"
+cp /share/shipped/state/images/* /var/lib/trine/images/
+trine catalog
+# There is no internet here, so its image is named by its digest.
+digest=$(sed 's/.*"\(sha256:[0-9a-f]*\)".*/\1/' /share/shipped/refs.json)
+trine catalog vaultwarden | sed "s/^\(image = \"[^\"]*\)\"/\1@$digest\"/" >vaultwarden.toml
+grep "$digest" vaultwarden.toml
+follow trine apply vaultwarden.toml --why "To keep passwords"
+curl -fsS --max-time 20 -H "Host: vaultwarden.localhost:7474" http://127.0.0.1:7474/ | grep -i "<title>"
+follow trine remove vaultwarden --why "The box is small"
 
 step "apps go on running when the engine and the web server restart"
 systemctl restart trine-engine trine-web
