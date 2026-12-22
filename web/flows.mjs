@@ -125,6 +125,7 @@ try {
   await flows();
   await borders();
   await layouts();
+  await woken();
   assert.deepEqual(errors, []);
   console.log("All passed.");
 } finally {
@@ -132,6 +133,41 @@ try {
   trine.removeAllListeners("exit");
   trine.kill();
   rmSync(folder, { recursive: true });
+}
+
+/** A second box, where a pretend agent is woken for the app that stays down. */
+async function woken() {
+  await step("a woken agent's run is on the home page and in the activity", async () => {
+    const port = PORT - 1;
+    const other = spawn(join(import.meta.dirname, "../target/debug/trine"), ["dev", "--demo", "--wake", "--port", String(port), "--pages", join(import.meta.dirname, "dist")], {
+      cwd: folder,
+      stdio: ["ignore", "pipe", "inherit"],
+    });
+    try {
+      await new Promise((ready) => other.stdout.on("data", (part) => String(part).includes("The demo is ready.") && ready()));
+      const sizes = await Promise.all([390, 1280].map((width) => browser.newContext({ viewport: { width, height: 844 }, reducedMotion: "reduce" })));
+      for (const own of sizes) {
+        const p = await own.newPage();
+        p.on("pageerror", (e) => errors.push(e.message));
+        await p.goto(`http://localhost:${port}`);
+        await p.getByLabel("Password").fill(password);
+        await button("Sign in", p).click();
+        await p.getByText("mealie ran out of memory. I doubled it").waitFor({ timeout: 30000 });
+        for (const [name, path] of [["woken-home", "/"], ["woken-activity", "/activity"]]) {
+          await p.goto(`http://localhost:${port}${path}`);
+          await p.getByText("Your agent’s words, not Trine’s:").waitFor();
+          assert.equal(await p.evaluate(() => document.documentElement.scrollWidth - innerWidth), 0);
+          await p.evaluate(axe);
+          const { violations } = await p.evaluate(() => axe.run(document, { runOnly: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "best-practice"] }));
+          assert.deepEqual(violations.map((v) => v.id), []);
+          if (pictures) await p.screenshot({ path: join(pictures, `${name}-${p.viewportSize().width}.png`), fullPage: true });
+        }
+        await own.close();
+      }
+    } finally {
+      other.kill();
+    }
+  });
 }
 
 async function flows() {

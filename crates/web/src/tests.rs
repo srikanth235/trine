@@ -39,7 +39,7 @@ fn start() -> TestBox {
     let config = Config {
         listen: ([127, 0, 0, 1], port).into(),
         url: format!("http://localhost:{port}"),
-        backup: None,
+        ..Config::default()
     };
     each(UnixListener::bind(paths.engine()).unwrap(), engine);
     each(

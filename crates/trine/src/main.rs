@@ -6,7 +6,9 @@ mod commands;
 mod dev;
 mod mcp;
 mod owner;
+mod pretend;
 mod show;
+mod woken;
 
 use args::Command;
 use commands::Problem;
@@ -29,6 +31,8 @@ fn main() -> ExitCode {
         "engine" => Some(engine()),
         "web" => Some(web()),
         "proxy" => Some(proxy()),
+        "woken" => Some(woken::run(rest)),
+        "pretend-agent" => Some(pretend::run(rest)),
         _ => None,
     };
     if let Some(result) = part {
