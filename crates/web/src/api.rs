@@ -81,7 +81,7 @@ impl Api {
             Ok(Err(_)) => refuse(
                 StatusCode::SERVICE_UNAVAILABLE,
                 Code::Internal,
-                "Trine's engine isn't answering. If it doesn't come back by itself, run `systemctl status trine` on the box.",
+                "Trine's engine isn't answering. If it doesn't come back by itself, run `systemctl status trine-engine` on the box.",
             ),
             Err(_) => refuse(
                 StatusCode::GATEWAY_TIMEOUT,

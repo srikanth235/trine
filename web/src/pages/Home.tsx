@@ -48,7 +48,9 @@ export function Home() {
                   Look at it
                 </a>
               )}
-              <Tell>{p.app ? "The app " + p.app + " on my Trine server has a problem. Find out why and fix it." : "Check my Trine server. It reports a problem."}</Tell>
+              <Tell>
+                {p.app ? "The app " + p.app + " on my Trine server has a problem. Find out why and fix it." : "Check my Trine server. It reports a problem."}
+              </Tell>
             </div>
           ))}
         </section>
@@ -67,7 +69,8 @@ export function Home() {
         ) : (
           <>
             <p className="mute">
-              Tell your agent what you’d like to host, or pick something from <a href="/catalog">the catalog</a>. If no agent is connected yet, <a href="/agents">connect one</a> first.
+              Tell your agent what you’d like to host, or pick something from <a href="/catalog">the catalog</a>. If no agent is connected yet,{" "}
+              <a href="/agents">connect one</a> first.
             </p>
             <Tell label="For example">Install a feed reader on my Trine server.</Tell>
           </>
@@ -113,7 +116,11 @@ function Waiting({ change }: { change: Change }) {
         <small>
           <By by={change.by} /> asked {when(change.created)}
         </small>
-        {change.preview.effects[0] && <p><Says>{change.preview.effects[0]}</Says></p>}
+        {change.preview.effects[0] && (
+          <p>
+            <Says>{change.preview.effects[0]}</Says>
+          </p>
+        )}
       </span>
       <span className="btn primary">Decide</span>
     </a>

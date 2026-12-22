@@ -38,7 +38,11 @@ export function Agents() {
         </div>
       </section>
       {made && <Connect {...made} done={() => setMade(null)} />}
-      {error && <p><Says>{error.message}</Says></p>}
+      {error && (
+        <p>
+          <Says>{error.message}</Says>
+        </p>
+      )}
       {data && data.agents.length > 0 && (
         <section className="narrow">
           <h2>Connected</h2>
@@ -86,7 +90,20 @@ function Add({ first, added }: { first: boolean; added: (made: { name: string; t
         }}
       >
         <Field label="Name" hint="You’ll see it next to everything the agent does.">
-          <Input required maxLength={32} placeholder="study-laptop" value={name} onChange={(e) => setName(e.target.value.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^[-0-9]+/, ""))} />
+          <Input
+            required
+            maxLength={32}
+            placeholder="study-laptop"
+            value={name}
+            onChange={(e) =>
+              setName(
+                e.target.value
+                  .toLowerCase()
+                  .replace(/[^a-z0-9]+/g, "-")
+                  .replace(/^[-0-9]+/, ""),
+              )
+            }
+          />
         </Field>
         <Problem>{error}</Problem>
         <div>

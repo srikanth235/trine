@@ -3,7 +3,25 @@ import { NotFound, ask, type App, type AppDetail, type Change, type Copy } from 
 import { glyphs } from "../art";
 import { link, useRoute } from "../route";
 import { useAsk, useTrine } from "../state";
-import { AppIcon, Back, Button, CopyButton, Facts, Field, FileText, Glyph, HealthWord, Input, Meter, OpenApp, Question, Quote, Tell, appLink, Says } from "../ui";
+import {
+  AppIcon,
+  Back,
+  Button,
+  CopyButton,
+  Facts,
+  Field,
+  FileText,
+  Glyph,
+  HealthWord,
+  Input,
+  Meter,
+  OpenApp,
+  Question,
+  Quote,
+  Tell,
+  appLink,
+  Says,
+} from "../ui";
 import { capital, headline, list, plainly, when, written } from "../words";
 import { ChangeList } from "./Activity";
 import { Steps, Undo } from "./ChangePage";
@@ -82,13 +100,35 @@ function Controls({ app }: { app: App }) {
       </div>
     );
   const confirm = (verb: "restart" | "stop", title: string, body: string) =>
-    show(<Question title={title} icon={<AppIcon name={app.name} size={48} />} body={body} word={verb === "stop" ? "Stop" : "Restart"} run={() => change({ do: verb, app: app.name })} />);
+    show(
+      <Question
+        title={title}
+        icon={<AppIcon name={app.name} size={48} />}
+        body={body}
+        word={verb === "stop" ? "Stop" : "Restart"}
+        run={() => change({ do: verb, app: app.name })}
+      />,
+    );
   return (
     <div className="controls">
-      <Button kind="icon" title="Restart" aria-label={"Restart " + app.title} disabled={busy} onClick={() => confirm("restart", "Restart " + app.title + "?", "It’s away for a moment. Its data stays as it is.")}>
+      <Button
+        kind="icon"
+        title="Restart"
+        aria-label={"Restart " + app.title}
+        disabled={busy}
+        onClick={() => confirm("restart", "Restart " + app.title + "?", "It’s away for a moment. Its data stays as it is.")}
+      >
         <Glyph d={glyphs.restart} size={17} />
       </Button>
-      <Button kind="icon" title="Stop" aria-label={"Stop " + app.title} disabled={busy} onClick={() => confirm("stop", "Stop " + app.title + "?", "It stays stopped until someone starts it, also after the server restarts. Its data is kept.")}>
+      <Button
+        kind="icon"
+        title="Stop"
+        aria-label={"Stop " + app.title}
+        disabled={busy}
+        onClick={() =>
+          confirm("stop", "Stop " + app.title + "?", "It stays stopped until someone starts it, also after the server restarts. Its data is kept.")
+        }
+      >
         <Glyph d={glyphs.stop} size={17} />
       </Button>
       <OpenApp app={app} kind="primary" />
@@ -112,18 +152,25 @@ function Overview({ detail, app }: { detail: AppDetail; app: App }) {
   const { manifest: m, services, secrets } = detail;
   const problems = status.problems.filter((p) => p.app === app.name);
   const { outbound = [], uses = [], provides = {} } = m.network;
-  const reaches = [...(outbound.includes("https") ? ["any website"] : []), ...outbound.filter((o) => o !== "https"), ...uses.map((u) => u + " from another app")];
+  const reaches = [
+    ...(outbound.includes("https") ? ["any website"] : []),
+    ...outbound.filter((o) => o !== "https"),
+    ...uses.map((u) => u + " from another app"),
+  ];
   return (
     <>
       {problems.length > 0 && (
         <section className="needs-you">
           {problems.map((p) => (
             <p key={p.text}>
-              <strong><Says>{p.text}</Says></strong>
+              <strong>
+                <Says>{p.text}</Says>
+              </strong>
             </p>
           ))}
           <p>
-            <a href={appLink(app.name, "logs")}>The logs</a> may say why. If it worked before, <a href={appLink(app.name, "history")}>undo what changed</a> or restore <a href={appLink(app.name, "copies")}>a copy</a>.
+            <a href={appLink(app.name, "logs")}>The logs</a> may say why. If it worked before, <a href={appLink(app.name, "history")}>undo what changed</a> or
+            restore <a href={appLink(app.name, "copies")}>a copy</a>.
           </p>
           <Tell>{"The app " + app.name + " on my Trine server has a problem. Find out why and fix it."}</Tell>
         </section>
@@ -138,7 +185,7 @@ function Overview({ detail, app }: { detail: AppDetail; app: App }) {
         <div className="stack">
           <section>
             <h2>Now</h2>
-            {app.memory ? <Meter label="Memory" use={app.memory} /> : <p className="mute">It isn’t running, so it uses no memory.</p>}
+            {app.memory ? <Meter label="Memory" use={app.memory} /> : <p className="mute">It isn’t running, so there’s no memory to show.</p>}
             {app.disk && <Meter label="Disk" use={app.disk} />}
           </section>
           <section>
@@ -168,11 +215,29 @@ function Overview({ detail, app }: { detail: AppDetail; app: App }) {
             <Facts
               rows={[
                 ["Version", app.version],
-                ["Address", app.url ? <a href={app.url} target="_blank" rel="noopener noreferrer">{app.url.replace(/^https?:\/\//, "")}</a> : "It has no web page"],
+                [
+                  "Address",
+                  app.url ? (
+                    <a href={app.url} target="_blank" rel="noopener noreferrer">
+                      {app.url.replace(/^https?:\/\//, "")}
+                    </a>
+                  ) : (
+                    "It has no web page"
+                  ),
+                ],
                 ["May reach", reaches.length ? list(reaches) : "Nothing outside itself"],
                 ...(Object.keys(provides).length ? ([["Offers to apps", list(Object.keys(provides))]] as [string, string][]) : []),
                 ["Limits", written(m.memory) + " of memory, " + written(m.disk) + " of disk"],
-                ...(m.website ? ([["Website", <a href={m.website} target="_blank" rel="noopener noreferrer">{m.website.replace("https://", "")}</a>]] as [string, React.ReactNode][]) : []),
+                ...(m.website
+                  ? ([
+                      [
+                        "Website",
+                        <a href={m.website} target="_blank" rel="noopener noreferrer">
+                          {m.website.replace("https://", "")}
+                        </a>,
+                      ],
+                    ] as [string, React.ReactNode][])
+                  : []),
               ]}
             />
           </section>
@@ -234,7 +299,11 @@ function Secret({ app, name, set, about }: { app: string; name: string; set: boo
         <strong>{name}</strong>
         {about && <small>{plainly(about)}</small>}
         {value !== null && <code className="shown">{value}</code>}
-        {error && <small className="warn"><Says>{error}</Says></small>}
+        {error && (
+          <small className="warn">
+            <Says>{error}</Says>
+          </small>
+        )}
       </span>
       {set ? (
         <>
@@ -257,7 +326,10 @@ function Secret({ app, name, set, about }: { app: string; name: string; set: boo
       ) : (
         <small>Not set</small>
       )}
-      <Button aria-label={"Change " + name} onClick={() => show(<SetSecret app={app} name={name} run={(value) => change({ do: "set_secret", app, secret: name, value })} />)}>
+      <Button
+        aria-label={"Change " + name}
+        onClick={() => show(<SetSecret app={app} name={name} run={(value) => change({ do: "set_secret", app, secret: name, value })} />)}
+      >
         {set ? "Change" : "Set"}
       </Button>
     </div>
@@ -266,7 +338,14 @@ function Secret({ app, name, set, about }: { app: string; name: string; set: boo
 function SetSecret({ app, name, run }: { app: string; name: string; run: (value: string) => Promise<unknown> }) {
   const [value, setValue] = useState("");
   return (
-    <Question title={"Change " + name} icon={<AppIcon name={app} size={48} />} body="The app restarts with the new value. Some apps also need it changed inside." word="Change" ready={!!value} run={() => run(value)}>
+    <Question
+      title={"Change " + name}
+      icon={<AppIcon name={app} size={48} />}
+      body="The app restarts with the new value. Some apps also need it changed inside."
+      word="Change"
+      ready={!!value}
+      run={() => run(value)}
+    >
       <Field label="New value">
         <Input type="password" autoComplete="new-password" autoFocus required value={value} onChange={(e) => setValue(e.target.value)} />
       </Field>
@@ -329,7 +408,12 @@ function Logs({ name }: { name: string }) {
   useEffect(() => {
     if (box.current && atEnd.current) box.current.scrollTop = box.current.scrollHeight;
   }, [data]);
-  if (error) return <p><Says>{error.message}</Says></p>;
+  if (error)
+    return (
+      <p>
+        <Says>{error.message}</Says>
+      </p>
+    );
   return (
     <section>
       <div
@@ -359,10 +443,20 @@ function Logs({ name }: { name: string }) {
 function Copies({ app, copies }: { app: App; copies: Copy[] }) {
   const { show, change } = useTrine();
   const { data } = useAsk("changes", { app: app.name, limit: 50 });
-  const why = (c: Change | undefined) => (c ? "Before: " + headline({ ...c, state: "waiting" }, app.title).toLowerCase().replace(app.title.toLowerCase(), app.title) : "Before a change");
+  const why = (c: Change | undefined) =>
+    c
+      ? "Before: " +
+        headline({ ...c, state: "waiting" }, app.title)
+          .toLowerCase()
+          .replace(app.title.toLowerCase(), app.title)
+      : "Before a change";
   return (
     <section className="narrow">
-      <p className="mute">{copies.length ? "Restoring takes the app and its data back to that moment. What it has now is copied first." : "There are no copies yet. Trine makes one before each change that touches the app’s data."}</p>
+      <p className="mute">
+        {copies.length
+          ? "Restoring takes the app and its data back to that moment. What it has now is copied first."
+          : "There are no copies yet. Trine makes one before each change that touches the app’s data."}
+      </p>
       <div>
         {copies.map((c) => (
           <div key={c.id} className="line">

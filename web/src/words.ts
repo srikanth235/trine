@@ -22,16 +22,22 @@ export function when(at: number) {
   if (minutes >= 0 && minutes < 1) return "just now";
   if (minutes > 0 && minutes < 60) return minutes + " min ago";
   const days = Math.round((new Date(now).setHours(0, 0, 0, 0) - new Date(d).setHours(0, 0, 0, 0)) / 86400000);
-  const day = { [-1]: "tomorrow", 0: "today", 1: "yesterday" }[days] ?? d.toLocaleDateString("en-GB", { day: "numeric", month: "short", ...(d.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }) });
+  const day =
+    { [-1]: "tomorrow", 0: "today", 1: "yesterday" }[days] ??
+    d.toLocaleDateString("en-GB", { day: "numeric", month: "short", ...(d.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }) });
   return day + " at " + clock(d);
 }
 export const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
-export const count = (n: number, one: string, many = one + "s") => (n === 1 ? "one" : n < 10 ? ["no", "", "two", "three", "four", "five", "six", "seven", "eight", "nine"][n] : String(n)) + " " + (n === 1 ? one : many);
+export const count = (n: number, one: string, many = one + "s") =>
+  (n === 1 ? "one" : n < 10 ? ["no", "", "two", "three", "four", "five", "six", "seven", "eight", "nine"][n] : String(n)) + " " + (n === 1 ? one : many);
 export const list = (names: string[]) => (names.length < 2 ? names.join("") : names.slice(0, -1).join(", ") + " and " + names.at(-1));
 
 /** Shows characters that hide or reorder text, so that a file or a reason reads as it is. */
 export const plainly = (text: string) =>
-  text.replace(/[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u2028-\u202e\u2060-\u206f\u3164\ufe00-\ufe0f\ufeff\uffa0]|[\u{e0000}-\u{e0fff}]/gu, (c) => "⟨U+" + c.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0") + "⟩");
+  text.replace(
+    /[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u2028-\u202e\u2060-\u206f\u3164\ufe00-\ufe0f\ufeff\uffa0]|[\u{e0000}-\u{e0fff}]/gu,
+    (c) => "⟨U+" + c.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0") + "⟩",
+  );
 
 export const who = (by: Actor) => (by.is === "agent" ? by.name : by.is === "owner" ? "You" : "Trine");
 

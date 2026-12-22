@@ -118,7 +118,15 @@ export function Meter({ label, use }: { label: string; use: Usage }) {
           {sized(use.used_mib)} of {sized(use.total_mib)}
         </span>
       </div>
-      <div className={"meter" + (part >= 90 ? " high" : "")} role="meter" aria-label={label} aria-valuenow={part} aria-valuemin={0} aria-valuemax={100} aria-valuetext={part + "%"}>
+      <div
+        className={"meter" + (part >= 90 ? " high" : "")}
+        role="meter"
+        aria-label={label}
+        aria-valuenow={part}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuetext={part + "%"}
+      >
         <i style={{ width: part + "%" }} />
       </div>
     </div>
@@ -155,7 +163,17 @@ export async function copyText(text: string) {
     area.remove();
   }
 }
-export function CopyButton({ text, label, children = "Copy", kind }: { text: string | (() => Promise<string>); label?: string; children?: string; kind?: Kind }) {
+export function CopyButton({
+  text,
+  label,
+  children = "Copy",
+  kind,
+}: {
+  text: string | (() => Promise<string>);
+  label?: string;
+  children?: string;
+  kind?: Kind;
+}) {
   const { say } = useTrine();
   return (
     <Button
@@ -293,7 +311,8 @@ function compare(a: string[], b: string[]) {
   const [x, y] = [a.slice(start, a.length - end), b.slice(start, b.length - end)];
   // same[i][j] is how many lines the rest of both have in common.
   const same = Array.from({ length: x.length + 1 }, () => new Uint16Array(y.length + 1));
-  for (let i = x.length - 1; i >= 0; i--) for (let j = y.length - 1; j >= 0; j--) same[i][j] = x[i] === y[j] ? same[i + 1][j + 1] + 1 : Math.max(same[i + 1][j], same[i][j + 1]);
+  for (let i = x.length - 1; i >= 0; i--)
+    for (let j = y.length - 1; j >= 0; j--) same[i][j] = x[i] === y[j] ? same[i + 1][j + 1] + 1 : Math.max(same[i + 1][j], same[i][j + 1]);
   const out = a.slice(0, start).map((text) => ({ is: " ", text }));
   let [i, j] = [0, 0];
   while (i < x.length || j < y.length) {

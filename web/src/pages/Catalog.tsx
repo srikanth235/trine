@@ -47,8 +47,14 @@ export function Catalog() {
           <p>These are ready to install. Your agent can add anything else that comes as a container.</p>
         </div>
       </section>
-      <Tell label="For something that isn’t here, tell your agent">Install an app for my recipes on my Trine server. Compare a few and tell me which you’d pick.</Tell>
-      {error && <p><Says>{error.message}</Says></p>}
+      <Tell label="For something that isn’t here, tell your agent">
+        Install an app for my recipes on my Trine server. Compare a few and tell me which you’d pick.
+      </Tell>
+      {error && (
+        <p>
+          <Says>{error.message}</Says>
+        </p>
+      )}
       {top && (
         <article className="feature">
           <a href={link("catalog", top.manifest.name)} tabIndex={-1} aria-hidden>
@@ -156,9 +162,34 @@ export function CatalogApp({ name }: { name: string }) {
             rows={[
               ["Memory", "Up to " + written(m.memory)],
               ["Disk", "Up to " + written(m.disk)],
-              ["May reach", outbound.length || uses.length ? list([...outbound.map((o) => (o === "https" ? "any website" : o)), ...uses.map((u) => u + " from another app")]) : "Nothing outside itself"],
-              ...(typed ? ([["Asks you for", list(Object.entries(m.secrets!).filter(([, s]) => !s.generate).map(([n]) => n))]] as [string, string][]) : []),
-              ...(m.website ? ([["Website", <a href={m.website} target="_blank" rel="noopener noreferrer">{m.website.replace("https://", "")}</a>]] as [string, React.ReactNode][]) : []),
+              [
+                "May reach",
+                outbound.length || uses.length
+                  ? list([...outbound.map((o) => (o === "https" ? "any website" : o)), ...uses.map((u) => u + " from another app")])
+                  : "Nothing outside itself",
+              ],
+              ...(typed
+                ? ([
+                    [
+                      "Asks you for",
+                      list(
+                        Object.entries(m.secrets!)
+                          .filter(([, s]) => !s.generate)
+                          .map(([n]) => n),
+                      ),
+                    ],
+                  ] as [string, string][])
+                : []),
+              ...(m.website
+                ? ([
+                    [
+                      "Website",
+                      <a href={m.website} target="_blank" rel="noopener noreferrer">
+                        {m.website.replace("https://", "")}
+                      </a>,
+                    ],
+                  ] as [string, React.ReactNode][])
+                : []),
             ]}
           />
         </section>

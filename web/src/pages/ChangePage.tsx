@@ -10,7 +10,14 @@ import { stateGlyph } from "./Activity";
 export function ChangePage({ id }: { id: number }) {
   const { status } = useTrine();
   const { data: c, error } = useAsk("change", { id }, 1500);
-  if (!c) return error ? <p><Says>{error.message}</Says></p> : <p className="mute">Loading…</p>;
+  if (!c)
+    return error ? (
+      <p>
+        <Says>{error.message}</Says>
+      </p>
+    ) : (
+      <p className="mute">Loading…</p>
+    );
   const waiting = c.state === "waiting";
   // Until the owner agreed, an app's title is only what someone claims. Its name can't mislead.
   const name = waiting || c.state === "rejected" ? (c.app ?? "") : titleOf(c.app, status);
@@ -66,7 +73,9 @@ function Decide({ change: c }: { change: Change }) {
             <h3>Why it’s up to you</h3>
             <ul>
               {why.map((w) => (
-                <li key={w}><Says>{w}</Says></li>
+                <li key={w}>
+                  <Says>{w}</Says>
+                </li>
               ))}
             </ul>
           </section>
@@ -82,7 +91,9 @@ const Effects = ({ effects }: { effects: string[] }) => (
     {effects.map((e) => (
       <li key={e}>
         <Glyph d="M4 10h11M11 5.500l4.500 4.500-4.500 4.500" />
-        <span><Says>{e}</Says></span>
+        <span>
+          <Says>{e}</Says>
+        </span>
       </li>
     ))}
   </ul>
@@ -126,12 +137,23 @@ function Decision({ change: c }: { change: Change }) {
       }}
     >
       <h2>Your decision</h2>
-      {asks.length > 0 && <p className="mute">{asks.length === 1 ? "It needs a value that only you have." : "It needs values that only you have."} Agents never see what you type here. Never enter your Trine password.</p>}
+      {asks.length > 0 && (
+        <p className="mute">
+          {asks.length === 1 ? "It needs a value that only you have." : "It needs values that only you have."} Agents never see what you type here. Never enter
+          your Trine password.
+        </p>
+      )}
       {asks.map(([name, about]) => (
         <div key={name} className="asked">
           <Quote from="The app’s file asks for">{about || name}</Quote>
           <Field label={<code>{name}</code>}>
-            <Input type="password" autoComplete="new-password" required value={values[name] ?? ""} onChange={(e) => setValues({ ...values, [name]: e.target.value })} />
+            <Input
+              type="password"
+              autoComplete="new-password"
+              required
+              value={values[name] ?? ""}
+              onChange={(e) => setValues({ ...values, [name]: e.target.value })}
+            />
           </Field>
         </div>
       ))}
@@ -176,8 +198,18 @@ function Record({ change: c }: { change: Change }) {
     </Button>
   );
   const lines: ReactNode[] = [];
-  if (c.undoes) lines.push(<>This undid <a href={link("changes", c.undoes)}>an earlier change</a>.</>);
-  if (c.undone_by) lines.push(<>It was <a href={link("changes", c.undone_by)}>undone later</a>.</>);
+  if (c.undoes)
+    lines.push(
+      <>
+        This undid <a href={link("changes", c.undoes)}>an earlier change</a>.
+      </>,
+    );
+  if (c.undone_by)
+    lines.push(
+      <>
+        It was <a href={link("changes", c.undone_by)}>undone later</a>.
+      </>,
+    );
   return (
     <>
       <div className="two">
@@ -201,7 +233,8 @@ function Record({ change: c }: { change: Change }) {
         <section className="needs-you">
           <h3>This needs a look</h3>
           <p>
-            {titleOf(c.app, status)} may not be working. Read <a href={appLink(c.app, "logs")}>its logs</a>, or go back to <a href={appLink(c.app, "copies")}>an earlier copy</a>.
+            {titleOf(c.app, status)} may not be working. Read <a href={appLink(c.app, "logs")}>its logs</a>, or go back to{" "}
+            <a href={appLink(c.app, "copies")}>an earlier copy</a>.
           </p>
         </section>
       )}
@@ -214,7 +247,9 @@ export function Steps({ change: c }: { change: Change }) {
     <ol className={"steps " + c.state} aria-live={c.state === "running" ? "polite" : undefined}>
       {c.steps.map((s, i) => (
         <li key={i}>
-          <span><Says>{s.text}</Says></span>
+          <span>
+            <Says>{s.text}</Says>
+          </span>
           <time dateTime={new Date(s.at * 1000).toISOString()}>{new Date(s.at * 1000).toLocaleTimeString("en-GB")}</time>
         </li>
       ))}
@@ -227,7 +262,12 @@ export function Undo({ change: c }: { change: Change }) {
     <Question
       title="Undo this change?"
       icon={c.app && <AppIcon name={c.app} size={48} />}
-      body={<>{titleOf(c.app, status)} goes back to how it was before {when(c.created)}, with the data it had then. The data it has now is copied first, so you can undo this too.</>}
+      body={
+        <>
+          {titleOf(c.app, status)} goes back to how it was before {when(c.created)}, with the data it had then. The data it has now is copied first, so you can
+          undo this too.
+        </>
+      }
       word="Undo"
       run={async () => {
         const undo = await ask("undo", { id: c.id, reason: "From the dashboard." });
@@ -243,7 +283,11 @@ function TheFile({ change: c }: { change: Change }) {
   return (
     <section>
       <h2>{fresh ? "The app’s file" : c.state === "done" ? "What changed in the app’s file" : "What changes in the app’s file"}</h2>
-      {c.before === c.action.file ? <p className="mute">The file stays the same.</p> : <FileText before={c.before} file={c.action.file} label={fresh ? "The app’s file" : "Changes in the app’s file"} />}
+      {c.before === c.action.file ? (
+        <p className="mute">The file stays the same.</p>
+      ) : (
+        <FileText before={c.before} file={c.action.file} label={fresh ? "The app’s file" : "Changes in the app’s file"} />
+      )}
     </section>
   );
 }

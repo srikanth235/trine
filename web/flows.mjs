@@ -34,10 +34,14 @@ data = ["/etc/linkding/data"]
 `,
 );
 // Trine finds the catalog in the folder it is started from.
-const trine = spawn(join(import.meta.dirname, "../target/debug/trine"), ["dev", "--demo", "--port", String(PORT), "--pages", join(import.meta.dirname, "dist")], {
-  cwd: folder,
-  stdio: ["ignore", "pipe", "inherit"],
-});
+const trine = spawn(
+  join(import.meta.dirname, "../target/debug/trine"),
+  ["dev", "--demo", "--port", String(PORT), "--pages", join(import.meta.dirname, "dist")],
+  {
+    cwd: folder,
+    stdio: ["ignore", "pipe", "inherit"],
+  },
+);
 const said = await new Promise((ready, fail) => {
   let text = "";
   trine.stdout.on("data", (part) => {
@@ -173,7 +177,10 @@ async function flows() {
     await open("/apps/miniflux/copies");
     const count = await page.getByRole("button", { name: /^Restore the copy/ }).count();
     assert(count > 0);
-    await page.getByRole("button", { name: /^Restore the copy/ }).last().click();
+    await page
+      .getByRole("button", { name: /^Restore the copy/ })
+      .last()
+      .click();
     await button("Restore", dialog).click();
     await page.getByRole("status").getByText("Restored Miniflux.").waitFor();
     await until("miniflux", well);
@@ -194,7 +201,10 @@ async function flows() {
     await button("Install").click();
     await page.getByRole("status").getByText("Installed Linkding.").waitFor({ timeout: 15000 });
     await until("linkding", well);
-    await page.getByRole("link", { name: /Go to Linkding/ }).first().waitFor();
+    await page
+      .getByRole("link", { name: /Go to Linkding/ })
+      .first()
+      .waitFor();
   });
   await step("removing keeps the data, erasing needs the name", async () => {
     const remove = async () => {
@@ -303,7 +313,11 @@ async function borders() {
     );
     assert.deepEqual(tried, { storage: 0, cookies: "", plain: "refused", stolen: "refused", blind: "refused", window: true });
     // The one that a browser sends without asking first is turned away by the server.
-    const blind = await fetch(box + "/api", { method: "POST", headers: { Origin: `http://miniflux.localhost:${PORT}`, Authorization: "Bearer " + token }, body: '{"op":"agents"}' });
+    const blind = await fetch(box + "/api", {
+      method: "POST",
+      headers: { Origin: `http://miniflux.localhost:${PORT}`, Authorization: "Bearer " + token },
+      body: '{"op":"agents"}',
+    });
     assert.equal(blind.status, 403);
     const framed = await site.evaluate(async (box) => {
       const frame = document.createElement("iframe");
@@ -362,7 +376,13 @@ async function onEachSize(run) {
   const sizes = [390, 1280].flatMap((width) => ["light", "dark"].map((colorScheme) => ({ width, colorScheme })));
   await Promise.all(
     sizes.map(async ({ width, colorScheme }) => {
-      const other = await browser.newContext({ viewport: { width, height: 844 }, colorScheme, storageState, reducedMotion: "reduce", deviceScaleFactor: pictures ? 2 : 1 });
+      const other = await browser.newContext({
+        viewport: { width, height: 844 },
+        colorScheme,
+        storageState,
+        reducedMotion: "reduce",
+        deviceScaleFactor: pictures ? 2 : 1,
+      });
       const p = await other.newPage();
       watch(p);
       for (const [name, path] of Object.entries(await pages())) {
@@ -392,7 +412,8 @@ async function layouts() {
       if (wide > 0) wrong.push(`${name} at ${size} is ${wide} px too wide`);
       await p.evaluate(axe);
       const { violations } = await p.evaluate(() => axe.run(document, { runOnly: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "best-practice"] }));
-      for (const v of violations) wrong.push(`${name} at ${size}: ${v.id}: ${v.nodes.map((n) => n.target.join(" ") + " " + (n.any[0]?.message ?? "")).join("; ")}`);
+      for (const v of violations)
+        wrong.push(`${name} at ${size}: ${v.id}: ${v.nodes.map((n) => n.target.join(" ") + " " + (n.any[0]?.message ?? "")).join("; ")}`);
     });
     assert.deepEqual(wrong, []);
   });

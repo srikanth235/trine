@@ -121,7 +121,12 @@ export function Shell({ children }: { children: ReactNode }) {
               .map((a) => {
                 const h = a.change !== null ? { word: "Working", tone: "off" } : healthWord[a.health];
                 return (
-                  <a key={a.name} className={"nav-item app " + h.tone} href={appLink(a.name)} aria-current={route[0] === "apps" && route[1] === a.name ? "page" : undefined}>
+                  <a
+                    key={a.name}
+                    className={"nav-item app " + h.tone}
+                    href={appLink(a.name)}
+                    aria-current={route[0] === "apps" && route[1] === a.name ? "page" : undefined}
+                  >
                     <AppIcon name={a.name} size={24} />
                     <span>{a.title}</span>
                     {h.tone === "ok" ? <i className="dot" role="img" aria-label="Healthy" /> : <small>{h.word}</small>}
