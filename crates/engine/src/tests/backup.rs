@@ -567,3 +567,34 @@ fn killed_during_a_backup() {
         }
     }
 }
+
+/// Someone who has the password can write any record into the backup.
+#[test]
+fn a_record_that_is_not_the_apps_own_is_passed_over() {
+    let old = home();
+    old.owner_does(apply(NOTES));
+    old.backed_up();
+    old.owner_does(Action::Stop {
+        app: "notes".into(),
+    });
+    let mut forged = old.engine.store.app("notes").unwrap().unwrap();
+    // It would start as another app, on that one's disk.
+    forged.manifest.name = "other".into();
+    let repository = old.engine.repository().unwrap().unwrap();
+    old.engine.host.copy("notes", "backup").unwrap();
+    std::thread::sleep(Duration::from_millis(1100));
+    let record = serde_json::to_string(&forged).unwrap();
+    old.engine
+        .host
+        .back_up(&repository, Some(("notes", "backup")), &record, &|_| {})
+        .unwrap();
+
+    let dir = new_dir();
+    let host = Simulated::with_pace(&Paths::inside(&dir), 0.0);
+    let new = Home::with(dir, Arc::new(host));
+    let to = old.dir.join("backup");
+    let restored = new.follow(new.restore_box(to.to_str().unwrap(), &old.password()));
+    assert_eq!(restored.state, State::Done, "{restored:#?}");
+    let apps = new.engine.store.apps().unwrap();
+    assert_eq!(apps["notes"].manifest.name, "notes");
+}

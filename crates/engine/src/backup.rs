@@ -95,6 +95,18 @@ fn new_password() -> Result<String> {
     Ok(groups.join("-"))
 }
 
+/// An app's record from the backup, if it is one that Trine could have written for that app. Who has
+/// the password can write anything there.
+fn record_of(name: &str, text: &str) -> Result<App> {
+    let app: App =
+        serde_json::from_str(text).map_err(|e| format!("its record can't be read: {e}"))?;
+    let check = app.manifest.check();
+    if app.manifest.name != name || check.is_err() {
+        return Err("its record isn't one of this app".into());
+    }
+    Ok(app)
+}
+
 /// The address as others may see it.
 pub fn shown(to: &str) -> String {
     match to.split_once("://") {
@@ -441,8 +453,11 @@ impl Engine {
         for snapshot in found.iter().filter(|s| !known.contains(&s.id)) {
             if let Some(app) = &snapshot.app {
                 let record = self.host.backup_record(to, &snapshot.id)?;
-                self.store
-                    .put_remote(&snapshot.id, app, snapshot.at, &record)?;
+                // One that isn't right is not offered to restore from.
+                if record_of(app, &record).is_ok() {
+                    self.store
+                        .put_remote(&snapshot.id, app, snapshot.at, &record)?;
+                }
             }
         }
         Ok(())
@@ -555,9 +570,9 @@ impl Engine {
             .filter(|s| s.app.as_deref() == Some(name))
         {
             let record = self.host.backup_record(to, &snapshot.id)?;
-            let app: App = serde_json::from_str(&record)
-                .map_err(|e| format!("its record can't be read: {e}"))?;
-            if app.born == born {
+            if let Ok(app) = record_of(name, &record)
+                && app.born == born
+            {
                 return Ok((snapshot.clone(), app));
             }
         }
