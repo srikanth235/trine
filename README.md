@@ -21,8 +21,9 @@ upgrade. Don't keep data on it that you can't lose.
 ## What it protects against, and what it doesn't
 
 It protects against an agent's mistakes, and against an agent that was talked into something by a
-web page or a log: the harm it can do without you can be undone. It protects your box and your apps
-from an app that misbehaves.
+web page or a log: the harm it can do without you can be undone, from the copies Trine keeps
+[for a week](docs/design.md#a-change). It protects your box and your apps from an app that
+misbehaves.
 
 It does not protect against:
 
