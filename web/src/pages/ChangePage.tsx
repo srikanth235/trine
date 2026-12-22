@@ -1,0 +1,247 @@
+import { useState, type ReactNode } from "react";
+import { ask, type Change } from "../api";
+import { glyphs } from "../art";
+import { link } from "../route";
+import { refresh, useAsk, useTrine } from "../state";
+import { AppIcon, Back, Button, By, Field, FileText, Glyph, Input, Logo, Problem, Question, Quote, appLink } from "../ui";
+import { headline, plainly, stateWord, titleOf, when, who } from "../words";
+import { stateGlyph } from "./Activity";
+
+export function ChangePage({ id }: { id: number }) {
+  const { status } = useTrine();
+  const { data: c, error } = useAsk("change", { id }, 1500);
+  if (!c) return error ? <p>{error.message}</p> : <p className="mute">Loading…</p>;
+  const waiting = c.state === "waiting";
+  // Until the owner agreed, an app's title is only what someone claims. Its name can't mislead.
+  const name = waiting || c.state === "rejected" ? (c.app ?? "") : titleOf(c.app, status);
+  const app = status.apps.find((a) => a.name === c.app);
+  return (
+    <>
+      <Back to={waiting ? "/" : "/activity"}>{waiting ? "Home" : "Activity"}</Back>
+      <section className="hero">
+        {c.app ? <AppIcon name={c.app} size={84} /> : <Logo size={84} />}
+        <div>
+          <h1>
+            {headline(c, name)}
+            {waiting && "?"}
+          </h1>
+          <p>
+            <span>
+              <By by={c.by} /> {waiting ? "asked" : ""} {when(c.created)}
+            </span>
+            {!waiting && (
+              <span className={"state " + c.state}>
+                <Glyph d={stateGlyph[c.state]} size={16} /> {stateWord[c.state]}
+              </span>
+            )}
+          </p>
+        </div>
+        {!waiting && app && (
+          <div className="controls">
+            <a className="btn outline" href={appLink(app.name)}>
+              Go to the app
+            </a>
+          </div>
+        )}
+      </section>
+      {waiting ? <Decide change={c} /> : <Record change={c} />}
+      <TheFile change={c} />
+    </>
+  );
+}
+
+/** What Trine worked out comes first. What the agent says comes after it and looks different. */
+function Decide({ change: c }: { change: Change }) {
+  const { needs_approval: why, effects, undoable } = c.preview;
+  return (
+    <div className="two decide">
+      <div className="stack">
+        <section>
+          <h2>If you approve</h2>
+          <Effects effects={effects} />
+          <p className={undoable ? "mute" : "problem"}>{undoable ? "You can undo it afterwards." : "This can’t be undone."}</p>
+        </section>
+        {why.length > 0 && (
+          <section className="needs-you">
+            <h3>Why it’s up to you</h3>
+            <ul>
+              {why.map((w) => (
+                <li key={w}>{plainly(w)}</li>
+              ))}
+            </ul>
+          </section>
+        )}
+        <Reason change={c} />
+      </div>
+      <Decision change={c} />
+    </div>
+  );
+}
+const Effects = ({ effects }: { effects: string[] }) => (
+  <ul className="effects">
+    {effects.map((e) => (
+      <li key={e}>
+        <Glyph d="M4 10h11M11 5.500l4.500 4.500-4.500 4.500" />
+        <span>{plainly(e)}</span>
+      </li>
+    ))}
+  </ul>
+);
+function Reason({ change: c }: { change: Change }) {
+  if (c.by.is !== "agent" || !c.reason) return null;
+  return (
+    <section>
+      <Quote from={c.by.name + " says"}>{c.reason}</Quote>
+      {c.state === "waiting" && <small>These are the agent’s own words. Trine doesn’t check them.</small>}
+    </section>
+  );
+}
+function Decision({ change: c }: { change: Change }) {
+  const { show, follow, say } = useTrine();
+  const asks = Object.entries(c.preview.asks);
+  const [values, setValues] = useState<Record<string, string>>({});
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState("");
+  const ready = asks.every(([name]) => values[name]);
+  return (
+    <form
+      className="decision"
+      autoComplete="off"
+      aria-label="Your decision"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        setSending(true);
+        setError("");
+        try {
+          await ask("approve", { id: c.id, secrets: Object.fromEntries(asks.map(([name]) => [name, values[name]])) });
+          follow(c.id);
+          refresh();
+        } catch (e) {
+          setError((e as Error).message);
+          setSending(false);
+        }
+      }}
+    >
+      <h2>Your decision</h2>
+      {asks.length > 0 && <p className="mute">{asks.length === 1 ? "It needs a value that only you have." : "It needs values that only you have."} Agents never see what you type here. Never enter your Trine password.</p>}
+      {asks.map(([name, about]) => (
+        <div key={name} className="asked">
+          <Quote from="The app’s file asks for">{about || name}</Quote>
+          <Field label={<code>{name}</code>}>
+            <Input type="password" autoComplete="new-password" required value={values[name] ?? ""} onChange={(e) => setValues({ ...values, [name]: e.target.value })} />
+          </Field>
+        </div>
+      ))}
+      <Problem>{error}</Problem>
+      <div className="actions">
+        <Button type="submit" kind="primary" className={c.preview.undoable ? "" : "destructive"} disabled={sending || !ready}>
+          {sending ? "Approving…" : "Approve"}
+        </Button>
+        <Button kind="outline" disabled={sending} onClick={() => show(<Reject change={c} said={() => say("Rejected. Nothing was changed.")} />)}>
+          Reject
+        </Button>
+      </div>
+      {!c.preview.asks && <small>Nothing happens until you decide.</small>}
+    </form>
+  );
+}
+function Reject({ change: c, said }: { change: Change; said: () => void }) {
+  const [note, setNote] = useState("");
+  return (
+    <Question
+      title={"Reject this change?"}
+      body={c.by.is === "agent" ? "Nothing happens, and " + who(c.by) + " sees your note." : "Nothing happens."}
+      word="Reject"
+      run={async () => {
+        await ask("reject", { id: c.id, reason: note.trim() });
+        refresh();
+        said();
+      }}
+    >
+      <Field label="Note" hint="Optional. For example, what to do instead.">
+        <textarea className="prose" rows={3} maxLength={500} value={note} onChange={(e) => setNote(e.target.value)} />
+      </Field>
+    </Question>
+  );
+}
+
+function Record({ change: c }: { change: Change }) {
+  const { show, status } = useTrine();
+  const undo = c.can_undo && (
+    <Button kind="outline" onClick={() => show(<Undo change={c} />)}>
+      <Glyph d={glyphs.undo} size={16} />
+      Undo this
+    </Button>
+  );
+  const lines: ReactNode[] = [];
+  if (c.undoes) lines.push(<>This undid <a href={link("changes", c.undoes)}>an earlier change</a>.</>);
+  if (c.undone_by) lines.push(<>It was <a href={link("changes", c.undone_by)}>undone later</a>.</>);
+  return (
+    <>
+      <div className="two">
+        <section>
+          <h2>{c.state === "running" ? "What’s happening" : "What happened"}</h2>
+          <Steps change={c} />
+          {lines.map((l, i) => (
+            <p key={i}>{l}</p>
+          ))}
+          {undo && <div>{undo}</div>}
+        </section>
+        <div className="stack">
+          <section>
+            <h2>{c.state === "rejected" ? "What it would have done" : "What it set out to do"}</h2>
+            <Effects effects={c.preview.effects} />
+          </section>
+          <Reason change={c} />
+        </div>
+      </div>
+      {c.state === "failed" && c.app && (
+        <section className="needs-you">
+          <h3>This needs a look</h3>
+          <p>
+            {titleOf(c.app, status)} may not be working. Read <a href={appLink(c.app, "logs")}>its logs</a>, or go back to <a href={appLink(c.app, "copies")}>an earlier copy</a>.
+          </p>
+        </section>
+      )}
+    </>
+  );
+}
+export function Steps({ change: c }: { change: Change }) {
+  if (!c.steps.length) return <p className="mute">{c.state === "running" ? "Starting…" : "Nothing was changed."}</p>;
+  return (
+    <ol className={"steps " + c.state} aria-live={c.state === "running" ? "polite" : undefined}>
+      {c.steps.map((s, i) => (
+        <li key={i}>
+          <span>{plainly(s.text)}</span>
+          <time dateTime={new Date(s.at * 1000).toISOString()}>{new Date(s.at * 1000).toLocaleTimeString("en-GB")}</time>
+        </li>
+      ))}
+    </ol>
+  );
+}
+export function Undo({ change: c }: { change: Change }) {
+  const { follow, status } = useTrine();
+  return (
+    <Question
+      title="Undo this change?"
+      icon={c.app && <AppIcon name={c.app} size={48} />}
+      body={<>{titleOf(c.app, status)} goes back to how it was before {when(c.created)}, with the data it had then. The data it has now is copied first, so you can undo this too.</>}
+      word="Undo"
+      run={async () => {
+        const undo = await ask("undo", { id: c.id, reason: "From the dashboard." });
+        follow(undo.id);
+        refresh();
+      }}
+    />
+  );
+}
+function TheFile({ change: c }: { change: Change }) {
+  if (c.action.do !== "apply") return null;
+  const fresh = c.before === null;
+  return (
+    <section>
+      <h2>{fresh ? "The app’s file" : c.state === "done" ? "What changed in the app’s file" : "What changes in the app’s file"}</h2>
+      {c.before === c.action.file ? <p className="mute">The file stays the same.</p> : <FileText before={c.before} file={c.action.file} label={fresh ? "The app’s file" : "Changes in the app’s file"} />}
+    </section>
+  );
+}
