@@ -1,0 +1,11 @@
+# Trine's settings. Everyone on the box can read this file, so keep secrets out of it.
+# After a change: sudo systemctl restart trine-engine trine-web
+# Then check it:  trine doctor
+# Ways to reach Trine from other devices, and the risks of each: /usr/share/doc/trine/access.md
+
+# Where the dashboard and apps are served. 127.0.0.1 means this box only.
+#listen = "127.0.0.1:7474"
+
+# How people reach it, without a path. Apps are one name below, such as
+# http://miniflux.localhost:7474
+#url = "http://localhost:7474"

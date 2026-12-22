@@ -1,0 +1,149 @@
+#!/bin/bash
+# The owner's first day, on an emulated Ubuntu 24.04 box with systemd and KVM: install, set up,
+# add an agent, install an app, upgrade, remove. Slow: several minutes. The emulated KVM sometimes
+# stops a VM with KVM_EXIT_INTERNAL_ERROR; run it again then.
+# Needs `tests/host.sh build`, packages from `packaging/build.sh`, and internet once for the image.
+# Usage: tests/install.sh
+set -euo pipefail
+cd "$(dirname "$0")/.."
+image=mirror.gcr.io/library/nginx:1.28-alpine
+dir=build/apps/install
+if [ ! -f "$dir/pulled/refs.json" ]; then
+    cargo run -q --release -p trine-host --example apps pull "$dir/pulled" "$image"
+fi
+cp install.sh build/packages/trine-amd64.deb "$dir/"
+# By its digest, the image is found on the box without asking the registry.
+digest=$(sed 's/.*"\(sha256:[0-9a-f]*\)".*/\1/' "$dir/pulled/refs.json")
+cat >"$dir/web.toml" <<T
+name = "web"
+title = "Web"
+about = "A test page."
+memory = "128M"
+disk = "64M"
+[web]
+port = 80
+[services.web]
+image = "$image@$digest"
+data = ["/keep"]
+ready = 80
+T
+cat >"$dir/terminal.py" <<'P'
+# Runs an owner's command on a terminal of its own and types the password when asked.
+import os, pty, sys
+pid, terminal = pty.fork()
+if pid == 0:
+    os.execvp(sys.argv[2], sys.argv[2:])
+seen = b""
+while True:
+    try:
+        some = os.read(terminal, 1024)
+    except OSError:
+        break
+    seen += some
+    sys.stdout.write(some.decode(errors="replace"))
+    if seen.endswith(b"password: "):
+        os.write(terminal, (sys.argv[1] + "\n").encode())
+        seen = b""
+sys.exit(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]))
+P
+cat >"$dir/run" <<'R'
+#!/bin/bash
+set -euo pipefail
+trap 'echo "FAILED at line $LINENO"; journalctl --no-pager --quiet --lines=60 -u "trine-*"' ERR
+export DEBIAN_FRONTEND=noninteractive
+password="a password of the owner"
+step() { echo; echo "== $*"; }
+ask() { curl -fsS -H "Authorization: Bearer ${token:-}" -d "$1" http://localhost:7474/api; }
+field() { python3 -c 'import json,sys; print(json.load(sys.stdin)[sys.argv[1]])' "$1"; }
+page() { curl -fsS --max-time 20 -H "Host: web.localhost:7474" http://127.0.0.1:7474/; }
+process() { systemctl show -p MainPID --value trine-app@web; }
+healthy() {
+    for _ in $(seq 60); do
+        if page >/dev/null 2>&1; then return; fi
+        sleep 2
+    done
+    return 1
+}
+follow() {
+    local code=0
+    "$@" || code=$?
+    while [ "$code" = 5 ]; do
+        code=0
+        trine wait "$(trine changes --limit 1 --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["changes"][0]["id"])')" || code=$?
+    done
+    return "$code"
+}
+
+step install
+sh install.sh ./trine-amd64.deb | tee install.out
+grep -q "/set-up#" install.out
+step doctor
+trine doctor
+step "what systemd thinks of the units"
+for unit in engine web proxy; do
+    test "$(systemctl is-active trine-$unit)" = active
+    systemd-analyze security --no-pager trine-$unit | tail -1
+done
+
+step "set up with the code, and sign in"
+code=$(sed -n 's|.*/set-up#\([0-9a-f-]*\).*|\1|p' install.out)
+curl -fsS http://localhost:7474/set-up | grep -q "<div"
+token=$(ask "{\"op\":\"set_up\",\"code\":\"$code\",\"password\":\"$password\"}" | field token)
+token=$(ask "{\"op\":\"sign_in\",\"password\":\"$password\"}" | field token)
+ask '{"op":"status"}' | field reply
+
+step "add an agent"
+python3 terminal.py "$password" trine agent add tester --save
+trine status
+trine skill install claude
+test -f ~/.claude/skills/trine/SKILL.md
+# It stops when its input ends, so the input stays open for the answer.
+(echo '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'; sleep 3) | trine mcp >mcp.out
+grep -q '"status"' mcp.out
+
+step "install an app"
+cp pulled/state/images/* /var/lib/trine/images/
+follow trine apply web.toml --why "To try the box"
+healthy
+pid=$(process)
+echo "app process $pid"
+
+step "apps go on running when the engine and the web server restart"
+systemctl restart trine-engine trine-web
+sleep 3
+healthy
+test "$(process)" = "$pid"
+
+step "a change copies the disk, under the engine's sandbox"
+sed 's/memory = "128M"/memory = "160M"/' web.toml >bigger.toml
+follow trine apply bigger.toml --why "More room"
+follow trine undo "$(trine changes web --json | python3 -c 'import json,sys; print([c for c in json.load(sys.stdin)["changes"] if c["can_undo"]][0]["id"])')" --why "As before"
+healthy
+pid=$(process)
+
+step "install the same package again"
+apt-get install -y --reinstall ./trine-amd64.deb >apt.out 2>&1 || { cat apt.out; false; }
+sleep 3
+healthy
+test "$(process)" = "$pid"
+trine status
+token=$(ask "{\"op\":\"sign_in\",\"password\":\"$password\"}" | field token)
+
+step "doctor finds nothing broken"
+trine doctor --json >doctor.json || { cat doctor.json; false; }
+trine doctor
+
+step "remove keeps the data, purge deletes it"
+apt-get remove -y trine >apt.out 2>&1 || { cat apt.out; false; }
+! systemctl is-active --quiet trine-app@web
+! systemctl is-active --quiet trine-engine
+! pgrep -f trine
+test -f /var/lib/trine/trine.db
+test -f /var/lib/trine/apps/web/disk
+apt-get purge -y trine >apt.out 2>&1 || { cat apt.out; false; }
+! test -e /var/lib/trine
+! test -e /etc/trine/config.toml
+echo "all of it worked"
+R
+chmod +x "$dir/run"
+HOST_MEMORY=4096 tests/host.sh run "$dir" "${INSTALL_TIME:-900}"

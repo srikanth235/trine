@@ -1,0 +1,46 @@
+# The part that decides and does. It runs as root, because it makes disks and images and tells
+# systemd to start apps. It gets no more than that needs. Restarting it leaves apps running.
+[Unit]
+Description=Trine engine
+After=trine-proxy.service
+Wants=trine-proxy.service
+# However often it ends, keep trying.
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/trine engine
+Restart=always
+RestartSec=2
+StateDirectory=trine
+StateDirectoryMode=0700
+
+# Root reads and writes the apps' disks, which belong to the apps' users.
+CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_FOWNER
+NoNewPrivileges=yes
+# The system is read-only to it. A backup store may be anywhere else, but not under /home.
+ProtectSystem=full
+ProtectHome=yes
+PrivateTmp=yes
+DevicePolicy=closed
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+# It holds secrets in memory.
+LimitCORE=0
+LimitNOFILE=4096
+
+[Install]
+WantedBy=multi-user.target
