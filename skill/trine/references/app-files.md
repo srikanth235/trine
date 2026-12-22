@@ -66,6 +66,7 @@ Unknown fields are errors. `trine check FILE` finds mistakes without asking the 
 
 - Services reach each other by name, as in compose. They share one loopback: two can't listen on the same port.
 - Only folders in `data` are kept. Look through the image's docs for every path it writes to that matters.
+  Postgres: `/var/lib/postgresql/data` up to 17, `/var/lib/postgresql` from 18 on.
 - Everything outside is blocked until `outbound` lists it. An app that works alone needs no network.
   List single places when they are known, `https` when the app fetches from anywhere.
 - To use another app's port: that app has `provides = { smtp = 587 }`, this one `uses = ["smtp"]` and connects to

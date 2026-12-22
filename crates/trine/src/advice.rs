@@ -16,9 +16,15 @@ pub fn on(app: &Manifest) -> Vec<String> {
         }
         for (key, value) in &service.env {
             let upper = key.to_ascii_uppercase();
-            let secret = ["PASSWORD", "PASSWD", "SECRET", "TOKEN", "API_KEY"]
+            let named = ["PASSWORD", "PASSWD", "SECRET", "TOKEN", "_KEY"]
                 .iter()
                 .any(|w| upper.ends_with(w));
+            // `scheme://user:password@host`
+            let in_address = value
+                .split_once("://")
+                .and_then(|(_, rest)| rest.split_once('@'))
+                .is_some_and(|(user, _)| user.contains(':'));
+            let secret = (named && !value.starts_with('/')) || in_address;
             if secret && !value.is_empty() && !words(value).any(|w| w.starts_with("secret.")) {
                 say(format!(
                     "Service `{name}`: `{key}` looks like a secret in plain sight. Declare it under [secrets] and write {{{{secret.name}}}}."
@@ -86,6 +92,11 @@ env = { POSTGRES_PASSWORD = "{{ secret.database }}" }
         for (from, to, says) in [
             ("notes:1.2", "notes:latest", "moves"),
             ("{{secret.database}}", "hunter2", "plain sight"),
+            (
+                "DB_PASSWORD = \"{{secret.database}}\"",
+                "DB = \"postgres://a:b@db/a\"",
+                "plain sight",
+            ),
             ("ready = 5432", "", "no `ready` port"),
             ("data = [\"/var/lib/postgresql/data\"]", "", "nothing"),
             (
@@ -101,5 +112,16 @@ env = { POSTGRES_PASSWORD = "{{ secret.database }}" }
                 "{to}: {advice:?}"
             );
         }
+    }
+    #[test]
+    fn the_example_that_the_skill_teaches_is_a_good_file() {
+        let page = include_str!("../../../skill/trine/references/app-files.md");
+        let file = page.split("```toml\n").nth(1).unwrap();
+        let file = file.split("```").next().unwrap();
+        // It shows a secret that the owner types, which this app has no use for.
+        assert_eq!(
+            on(&Manifest::parse(file).unwrap()),
+            ["Secret `mail` is never used."]
+        );
     }
 }
