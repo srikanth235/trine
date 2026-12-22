@@ -3,11 +3,14 @@ mod advice;
 mod args;
 mod client;
 mod commands;
+mod connect;
 mod dev;
+mod doctor;
 mod mcp;
 mod owner;
 mod pretend;
 mod show;
+mod skill;
 mod woken;
 
 use args::Command;
@@ -77,12 +80,13 @@ fn run(command: &'static Command, rest: &[String]) -> ExitCode {
         .map_err(Problem::Usage)
         .and_then(|args| {
             json = args.has("json");
-            if command.name == "mcp" {
-                mcp::serve().map_err(Problem::Failed)
-            } else if for_owner {
-                owner::run(command, &args)
-            } else {
-                commands::run(command, &args)
+            match command.name {
+                "mcp" => mcp::serve().map_err(Problem::Failed),
+                "doctor" => Ok(doctor::run(json)),
+                "skill" => install_skill(&args),
+                "connect" => connect_box(&args),
+                _ if for_owner => owner::run(command, &args),
+                _ => commands::run(command, &args),
             }
         });
     match result {
@@ -103,6 +107,29 @@ fn run(command: &'static Command, rest: &[String]) -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+fn install_skill(args: &args::Args) -> commands::Result {
+    if args.words[0] != "install" {
+        return Err(Problem::Usage(
+            "Say `trine skill install` and the agent.".into(),
+        ));
+    }
+    let dir = skill::install(&args.words[1])?;
+    if args.has("json") {
+        commands::print(&serde_json::json!({ "installed": dir }).to_string());
+    } else {
+        commands::print(&format!(
+            "The skill is in {}. Start your agent again to load it.\nIf it has no token yet: trine agent add NAME --save",
+            dir.display()
+        ));
+    }
+    Ok(ExitCode::SUCCESS)
+}
+fn connect_box(args: &args::Args) -> commands::Result {
+    let port = args.number("port")?.unwrap_or(7474);
+    connect::run(&args.words[0], port).map_err(|e| Problem::Failed(client::internal(e)))?;
+    Ok(ExitCode::SUCCESS)
 }
 
 fn engine() -> Result<(), String> {

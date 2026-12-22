@@ -1,0 +1,63 @@
+# Working on Trine
+
+## Build and test
+
+You need Rust (with rustup), Node 22 and pnpm.
+
+```sh
+cargo build
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo test
+(cd web && pnpm install && pnpm build) && node web/flows.mjs    # if you touched web/
+```
+
+`node web/flows.mjs` drives the dashboard in Chromium with Playwright. It needs `playwright` to be
+installed where Node finds it.
+
+Most work needs no virtual machine: `target/debug/trine dev --demo --pages web/dist` runs the whole
+of Trine on a simulated one.
+
+## Packages and real machines
+
+`packaging/build.sh` builds the kernel, the guest, the programs, the dashboard and then
+`build/packages/`. Besides the above it needs Go (or [nfpm](https://nfpm.goreleaser.com)) and:
+
+```sh
+sudo apt-get install build-essential flex bison bc libelf-dev cpio curl xz-utils
+```
+
+The packages need the glibc of the system they were built on, or newer. Releases are built on
+Ubuntu 22.04 by `.github/workflows/release.yml`, for a tag like `v0.1.0`.
+
+Tests with virtual machines run on an emulated host, which works without KVM but is slow. It needs
+root and:
+
+```sh
+sudo apt-get install qemu-system-x86 debootstrap e2fsprogs libssl-dev busybox-static squashfs-tools
+tests/host.sh build     # once; builds a kernel and an Ubuntu system
+tests/install.sh        # install, set up, upgrade and remove the package on it
+```
+
+## Layout
+
+| Folder | What it is |
+|---|---|
+| `crates/core` | The contracts: app file, API, the `Host` trait, the VM protocol |
+| `crates/engine` | Changes, rules, history and supervision. The only part that decides |
+| `crates/host` | The real machine: images, disks, systemd units, the outbound proxy |
+| `crates/web` | Serves the dashboard, the API and the apps over HTTP |
+| `crates/trine` | The `trine` program: commands, MCP server, doctor, `trine dev` |
+| `crates/runner` | One app's microVM |
+| `crates/guest` | The first program in each VM |
+| `web` | The dashboard's pages |
+| `skill` | What an agent reads |
+| `kernel`, `packaging`, `tests`, `install.sh` | Guest kernel, packages, tests that boot VMs, installer |
+
+Start with [docs/design.md](docs/design.md), then `crates/core/src`.
+
+## Style
+
+Simple, direct code that a newcomer can follow. Comments only for what the code can't say. Text that
+people read is in plain words and short sentences, and says what to do next. Tests are named as
+facts.

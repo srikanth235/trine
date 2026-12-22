@@ -297,15 +297,55 @@ Example: trine wake --test",
         values: &[],
     },
 ];
-pub const RUN: &[Command] = &[Command {
-    name: "mcp",
-    usage: "",
-    about: "Serves the same to an agent as MCP tools, on standard input and output",
-    more: "Example: claude mcp add trine -- trine mcp",
-    words: (0, 0),
-    switches: &[],
-    values: &[],
-}];
+pub const RUN: &[Command] = &[
+    Command {
+        name: "mcp",
+        usage: "",
+        about: "Serves the same to an agent as MCP tools, on standard input and output",
+        more: "Example: claude mcp add --scope user trine -- trine mcp",
+        words: (0, 0),
+        switches: &[],
+        values: &[],
+    },
+    Command {
+        name: "skill",
+        usage: "install claude|opencode|pi",
+        about: "Teaches an agent of yours to use Trine well",
+        more: "Puts the skill in the folder where Claude Code, OpenCode or Pi reads skills, for the user who
+runs this. An older copy is replaced. Start the agent again afterwards.
+
+Example: trine skill install claude",
+        words: (2, 2),
+        switches: &[],
+        values: &[],
+    },
+];
+pub const HERE: &[Command] = &[
+    Command {
+        name: "doctor",
+        usage: "",
+        about: "Checks this box, and says what is wrong and how to mend it",
+        more: "Run it on the box. It needs no rights, but sees a little more as root.
+
+Example: trine doctor",
+        words: (0, 0),
+        switches: &[],
+        values: &[],
+    },
+    Command {
+        name: "connect",
+        usage: "USER@BOX [--port N]",
+        about: "On your own computer: opens the box's dashboard and apps over SSH",
+        more: "Runs until you stop it, and connects again when the connection drops. It uses your `ssh`,
+with its keys and ~/.ssh/config. The dashboard is then at http://localhost:7474.
+--port N  the port Trine has on the box, if it isn't 7474. The same is used here.
+
+Example: trine connect me@homeserver",
+        words: (1, 1),
+        switches: &[],
+        values: &["port"],
+    },
+];
 
 pub struct Args {
     pub words: Vec<String>,
@@ -329,7 +369,7 @@ impl Args {
 }
 impl Command {
     pub fn find(name: &str) -> Option<&'static Self> {
-        [LOOK, CHANGE, OWNER, RUN]
+        [LOOK, CHANGE, OWNER, RUN, HERE]
             .into_iter()
             .flatten()
             .find(|c| c.name == name)
@@ -398,6 +438,7 @@ What can't be undone, or reaches further than before, waits for the owner.
         ("Change", CHANGE),
         ("Only the owner, with a password", OWNER),
         ("Connect an agent", RUN),
+        ("This computer", HERE),
     ] {
         page.push_str(&format!("\n{title}\n"));
         for c in commands {

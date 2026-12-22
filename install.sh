@@ -1,0 +1,100 @@
+#!/bin/sh
+# Installs Trine on this box: checks that it can run here, downloads the package of the newest
+# release, checks it against the release's checksums, installs it and prints the link to set it up.
+#
+#   curl -fsSL https://github.com/srikanth235/trine/releases/latest/download/install.sh | sudo sh
+#   sudo sh install.sh build/packages/trine-amd64.deb    # a package you built yourself
+#
+# TRINE_VERSION=v0.1.0 picks a release other than the newest.
+set -eu
+repository=https://github.com/srikanth235/trine
+
+die() {
+    printf '%s\n' "$*" >&2
+    exit 1
+}
+
+[ "$(id -u)" = 0 ] || die "Run this as root, with sudo."
+[ "$(uname -m)" = x86_64 ] || die "Trine needs an x86-64 machine. This one is $(uname -m)."
+[ -d /run/systemd/system ] ||
+    die "Trine needs a Linux system run by systemd. Containers, and WSL without systemd, won't do."
+if command -v apt-get >/dev/null; then
+    file=trine-amd64.deb
+elif command -v dnf >/dev/null; then
+    file=trine-x86_64.rpm
+else
+    die "Trine has packages for Debian 12+, Ubuntu 22.04+ and Fedora. This system has neither apt nor dnf."
+fi
+systemd=$(systemctl --version | sed -n '1s/^systemd \([0-9]*\).*/\1/p')
+[ "$systemd" -ge 249 ] ||
+    die "This system is too old. Trine needs Debian 12+, Ubuntu 22.04+ or a current Fedora."
+
+# Apps run in virtual machines, so the processor has to be able to make them.
+if [ ! -e /dev/kvm ]; then
+    modprobe kvm_intel 2>/dev/null || modprobe kvm_amd 2>/dev/null || :
+fi
+if [ ! -e /dev/kvm ]; then
+    if grep -qwE 'vmx|svm' /proc/cpuinfo; then
+        die "The processor can virtualise, but /dev/kvm is missing. See 'sudo dmesg | grep -i kvm'.
+If it says disabled by BIOS, turn on Intel VT-x or AMD SVM in the BIOS settings."
+    elif grep -qw hypervisor /proc/cpuinfo; then
+        die "This is a virtual machine without nested virtualisation, so no apps could run.
+On your own hypervisor, turn on nested virtualisation for this VM. Many rented servers (VPS)
+don't offer it: use one that does, or real hardware."
+    else
+        die "Turn on Intel VT-x or AMD SVM in the BIOS settings. Without it no apps can run."
+    fi
+fi
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+# apt reads packages as a user of its own.
+chmod 755 "$work"
+if [ $# -gt 0 ]; then
+    [ -f "$1" ] || die "There is no file $1."
+    package=$(realpath "$1")
+else
+    command -v curl >/dev/null || die "Install curl first."
+    if [ -n "${TRINE_VERSION:-}" ]; then
+        from=$repository/releases/download/$TRINE_VERSION
+    else
+        from=$repository/releases/latest/download
+    fi
+    curl -fsSL -o "$work/SHA256SUMS" "$from/SHA256SUMS" ||
+        die "Couldn't download from $from.
+Trine may have no published release yet. Then build the packages yourself:
+  git clone $repository && cd trine && packaging/build.sh
+  sudo sh install.sh build/packages/$file"
+    curl -fL --progress-bar -o "$work/$file" "$from/$file" || die "Couldn't download $from/$file."
+    (cd "$work" && grep " $file\$" SHA256SUMS | sha256sum -c --quiet) ||
+        die "The download doesn't match the release's checksum. Nothing was installed. Try again."
+    package=$work/$file
+fi
+
+before=
+if [ -f /var/lib/trine/trine.db ]; then before=yes; fi
+if command -v apt-get >/dev/null; then
+    apt-get update -q || echo "Couldn't refresh the package lists. Trying with the ones there are." >&2
+    apt-get install -y "$package"
+else
+    dnf install -y "$package"
+fi
+
+# The services need a moment before they answer.
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+    if trine doctor >/dev/null 2>&1; then break; fi
+    sleep 1
+done
+echo
+echo "Checking this box:"
+trine doctor | grep -v '^ok ' || :
+echo
+if [ -n "$before" ]; then
+    echo "Trine is installed again, with your apps and settings as they were."
+    echo "If you forgot the password, or never set one: sudo trine setup-code"
+else
+    trine setup-code
+    echo
+    echo "From another computer, first open a tunnel to this box and keep it running:"
+    echo "  ssh -N -L 7474:127.0.0.1:7474 ${SUDO_USER:-you}@$(uname -n)"
+fi

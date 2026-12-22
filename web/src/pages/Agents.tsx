@@ -6,9 +6,9 @@ import { Button, Command, Field, Glyph, Input, Problem, Question, Tell, Says } f
 import { when } from "../words";
 
 const kinds = [
-  { name: "Claude Code", skills: "~/.claude/skills" },
-  { name: "OpenCode", skills: "~/.config/opencode/skills" },
-  { name: "Pi", skills: "~/.pi/agent/skills" },
+  { name: "Claude Code", id: "claude" },
+  { name: "OpenCode", id: "opencode" },
+  { name: "Pi", id: "pi" },
 ];
 export function Agents() {
   const { data, error } = useAsk("agents", {});
@@ -136,7 +136,7 @@ function Connect({ name, token, done }: { name: string; token: string; done: () 
               </button>
             ))}
           </div>
-          <Command>{"mkdir -p " + kind.skills + "\ncp -r /usr/share/trine/skill/trine " + kind.skills + "/"}</Command>
+          <Command>{"trine skill install " + kind.id}</Command>
         </li>
         <li>
           <h3>Say hello</h3>
@@ -147,7 +147,11 @@ function Connect({ name, token, done }: { name: string; token: string; done: () 
       <details>
         <summary>The agent runs on another computer</summary>
         <p>
-          Do the same there, with the <code>trine</code> program and its skill folder copied over. Then tell it where this server is, in the shell’s profile:
+          With Claude Code there, and an SSH key for this server: do step 1 here, then run this on the other computer, with your user and the server’s name.
+        </p>
+        <Command>claude mcp add --scope user trine -- ssh you@your-server trine mcp</Command>
+        <p>
+          Or, if it runs Linux and has <code>trine</code> installed: do steps 1 and 2 there, and tell it where this server is, in the shell’s profile.
         </p>
         <Command>{"export TRINE_URL=" + location.origin}</Command>
       </details>
