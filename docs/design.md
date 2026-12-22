@@ -64,7 +64,12 @@ the box can do anything; Trine's limits are for agents without it.
 
 A change that needs approval waits; nothing of it happens before.
 
-An agent never sees the value of a secret. Known values are cut out of logs and errors.
+No reply of Trine's gives an agent the value of a secret, and known values are cut out of logs and
+errors. That is no wall against what an agent decides to run. For an app without network access and
+without a secret that the owner typed, an agent may change the command, environment and files by
+itself, and so have the app print a generated secret in a form that isn't recognised, or show it on
+its page. The same goes for what another app sends to a shared port of such an app. Changing how an
+app with a typed secret runs needs the owner.
 
 ## A change
 
@@ -76,6 +81,11 @@ An agent never sees the value of a secret. Known values are cut out of logs and 
 5. If it isn't healthy, the previous file, images and data come back and are checked too.
 
 If the engine is killed at any point, it finishes or undoes what it was doing when it starts again.
+
+Of the copies that changes made, the 5 newest are kept for each app, and for a week also the first
+of each day (UTC). So a run of changes can't push out the data from before that day. What an app
+saved earlier on the same day can still be lost that way, and after a week so can the rest: copies
+are not a backup.
 
 ## Backups
 

@@ -668,12 +668,14 @@ fn rewired(old: &Manifest, new: &Manifest) -> Vec<String> {
     }
     found
 }
-fn list(items: &[String]) -> String {
+/// Names and paths that an agent or an image chose, each marked as a value. Without that, one could
+/// read as part of Trine's own sentence.
+pub fn list(items: &[String]) -> String {
     const SHOWN: usize = 12;
     let mut text = items
         .iter()
         .take(SHOWN)
-        .map(|item| clean(item, 80))
+        .map(|item| format!("`{}`", clean(item, 80).replace('`', "'")))
         .collect::<Vec<_>>()
         .join(", ");
     if items.len() > SHOWN {

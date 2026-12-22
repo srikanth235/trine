@@ -478,13 +478,17 @@ impl Engine {
         copies.extend(self.in_backup(&app)?);
         copies.sort_by_key(|copy| std::cmp::Reverse(copy.at));
         let seen = lock(&self.seen).get(name).cloned().unwrap_or_default();
+        let vitals = seen.vitals.filter(|_| app.wanted);
+        // The guest says these. Only the services that the app has are passed on, by their names.
+        let services = vitals.map_or_else(Vec::new, |vitals| {
+            let names = app.manifest.order().unwrap_or_default().into_iter();
+            names
+                .filter_map(|name| vitals.services.iter().find(|s| s.name == name).cloned())
+                .collect()
+        });
         Ok(Reply::App(AppDetail {
             app: self.summary(&app),
-            services: seen
-                .vitals
-                .filter(|_| app.wanted)
-                .map(|v| v.services)
-                .unwrap_or_default(),
+            services,
             secrets: app
                 .manifest
                 .secrets
@@ -518,10 +522,9 @@ impl Engine {
         Ok(copies)
     }
     fn logs(&self, name: &str, lines: u32) -> Answer {
-        self.present(name)?;
+        let born = self.present(name)?.born;
         let logs = self
-            .host
-            .logs(name, lines.clamp(1, 1000))
+            .logs_since(born, name, lines.clamp(1, 1000))
             .map_err(internal)?;
         let cut = self.redactor().map_err(internal)?;
         let lines = logs
@@ -533,6 +536,19 @@ impl Engine {
             })
             .collect();
         Ok(Reply::Logs { lines })
+    }
+    /// What the app wrote since that change. The journal also holds what an app that had its name
+    /// before wrote, and Trine has forgotten that one's secrets when it was erased.
+    pub(crate) fn logs_since(
+        &self,
+        change: u64,
+        app: &str,
+        lines: u32,
+    ) -> Result<Vec<LogLine>, String> {
+        let since = self.store.change(change)?.map_or(0, |c| c.0.created);
+        let mut logs = self.host.logs(app, lines)?;
+        logs.retain(|line| line.at >= since);
+        Ok(logs)
     }
     fn catalog(&self) -> Result<Reply, String> {
         let installed = self.store.apps()?;

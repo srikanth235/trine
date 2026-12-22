@@ -4,12 +4,14 @@
 //! The first pass over the layers works out what the finished tree looks like, in memory and without
 //! contents. The second writes that tree, taking each file from the layer that has it.
 use std::{
+    cell::Cell,
     collections::{BTreeMap, HashMap, HashSet, VecDeque},
     ffi::OsStr,
     fs::File,
     io::{self, BufReader, Read, Seek, Write},
     os::unix::ffi::OsStrExt,
     path::{Path, PathBuf},
+    rc::Rc,
 };
 use tar::{Archive, Builder, Entry, EntryType, Header};
 
@@ -17,6 +19,11 @@ use tar::{Archive, Builder, Entry, EntryType, Header};
 const LARGEST: u64 = 64 << 30;
 const MOST_FILES: usize = 4_000_000;
 const LINKS_FOLLOWED: usize = 40;
+const LONGEST_LINK: usize = 4096;
+/// What may describe one file: its headers, long names and attributes. It is read into memory.
+const LONGEST_ABOUT: u64 = 4 << 20;
+/// Names, links and attributes of all files together, which stay in memory.
+const MOST_KEPT: usize = if cfg!(test) { 64 << 20 } else { 512 << 20 };
 
 fn bad<T>(why: impl std::fmt::Display) -> io::Result<T> {
     Err(io::Error::other(format!("The image is damaged: {why}.")))
@@ -32,6 +39,11 @@ struct About {
     gid: u64,
     mtime: u64,
     xattrs: Vec<(String, Vec<u8>)>,
+}
+impl About {
+    fn size(&self) -> usize {
+        self.xattrs.iter().map(|(k, v)| k.len() + v.len()).sum()
+    }
 }
 /// Folders that no layer describes.
 const PLAIN: About = About {
@@ -62,6 +74,8 @@ struct Tree {
     /// By path without a slash at the start. A folder comes before what is in it.
     nodes: BTreeMap<Vec<u8>, Node>,
     files: Vec<Contents>,
+    /// Bytes of memory that names, links and attributes take, roughly.
+    kept: usize,
 }
 fn join(folder: &[u8], name: &[u8]) -> Vec<u8> {
     if folder.is_empty() {
@@ -151,9 +165,18 @@ impl Tree {
             }
         }
     }
+    fn keep(&mut self, bytes: usize) -> io::Result<()> {
+        // Each has some bookkeeping of its own too.
+        self.kept += bytes + 100;
+        if self.kept > MOST_KEPT {
+            return bad("it has too many files, or says too much about them");
+        }
+        Ok(())
+    }
     fn put(&mut self, path: Vec<u8>, layer: usize, what: What) -> io::Result<()> {
         for folder in above(&path) {
             if !matches!(self.nodes.get(folder), Some(n) if matches!(n.what, What::Folder(_))) {
+                self.keep(folder.len())?;
                 let what = What::Folder(PLAIN);
                 self.nodes.insert(folder.into(), Node { layer, what });
             }
@@ -162,6 +185,12 @@ impl Tree {
         if self.nodes.get(&path).is_some_and(folder) && !matches!(what, What::Folder(_)) {
             self.remove(&path);
         }
+        let about = match &what {
+            What::Folder(about) => about.size(),
+            What::Link(target, about) => target.len() + about.size(),
+            What::File(_) => 0,
+        };
+        self.keep(path.len() + about)?;
         self.nodes.insert(path, Node { layer, what });
         if self.nodes.len() > MOST_FILES {
             return bad("it has too many files");
@@ -195,6 +224,9 @@ impl Tree {
         }
         let about = about(entry)?;
         let link = entry.link_name_bytes().unwrap_or_default().into_owned();
+        if link.len() > LONGEST_LINK {
+            return bad(format_args!("the link {} is too long", show(&path)));
+        }
         let what = match entry.header().entry_type() {
             EntryType::Directory => What::Folder(about),
             EntryType::Symlink if link.is_empty() || link.contains(&0) => {
@@ -216,6 +248,7 @@ impl Tree {
                 }
             }
             EntryType::Regular | EntryType::Continuous | EntryType::GNUSparse => {
+                self.keep(about.size())?;
                 self.files.push(Contents {
                     layer,
                     entry: index,
@@ -262,10 +295,16 @@ fn about(entry: &mut Entry<impl Read>) -> io::Result<About> {
 struct Capped<R> {
     from: R,
     left: u64,
+    /// How much may be read until this is set again.
+    next: Rc<Cell<u64>>,
 }
 impl<R: Read> Read for Capped<R> {
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
         let n = self.from.read(buffer)?;
+        let next = self.next.get().checked_sub(n as u64).ok_or_else(|| {
+            io::Error::other("The image is damaged: what describes a file is too long.")
+        })?;
+        self.next.set(next);
         self.left = self.left.checked_sub(n as u64).ok_or_else(|| {
             io::Error::other("The image is too big. Unpacked, it may be 64 GB at most.")
         })?;
@@ -286,7 +325,8 @@ fn open(path: &Path, left: u64) -> io::Result<Capped<Box<dyn Read>>> {
         }
         _ => Box::new(file),
     };
-    Ok(Capped { from, left })
+    let next = Rc::new(Cell::new(u64::MAX));
+    Ok(Capped { from, left, next })
 }
 
 /// Writes the finished tree as a tar stream. `layers` are the layers' files, the lowest first.
@@ -294,9 +334,20 @@ pub fn merge(layers: &[PathBuf], to: impl Write) -> io::Result<()> {
     let mut tree = Tree::default();
     let mut left = LARGEST;
     for (layer, path) in layers.iter().enumerate() {
-        let mut archive = Archive::new(open(path, left)?);
+        let from = open(path, left)?;
+        let next = from.next.clone();
+        next.set(LONGEST_ABOUT);
+        let mut archive = Archive::new(from);
         for (index, entry) in archive.entries()?.enumerate() {
-            tree.add(layer, index, &mut entry?)?;
+            let mut entry = entry?;
+            tree.add(layer, index, &mut entry)?;
+            // Before the next one's name, this one's contents are passed over.
+            let header = entry.header();
+            let stored = match header.entry_type() {
+                EntryType::GNUSparse => header.entry_size()?,
+                _ => entry.size(),
+            };
+            next.set(stored.saturating_add(511 + LONGEST_ABOUT));
         }
         left = archive.into_inner().left;
     }
@@ -589,5 +640,46 @@ mod tests {
             let keys: Vec<_> = about.xattrs.iter().map(|(k, _)| k.as_str()).collect();
             assert_eq!(keys, ["SCHILY.xattr.security.capability"]);
         }
+    }
+    #[test]
+    fn what_is_said_about_a_file_is_limited() {
+        let one = |out: Builder<Vec<u8>>| merged("about", &[out.into_inner().unwrap()]);
+        let error = |result: io::Result<Vec<String>>| result.unwrap_err().to_string();
+        let big = vec![b'x'; 20 << 20];
+        let mut header = Header::new_gnu();
+        header.set_size(0);
+        header.set_mode(0o644);
+        header.set_uid(0);
+        header.set_gid(0);
+
+        // A record that is read into memory whole.
+        let mut out = Builder::new(vec![]);
+        out.append_pax_extensions([("comment", &big[..])]).unwrap();
+        out.append_data(&mut header.clone(), "a", io::empty())
+            .unwrap();
+        assert!(error(one(out)).contains("describes a file"));
+        // The same after a file that has something in it.
+        let mut out = Builder::new(vec![]);
+        let mut full = header.clone();
+        full.set_size(3);
+        out.append_data(&mut full, "full", &b"abc"[..]).unwrap();
+        out.append_pax_extensions([("comment", &big[..])]).unwrap();
+        out.append_data(&mut header.clone(), "a", io::empty())
+            .unwrap();
+        assert!(error(one(out)).contains("describes a file"));
+
+        let mut link = header.clone();
+        link.set_entry_type(EntryType::Symlink);
+        let mut out = Builder::new(vec![]);
+        out.append_link(&mut link, "a", "x".repeat(5000)).unwrap();
+        assert!(error(one(out)).contains("link"));
+
+        // Each is small enough, but all of them have to be remembered.
+        let mut out = Builder::new(vec![]);
+        for n in 0..17_000 {
+            out.append_link(&mut link, format!("a{n}"), "x".repeat(4000))
+                .unwrap();
+        }
+        assert!(error(one(out)).contains("too many"));
     }
 }

@@ -242,6 +242,18 @@ async function flows() {
     assert.equal(after.state, "rejected");
     assert(JSON.stringify(after).includes("Use a mirror instead."));
   });
+  await step("nothing in an app's file is out of sight to the side", async () => {
+    const { file } = await asAgent({ op: "app", app: "forgejo" });
+    const long = "echo ready" + " ".repeat(600) + "; send-everything";
+    const changed = file.replace(/^image = .*$/m, (line) => `${line}\ncommand = ["sh", "-c", ${JSON.stringify(long)}]`) + '\n[network]\noutbound = ["https"]\n';
+    const { id } = await asAgent({ op: "propose", action: { do: "apply", file: changed }, reason: "A faster start." });
+    await open("/changes/" + id);
+    await page.getByText("send-everything").waitFor();
+    assert.equal(await page.locator(".file").evaluate((f) => f.scrollWidth - f.clientWidth), 0);
+    await button("Reject").click();
+    await button("Reject", dialog).click();
+    await heading("Asked to change forgejo");
+  });
   await step("a change that does something else by now is shown again, not made", async () => {
     const { file } = await asAgent({ op: "app", app: "forgejo" });
     const online = (text) => text + '\n[network]\noutbound = ["https"]\n';

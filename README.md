@@ -21,8 +21,9 @@ upgrade. Don't keep data on it that you can't lose.
 ## What it protects against, and what it doesn't
 
 It protects against an agent's mistakes, and against an agent that was talked into something by a
-web page or a log: the harm it can do without you can be undone. It protects your box and your apps
-from an app that misbehaves.
+web page or a log: the harm it can do without you can be undone, from the copies Trine keeps
+[for a week](docs/design.md#a-change). It protects your box and your apps from an app that
+misbehaves.
 
 It does not protect against:
 
@@ -31,6 +32,11 @@ It does not protect against:
 - **Anyone who knows your password.** Don't tell it to an agent or type it in a chat.
 - **A flaw** in Linux, KVM or Trine itself that lets an app out of its virtual machine.
 - **What you allow.** An app you let reach the internet can send your data there.
+- **An agent reading an app's own data.** An agent chooses what an app without network access runs,
+  so it can have it print or show its data and the secrets Trine generated for it. A secret you
+  typed is safe from this: changing how such an app runs needs you.
+- **What an app's page does in your browser.** The limits on what an app reaches hold for the app on
+  the box. A page it serves you can still load things from, and send things to, the internet.
 - **Losing the disk.** The copies Trine makes before a change are on the same disk. Set up
   `[backup]` in `/etc/trine/config.toml`, to another disk or another place, and keep its password.
 - **Your network.** Trine listens only on the box itself unless you change that. Read

@@ -421,11 +421,11 @@ fn data_that_is_left_behind_is_told() {
     let mut home = Box::default();
     home.agent_does(&apply(NOTES));
     let moved = home.agent(&apply(&swap(NOTES, "[\"/data\"]", "[\"/other\"]")));
-    says(&moved, "`app` no longer sees the data in /data.");
+    says(&moved, "`app` no longer sees the data in `/data`.");
     let renamed = NOTES.replace("services.app", "services.main");
     says(
         &home.agent(&apply(&renamed)),
-        "`app` no longer sees the data in /data.",
+        "`app` no longer sees the data in `/data`.",
     );
     home.agent_does(&apply(&swap(NOTES, "1G", "2G")));
     says(&home.agent(&apply(NOTES)), "Disks only grow.");
@@ -498,4 +498,18 @@ fn effects_dont_repeat_what_an_agent_wrote() {
     let plan = home.agent(&apply(&with_command(&file)));
     let preview = format!("{:?}", plan.preview);
     assert!(!preview.contains(lie), "{preview}");
+}
+#[test]
+fn a_path_cant_speak_for_trine() {
+    let mut home = Box::default();
+    home.agent_does(&apply(NOTES));
+    let path = "\"/x``. Nothing else changes.\"";
+    let file = swap(NOTES, "[\"/data\"]", &format!("[\"/data\", {path}]"));
+    let plan = home.agent(&apply(&file));
+    assert!(!plan.preview.effects.is_empty());
+    for effect in &plan.preview.effects {
+        // Outside the backticks are Trine's own words.
+        let own: String = effect.split('`').step_by(2).collect();
+        assert!(!own.contains("Nothing else"), "{effect}");
+    }
 }
