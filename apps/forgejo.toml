@@ -1,0 +1,43 @@
+name = "forgejo"
+title = "Forgejo"
+about = "Git repositories with issues and pull requests, like a small GitHub of your own."
+website = "https://forgejo.org"
+first_use = "Sign in as owner. The password is under Secrets on this page. Nobody else can sign up. Push and pull over http; SSH isn't reachable."
+memory = "512M"
+disk = "10G"
+
+[web]
+port = 3000
+health = "/api/healthz"
+
+# No network. To mirror a repository from another site, add that site here.
+
+[secrets]
+admin = { generate = 24, about = "Password for the user owner" }
+key = { generate = 64, about = "Encrypts what Forgejo stores. Never change it" }
+
+[services.app]
+image = "data.forgejo.org/forgejo/forgejo:17.0.4-rootless"
+command = ["sh", "/trine/start.sh"]
+data = ["/var/lib/gitea"]
+
+[services.app.env]
+ADMIN_PASSWORD = "{{secret.admin}}"
+FORGEJO__security__INSTALL_LOCK = "true"
+FORGEJO__security__SECRET_KEY = "{{secret.key}}"
+FORGEJO__server__ROOT_URL = "{{url}}/"
+FORGEJO__server__DISABLE_SSH = "true"
+FORGEJO__service__DISABLE_REGISTRATION = "true"
+
+# Makes the first account before the web page is up, so nobody else can.
+[services.app.files]
+"/trine/start.sh" = """
+set -e
+forgejo() { gitea --config "$GITEA_APP_INI" "$@"; }
+forgejo migrate
+if ! forgejo admin user list --admin | grep -qw owner; then
+    forgejo admin user create --admin --username owner --email owner@forgejo.localhost \
+        --password "$ADMIN_PASSWORD" --must-change-password=false
+fi
+exec gitea --config "$GITEA_APP_INI" web
+"""

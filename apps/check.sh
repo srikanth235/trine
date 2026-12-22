@@ -1,0 +1,73 @@
+#!/bin/bash
+# Runs one app for real, as microVMs on an emulated box. Slow: many minutes.
+#
+#   apps/check.sh NAME                    install, use, stop, start, and look again
+#   apps/check.sh NAME SERVICE=TAG...     start from older tags, then update and look again
+#
+# Needs root, `tests/host.sh build`, `kernel/build.sh build/vmlinux`, and internet for the images.
+# What an app does is in apps/checks/NAME.sh. `CHECK_MEMORY` is the box's memory in MiB (6144),
+# `CHECK_TIME` how long it may take in seconds (2400).
+set -euo pipefail
+cd "$(dirname "$0")/.."
+if [ $# = 0 ]; then
+    sed -n '2,9p' "$0"
+    exit 2
+fi
+name=$1
+shift
+target=${CARGO_TARGET_DIR:-target}
+cargo build --release -q -p trine-guest --target x86_64-unknown-linux-musl
+cargo build --release -q -p trine-runner
+cargo build --release -q -p trine-host --example check
+packaging/initramfs.sh "$target/x86_64-unknown-linux-musl/release/trine-guest" build/initramfs >/dev/null
+check=$target/release/examples/check
+
+# The emulated box's own disk is too small for big apps. It is sparse, so this costs little.
+if [ "$(stat -c %s build/host/root.img)" -lt $((24 << 30)) ]; then
+    truncate -s 24G build/host/root.img
+    e2fsck -fp build/host/root.img >/dev/null || :
+    resize2fs build/host/root.img >/dev/null
+fi
+
+dir=build/check/$name
+rm -rf "$dir"
+mkdir -p "$dir/checks" build/check/store
+cp "apps/$name.toml" "$dir/"
+cp apps/checks/* "$dir/checks/"
+files=("$dir/$name.toml")
+old=
+if [ $# != 0 ]; then
+    old=old.toml
+    cp "apps/$name.toml" "$dir/old.toml"
+    for change in "$@"; do
+        service=${change%%=*}
+        tag=${change#*=}
+        # Replaces the tag of the image in that service's table.
+        sed -i "/^\[services\.$service\]\$/,/^image = /s|^\(image = \"[^\"]*:\)[^\"]*\"|\1$tag\"|" "$dir/old.toml"
+    done
+    files+=("$dir/old.toml")
+fi
+"$check" pull build/check/store "$dir/pulled" "${files[@]}"
+cp build/vmlinux build/initramfs "$target/release/trine-runner" packaging/prepare-app "$check" "$dir/"
+cp packaging/systemd/* "$dir/"
+cp packaging/sysusers.d/trine.conf "$dir/users.conf"
+cp packaging/tmpfiles.d/trine.conf "$dir/folders.conf"
+cat >"$dir/run" <<R
+#!/bin/bash
+set -euo pipefail
+install -Dt /usr/lib/trine vmlinux initramfs trine-runner prepare-app check
+install -m644 -t /etc/systemd/system trine-*.service
+mkdir -p /etc/systemd/system/trine-proxy.service.d
+printf '[Service]\nExecStart=\nExecStart=/usr/lib/trine/check proxy\n' >/etc/systemd/system/trine-proxy.service.d/test.conf
+systemd-sysusers "\$PWD/users.conf"
+systemd-tmpfiles --create "\$PWD/folders.conf"
+install -d -m700 /var/lib/trine
+install -d /var/lib/trine/images
+mount --bind pulled/state/images /var/lib/trine/images
+systemctl daemon-reload
+trap 'journalctl --no-pager --quiet --lines=80 -u "trine-*"' ERR
+systemctl start trine-proxy
+/usr/lib/trine/check run $name $old
+R
+chmod +x "$dir/run"
+HOST_MEMORY=${CHECK_MEMORY:-6144} tests/host.sh run "$dir" "${CHECK_TIME:-2400}"

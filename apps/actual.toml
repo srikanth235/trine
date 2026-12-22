@@ -1,0 +1,59 @@
+name = "actual"
+title = "Actual Budget"
+about = "Budgeting with envelopes, in the browser."
+website = "https://actualbudget.org"
+first_use = "The password is under Secrets on this page. Enter it, then create your budget."
+memory = "512M"
+disk = "2G"
+
+[web]
+port = 5006
+health = "/health"
+
+# No network. Bank sync would need the bank service's host here.
+
+[secrets]
+admin = { generate = 24, about = "Password to open Actual" }
+
+[services.app]
+image = "ghcr.io/actualbudget/actual:26.12.0"
+command = ["sh", "/trine/start.sh"]
+data = ["/data"]
+
+[services.app.env]
+ADMIN_PASSWORD = "{{secret.admin}}"
+
+# Actual lets the first visitor choose the password. This chooses it on a port that
+# nothing outside reaches, before the web page is up.
+[services.app.files]
+"/trine/start.sh" = """
+set -e
+if [ ! -e /data/.trine-admin ]; then
+    ACTUAL_PORT=5007 node app.js &
+    node /trine/password.mjs
+    kill $!
+    wait $! || true
+    touch /data/.trine-admin
+fi
+exec node app.js
+"""
+"/trine/password.mjs" = """
+const at = 'http://127.0.0.1:5007/account';
+const get = async (path, body) => {
+  const options = body && { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) };
+  return (await fetch(at + path, options)).json();
+};
+for (let tries = 0; ; tries++) {
+  try {
+    const state = await get('/needs-bootstrap');
+    if (!state.data.bootstrapped) {
+      const done = await get('/bootstrap', { password: process.env.ADMIN_PASSWORD });
+      if (done.status !== 'ok') throw new Error(JSON.stringify(done));
+    }
+    break;
+  } catch (error) {
+    if (tries > 600) throw error;
+    await new Promise((wake) => setTimeout(wake, 500));
+  }
+}
+"""
