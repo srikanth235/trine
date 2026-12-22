@@ -2,7 +2,6 @@ use serde_json::Value;
 use std::{
     fs,
     io::{self, Read, Write},
-    net::Shutdown,
     os::{fd::AsRawFd, unix::net::UnixStream},
     sync::atomic::{AtomicUsize, Ordering},
     thread,
@@ -54,22 +53,10 @@ fn handle(mut guest: UnixStream) -> Result<(), Box<dyn std::error::Error>> {
             guest.write_all(secret.as_bytes())?;
         }
         b'S' => {
-            let mut mail = UnixStream::connect("/run/trine-vm-4/submit.sock")?;
-            let timeout = Some(Duration::from_secs(90));
-            for socket in [&guest, &mail] {
-                socket.set_read_timeout(timeout)?;
-                socket.set_write_timeout(timeout)?;
-            }
+            let mail = UnixStream::connect("/run/trine-vm-4/submit.sock")?;
             guest.write_all(&[1])?;
-            let mut input = guest.try_clone()?;
-            let mut send = mail.try_clone()?;
-            let upstream = thread::spawn(move || {
-                let _ = io::copy(&mut input, &mut send);
-                let _ = send.shutdown(Shutdown::Write);
-            });
-            let _ = io::copy(&mut mail, &mut guest);
-            let _ = guest.shutdown(Shutdown::Both);
-            let _ = upstream.join();
+            let limits = (u64::MAX, u64::MAX);
+            trine_control::relay::run(guest, mail, Duration::from_secs(90), limits)?;
         }
         _ => (),
     }

@@ -1,7 +1,6 @@
 use std::{
     fs,
     io::{self, Read, Write},
-    net::Shutdown,
     os::{fd::AsRawFd, unix::net::UnixStream},
     sync::atomic::{AtomicUsize, Ordering},
     thread,
@@ -138,29 +137,25 @@ fn handle(mut guest: UnixStream, models: bool) -> io::Result<()> {
         .and_then(|h| h.lines().next())
         .and_then(authority)
         .filter(|h| !models || provider(h));
-    let Some(mut upstream) = dest.and_then(|v| target(v).ok()) else {
+    let Some(upstream) = dest.and_then(|v| target(v).ok()) else {
         guest.write_all(
             b"HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n",
         )?;
         return Ok(());
     };
-    let timeout = Some(Duration::from_secs(if models { 165 } else { 45 }));
-    upstream.set_read_timeout(timeout)?;
-    upstream.set_write_timeout(timeout)?;
-    guest.set_read_timeout(timeout)?;
-    guest.set_write_timeout(timeout)?;
     guest.write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")?;
-    let mut a = guest.try_clone()?;
-    let mut b = upstream.try_clone()?;
-    let writer = thread::spawn(move || {
-        let _ = io::copy(&mut (&mut a).take(2 << 20), &mut b);
-        let _ = b.shutdown(Shutdown::Write);
-    });
-    let _ = io::copy(&mut (&mut upstream).take(32 << 20), &mut guest);
-    let _ = guest.shutdown(Shutdown::Both);
-    let _ = upstream.shutdown(Shutdown::Both);
-    let _ = writer.join();
-    Ok(())
+    let (idle, limits) = policy(models);
+    trine_control::relay::run(guest, upstream, idle, limits)
+}
+/// How long a tunnel may be idle, and how much it may carry up and down.
+/// Agents resend the whole conversation on each turn over one kept connection, so model
+/// tunnels have no size limit. Feeds are small.
+fn policy(models: bool) -> (Duration, (u64, u64)) {
+    if models {
+        (Duration::from_secs(165), (u64::MAX, u64::MAX))
+    } else {
+        (Duration::from_secs(45), (2 << 20, 32 << 20))
+    }
 }
 #[test]
 fn proxy_scope() {

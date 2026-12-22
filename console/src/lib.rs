@@ -1,6 +1,8 @@
 pub mod environment;
 pub mod jobs;
 pub mod manifest;
+#[path = "../../opencode/relay.rs"]
+pub mod relay;
 pub mod settings;
 pub mod vault;
 use std::{

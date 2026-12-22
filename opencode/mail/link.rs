@@ -85,21 +85,11 @@ pub fn start() {
         if OPEN.load(Ordering::Relaxed) >= 8 {
             continue;
         }
-        if let Ok(mut route) = host(b'S') {
+        if let Ok(route) = host(b'S') {
             OPEN.fetch_add(1, Ordering::Relaxed);
             thread::spawn(move || {
-                let _ = route.set_read_timeout(Some(Duration::from_secs(90)));
-                let _ = incoming.set_read_timeout(Some(Duration::from_secs(90)));
-                let mut up = incoming;
-                if let (Ok(mut down), Ok(mut send)) = (up.try_clone(), route.try_clone()) {
-                    let copy = thread::spawn(move || {
-                        let _ = io::copy(&mut up, &mut send);
-                        let _ = send.shutdown(Shutdown::Write);
-                    });
-                    let _ = io::copy(&mut route, &mut down);
-                    let _ = down.shutdown(Shutdown::Both);
-                    let _ = copy.join();
-                }
+                let limits = (u64::MAX, u64::MAX);
+                let _ = relay::run(incoming, route, Duration::from_secs(90), limits);
                 OPEN.fetch_sub(1, Ordering::Relaxed);
             });
         }

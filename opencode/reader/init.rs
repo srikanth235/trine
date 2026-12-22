@@ -1,5 +1,7 @@
 #[path = "../environment.rs"]
 mod environment;
+#[path = "../relay.rs"]
+mod relay;
 use std::ffi::{CStr, c_void};
 use std::{
     fs,
@@ -55,7 +57,7 @@ fn mount_at(src: &CStr, target: &CStr, kind: &CStr, flags: usize) {
 }
 
 use std::{
-    net::{Shutdown, TcpStream},
+    net::TcpStream,
     os::unix::net::UnixStream,
     sync::atomic::{AtomicUsize, Ordering},
 };
@@ -87,26 +89,12 @@ fn client(fd: i32) -> UnixStream {
 fn tcp(port: u16) -> io::Result<TcpStream> {
     TcpStream::connect_timeout(&([127, 0, 0, 1], port).into(), Duration::from_millis(300))
 }
-fn forward(mut s: UnixStream, port: u16) -> io::Result<()> {
-    let mut tcp = tcp(port)?;
+fn forward(s: UnixStream, port: u16) -> io::Result<()> {
+    let tcp = tcp(port)?;
     tcp.set_nodelay(true)?;
-    let timeout = Some(Duration::from_secs(300));
-    s.set_read_timeout(timeout)?;
-    tcp.set_read_timeout(timeout)?;
-    s.set_write_timeout(timeout)?;
-    tcp.set_write_timeout(timeout)?;
-    let mut inp = s.try_clone()?;
-    let mut out = tcp.try_clone()?;
-    let upload = thread::spawn(move || {
-        let _ = io::copy(&mut inp, &mut out);
-        let _ = out.shutdown(Shutdown::Write);
-    });
-    let _ = io::copy(&mut tcp, &mut s);
-    let _ = s.shutdown(Shutdown::Both);
-    let _ = upload.join();
-    Ok(())
+    relay::run(s, tcp, Duration::from_secs(300), (u64::MAX, u64::MAX))
 }
-fn relay(port: u32, to: u16) {
+fn expose(port: u32, to: u16) {
     let fd = server(port);
     thread::spawn(move || {
         loop {
@@ -125,12 +113,12 @@ fn relay(port: u32, to: u16) {
 
 use std::{net::TcpListener, sync::atomic::AtomicBool};
 static STOP: AtomicBool = AtomicBool::new(false);
-fn private_proxy(mut input: TcpStream) -> io::Result<()> {
+fn private_proxy(input: TcpStream) -> io::Result<()> {
     let fd = unsafe { socket(40, 1 | 0x80000, 0) };
     if fd < 0 {
         return Err(io::Error::last_os_error());
     }
-    let mut route = unsafe { UnixStream::from_raw_fd(fd) };
+    let route = unsafe { UnixStream::from_raw_fd(fd) };
     let addr = VmAddr {
         family: 40,
         reserved: 0,
@@ -142,22 +130,7 @@ fn private_proxy(mut input: TcpStream) -> io::Result<()> {
     if unsafe { connect(fd, &addr, size_of::<VmAddr>() as u32) } != 0 {
         return Err(io::Error::last_os_error());
     }
-    let timeout = Some(Duration::from_secs(50));
-    input.set_read_timeout(timeout)?;
-    route.set_read_timeout(timeout)?;
-    route.set_write_timeout(timeout)?;
-    input.set_write_timeout(timeout)?;
-    let mut a = input.try_clone()?;
-    let mut b = route.try_clone()?;
-    let send = thread::spawn(move || {
-        let _ = io::copy(&mut a, &mut b);
-        let _ = b.shutdown(Shutdown::Write);
-    });
-    let _ = io::copy(&mut route, &mut input);
-    let _ = input.shutdown(Shutdown::Both);
-    let _ = route.shutdown(Shutdown::Both);
-    let _ = send.join();
-    Ok(())
+    relay::run(input, route, Duration::from_secs(50), (u64::MAX, u64::MAX))
 }
 fn online() -> bool {
     let Ok(mut c) = tcp(8080) else { return false };
@@ -189,7 +162,7 @@ fn control() {
             }
         }
     });
-    relay(8081, 8080);
+    expose(8081, 8080);
     let proxy = TcpListener::bind("127.0.0.1:3128").unwrap();
     thread::spawn(move || {
         for input in proxy.incoming().flatten() {

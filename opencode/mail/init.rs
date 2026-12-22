@@ -1,5 +1,7 @@
 #[path = "../environment.rs"]
 mod environment;
+#[path = "../relay.rs"]
+mod relay;
 mod link;
 use std::ffi::{CStr, c_void};
 use std::{
@@ -56,7 +58,7 @@ fn mount_at(src: &CStr, target: &CStr, kind: &CStr, flags: usize) {
 }
 
 use std::{
-    net::{Shutdown, TcpStream},
+    net::TcpStream,
     os::unix::net::UnixStream,
     sync::atomic::{AtomicUsize, Ordering},
 };
@@ -88,26 +90,12 @@ fn client(fd: i32) -> UnixStream {
 fn tcp(port: u16) -> io::Result<TcpStream> {
     TcpStream::connect_timeout(&([127, 0, 0, 1], port).into(), Duration::from_millis(300))
 }
-fn forward(mut s: UnixStream, port: u16) -> io::Result<()> {
-    let mut tcp = tcp(port)?;
+fn forward(s: UnixStream, port: u16) -> io::Result<()> {
+    let tcp = tcp(port)?;
     tcp.set_nodelay(true)?;
-    let timeout = Some(Duration::from_secs(300));
-    s.set_read_timeout(timeout)?;
-    tcp.set_read_timeout(timeout)?;
-    s.set_write_timeout(timeout)?;
-    tcp.set_write_timeout(timeout)?;
-    let mut inp = s.try_clone()?;
-    let mut out = tcp.try_clone()?;
-    let upload = thread::spawn(move || {
-        let _ = io::copy(&mut inp, &mut out);
-        let _ = out.shutdown(Shutdown::Write);
-    });
-    let _ = io::copy(&mut tcp, &mut s);
-    let _ = s.shutdown(Shutdown::Both);
-    let _ = upload.join();
-    Ok(())
+    relay::run(s, tcp, Duration::from_secs(300), (u64::MAX, u64::MAX))
 }
-fn relay(port: u32, to: u16) {
+fn expose(port: u32, to: u16) {
     let fd = server(port);
     thread::spawn(move || {
         loop {
@@ -147,10 +135,10 @@ fn app() {
     let git = std::path::Path::new("/usr/bin/forgejo").exists();
     let main_port = if git { 3000 } else { 8080 };
     let fd = server(8080);
-    relay(8081, main_port);
+    expose(8081, main_port);
     if !git {
-        relay(8082, 1143);
-        relay(8083, 1587);
+        expose(8082, 1143);
+        expose(8083, 1587);
     }
     let mut cmd = if git {
         if std::path::Path::new("/data/bootstrap").exists() {
