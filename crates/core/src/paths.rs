@@ -51,13 +51,27 @@ impl Paths {
     pub fn engine(&self) -> PathBuf {
         self.run.join("engine.sock")
     }
+    /// Beside `state`, for what only the door knows: the key that makes this box this box to its
+    /// paired devices.
+    pub fn door(&self) -> PathBuf {
+        let mut name = self.state.file_name().unwrap_or_default().to_owned();
+        name.push("-door");
+        self.state.with_file_name(name)
+    }
     /// `<app>.sock` in here is the app's web port. The host makes them; the web server uses them.
     pub fn web(&self) -> PathBuf {
         self.run.join("web")
     }
 }
 
-/// The command that shows what a part of Trine said: `engine`, `web`, `proxy` or `wake`.
+/// The box's user that `trine door` runs as.
+pub const DOOR: &str = if cfg!(target_os = "macos") {
+    "_trinedoor"
+} else {
+    "trine-door"
+};
+
+/// The command that shows what a part of Trine said: `engine`, `web`, `proxy`, `door` or `wake`.
 pub fn log_of(part: &str) -> String {
     if cfg!(target_os = "macos") {
         format!("sudo tail -n 50 /var/log/trine/{part}.log")

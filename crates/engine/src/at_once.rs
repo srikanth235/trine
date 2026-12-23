@@ -1,18 +1,13 @@
 //! What touches no app: telling the owner a secret, and who is let in. They are changes like all
 //! others, so an agent can ask for them, the owner decides, and they are on record.
 use crate::{
-    auth,
     backup::PASSWORD,
     engine::{Answer, Engine, fail, internal},
-    now, policy,
+    policy,
     policy::{Plan, Target},
     text::clean,
 };
-use trine_core::{
-    api::{Action, Actor, Code, Failure, Reply, State},
-    manifest::is_name,
-    wake::AGENT,
-};
+use trine_core::api::{Action, Actor, Code, Failure, Reply, State};
 
 impl Engine {
     pub(crate) fn plan_at_once(&self, action: &Action, by: &Actor) -> Result<Plan, Failure> {
@@ -38,26 +33,30 @@ impl Engine {
                 "Trine stops reminding you to keep the backup password.".into(),
                 "Only you know that you keep it somewhere other than this server. Without it, a backup can't be read once the server is gone.",
             ),
-            Action::AddAgent { name } => {
-                self.may_add(name)?;
-                (
-                    format!("Makes a token for the agent `{name}` and shows it to you, once."),
-                    "Whoever has the token can do all that an agent may.",
-                )
-            }
-            Action::RemoveAgent { name } => {
-                if !self.is_let_in(name).map_err(internal)? {
-                    let name = clean(name, 40);
-                    return fail(
-                        Code::NotFound,
-                        format!("There is no agent called \"{name}\"."),
-                    );
+            Action::Pair { name, cloud } => {
+                self.may_pair(name)?;
+                match cloud {
+                    false => (
+                        format!(
+                            "Shows you a code that pairs one computer, as `{name}`. Agents there can then use this server from anywhere, and you can open this dashboard there."
+                        ),
+                        "Whoever uses the code first, within ten minutes, can do all that an agent may, until you shut it out.",
+                    ),
+                    true => (
+                        format!(
+                            "Shows you a key for cloud sessions, as `{name}`. Agents there can then use this server from anywhere."
+                        ),
+                        "Whoever has the key can do all that an agent may, until you shut it out. Only it can't have anything erased for good, or see a password.",
+                    ),
                 }
+            }
+            Action::ShutOut { name } => {
+                self.is_let_in(name)?;
                 (
                     format!(
-                        "Shuts out `{name}` at once, and turns down what waits for you from there."
+                        "Shuts out the agents of `{name}` at once, and turns down what waits for you from there."
                     ),
-                    "You let it in.",
+                    "You let them in.",
                 )
             }
             _ => unreachable!("the others are about an app"),
@@ -70,8 +69,8 @@ impl Engine {
             Action::ShowSecret { app, secret } => self.secret(app, secret, by).map(Some),
             Action::ShowBackupPassword => self.backup_password().map(Some).map_err(internal),
             Action::KeptBackupPassword => self.password_saved().map(|()| None).map_err(internal),
-            Action::AddAgent { name } => self.add_agent(name).map(Some),
-            Action::RemoveAgent { name } => self.remove_agent(name).map(|()| None),
+            Action::Pair { name, cloud } => self.pair(name, *cloud).map(Some),
+            Action::ShutOut { name } => self.shut_out(name).map(|()| None),
             _ => unreachable!("the others are about an app"),
         };
         let (state, step) = match &told {
@@ -101,59 +100,5 @@ impl Engine {
                 ),
             ),
         }
-    }
-    fn may_add(&self, name: &str) -> Result<(), Failure> {
-        if name == AGENT {
-            return fail(
-                Code::Invalid,
-                "`wake` is the agent that Trine starts itself. Choose another name.",
-            );
-        }
-        if !is_name(name) {
-            return fail(
-                Code::Invalid,
-                "Use up to 32 lowercase letters, digits and dashes for an agent's name, starting with a letter.",
-            );
-        }
-        if self.is_let_in(name).map_err(internal)? {
-            return fail(
-                Code::Invalid,
-                format!(
-                    "There is an agent called `{name}` already. Remove it first, or choose another name."
-                ),
-            );
-        }
-        Ok(())
-    }
-    /// `name` may be `@ana`, for all agents of that user of the box.
-    fn is_let_in(&self, name: &str) -> Result<bool, String> {
-        Ok(match name.strip_prefix('@') {
-            Some(user) => self.store.accounts()?.iter().any(|a| a.user == user),
-            None => self.store.agents()?.iter().any(|a| a.name == name),
-        })
-    }
-    fn add_agent(&self, name: &str) -> Result<String, Failure> {
-        self.may_add(name)?;
-        let token = auth::new_token().map_err(internal)?;
-        self.store
-            .put_agent(name, &auth::hash(&token), now())
-            .map_err(internal)?;
-        Ok(token)
-    }
-    fn remove_agent(&self, name: &str) -> Result<(), Failure> {
-        let _busy = self.decide();
-        let removed = match name.strip_prefix('@') {
-            Some(user) => self.store.remove_account(user),
-            None => self.store.remove_agent(name),
-        };
-        if !removed.map_err(internal)? {
-            return fail(Code::NotFound, "It was gone already.");
-        }
-        let agent = Actor::Agent { name: name.into() };
-        for change in self.waiting_of(&agent).map_err(internal)? {
-            self.turn_down(change.id, "Its agent was removed.")
-                .map_err(internal)?;
-        }
-        Ok(())
     }
 }

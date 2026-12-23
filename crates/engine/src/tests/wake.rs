@@ -213,14 +213,9 @@ fn an_engine_that_was_killed_during_a_run_still_ends_it() {
 }
 
 #[test]
-fn only_the_owner_tests_and_nobody_takes_the_name() {
+fn only_the_owner_tests() {
     let (home, fake) = home();
     assert_eq!(error(home.agent(Request::WakeTest)).0, Code::OwnerOnly);
-    let name = "wake".into();
-    assert_eq!(
-        error(home.owner(propose(Action::AddAgent { name }))).0,
-        Code::Invalid
-    );
     let report = Request::WakeReport {
         ok: true,
         words: "hi".into(),

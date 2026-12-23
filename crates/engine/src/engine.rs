@@ -4,9 +4,10 @@ use crate::{
     auth::{self, Attempts},
     catalog, chat, now,
     outside::Outside,
+    places::At,
     policy::{self, Past, Plan, Target, World},
     record::{App, Saved, copy_id},
-    store::{Hidden, Store, account_of},
+    store::{Hidden, Store, place_of},
     text::{Redactor, clean, quoted},
     wake::Memory,
     watch::Seen,
@@ -33,7 +34,7 @@ const WAITING_PER_AGENT: usize = 10;
 /// Changes one agent may propose in an hour, over all apps and whatever becomes of them.
 const PER_AGENT: u32 = 60;
 /// How long a caller waits for news at most. A connection that is gone is noticed after that.
-const NEWS: Duration = Duration::from_secs(8);
+pub(crate) const NEWS: Duration = Duration::from_secs(8);
 
 /// How long things take. Tests and `trine dev` are quicker.
 #[derive(Debug, Clone, Copy)]
@@ -102,8 +103,9 @@ pub(crate) struct Engine {
     pub(crate) config: Config,
     pub(crate) paths: Paths,
     pub(crate) started: Instant,
-    simulated: bool,
+    pub(crate) simulated: bool,
     pub(crate) timing: Timing,
+    pub(crate) door: Mutex<Option<At>>,
     attempts: Attempts,
     /// The lock of each app that is being worked on.
     busy: Mutex<BTreeMap<String, Work>>,
@@ -159,6 +161,13 @@ pub(crate) fn internal(message: String) -> Failure {
         message,
     }
 }
+/// From where an agent is let in.
+pub(crate) fn place(actor: &Actor) -> Option<&str> {
+    match actor {
+        Actor::Agent { name } => place_of(name),
+        _ => None,
+    }
+}
 fn no_change<T>(id: u64) -> Result<T, Failure> {
     fail(Code::NotFound, format!("There is no change {id}."))
 }
@@ -183,6 +192,7 @@ impl Engine {
             started: Instant::now(),
             simulated,
             timing,
+            door: Mutex::default(),
             attempts: Attempts::default(),
             busy: Mutex::default(),
             seen: Mutex::default(),
@@ -204,10 +214,15 @@ impl Engine {
             agent,
             request,
         } = envelope;
-        match request {
-            Request::SignIn { password } => return self.sign_in(&password, from),
-            Request::SetUp { code, password } => return self.set_up(&code, &password, from),
-            _ => {}
+        // Whoever has a token is known. So nothing here can come from a paired device.
+        if token.is_empty() {
+            match request {
+                Request::SignIn { password } => return self.sign_in(&password, from),
+                Request::SetUp { code, password } => return self.set_up(&code, &password, from),
+                Request::Join { code } => return self.join(&code),
+                Request::Door { id, since } => return self.at_the_door(id, since, from),
+                _ => {}
+            }
         }
         let Some(you) = auth::who(&self.store, &token, agent.as_deref(), from).map_err(internal)?
         else {
@@ -216,7 +231,7 @@ impl Engine {
                 if token.is_empty() && agent.is_some() {
                     "Trine doesn't know the user that this runs as."
                 } else {
-                    "This needs a token. The owner signs in with the password; an agent uses the token the owner made for it."
+                    "Trine doesn't know who is asking, or doesn't let them in any more."
                 },
             );
         };
@@ -274,9 +289,9 @@ impl Engine {
                 since: self.store.news.wait(since, NEWS),
             }),
             Request::Agents => {
-                let agents = self.store.agents().map_err(internal)?;
-                let accounts = self.store.accounts().map_err(internal)?;
-                Ok(Reply::Agents { agents, accounts })
+                let places = self.store.places().map_err(internal)?;
+                let places = places.into_iter().map(|(place, _)| place).collect();
+                Ok(Reply::Agents { places })
             }
             // From the web server, this would let in everyone who reaches it.
             Request::LetIn if agent.is_none() => fail(
@@ -314,7 +329,10 @@ impl Engine {
                     .or_else(|e| fail(Code::Invalid, e))?;
                 Ok(Reply::Done)
             }
-            Request::SignIn { .. } | Request::SetUp { .. } => unreachable!("answered above"),
+            Request::SignIn { .. }
+            | Request::SetUp { .. }
+            | Request::Join { .. }
+            | Request::Door { .. } => fail(Code::Invalid, "This is for who has no token yet."),
         }
     }
 
@@ -365,21 +383,7 @@ impl Engine {
         let token = auth::new_session(&self.store).map_err(internal)?;
         Ok(Reply::Token { token })
     }
-    fn let_in(&self, uid: u32) -> Answer {
-        if uid == 0 && !self.simulated {
-            return fail(
-                Code::Invalid,
-                "Agents don't run as root. Do this as the user yours run as, without sudo.",
-            );
-        }
-        let Some(user) = auth::user_name(uid) else {
-            return fail(Code::Invalid, "The user you run as has no name here.");
-        };
-        self.store
-            .put_account(&user, uid, now())
-            .map_err(internal)?;
-        Ok(Reply::Done)
-    }
+
     // What is there.
 
     pub(crate) fn present(&self, name: &str) -> Result<App, Failure> {
@@ -881,15 +885,11 @@ impl Engine {
         }
         Ok(same.iter().map(|c| c.id).collect())
     }
-    /// Those of an account's other agents too.
+    /// Those of its place's other agents too.
     pub(crate) fn waiting_of(&self, by: &Actor) -> Result<Vec<Change>, String> {
-        let account = |by: &Actor| match by {
-            Actor::Agent { name } => account_of(name).to_owned(),
-            _ => String::new(),
-        };
-        let mine = account(by);
+        let mine = place(by);
         let mut waiting = self.store.changes_in(State::Waiting)?;
-        waiting.retain(|c| c.by == *by || !mine.is_empty() && account(&c.by) == mine);
+        waiting.retain(|c| c.by == *by || mine.is_some() && place(&c.by) == mine);
         Ok(waiting)
     }
     /// Nothing is decided while this is held.
@@ -986,7 +986,10 @@ impl Engine {
         let mut busy = lock(&self.busy);
         let (change, hidden) = self.waiting(id)?;
         if agent.is_some() {
-            let Some(right) = self.allows(&change) else {
+            let right = self
+                .allows(&change)
+                .filter(|_| !self.is_too_far(you, &change.action));
+            let Some(right) = right else {
                 let how = match change.preview.asks.is_empty() {
                     true => "The owner decides it",
                     false => "The owner types a secret for it",

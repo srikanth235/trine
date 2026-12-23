@@ -14,17 +14,20 @@ use std::{
     time::Duration,
 };
 use trine_core::{
-    api::{Account, Actor, Agent, Change, State, Step},
+    api::{Actor, Change, Place, PlaceKind, State, Step},
     paths::Paths,
 };
 
 const SCHEMA: &str = "
 create table if not exists setting (name text primary key, value text not null);
-create table if not exists agent (
-    name text primary key, token text not null, added integer not null, last_seen integer);
--- Users of the box whose programs need no token.
-create table if not exists account (
-    user text primary key, uid integer not null unique, added integer not null, last_seen integer);
+-- The one that Trine wakes, and the one of `trine dev`.
+create table if not exists agent (name text primary key, token text not null);
+-- From where agents are let in: a user of the box, by number, or a device, by the hash of its token.
+create table if not exists place (
+    name text primary key, kind text not null, uid integer unique, token text unique,
+    added integer not null, last_seen integer);
+-- Hashes of the codes that devices may still come with.
+create table if not exists code (name text primary key, code text not null, expires integer not null);
 create table if not exists session (token text primary key, expires integer not null);
 create table if not exists app (name text primary key, record text not null);
 create table if not exists copy (
@@ -82,9 +85,14 @@ fn word(state: State) -> &'static str {
         State::Rejected => "rejected",
     }
 }
-/// `@ana` of `claude@ana`. Empty for an agent with a token.
-pub fn account_of(agent: &str) -> &str {
-    agent.find('@').map_or("", |at| &agent[at..])
+/// `ana` of `claude@ana`. Nothing for an agent of Trine's own.
+pub fn place_of(agent: &str) -> Option<&str> {
+    agent.split_once('@').map(|(_, place)| place)
+}
+/// How a place is known.
+pub enum Known {
+    User(u32),
+    Device { token: String, cloud: bool },
 }
 fn write_copy(db: &Connection, app: &str, copy: &Saved) -> Result {
     db.execute(
@@ -158,7 +166,7 @@ impl Store {
         rows.collect::<rusqlite::Result<_>>().map_err(fail)
     }
 
-    // Settings, agents and sessions.
+    // Settings, and who is let in.
 
     pub fn get(&self, name: &str) -> Result<Option<String>> {
         self.db()
@@ -178,75 +186,100 @@ impl Store {
         }
         .map(drop)
     }
-    pub fn agents(&self) -> Result<Vec<Agent>> {
+    /// The agent with that token, by its hash.
+    pub fn agent(&self, token: &str) -> Result<Option<String>> {
+        self.db()
+            .query_row("select name from agent where token = ?1", [token], |r| {
+                r.get(0)
+            })
+            .optional()
+            .map_err(fail)
+    }
+    pub fn put_agent(&self, name: &str, token: &str) -> Result {
+        self.run("insert or replace into agent values (?1, ?2)", [name, token])
+            .map(drop)
+    }
+    pub fn places(&self) -> Result<Vec<(Place, Known)>> {
         self.all(
-            "select name, added, last_seen from agent order by name",
+            "select name, kind, added, last_seen, uid, token from place order by name",
             [],
             |r| {
-                Ok(Agent {
+                let kind = match r.get::<_, String>(1)?.as_str() {
+                    "user" => PlaceKind::User,
+                    "device" => PlaceKind::Device,
+                    _ => PlaceKind::Cloud,
+                };
+                let known = match r.get(4)? {
+                    Some(uid) => Known::User(uid),
+                    None => Known::Device {
+                        token: r.get(5)?,
+                        cloud: kind == PlaceKind::Cloud,
+                    },
+                };
+                let place = Place {
                     name: r.get(0)?,
-                    added: r.get(1)?,
-                    last_seen: r.get(2)?,
-                })
+                    kind,
+                    added: r.get(2)?,
+                    last_seen: r.get(3)?,
+                };
+                Ok((place, known))
             },
         )
     }
-    pub fn agent_hashes(&self) -> Result<Vec<(String, String)>> {
-        self.all("select name, token from agent", [], |r| {
-            Ok((r.get(0)?, r.get(1)?))
-        })
+    pub fn place(&self, name: &str) -> Result<Option<Place>> {
+        let mut places = self.places()?.into_iter().map(|(place, _)| place);
+        Ok(places.find(|place| place.name == name))
     }
-    pub fn put_agent(&self, name: &str, token: &str, now: i64) -> Result {
+    /// Any other place with the name is gone then.
+    pub fn put_place(&self, name: &str, known: &Known, now: i64) -> Result {
+        let (kind, uid, token) = match known {
+            Known::User(uid) => ("user", Some(uid), None),
+            Known::Device { token, cloud: false } => ("device", None, Some(token)),
+            Known::Device { token, cloud: true } => ("cloud", None, Some(token)),
+        };
         self.run(
-            "insert into agent (name, token, added) values (?1, ?2, ?3)
-             on conflict (name) do update set token = ?2",
-            params![name, token, now],
+            "insert or replace into place (name, kind, uid, token, added) values (?1, ?2, ?3, ?4, ?5)",
+            params![name, kind, uid, token, now],
         )
         .map(drop)
     }
     /// Once a minute is often enough to know.
-    pub fn saw_agent(&self, name: &str, now: i64) -> Result {
+    pub fn saw(&self, place: &str, now: i64) -> Result {
         self.run(
-            "update agent set last_seen = ?2
+            "update place set last_seen = ?2
              where name = ?1 and (last_seen is null or last_seen < ?2 - 60)",
-            params![name, now],
+            params![place, now],
         )
         .map(drop)
     }
-    pub fn remove_agent(&self, name: &str) -> Result<bool> {
-        Ok(self.run("delete from agent where name = ?1", [name])? > 0)
+    pub fn remove_place(&self, name: &str) -> Result<bool> {
+        Ok(self.run("delete from place where name = ?1", [name])? > 0)
     }
-    pub fn accounts(&self) -> Result<Vec<Account>> {
-        self.all(
-            "select user, uid, added, last_seen from account order by user",
-            [],
-            |r| {
-                Ok(Account {
-                    user: r.get(0)?,
-                    uid: r.get(1)?,
-                    added: r.get(2)?,
-                    last_seen: r.get(3)?,
-                })
-            },
-        )
-    }
-    pub fn put_account(&self, user: &str, uid: u32, now: i64) -> Result {
+    /// The code replaces an older one for that name.
+    pub fn put_code(&self, name: &str, code: &str, expires: i64) -> Result {
         self.run(
-            "insert or replace into account (user, uid, added) values (?1, ?2, ?3)",
-            params![user, uid, now],
+            "insert or replace into code values (?1, ?2, ?3)",
+            params![name, code, expires],
         )
         .map(drop)
     }
-    pub fn saw_account(&self, uid: u32, now: i64) -> Result {
-        self.run(
-            "update account set last_seen = ?2
-             where uid = ?1 and (last_seen is null or last_seen < ?2 - 60)",
-            params![uid, now],
-        )
-        .map(drop)
+    pub fn has_codes(&self, now: i64) -> Result<bool> {
+        let codes = "select exists (select 1 from code where expires > ?1)";
+        self.db()
+            .query_row(codes, [now], |r| r.get(0))
+            .map_err(fail)
     }
-    pub fn remove_account(&self, user: &str) -> Result<bool> {
-        Ok(self.run("delete from account where user = ?1", [user])? > 0)
+    /// The name that the code is for. It works once.
+    pub fn use_code(&self, code: &str, now: i64) -> Result<Option<String>> {
+        self.run("delete from code where expires <= ?1", [now])?;
+        self.db()
+            .query_row(
+                "delete from code where code = ?1 returning name",
+                [code],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(fail)
     }
     pub fn sessions(&self, now: i64) -> Result<Vec<String>> {
         self.all("select token from session where expires > ?1", [now], |r| {
@@ -477,13 +510,13 @@ impl Store {
             )
             .map_err(fail)
     }
-    /// All agents of one account count as one: they choose their names themselves.
+    /// All agents of one place count as one: they choose their names themselves.
     pub fn count_of_agent(&self, agent: &str, since: i64) -> Result<u32> {
         self.db()
             .query_row(
                 "select count(*) from change where created > ?2 and (agent = ?1
-                 or (instr(agent, '@') > 0 and substr(agent, instr(agent, '@')) = ?3))",
-                params![agent, since, account_of(agent)],
+                 or (instr(agent, '@') > 0 and substr(agent, instr(agent, '@') + 1) = ?3))",
+                params![agent, since, place_of(agent)],
                 |r| r.get(0),
             )
             .map_err(fail)

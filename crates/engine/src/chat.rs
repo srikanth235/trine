@@ -5,11 +5,11 @@
 //! Trine can't see who answered, so the owner can turn this off. A secret that the owner has to type
 //! never goes this way: it would be in the chat.
 use crate::{
-    engine::{Engine, fail},
+    engine::{Engine, fail, place},
     text::clean,
 };
 use trine_core::{
-    api::{Actor, Change, Code, Failure, State},
+    api::{Action, Actor, Change, Code, Failure, PlaceKind, State},
     config::Approve,
     wake::AGENT,
 };
@@ -28,6 +28,7 @@ impl Engine {
         let here = self.config.approve == Approve::Chat
             && change.state == State::Waiting
             && matches!(change.by, Actor::Agent { .. })
+            && !self.is_too_far(&change.by, &change.action)
             && change.preview.asks.is_empty();
         if !here {
             return None;
@@ -49,6 +50,19 @@ impl Engine {
         add(&["All it does:".into()]);
         add(&change.preview.effects);
         (text.len() <= LONGEST).then_some(text)
+    }
+}
+impl Engine {
+    /// A key for cloud sessions lies in the settings of a cloud, and Trine can't tell whether the
+    /// owner's agent uses it. So it isn't enough for what nothing brings back, and for secrets.
+    pub(crate) fn is_too_far(&self, you: &Actor, action: &Action) -> bool {
+        let grave = action.tells() || matches!(action, Action::Erase { .. });
+        let far = |place: &str| match self.store.place(place) {
+            Ok(Some(place)) => place.kind == PlaceKind::Cloud,
+            // It was shut out meanwhile.
+            _ => true,
+        };
+        grave && place(you).is_some_and(far)
     }
 }
 /// The agent's name. The one that Trine woke has nobody there to ask.

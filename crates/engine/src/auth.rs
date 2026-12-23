@@ -1,5 +1,8 @@
-//! Who is asking: the owner's password and sessions, and the agents' tokens.
-use crate::{now, store::Store};
+//! Who is asking: the owner's password and sessions, and from where agents are let in.
+use crate::{
+    now,
+    store::{Known, Store},
+};
 use argon2::Argon2;
 use sha2::{Digest, Sha256};
 use std::{
@@ -49,45 +52,37 @@ pub fn same(a: &str, b: &str) -> bool {
 }
 
 /// `agent` is what the caller calls itself, if it is on the engine's socket itself, as the box's
-/// user `uid`.
+/// user `uid`, or comes from a paired device.
 pub fn who(
     store: &Store,
     token: &str,
     agent: Option<&str>,
     uid: u32,
 ) -> Result<Option<Actor>, String> {
-    if let (true, Some(agent)) = (token.is_empty(), agent) {
-        return by_account(store, agent, uid);
-    }
     let hash = hash(token);
-    if store.sessions(now())?.iter().any(|s| same(s, &hash)) {
-        return Ok(Some(Actor::Owner));
-    }
-    let agent = store
-        .agent_hashes()?
-        .into_iter()
-        .find(|a| same(&a.1, &hash));
-    match agent {
-        Some((name, _)) => {
-            store.saw_agent(&name, now())?;
-            Ok(Some(Actor::Agent { name }))
+    let of_user = token.is_empty() && agent.is_some();
+    if !of_user {
+        if store.sessions(now())?.iter().any(|s| same(s, &hash)) {
+            return Ok(Some(Actor::Owner));
         }
-        None => Ok(None),
+        if let Some(name) = store.agent(&hash)? {
+            return Ok(Some(Actor::Agent { name }));
+        }
     }
-}
-
-/// The agent `claude` of the user `ana` is `claude@ana`. No agent with a token has an `@`.
-fn by_account(store: &Store, agent: &str, uid: u32) -> Result<Option<Actor>, String> {
-    let Some(account) = store.accounts()?.into_iter().find(|a| a.uid == uid) else {
+    let known = |(_, known): &(_, Known)| match known {
+        Known::User(user) => of_user && *user == uid,
+        Known::Device { token, .. } => !of_user && same(token, &hash),
+    };
+    let Some((place, _)) = store.places()?.into_iter().find(known) else {
         return Ok(None);
     };
     // A user made later can have the number of one that is gone.
-    if user_name(uid).as_ref() != Some(&account.user) {
+    if of_user && user_name(uid).as_ref() != Some(&place.name) {
         return Ok(None);
     }
-    let agent = if is_name(agent) { agent } else { "agent" };
-    let name = format!("{agent}@{}", account.user);
-    store.saw_account(uid, now())?;
+    store.saw(&place.name, now())?;
+    let agent = agent.filter(|a| is_name(a)).unwrap_or("agent");
+    let name = format!("{agent}@{}", place.name);
     Ok(Some(Actor::Agent { name }))
 }
 pub fn user_name(uid: u32) -> Option<String> {

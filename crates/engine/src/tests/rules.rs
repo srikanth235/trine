@@ -147,15 +147,6 @@ fn a_newer_wish_replaces_the_older_and_there_is_a_limit() {
     assert!(message.contains("wait for the owner"), "{message}");
     // One that replaces another still fits.
     assert_eq!(home.agent_does(apply(MAIL)).state, State::Waiting);
-
-    let name = String::from("helper");
-    let removed = change(home.owner(propose(Action::RemoveAgent { name })));
-    assert_eq!(removed.state, State::Done);
-    let Reply::Status(status) = home.owner(Request::Status) else {
-        panic!()
-    };
-    assert_eq!(status.waiting, []);
-    assert_eq!(error(home.agent(Request::Status)).0, Code::SignIn);
 }
 #[test]
 fn the_owner_types_secrets_for_their_own_changes_too() {

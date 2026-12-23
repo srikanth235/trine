@@ -280,7 +280,7 @@ impl Engine {
         let token = auth::new_token()?;
         let file = self.paths.state.join("wake-token");
         write_private(&file, &token)?;
-        self.store.put_agent(AGENT, &auth::hash(&token), now())?;
+        self.store.put_agent(AGENT, &auth::hash(&token))?;
         let id = memory.runs.last().map_or(1, |r| r.run.id + 1);
         memory.runs.push(Kept {
             run: Run {
@@ -341,7 +341,7 @@ impl Engine {
         }
         // Its token works only while it runs.
         self.store
-            .put_agent(AGENT, &auth::hash(&auth::new_token()?), now())
+            .put_agent(AGENT, &auth::hash(&auth::new_token()?))
     }
     fn changes_of_run(&self, after: u64) -> Result<Vec<u64>, String> {
         let agent = Actor::Agent { name: AGENT.into() };

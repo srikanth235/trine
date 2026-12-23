@@ -1,8 +1,8 @@
 //! Tests of the whole engine on the simulated machine.
-mod accounts;
 mod backup;
 mod chat;
 mod crash;
+mod places;
 mod policy;
 mod rules;
 mod wake;
@@ -113,7 +113,7 @@ impl Home {
         let agent = auth::new_token().unwrap();
         engine
             .store
-            .put_agent("helper", &auth::hash(&agent), 1)
+            .put_agent("helper", &auth::hash(&agent))
             .unwrap();
         engine.wake().unwrap();
         Self {

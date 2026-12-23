@@ -57,7 +57,7 @@ pub enum Request {
         /// The change's number
         id: u64,
     },
-    /// Who is let in: agents of this server's users, as `@USER`, and agents with a token.
+    /// From where agents are let in: users of this server, paired devices and cloud sessions. `claude@laptop` is the agent `claude` on the device `laptop`.
     Agents,
     /// What `action` would do, without doing it.
     #[schemars(extend("private" = "the tool `preview` takes only an app file"))]
@@ -103,12 +103,20 @@ pub enum Request {
         since: u64,
     },
 
-    /// No token needed.
+    /// This and the next three are for who isn't known yet, so they work only without a token. What
+    /// comes in from a paired device always has its token.
     #[schemars(extend("private" = "a password never goes through a chat"))]
     SignIn { password: String },
     /// Sets the owner's password. Works once, with the code the installer prints.
     #[schemars(extend("private" = "a password never goes through a chat"))]
     SetUp { code: String, password: String },
+    /// Uses up the code from [`Action::Pair`]. Replies [`Reply::Joined`].
+    #[schemars(extend("private" = "the tool `join` does this, where the agent runs"))]
+    Join { code: String },
+    /// Only `trine door`, which lets paired devices in. `id` is where they find it. Like `News`, it
+    /// is answered as soon as anything is different.
+    #[schemars(extend("private" = "only `trine door` asks this"))]
+    Door { id: String, since: u64 },
     #[schemars(extend("private" = "an agent has no session"))]
     SignOut,
     /// Lets in whatever runs as the box's user who sends this. Only on the engine's own socket, and
@@ -196,14 +204,17 @@ pub enum Action {
     ShowBackupPassword,
     /// Notes that the owner keeps the backup password somewhere other than this server. Only when they say so.
     KeptBackupPassword,
-    /// Lets in an agent on another computer, with a token that whoever approves it sees once.
-    AddAgent {
-        /// What to call it: lowercase letters, digits and dashes
+    /// Lets in the agents on another computer, from anywhere. The owner gets a code, which works once and for ten minutes. There they run `trine join CODE`, or give the code to an agent that has the tool `join`.
+    Pair {
+        /// What to call it, such as `laptop`: lowercase letters, digits and dashes
         name: String,
+        /// For cloud sessions, which begin anew each time: a lasting key instead, for the variable TRINE_KEY in the settings of their environment. It can't have anything erased or see a password
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        cloud: bool,
     },
-    /// Shuts out an agent, or with `@USER` all agents of that user of the server.
+    /// Shuts out all agents of a paired device, or of a user of this server.
     #[schemars(extend("destructive" = true))]
-    RemoveAgent {
+    ShutOut {
         /// As in `agents`
         name: String,
     },
@@ -226,8 +237,8 @@ impl Action {
             | Self::RestoreBox { .. }
             | Self::ShowBackupPassword
             | Self::KeptBackupPassword
-            | Self::AddAgent { .. }
-            | Self::RemoveAgent { .. } => None,
+            | Self::Pair { .. }
+            | Self::ShutOut { .. } => None,
         }
     }
     /// It touches no app, so it is done at once.
@@ -237,15 +248,15 @@ impl Action {
             Self::ShowSecret { .. }
                 | Self::ShowBackupPassword
                 | Self::KeptBackupPassword
-                | Self::AddAgent { .. }
-                | Self::RemoveAgent { .. }
+                | Self::Pair { .. }
+                | Self::ShutOut { .. }
         )
     }
     /// Whoever approves it gets something that isn't for everyone.
     pub fn tells(&self) -> bool {
         matches!(
             self,
-            Self::ShowSecret { .. } | Self::ShowBackupPassword | Self::AddAgent { .. }
+            Self::ShowSecret { .. } | Self::ShowBackupPassword | Self::Pair { .. }
         )
     }
     /// What it does to what: to ask for it, while it happens, and once it is done.
@@ -279,16 +290,16 @@ impl Action {
                 ["Note", "Noting", "Noted"],
                 "that you keep the backup password".into(),
             ),
-            Self::AddAgent { name } => (
+            Self::Pair { name, cloud } => (
                 ["Let in", "Letting in", "Let in"],
-                format!("the agent {name}"),
-            ),
-            Self::RemoveAgent { name } => (
-                ["Shut out", "Shutting out", "Shut out"],
-                match name.strip_prefix('@') {
-                    Some(user) => format!("the agents of {user}"),
-                    None => format!("the agent {name}"),
+                match cloud {
+                    true => format!("cloud sessions as {name}"),
+                    false => format!("the device {name}"),
                 },
+            ),
+            Self::ShutOut { name } => (
+                ["Shut out", "Shutting out", "Shut out"],
+                format!("the agents of {name}"),
             ),
         }
     }
@@ -312,12 +323,13 @@ pub enum Reply {
     Change(Change),
     Preview(Preview),
     Agents {
-        agents: Vec<Agent>,
-        accounts: Vec<Account>,
+        places: Vec<Place>,
     },
     Token {
         token: String,
     },
+    Joined(Joined),
+    Door(Door),
     News {
         since: u64,
     },
@@ -480,20 +492,39 @@ pub struct CatalogEntry {
     pub file: String,
     pub installed: bool,
 }
+/// From where agents are let in. What they do is on record as `claude@ana` or `claude@laptop`: the
+/// place is certain, and the name before it is what the program says.
 #[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq)]
-pub struct Agent {
+pub struct Place {
     pub name: String,
+    pub kind: PlaceKind,
     pub added: i64,
     pub last_seen: Option<i64>,
 }
-/// A user of the box whose programs may use Trine as agents, without a token. They are recorded as
-/// `claude@ana`: the user is certain, and the name before it is what the program says.
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum PlaceKind {
+    /// A user of this server. Their programs are known by it, without a key.
+    User,
+    /// A computer that was paired.
+    Device,
+    /// Every cloud session with the key in its settings.
+    Cloud,
+}
+/// What a device needs from now on.
 #[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq)]
-pub struct Account {
-    pub user: String,
-    pub uid: u32,
-    pub added: i64,
-    pub last_seen: Option<i64>,
+pub struct Joined {
+    pub name: String,
+    pub token: String,
+}
+/// Whom the door lets in.
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+pub struct Door {
+    /// By the hash of its token.
+    pub devices: BTreeMap<String, Place>,
+    /// Somebody may come with a code.
+    pub expects: bool,
+    pub since: u64,
 }
 #[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq, Eq)]
 #[serde(tag = "is", rename_all = "snake_case")]
@@ -549,7 +580,7 @@ pub struct Change {
     /// the owner's own approval in the dashboard will do.
     #[serde(default)]
     pub allows: Option<String>,
-    /// The secret or token that the owner asked to see. Only in the answer to whoever approved the
+    /// The secret, code or key that the owner asked to see. Only in the answer to whoever approved the
     /// change, and never on record.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub told: Option<String>,

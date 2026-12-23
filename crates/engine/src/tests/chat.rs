@@ -157,32 +157,6 @@ fn an_owner_in_the_dashboard_sees_what_an_agent_asked_for() {
     assert_eq!(home.change(asked.id).told, None, "the agent doesn't");
 }
 #[test]
-fn agents_come_and_go_when_the_owner_allows_it() {
-    let home = set_up();
-    let name = || "laptop".to_owned();
-    let add = Action::AddAgent { name: name() };
-    let allowed = |action: &Action| {
-        let asked = waiting(&home, action.clone());
-        change(in_chat(&home, asked.id, &asked.allows.unwrap()))
-    };
-    let token = allowed(&add).told.unwrap();
-    assert!(matches!(
-        home.ask(&token, Request::Status),
-        Reply::Status(_)
-    ));
-    assert_eq!(error(home.agent(propose(add))).0, Code::Invalid);
-    assert!(matches!(home.agent(Request::Agents), Reply::Agents { .. }));
-
-    let remove = Action::RemoveAgent { name: name() };
-    assert_eq!(allowed(&remove).state, State::Done);
-    assert_eq!(error(home.ask(&token, Request::Status)).0, Code::SignIn);
-    assert_eq!(error(home.agent(propose(remove))).0, Code::NotFound);
-    let user = Action::RemoveAgent {
-        name: "@nobody".into(),
-    };
-    assert_eq!(error(home.agent(propose(user))).0, Code::NotFound);
-}
-#[test]
 fn an_agent_turns_down_what_agents_asked_for() {
     let home = set_up();
     let change = waiting(&home, online("example.com"));

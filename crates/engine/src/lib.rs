@@ -3,6 +3,8 @@
 //! - `policy`: what a change would do, and whether the owner has to approve it. Pure.
 //! - `engine`: answers requests.
 //! - `at_once`: what touches no app, such as showing the owner a secret.
+//! - `auth`: who is asking.
+//! - `places`: from where agents are let in: this server's users, and paired devices.
 //! - `work`: carries a change out, and puts things back when it doesn't work.
 //! - `watch`: keeps apps running without an AI.
 //! - `backup`: the nightly backup, and bringing a box back from it.
@@ -28,6 +30,7 @@ mod chat;
 mod engine;
 mod news;
 mod outside;
+mod places;
 mod policy;
 mod record;
 mod server;
@@ -105,7 +108,7 @@ pub fn prepare_dev(paths: &Paths) -> Result<DevAccess, String> {
             token
         }
     };
-    store.put_agent("dev", &auth::hash(&agent_token), now())?;
+    store.put_agent("dev", &auth::hash(&agent_token))?;
     Ok(DevAccess {
         password,
         agent_token,
