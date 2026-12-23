@@ -1,8 +1,11 @@
-# Builds the packages for a tag like v0.1.0 and attaches them to a GitHub release.
+# Builds the packages for a tag like v0.1.0 and attaches them to its GitHub release, which it makes if
+# nobody has. For a pull request that changes how they are built, it only builds them.
 name: Release
 on:
   push:
     tags: ["v*"]
+  pull_request:
+    paths: ["packaging/**", "kernel/**", "install.sh", ".github/workflows/release.yml"]
 permissions:
   contents: write
 jobs:
@@ -12,6 +15,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Check that the tag is the version
+        if: github.ref_type == 'tag'
         run: grep -qx "version = \"${GITHUB_REF_NAME#v}\"" Cargo.toml
       - uses: pnpm/action-setup@v4
         with:
@@ -29,7 +33,12 @@ jobs:
       - run: packaging/build.sh
       - run: MACHINE=aarch64 packaging/build.sh
       - run: packaging/macos/build.sh
+      - run: (cd build/packages && sha256sum -c SHA256SUMS && ls -l)
       - name: Publish
+        if: github.ref_type == 'tag'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes install.sh build/packages/*
+        run: |
+          gh release view "$GITHUB_REF_NAME" >/dev/null ||
+            gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes
+          gh release upload "$GITHUB_REF_NAME" --clobber install.sh build/packages/*
