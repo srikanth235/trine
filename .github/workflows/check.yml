@@ -22,6 +22,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: Swatinem/rust-cache@v2
+        with:
+          # What a newer system built doesn't link on an older one.
+          key: ${{ matrix.on }}
       # The tests use the real ones.
       - if: runner.os == 'Linux'
         run: sudo apt-get update -q && sudo apt-get install -yq restic squashfs-tools
