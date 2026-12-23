@@ -27,7 +27,14 @@ jobs:
           key: ${{ matrix.on }}
       # The tests use the real ones.
       - if: runner.os == 'Linux'
-        run: sudo apt-get update -q && sudo apt-get install -yq restic squashfs-tools
+        run: |
+          sudo apt-get update -q && sudo apt-get install -yq squashfs-tools
+          # Trine brings its own restic, since the systems' may be too old.
+          version=$(sed -n 's/^restic_version=v//p' packaging/build.sh)
+          curl -fsSL "https://github.com/restic/restic/releases/download/v$version/restic_${version}_linux_$(dpkg --print-architecture).bz2" |
+            bunzip2 >restic
+          sudo install restic /usr/local/bin/ && rm restic
+          restic version
       - if: runner.os == 'macOS'
         run: |
           brew install restic squashfs e2fsprogs
