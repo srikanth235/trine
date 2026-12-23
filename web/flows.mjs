@@ -358,8 +358,22 @@ async function flows() {
       .getByRole("button", { name: /^Restore the copy/ })
       .last()
       .click();
+    // The page hears of the change before the click is answered. So two parts of it ask for the change:
+    // first its progress, then what says the end. Both must hear of the end, with nothing else new.
+    let [asking, status] = [0, null];
+    await page.route("**/api", async (route) => {
+      const { op } = route.request().postDataJSON();
+      const nth = op === "change" ? ++asking : 0;
+      const response = await route.fetch();
+      let body = await response.text();
+      if (op === "status" && /"change":\d/.test(status ?? body)) body = status ??= body;
+      await new Promise((go) => setTimeout(go, op === "propose" ? 1500 : nth * 100));
+      if (nth) asking--;
+      await route.fulfill({ response, body });
+    });
     await button("Restore", dialog).click();
     await over("Restored Miniflux.");
+    await page.unrouteAll({ behavior: "ignoreErrors" });
     await until("miniflux", well);
   });
   await step("stopping, starting and restarting", async () => {

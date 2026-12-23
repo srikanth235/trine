@@ -4,7 +4,8 @@ import { link, go } from "./route";
 import { outcome } from "./words";
 
 /** Answers by request, so that a page shows what it knew at once and changes only when they do. */
-const known = new Map<string, { text: string; answer: unknown }>();
+const known = new Map<string, { text: string; answer: unknown; asked: number }>();
+let asks = 0;
 const again = new Set<() => Promise<void>>();
 /** Asks for everything on the screen again now. */
 export const refresh = async () => void (await Promise.all([...again].map((load) => load())));
@@ -14,20 +15,23 @@ export function useAsk<L extends Look>(look: L, body: Body<L> | null, every = 0)
   const key = body && look + JSON.stringify(body);
   const [, draw] = useState(0);
   const [failed, setFailed] = useState<{ key: string; error: Error } | null>(null);
+  // Others on the page may ask the same. Each compares with what it shows itself, or only the first to
+  // hear something new would show it.
+  const drawn = useRef<string>(undefined);
+  drawn.current = key ? known.get(key)?.text : undefined;
   useEffect(() => {
     if (!key) return;
-    let [asked, shown] = [0, 0];
+    let shown = 0;
     const load = async () => {
-      const mine = ++asked;
+      const mine = ++asks;
       let error: Error | null = null;
       try {
         const answer = await ask(look, { op: look, ...body } as unknown as Request);
         const text = JSON.stringify(answer);
         if (mine < shown) return;
-        if (known.get(key)?.text !== text) {
-          known.set(key, { text, answer });
-          draw((n) => n + 1);
-        }
+        const had = known.get(key);
+        if (!had || mine > had.asked) known.set(key, had?.text === text ? { ...had, asked: mine } : { text, answer, asked: mine });
+        if (known.get(key)!.text !== drawn.current) draw((n) => n + 1);
       } catch (e) {
         if (e instanceof Unreachable) return;
         error = e as Error;
