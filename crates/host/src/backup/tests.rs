@@ -30,9 +30,12 @@ impl Folder {
     }
     /// A disk of 8 MiB, mostly holes.
     fn disk(&self, name: &str, says: &[u8]) -> PathBuf {
+        self.disk_of(8 << 20, name, says)
+    }
+    fn disk_of(&self, bytes: u64, name: &str, says: &[u8]) -> PathBuf {
         let path = self.0.join(name);
         let mut file = fs::File::create(&path).unwrap();
-        file.set_len(8 << 20).unwrap();
+        file.set_len(bytes).unwrap();
         file.seek(SeekFrom::Start(3 << 20)).unwrap();
         file.write_all(says).unwrap();
         path
@@ -63,7 +66,8 @@ fn a_disk_and_its_record_come_back_as_they_were() {
     restic.open(None).unwrap();
     // Opening it again doesn't replace it.
     restic.open(None).unwrap();
-    let disk = folder.disk("disk", b"hello");
+    // macOS writes out the holes of a small file.
+    let disk = folder.disk_of(256 << 20, "disk", b"hello");
     let id = save(&restic, Some("notes"), Some(&disk), "{\"a\":1}");
     save(&restic, None, None, "the box");
 
@@ -76,10 +80,10 @@ fn a_disk_and_its_record_come_back_as_they_were() {
 
     let back = folder.0.join("back");
     restic.fetch(&id, &back).unwrap();
-    assert_eq!(fs::read(&back).unwrap(), fs::read(&disk).unwrap());
+    assert!(fs::read(&back).unwrap() == fs::read(&disk).unwrap());
     let takes = |path: &Path| fs::metadata(path).unwrap().blocks() * 512;
     assert!(
-        takes(&back) < 4 << 20,
+        takes(&back) < 64 << 20,
         "holes stay holes: {} bytes became {}",
         takes(&disk),
         takes(&back)
