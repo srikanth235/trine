@@ -116,9 +116,6 @@ It says what to run on the other computer, which is `trine join CODE`. That pair
 the agents it finds there. An agent that has the tools already can do it too: give it the code. Afterwards
 `trine connect` opens the dashboard and your apps on that computer.
 
-It downloads the program from a release, and there is none yet. Until then, copy the one for that computer
-there from `build/packages` (`trine-linux-x86_64`, `trine-linux-aarch64` or `trine-macos-arm64`) as `trine`.
-
 **From your phone.** Two ways:
 
 - Claude Code in the cloud. In the dashboard under Agents, choose Cloud sessions. You get a key and what
