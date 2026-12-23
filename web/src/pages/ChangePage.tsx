@@ -2,7 +2,7 @@ import { useState, type ReactNode } from "react";
 import { ask, type Change } from "../api";
 import { glyphs } from "../art";
 import { link } from "../route";
-import { Told } from "../secret";
+import { Told, type ToldText } from "../secret";
 import { refresh, useAsk, useTrine } from "../state";
 import { AppIcon, Back, Button, By, Field, FileText, Glyph, Input, Logo, Problem, Question, Quote, appLink, Says } from "../ui";
 import { stateWord, titleOf, when, who } from "../words";
@@ -11,7 +11,7 @@ import { stateGlyph } from "./Activity";
 export function ChangePage({ id }: { id: number }) {
   const { status } = useTrine();
   const { data: c, error } = useAsk("change", { id });
-  const [told, setTold] = useState("");
+  const [told, setTold] = useState<ToldText | null>(null);
   if (!c)
     return error ? (
       <p>
@@ -51,8 +51,8 @@ export function ChangePage({ id }: { id: number }) {
           </div>
         )}
       </section>
-      {told && <Told action={c.action} told={told} done={() => setTold("")} />}
-      {waiting ? <Decide change={c} approved={(now) => setTold(now.told ?? "")} /> : <Record change={c} />}
+      {told && <Told action={c.action} told={told} done={() => setTold(null)} />}
+      {waiting ? <Decide change={c} approved={(now) => setTold(now.told ?? null)} /> : <Record change={c} />}
       <TheFile change={c} />
     </>
   );

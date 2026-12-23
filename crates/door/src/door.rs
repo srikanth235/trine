@@ -141,6 +141,7 @@ impl Door {
         let mut open: Option<Endpoint> = None;
         let mut since = 0;
         let mut told = String::new();
+        let mut misses = 0;
         loop {
             let tell = |told: &mut String, text: String| {
                 if *told != text {
@@ -151,12 +152,17 @@ impl Door {
             let needed = match self.learn(since).await {
                 Ok((number, needed)) => {
                     since = number;
+                    misses = 0;
                     needed
                 }
                 Err(e) => {
-                    tell(&mut told, format!("The engine doesn't answer: {e}"));
+                    // It may only be starting.
+                    misses += 1;
+                    if misses > 5 {
+                        tell(&mut told, format!("The engine doesn't answer: {e}"));
+                    }
                     since = 0;
-                    sleep(Duration::from_secs(1)).await;
+                    sleep(Duration::from_millis(200) * misses.min(10)).await;
                     continue;
                 }
             };

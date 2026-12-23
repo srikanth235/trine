@@ -1,9 +1,9 @@
 #!/bin/bash
 # Builds everything from a clean checkout and packs it in build/packages: trine-amd64.deb,
-# trine-x86_64.rpm and SHA256SUMS.
+# trine-x86_64.rpm, the program alone for other computers as trine-linux-x86_64, and SHA256SUMS.
 #
 # MACHINE=aarch64 builds for 64-bit ARM, such as a Raspberry Pi, from any computer:
-# trine-arm64.deb and trine-aarch64.rpm. SHA256SUMS has every package that is there.
+# trine-arm64.deb, trine-aarch64.rpm and trine-linux-aarch64. SHA256SUMS has every file that is there.
 #
 # The packages need the glibc of the system they are built on, or newer. Releases are built on
 # Ubuntu 22.04 (glibc 2.35), so that they run on Debian 12+, Ubuntu 22.04+ and current Fedora.
@@ -84,6 +84,7 @@ sed "s/@VERSION@/$version/; s/@GLIBC@/$glibc/; s/@ARCH@/$arch/; s/@MACHINE@/$mac
     packaging/nfpm.yaml >"$out/nfpm.yaml"
 "$nfpm" package --config "$out/nfpm.yaml" --packager deb --target "build/packages/$deb"
 "$nfpm" package --config "$out/nfpm.yaml" --packager rpm --target "build/packages/$rpm"
+install "$programs/trine" "build/packages/trine-linux-$machine"
 (cd build/packages && sha256sum trine-* >SHA256SUMS)
 echo "Trine $version for $machine, for glibc $glibc and newer:"
 ls -lh "build/packages/$deb" "build/packages/$rpm"

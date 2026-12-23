@@ -1,5 +1,5 @@
 # Trine's settings. Everyone on the box can read this file, so keep secrets out of it.
-# After a change: sudo systemctl restart trine-engine trine-web
+# After a change: sudo systemctl restart trine-engine trine-web trine-door
 # Then check it:  trine doctor
 # Ways to reach Trine from other devices, and the risks of each: /usr/share/doc/trine/access.md
 
@@ -13,6 +13,10 @@
 # Your agent's app asks you before a change that needs you. To decide in the dashboard only, so that
 # not even a tricked agent can approve its own work:
 #approve = "dashboard"
+
+# Devices that you paired find this box through the public relays of the people who make iroh. A relay
+# sees who is connected and how much is sent, but can't read it. To use one of your own instead:
+#relay = "https://relay.example.org"
 
 # A nightly backup, to a folder on another disk or to any restic address. See `trine backup --help`.
 # Credentials for an address are NAME=value lines in /etc/trine/backup.env, readable by root only.

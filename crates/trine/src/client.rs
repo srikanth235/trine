@@ -20,8 +20,8 @@ pub type Result<T> = std::result::Result<T, Failure>;
 #[derive(Clone)]
 pub struct Client {
     way: Way,
-    /// It is told how to get in, when it isn't.
-    is_agent: bool,
+    /// Not the owner in their own terminal. It is told how to get in, when it isn't.
+    pub is_agent: bool,
 }
 #[derive(Clone)]
 enum Way {

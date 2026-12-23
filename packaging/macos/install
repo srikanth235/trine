@@ -6,7 +6,7 @@
 set -eu
 cd "$(dirname "$0")"
 
-# The two parts of Trine that face others and need no rights. macOS keeps 200 to 400 for its own.
+# The parts of Trine that face others and need no rights. macOS keeps 200 to 400 for its own.
 user() {
     if dscl . -read "/Users/$1" UniqueID >/dev/null 2>&1; then return; fi
     id=450
@@ -28,6 +28,7 @@ user() {
 }
 user _trineweb "Trine web server"
 user _trineproxy "Trine outbound proxy"
+user _trinedoor "Trine door for paired devices"
 
 # Only programs that say so may make virtual machines, and a program says it with its signature.
 codesign --force --sign - --entitlements trine.entitlements files/lib/trine/trine-runner
@@ -54,8 +55,11 @@ fi
 
 mkdir -p -m 700 /var/db/trine
 chmod 700 /var/db/trine
+# What makes this Mac this server to paired devices. Only the door reads it.
+mkdir -p -m 700 /var/db/trine-door
+chown _trinedoor:_trinedoor /var/db/trine-door
 mkdir -p /var/log/trine
-for part in engine apps awake web:_trineweb proxy:_trineproxy; do
+for part in engine apps awake web:_trineweb proxy:_trineproxy door:_trinedoor; do
     log=/var/log/trine/${part%%:*}.log
     touch "$log"
     chmod 640 "$log"
@@ -64,7 +68,7 @@ done
 # The disks of apps change all the time and are big. Trine has backups of its own.
 tmutil addexclusion -p /var/db/trine 2>/dev/null || :
 
-for job in engine web proxy awake; do
+for job in engine web proxy door awake; do
     file=/Library/LaunchDaemons/trine.$job.plist
     launchctl bootout "system/trine.$job" 2>/dev/null || :
     # It comes back before the job is really gone.

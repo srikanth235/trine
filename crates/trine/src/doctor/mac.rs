@@ -2,7 +2,8 @@
 use super::{Check, bad, good, said, service, version, warn};
 use trine_core::{launchd, paths::Paths};
 
-pub const RESTART: &str = "sudo launchctl kickstart -k system/trine.engine && sudo launchctl kickstart -k system/trine.web";
+pub const RESTART: &str =
+    "for part in engine web door; do sudo launchctl kickstart -k system/trine.$part; done";
 pub const NAMES: &str = "";
 /// A Mac has none of these, so they come with Trine.
 pub const BROUGHT: &[&str] = &["sqfstar", "mkfs.ext4", "e2fsck", "resize2fs"];

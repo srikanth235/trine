@@ -220,9 +220,8 @@ impl Command {
             switches.push(name.into());
             takes.push((format!("--{name}"), false, about.into()));
         };
-        match tool.name.as_str() {
-            "app" => option("file", "Only its app.toml, to edit and apply again"),
-            _ => {}
+        if tool.name == "app" {
+            option("file", "Only its app.toml, to edit and apply again");
         }
         if tool.is_action {
             switches.extend(["preview".into(), "no-wait".into()]);

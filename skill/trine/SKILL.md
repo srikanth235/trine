@@ -75,7 +75,11 @@ Either way:
   Declare it as a secret with `about` and without `generate`: the dashboard then asks the owner.
 - To show the owner a generated password, point to the app's page in the dashboard. If they want it in the chat,
   use `show_secret`: they then allow it. Say it once, and never use it yourself.
-- `show_backup_password`, `add_agent` and `remove_agent` are only for when they asked for that.
+- `show_backup_password`, `pair` and `shut_out` are only for when they asked for that.
+- An address with localhost opens on the server itself, and on a computer where the owner runs `trine connect`.
+  Say so with it: they may be reading on their phone.
+- When a tool says that this computer isn't paired, ask the owner for a code and call `join` with it. A code
+  is the one thing of this kind that may be in the chat: it works once.
 
 ## When Trine woke you
 

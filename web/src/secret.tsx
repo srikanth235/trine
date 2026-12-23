@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { ask, type Action } from "./api";
+import { ask, type Action, type Change } from "./api";
 import { Button, Command, CopyButton, Says } from "./ui";
 import { plainly } from "./words";
 
@@ -7,7 +7,7 @@ import { plainly } from "./words";
 export function Secret({ name, what = name, about, by, children }: { name: string; what?: string; about?: string; by: Action | null; children?: ReactNode }) {
   const [value, setValue] = useState<string | null>(null);
   const [error, setError] = useState("");
-  const tell = async (action: Action) => value ?? (await ask("change", { op: "propose", action, reason: "From the dashboard." })).told ?? "";
+  const tell = async (action: Action) => value ?? (await ask("change", { op: "propose", action, reason: "From the dashboard." })).told?.text ?? "";
   return (
     <div className="line secret">
       <span>
@@ -46,18 +46,34 @@ export function Secret({ name, what = name, about, by, children }: { name: strin
   );
 }
 
+export type ToldText = NonNullable<Change["told"]>;
 /** What the owner gets to see once, for having approved it. */
-export function Told({ action, told, done }: { action: Action; told: string; done: () => void }) {
+export function Told({ action, told, done }: { action: Action; told: ToldText; done: () => void }) {
+  const title =
+    action.do === "pair"
+      ? action.cloud
+        ? "Connect your cloud sessions"
+        : "Pair " + action.name
+      : action.do === "show_secret"
+        ? action.secret + " of " + action.app
+        : "The backup password";
   return (
     <section className="connect" aria-label="Only shown now">
-      {action.do === "add_agent" ? (
-        <Token name={action.name} token={told} />
+      <h2>{title}</h2>
+      <p className="mute">
+        {told.steps?.length ? "This is the only time you see it. Whoever has it can do what your agents can." : "Only you see this. Your agent doesn’t."}
+      </p>
+      {told.steps?.length ? (
+        told.steps.map((step) => (
+          <div className="stack tight" key={step.copy}>
+            <p>
+              <Says>{step.about}</Says>
+            </p>
+            <Command>{step.copy}</Command>
+          </div>
+        ))
       ) : (
-        <>
-          <h2>{action.do === "show_secret" ? action.secret + " of " + action.app : "The backup password"}</h2>
-          <p className="mute">Only you see this. Your agent doesn’t.</p>
-          <Command>{told}</Command>
-        </>
+        <Command>{told.text}</Command>
       )}
       <div>
         <Button kind="primary" onClick={done}>
@@ -67,21 +83,3 @@ export function Told({ action, told, done }: { action: Action; told: string; don
     </section>
   );
 }
-const Token = ({ name, token }: { name: string; token: string }) => (
-  <>
-    <h2>Connect {name}</h2>
-    <p className="mute">Do this in a terminal on the other computer, as the user your agent runs as.</p>
-    <ol>
-      <li>
-        <h3>Save its token</h3>
-        <p className="mute">This is the only time it’s shown. Anyone who has it can do what the agent can.</p>
-        <Command>{"mkdir -p ~/.config/trine\n(umask 077; echo '" + token + "' > ~/.config/trine/token)"}</Command>
-      </li>
-      <li>
-        <h3>Add Trine to the agent</h3>
-        <p className="mute">For Claude Code. Others that speak MCP take the same command, with the same address in TRINE_URL.</p>
-        <Command>{"claude mcp add --scope user trine -- env TRINE_URL=" + location.origin + " trine mcp"}</Command>
-      </li>
-    </ol>
-  </>
-);

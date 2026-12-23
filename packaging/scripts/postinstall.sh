@@ -10,10 +10,10 @@ if command -v semanage >/dev/null && [ -d /etc/selinux/targeted ]; then
     restorecon -R /usr/lib/trine || :
 fi
 # Fails only for a unit that the owner has masked.
-systemctl enable --quiet trine-engine.service trine-web.service || :
+systemctl enable --quiet trine-engine.service trine-web.service trine-door.service || :
 # Without systemd there is nothing to start now, as in an image being built.
 if [ -d /run/systemd/system ]; then
     systemctl daemon-reload
     systemctl try-restart trine-proxy.service
-    systemctl restart trine-engine.service trine-web.service
+    systemctl restart trine-engine.service trine-web.service trine-door.service
 fi

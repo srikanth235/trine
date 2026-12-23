@@ -5,7 +5,14 @@
 #   curl -fsSL https://github.com/srikanth235/trine/releases/latest/download/install.sh | sudo sh
 #   sudo sh install.sh build/packages/trine-amd64.deb    # a package you built yourself
 #
-# TRINE_VERSION=v0.1.0 picks a release other than the newest.
+# On another computer, whose agents should reach the server, it only puts the `trine` program in
+# ~/.local/bin, for the user who runs it, and runs it with what follows:
+#
+#   curl -fsSL https://github.com/srikanth235/trine/releases/latest/download/install.sh | sh -s -- join CODE
+#   curl -fsSL … | sh -s -- connect-agents    # in the setup script of a cloud environment
+#
+# TRINE_VERSION=v0.1.0 picks a release other than the newest, and TRINE_FROM=URL another place that has
+# the same files, such as file:///home/ana/trine/build/packages.
 set -eu
 repository=https://github.com/srikanth235/trine
 
@@ -13,6 +20,67 @@ die() {
     printf '%s\n' "$*" >&2
     exit 1
 }
+
+# Gets `file` into the folder `work`, as it was released.
+download() {
+    command -v curl >/dev/null || die "Install curl first."
+    if [ -n "${TRINE_FROM:-}" ]; then
+        from=$TRINE_FROM
+    elif [ -n "${TRINE_VERSION:-}" ]; then
+        from=$repository/releases/download/$TRINE_VERSION
+    else
+        from=$repository/releases/latest/download
+    fi
+    curl -fsSL -o "$work/SHA256SUMS" "$from/SHA256SUMS" ||
+        die "Couldn't download from $from.
+Trine may have no published release yet. Then build it yourself:
+  git clone $repository && cd trine
+See CONTRIBUTING.md there."
+    curl -fL --progress-bar -o "$work/$file" "$from/$file" || die "Couldn't download $from/$file."
+    sums=sha256sum
+    command -v sha256sum >/dev/null || sums="shasum -a 256"
+    (cd "$work" && grep " $file\$" SHA256SUMS | $sums -c - >/dev/null) ||
+        die "The download doesn't match the release's checksum. Nothing was installed. Try again."
+}
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+# What this is on another computer than the server.
+elsewhere() {
+    [ -z "${SUDO_USER:-}" ] || die "Run this without sudo, as the user your agents run as."
+    # On the server itself, the program knows what to say.
+    if [ -e /usr/lib/trine/trine-runner ] || [ -e /usr/local/lib/trine/trine-runner ]; then
+        trine "$@" </dev/null
+        return
+    fi
+    case $(uname -s) in
+        Linux) file=trine-linux-$(uname -m) ;;
+        Darwin) file=trine-macos-$(uname -m) ;;
+        *) die "Trine's program runs on Linux and on a Mac. This is $(uname -s)." ;;
+    esac
+    case $file in
+        trine-linux-x86_64 | trine-linux-aarch64 | trine-macos-arm64) ;;
+        *) die "There is no program for this kind of computer: ${file#trine-}." ;;
+    esac
+    download
+    bin=$HOME/.local/bin
+    mkdir -p "$bin"
+    chmod 755 "$work/$file"
+    # One that runs can't be written over, only replaced.
+    cp "$work/$file" "$bin/trine.new"
+    mv "$bin/trine.new" "$bin/trine"
+    case :$PATH: in
+        *":$bin:"*) echo "\`trine\` is in $bin." ;;
+        *) echo "\`trine\` is in $bin. To type it without that, add the folder to your PATH." ;;
+    esac
+    "$bin/trine" "$@" </dev/null
+}
+case ${1:-} in
+    join | connect-agents)
+        elsewhere "$@"
+        exit
+        ;;
+esac
 
 [ "$(id -u)" = 0 ] || die "Run this as root, with sudo."
 
@@ -80,30 +148,13 @@ case $(uname -s) in
     *) die "Trine runs on Linux and on a Mac. This is $(uname -s)." ;;
 esac
 
-work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
 # apt reads packages as a user of its own.
 chmod 755 "$work"
 if [ $# -gt 0 ]; then
     [ -f "$1" ] || die "There is no file $1."
     package=$(realpath "$1")
 else
-    command -v curl >/dev/null || die "Install curl first."
-    if [ -n "${TRINE_VERSION:-}" ]; then
-        from=$repository/releases/download/$TRINE_VERSION
-    else
-        from=$repository/releases/latest/download
-    fi
-    curl -fsSL -o "$work/SHA256SUMS" "$from/SHA256SUMS" ||
-        die "Couldn't download from $from.
-Trine may have no published release yet. Then build the packages yourself:
-  git clone $repository && cd trine
-See CONTRIBUTING.md there."
-    curl -fL --progress-bar -o "$work/$file" "$from/$file" || die "Couldn't download $from/$file."
-    sums=sha256sum
-    command -v sha256sum >/dev/null || sums="shasum -a 256"
-    (cd "$work" && grep " $file\$" SHA256SUMS | $sums -c - >/dev/null) ||
-        die "The download doesn't match the release's checksum. Nothing was installed. Try again."
+    download
     package=$work/$file
 fi
 
@@ -134,8 +185,8 @@ if [ -n "$before" ]; then
 else
     trine setup-code
 fi
-if [ -z "$before" ] && [ "$(uname -s)" = Linux ]; then
+if [ -z "$before" ]; then
     echo
-    echo "From another computer, first open a tunnel to this box and keep it running:"
-    echo "  ssh -N -L 7474:127.0.0.1:7474 ${SUDO_USER:-you}@$(uname -n)"
+    echo "To use it from another computer, run \`trine set-up\` here and then \`trine pair laptop --owner\`."
+    echo "That says what to do there."
 fi

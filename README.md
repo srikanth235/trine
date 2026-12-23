@@ -17,8 +17,8 @@ upgrade. Don't keep data on it that you can't lose.
   back, data included.
 - What can't be undone, or lets an app reach further than before, waits until you approve it. Your
   agent's own app asks you, in Trine's words, or you decide in Trine's dashboard.
-- Your agents get Trine's tools over MCP, with one command and no token. So you can also ask from
-  the phone app of the agent you use.
+- Your agents get Trine's tools over MCP, with one command and no token: those on the server, those on
+  your laptop, and Claude Code on your phone. Nothing on your network is opened for it.
 
 ## What it protects against, and what it doesn't
 
@@ -48,6 +48,8 @@ It does not protect against:
   the box. A page it serves you can still load things from, and send things to, the internet.
 - **Losing the disk.** The copies Trine makes before a change are on the same disk. Set up
   `[backup]` in `/etc/trine/config.toml`, to another disk or another place, and keep its password.
+- **Someone at a computer you paired.** What runs as you there can do what your agents can. If you lose
+  it, shut it out in the dashboard under Agents.
 - **Your network.** Trine listens only on the box itself unless you change that. Read
   [docs/access.md](docs/access.md) before you do.
 
@@ -86,12 +88,11 @@ The installer checks the box, installs, and prints a link to set your password.
 
 ## The first five minutes
 
-1. On a box without a screen, open a tunnel from your laptop and leave it running:
-   `ssh -N -L 7474:127.0.0.1:7474 you@box`
-2. Open the link from the installer and choose a password. Lost it? `sudo trine setup-code`.
-3. Connect your agents, as below.
-4. Ask it: "How is my Trine server doing?" Then: "Install Miniflux."
-5. Apps are at `http://NAME.localhost:7474`.
+1. Open the link from the installer and choose a password. On a box without a screen, run `trine set-up`
+   there instead. Lost the code? `sudo trine setup-code`.
+2. Connect your agents, as below.
+3. Ask one: "How is my Trine server doing?" Then: "Install Miniflux."
+4. Apps are at `http://NAME.localhost:7474`, on the box and on every computer that runs `trine connect`.
 
 If something is wrong, `trine doctor` says what and how to mend it.
 
@@ -102,22 +103,43 @@ somewhere other than the server. Without it a backup can't be read.
 
 ## Connect an agent
 
-Install the agent on the box, and sign in to it. Then, as the user it runs as:
+**On the server.** As the user your agents run as there:
 
 ```sh
 trine connect-agents
 ```
 
 This finds Claude Code, Codex, OpenCode and Pi, asks your Trine password once, and adds Trine to each
-as an MCP server. There is no token to keep: Trine knows agents on the box by the user they run as.
+as an MCP server (OpenCode from 1.18.29 on, or 2). There is no token to keep: Trine knows agents on the box by
+the user they run as.
 Start the agent again, and ask it something.
 
-Another agent that speaks MCP can run `trine mcp --as NAME`. Add `--approve` if it asks you before it
-runs a tool. For one on another computer, see
-[docs/access.md](docs/access.md#agents-on-another-computer).
+**On another computer**, wherever it is. Get a code in the dashboard under Agents, or on the server:
 
-**From your phone.** Use the agent's own way to reach it from there, such as Remote Control in Claude
-Code. Trine itself stays on the box.
+```sh
+trine pair laptop --owner
+```
+
+It says what to run on the other computer, which is `trine join CODE`. That pairs the two and adds Trine to
+the agents it finds there. An agent that has the tools already can do it too: give it the code. Afterwards
+`trine connect` opens the dashboard and your apps on that computer.
+
+It downloads the program from a release, and there is none yet. Until then, copy the one for that computer
+there from `build/packages` (`trine-linux-x86_64`, `trine-linux-aarch64` or `trine-macos-arm64`) as `trine`.
+
+**From your phone.** Two ways:
+
+- Claude Code in the cloud. In the dashboard under Agents, choose Cloud sessions. You get a key and what
+  to put in the settings of your cloud environment. From then on every session there has Trine's tools,
+  and asks you before it approves something. It can't erase anything for good or see a password.
+- An agent that runs on the server or on your laptop, with its own way to reach it from the phone, such as
+  Remote Control in Claude Code.
+
+The computers find each other through a public relay, which can't read what they say.
+[docs/access.md](docs/access.md#from-a-paired-computer) has more.
+
+Another agent that speaks MCP can run `trine mcp --as NAME`. Add `--approve` if it asks you before it
+runs a tool.
 
 **All of it in the chat.** What you can do in the dashboard, you can ask your agent for: also to erase an
 app, turn a change down, tell you a password that Trine made, or let in another agent. Only a secret
@@ -146,7 +168,7 @@ It prints the address, the password, and how to connect your agents to it.
 
 `sudo apt remove trine` or `sudo dnf remove trine` stops Trine and its apps, and keeps their data in
 `/var/lib/trine`. To delete that too, for good: `sudo apt purge trine`, or on Fedora
-`sudo rm -rf /var/lib/trine /etc/trine` after removing.
+`sudo rm -rf /var/lib/trine /var/lib/trine-door /etc/trine` after removing.
 
 ## More
 

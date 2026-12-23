@@ -3,14 +3,7 @@ mod common;
 use common::{Folder, Mcp, fake, in_terminal, said, trine};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::{
-    fs,
-    io::{Read, Write},
-    net::TcpListener,
-    os::unix::fs::PermissionsExt,
-    path::PathBuf,
-    thread,
-};
+use std::{fs, io::Write, os::unix::fs::PermissionsExt, path::PathBuf, process::Command, thread};
 
 fn change(state: &str) -> Value {
     json!({
@@ -182,7 +175,9 @@ fn whoever_isnt_let_in_learns_how() {
     assert!(err.contains("trine connect-agents"), "{err}");
 
     // On another computer.
-    let away = |c: &mut Command| drop(c.env_remove("TRINE_SOCKET"));
+    let away = |c: &mut Command| {
+        c.env_remove("TRINE_SOCKET");
+    };
     let err = run(&away);
     assert!(
         err.contains("isn't paired") && err.contains("trine join CODE"),
@@ -296,7 +291,7 @@ fn only_an_agent_that_asks_its_user_can_approve() {
                 assert_eq!(request["id"], 7);
                 assert_eq!(request["allows"], "Trine change 7: stop x.");
                 let mut done = change("done");
-                done["told"] = "hunter2".into();
+                done["told"] = json!({"text": "hunter2"});
                 done
             }
             _ => json!({"reply": "error", "code": "not_found", "message": "No."}),
@@ -323,7 +318,8 @@ fn only_an_agent_that_asks_its_user_can_approve() {
     // Some models send numbers as text.
     let (error, text, data) = mcp.call("approve", json!({"id": "7", "allows": allows}));
     assert!(!error && data["state"] == "done");
-    assert!(text.contains("hunter2\n\nFor the owner alone"), "{text}");
+    let owner = text.split_once("For the owner alone").unwrap().1;
+    assert!(owner.contains("\n\nhunter2\n"), "{text}");
     let (_, text, _) = mcp.call("guide", json!({"topic": "app_files"}));
     assert!(text.contains("[services."), "{text}");
     assert!(mcp.call("guide", json!({"topic": "x"})).0);

@@ -3,11 +3,12 @@
 Out of the box Trine listens on `127.0.0.1:7474`: only the box itself can reach it. The dashboard
 is at `http://localhost:7474` and each app one name below, such as `http://miniflux.localhost:7474`.
 
-Pick one of the ways below. The first opens nothing on your network, and is the one to start with.
+Pick one of the ways below. The first opens nothing on your network, and is the one to start with. Agents
+elsewhere need only that one.
 
 | Way | Works for | Encrypted | Who can reach the sign-in page |
 |---|---|---|---|
-| SSH tunnel | a laptop or desktop | yes | only who can sign in over SSH |
+| Paired computer | a laptop or desktop, anywhere | yes | only the computers you paired |
 | Home network | every device at home | **no** | everyone on your network |
 | VPN | your devices, anywhere | yes | everyone on your VPN |
 | Reverse proxy | any browser | yes | everyone who can reach the proxy |
@@ -15,12 +16,12 @@ Pick one of the ways below. The first opens nothing on your network, and is the 
 The settings are in `/etc/trine/config.toml`. After a change:
 
 ```sh
-sudo systemctl restart trine-engine trine-web
+sudo systemctl restart trine-engine trine-web trine-door
 trine doctor
 ```
 
 On a Mac, the first is
-`sudo launchctl kickstart -k system/trine.engine && sudo launchctl kickstart -k system/trine.web`.
+`for part in engine web door; do sudo launchctl kickstart -k system/trine.$part; done`.
 
 Two things hold for every way:
 
@@ -31,24 +32,60 @@ Two things hold for every way:
 Trine refuses what one app's page tries to write to another app. Over plain HTTP your browser says
 less, so a page can still make it open another app's pages, though not see them.
 
-## SSH tunnel
+## From a paired computer
 
-On your laptop, with Trine installed there (Linux):
+On the server, or in the dashboard under Agents:
 
 ```sh
-trine connect you@box
+trine pair laptop --owner
 ```
 
-On macOS or Windows, or without `trine`:
+This gives you a code and the command to run on the laptop. The code works once, for ten minutes. Then, on
+the laptop:
+
+```sh
+trine connect
+```
+
+Open `http://localhost:7474` there while it runs. Browsers lead `*.localhost` to your own computer by
+themselves, so apps work too. If one doesn't open in Safari, use Firefox or Chrome. Change nothing on the
+box.
+
+The laptop can be Linux or a Mac with Apple silicon. On Windows, use WSL.
+
+**How they find each other.** Both call out to a relay, which brings them together. Where their networks
+allow it, they go on without it. No port is opened, and the box calls no relay as long as nothing is
+paired. A relay sees which two are connected, from where, and how much they send, but can't read it. The
+public ones belong to the makers of [iroh](https://www.iroh.computer), who promise nothing about them. To
+use one of your own, and nothing of theirs:
+
+```toml
+relay = "https://relay.example.org"
+```
+
+Things that you paired before then need pairing again, because their keys say where to look.
+
+**Dangers.** Whatever runs as you on the laptop can use its key, `~/.config/trine/key`, and do what your
+agents may. It still needs your password for the dashboard. If you lose the laptop, shut it out: in the
+dashboard under Agents, or with `trine shut-out laptop --owner`.
+
+**With SSH instead**, if you have that set up:
 
 ```sh
 ssh -N -L 7474:127.0.0.1:7474 you@box
 ```
 
-Then open `http://localhost:7474`. Change nothing on the box. Browsers lead `*.localhost` to your
-own computer by themselves, so apps work too. If one doesn't open in Safari, use Firefox or Chrome.
+## Cloud sessions, such as Claude Code on your phone
 
-The port has to be the same on both ends.
+A cloud session runs on a new computer each time, so it gets a key that lasts. In the dashboard under
+Agents, choose Cloud sessions, or run `trine pair phone --cloud --owner`. It tells you three things to put
+in the settings of your cloud environment: the variable `TRINE_KEY`, a line for the setup script, and
+a host that its network has to allow.
+
+**Dangers.** Everyone who can see the settings of that environment has the key, and so has everything
+that runs in its sessions. So make an environment of its own for this if you share yours. With the key an
+agent can do what your agents can, but `approve` there never erases anything for good or shows a
+password. `trine shut-out phone --owner` ends the key.
 
 ## Home network
 
@@ -139,30 +176,3 @@ server {
 on your dashboard, and attack every app's sign-in and its bugs. Trine slows wrong passwords down,
 but behind a proxy all visitors count as one, so an attacker can also make you wait. Use a long
 password. Better, let only your VPN or home network reach the proxy.
-
-## Agents on another computer
-
-The easiest is not to need this: run the agent on the box, and reach the agent from elsewhere with its
-own app or website. Otherwise there are two ways.
-
-**MCP over SSH.** Works from any computer, and there is no token. On the box, as the user you sign in
-as, run `trine connect-agents` once, which lets that user in. Then on the laptop:
-
-```sh
-claude mcp add --scope user trine -- ssh you@box trine mcp --as laptop --approve
-```
-
-Codex has the same `mcp add trine -- …`. So have OpenCode and Pi, but leave out `--approve` there: they
-run tools without asking you, and then you decide in the dashboard. This needs an SSH key, because
-there is nowhere to type a password.
-
-**`trine` on the laptop** (Linux), over the tunnel or any of the addresses above. Trine can't tell who
-runs it there, so this needs a token:
-
-```sh
-export TRINE_URL=http://localhost:7474    # your `url`, if not the tunnel
-trine add-agent laptop --owner --save     # asks your password
-claude mcp add --scope user trine -- env TRINE_URL=$TRINE_URL trine mcp --approve
-```
-
-Everything that runs as you on the laptop can read the token.

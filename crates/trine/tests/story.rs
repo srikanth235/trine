@@ -203,7 +203,7 @@ fn the_owner_does_everything_from_a_terminal_too() {
         screen
     };
     let screen = by_hand(&["show-secret", "notes", "database"], &[]);
-    assert!(screen.contains("For the owner alone"), "{screen}");
+    assert!(screen.lines().any(|l| l.trim().len() == 32), "{screen}");
     // Nobody has to allow what the owner does.
     by_hand(&["remove", "notes"], &[]);
     let screen = by_hand(&["erase", "notes"], &[]);

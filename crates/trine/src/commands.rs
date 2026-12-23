@@ -216,8 +216,10 @@ fn as_before(client: &Client, app: &str) -> String {
 fn done(client: &Client, change: &Change) -> String {
     let mut out = String::from("Done.");
     if let Some(told) = &change.told {
-        out = "For the owner alone: tell it to them once, and don't use it or write it anywhere.\n"
-            .into();
+        out = match client.is_agent {
+            true => "For the owner alone: tell it to them once, and don't use it or write it anywhere.\n".into(),
+            false => String::new(),
+        };
         if told.steps.is_empty() {
             out.push_str(&format!("\n{}\n", told.text));
         }

@@ -39,6 +39,13 @@ if [ ! -f "$dir/pulled/refs.json" ]; then
 fi
 # One of the apps in the catalog, as the package has it. This one needs no approval.
 "${example[@]}" check pull "build/check/store${PI:+-pi}" "$dir/shipped" apps/vaultwarden.toml
+# What a paired device and the box find each other by.
+relay=(--release -p trine-door --example relay) built=release
+if [ -n "${PI:-}" ]; then
+    relay+=(--target aarch64-unknown-linux-gnu) built=aarch64-unknown-linux-gnu/release
+fi
+cargo build -q "${relay[@]}"
+cp "${CARGO_TARGET_DIR:-target}/$built/examples/relay" "$dir/"
 packages=${PACKAGES:-build/packages}
 cp install.sh "$packages/trine-$arch.deb" "$packages/trine-$machine.rpm" "$dir/"
 cp "${INSTALL_FIRST:-/dev/null}" "$dir/first"
@@ -122,7 +129,7 @@ else
     package=./trine-$(uname -m).rpm older=./older.rpm
     again() { dnf reinstall -y "$package"; }
     remove() { dnf remove -y trine; }
-    purge() { rm -rf /var/lib/trine /etc/trine; }
+    purge() { rm -rf /var/lib/trine /var/lib/trine-door /etc/trine; }
 fi
 if [ -d needed ]; then dpkg -i needed/*.deb >/dev/null; fi
 # What a package only recommends can't be fetched without a network.
@@ -135,7 +142,7 @@ grep -q "/set-up#" install.out
 step doctor
 trine doctor
 step "what systemd thinks of the units"
-for unit in engine web proxy; do
+for unit in engine web proxy door; do
     test "$(systemctl is-active trine-$unit)" = active
     systemd-analyze security --no-pager trine-$unit | tail -1
 done
@@ -144,6 +151,7 @@ step "set up with the code, and sign in"
 code=$(sed -n 's|.*/set-up#\([0-9a-f-]*\).*|\1|p' install.out)
 curl -fsS http://localhost:7474/set-up | grep -q "<div"
 token=$(ask "{\"op\":\"set_up\",\"code\":\"$code\",\"password\":\"$password\"}" | field token)
+token=
 token=$(ask "{\"op\":\"sign_in\",\"password\":\"$password\"}" | field token)
 ask '{"op":"status"}' | field reply
 
@@ -168,6 +176,25 @@ no curl -fsS -d '{"op":"status","agent":"claude"}' http://localhost:7474/api
 # It stops when its input ends, so the input stays open for the answer.
 (echo '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"status"}}'; sleep 3) | trine mcp --as claude >mcp.out
 grep -q '"claude@ana"' mcp.out
+
+# It is built for this computer's C library, and the box may have an older one.
+if ! ldd relay 2>&1 | grep "not found"; then
+    step "a cloud session reaches the box through the door, with its key"
+    printf 'relay = "http://127.0.0.1:7477"\n' >>/etc/trine/config.toml
+    ./relay 127.0.0.1:7477 &
+    systemctl restart trine-engine trine-door
+    for _ in $(seq 10); do
+        sleep 2
+        if python3 terminal.py "$password" trine pair phone --cloud --owner >pair.out; then break; fi
+    done
+    key=$(sed -n 's/.*TRINE_KEY=\([^[:space:]]*\).*/\1/p' pair.out)
+    from_afar() { as_ana TRINE_KEY="$key" trine status; }
+    from_afar | grep "shell@phone"
+    # It stays the same box, and nobody else can pass for it.
+    systemctl restart trine-door
+    from_afar | grep "shell@phone"
+    test "$(stat -c %U:%a /var/lib/trine-door/key)" = trine-door:600
+fi
 
 step "install an app"
 cp pulled/state/images/* /var/lib/trine/images/
@@ -252,6 +279,7 @@ sleep 3
 healthy
 test "$(process)" = "$pid"
 trine status
+token=
 token=$(ask "{\"op\":\"sign_in\",\"password\":\"$password\"}" | field token)
 
 step "doctor finds nothing broken"
@@ -267,6 +295,7 @@ test -f /var/lib/trine/trine.db
 test -f /var/lib/trine/apps/web/disk
 purge >package.out 2>&1 || { cat package.out; false; }
 no test -e /var/lib/trine
+no test -e /var/lib/trine-door
 no test -e /etc/trine/config.toml
 echo "all of it worked"
 R

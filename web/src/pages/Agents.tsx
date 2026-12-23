@@ -1,22 +1,31 @@
 import { useState } from "react";
+import type { Action, Reply } from "../api";
 import { glyphs } from "../art";
-import { Told } from "../secret";
+import { Told, type ToldText } from "../secret";
 import { useAsk, useTrine } from "../state";
 import { Button, Command, Field, Glyph, Input, Problem, Question, Tell, Says } from "../ui";
 import { when } from "../words";
 
+type Place = Extract<Reply, { reply: "agents" }>["places"][number];
+type Made = { action: Action; told: ToldText };
+const kinds: Record<Place["kind"], { about: string; gone: string }> = {
+  user: { about: "A user of this server.", gone: "Whatever runs as this user can’t use Trine any more." },
+  device: { about: "A paired computer.", gone: "It can’t reach Trine any more, nor open this dashboard." },
+  cloud: { about: "Cloud sessions.", gone: "Their key stops working at once." },
+};
+
 export function Agents() {
   const { data, error } = useAsk("agents", {});
   const { show, change } = useTrine();
-  const [made, setMade] = useState<{ name: string; token: string } | null>(null);
-  const remove = (name: string, who: string, body: string) => () =>
+  const [made, setMade] = useState<Made | null>(null);
+  const shutOut = ({ name, kind }: Place) =>
     show(
       <Question
-        title={"Remove " + who + "?"}
-        body={body + " What it did stays as it is, and stays on record."}
-        word="Remove"
+        title={"Shut out " + name + "?"}
+        body={kinds[kind].gone + " What was done from there stays as it is, and stays on record."}
+        word="Shut out"
         danger
-        run={() => change({ do: "remove_agent", name })}
+        run={() => change({ do: "shut_out", name })}
       />,
     );
   return (
@@ -27,54 +36,45 @@ export function Agents() {
           <p>They look after your apps, and ask you before anything that reaches further or can’t be undone.</p>
         </div>
       </section>
-      {made && <Told action={{ do: "add_agent", name: made.name }} told={made.token} done={() => setMade(null)} />}
+      {made && <Told {...made} done={() => setMade(null)} />}
       {error && (
         <p>
           <Says>{error.message}</Says>
         </p>
       )}
-      {data && data.accounts.length + data.agents.length > 0 && (
+      {data && data.places.length > 0 && (
         <section className="narrow">
           <h2>Connected</h2>
           <div>
-            {data.accounts.map((a) => (
-              <Line
-                key={"@" + a.user}
-                name={"Agents of " + a.user}
-                about="On this server."
-                seen={a}
-                remove={remove("@" + a.user, "the agents of " + a.user, "Whatever runs as " + a.user + " can’t use Trine any more.")}
-              />
-            ))}
-            {data.agents.map((a) => (
-              <Line key={a.name} name={a.name} about="With a token." seen={a} remove={remove(a.name, a.name, "Its token stops working at once.")} />
+            {data.places.map((place) => (
+              <Line key={place.name} place={place} shutOut={() => shutOut(place)} />
             ))}
           </div>
         </section>
       )}
       {data && !made && (
         <>
-          <Here first={!data.accounts.length} />
+          <Here first={!data.places.some((place) => place.kind === "user")} />
           <Elsewhere added={setMade} />
         </>
       )}
     </>
   );
 }
-function Line({ name, about, seen, remove }: { name: string; about: string; seen: { added: number; last_seen: number | null }; remove: () => void }) {
+function Line({ place, shutOut }: { place: Place; shutOut: () => void }) {
   return (
     <div className="line">
       <span className="agent-icon">
         <Glyph d={glyphs.agents} size={22} />
       </span>
       <span>
-        <strong>{name}</strong>
+        <strong>{place.name}</strong>
         <small>
-          {about} {seen.last_seen ? "Last seen " + when(seen.last_seen) : "Never seen. Added " + when(seen.added)}
+          {kinds[place.kind].about} {place.last_seen ? "Last seen " + when(place.last_seen) : "Never seen. Added " + when(place.added)}
         </small>
       </span>
-      <Button kind="danger" className="outline" aria-label={"Remove " + name} onClick={remove}>
-        Remove
+      <Button kind="danger" className="outline" aria-label={"Shut out " + place.name} onClick={shutOut}>
+        Shut out
       </Button>
     </div>
   );
@@ -107,61 +107,69 @@ function Here({ first }: { first: boolean }) {
     </section>
   );
 }
-function Elsewhere({ added }: { added: (made: { name: string; token: string }) => void }) {
+function Elsewhere({ added }: { added: (made: Made) => void }) {
   const { change } = useTrine();
+  const [cloud, setCloud] = useState(false);
   const [name, setName] = useState("");
   const [error, setError] = useState("");
   return (
-    <section className="narrow">
-      <h2>Agents on another computer</h2>
-      <p>
-        First connect the agents on this server, as above. Then add this as an MCP server on the other computer, with your user and this server’s name. It needs
-        an SSH key. For Claude Code:
-      </p>
-      <Command>claude mcp add --scope user trine -- ssh you@your-server trine mcp --as laptop</Command>
-      <details>
-        <summary>Use a token instead</summary>
-        <p>
-          For a Linux computer that has the <code>trine</code> command and can open this dashboard.
-        </p>
-        <form
-          className="stack tight slender"
-          onSubmit={async (e) => {
-            e.preventDefault();
-            setError("");
-            try {
-              const { told } = await change({ do: "add_agent", name });
-              if (told) added({ name, token: told });
-              setName("");
-            } catch (e) {
-              setError((e as Error).message);
+    <section className="connect" aria-label="Connect agents somewhere else">
+      <h2>Connect agents somewhere else</h2>
+      <p className="mute">They find this server from anywhere, and nothing on your network is opened for it.</p>
+      <form
+        className="stack tight slender"
+        onSubmit={async (e) => {
+          e.preventDefault();
+          setError("");
+          const action: Action = { do: "pair", name, cloud };
+          try {
+            const { told } = await change(action);
+            if (told) added({ action, told });
+          } catch (e) {
+            setError((e as Error).message);
+          }
+        }}
+      >
+        <fieldset>
+          <legend>Where do they run?</legend>
+          <label className="tick">
+            <input type="radio" name="where" checked={!cloud} onChange={() => setCloud(false)} />
+            <span>
+              Another computer
+              <small>It can open this dashboard and your apps too.</small>
+            </span>
+          </label>
+          <label className="tick">
+            <input type="radio" name="where" checked={cloud} onChange={() => setCloud(true)} />
+            <span>
+              Cloud sessions
+              <small>Such as Claude Code on your phone. They can’t erase anything for good or see a password.</small>
+            </span>
+          </label>
+        </fieldset>
+        <Field label="Name" hint="You’ll see it next to everything done from there.">
+          <Input
+            required
+            maxLength={32}
+            placeholder={cloud ? "phone" : "laptop"}
+            value={name}
+            onChange={(e) =>
+              setName(
+                e.target.value
+                  .toLowerCase()
+                  .replace(/[^a-z0-9]+/g, "-")
+                  .replace(/^[-0-9]+/, ""),
+              )
             }
-          }}
-        >
-          <Field label="Name" hint="You’ll see it next to everything the agent does.">
-            <Input
-              required
-              maxLength={32}
-              placeholder="study-laptop"
-              value={name}
-              onChange={(e) =>
-                setName(
-                  e.target.value
-                    .toLowerCase()
-                    .replace(/[^a-z0-9]+/g, "-")
-                    .replace(/^[-0-9]+/, ""),
-                )
-              }
-            />
-          </Field>
-          <Problem>{error}</Problem>
-          <div>
-            <Button type="submit" kind="outline" disabled={!name}>
-              Make a token
-            </Button>
-          </div>
-        </form>
-      </details>
+          />
+        </Field>
+        <Problem>{error}</Problem>
+        <div>
+          <Button type="submit" kind="primary" disabled={!name}>
+            {cloud ? "Get a key" : "Get a code"}
+          </Button>
+        </div>
+      </form>
     </section>
   );
 }

@@ -27,6 +27,7 @@ Trine has no chat and no agent of its own.
 | `crates/core` | The contracts: app file, API, `Host`, VM protocol | |
 | `crates/engine` | Changes, rules, history, supervision. The only thing that decides | root |
 | `crates/host` | The real `Host`: images, disks, starting apps, the outbound proxy | root, proxy unprivileged |
+| `crates/door` | Lets paired devices in from anywhere, over iroh, and is their way to the box | unprivileged |
 | `crates/web` | HTTP: serves the dashboard, passes `/api` to the engine, passes `<app>.localhost` to apps | unprivileged |
 | `crates/trine` | The `trine` program: every subcommand, the MCP server, `trine dev` | whoever runs it |
 | `crates/runner` | One app's microVM, with libkrun | a throwaway user per app |
@@ -38,7 +39,8 @@ Trine has no chat and no agent of its own.
 
 ```
 agent ── trine (command or MCP) ─┐
-                                 ├─ engine.sock ─ engine ─ Host ─ trine-app@<app>.service ─ microVM
+paired device ┄ iroh ┄ trine door┤
+                        │        ├─ engine.sock ─ engine ─ Host ─ trine-app@<app>.service ─ microVM
 owner ── browser ── trine web ───┘                                      │
                         └────────── web/<app>.sock ─────────────────────┤
                                        internet ── outbound proxy ──────┘
@@ -71,7 +73,7 @@ a command that follows a change wait on that.
 |---|---|
 | The owner | A session, from signing in with the password |
 | An agent on the box | The user it runs as, which the kernel tells for each connection to `engine.sock`. The owner has let that user in |
-| An agent elsewhere | A token of its own. Over SSH it needs none, because `trine mcp` then runs on the box |
+| An agent elsewhere | The key of the device it runs on, which the owner paired. See [From elsewhere](#from-elsewhere) |
 
 `trine connect-agents` asks the password, lets in the user who runs it, and adds `trine mcp --as NAME`
 to that user's agents. In the record they are `claude@ana` or
@@ -80,7 +82,7 @@ nothing: every program of a user who is let in may do what an agent may, and the
 count for the user.
 
 This only holds on the engine's own socket. What comes over HTTP all arrives from the web server's
-user, so there only a session or a token counts. Root can't be let in as an agent.
+user, so there only a session or a key counts. Root can't be let in as an agent.
 
 A user who can read the owner's browser or password is as good as the owner. So is one with `sudo`.
 Agents are best run as a user without either.
@@ -127,7 +129,7 @@ says that the program asks.
 |---|---|
 | Claude Code | It asks before any MCP tool that the user hasn't allowed |
 | Codex | It asks before a tool that is marked as destructive. It shows only the first words of `allows`, so those are what needs the owner |
-| OpenCode | It runs every tool. `~/.config/opencode/plugin/trine.js` adds Trine's tools and the rule `trine_approve: ask` |
+| OpenCode | It runs every tool. `~/.config/opencode/plugin/trine.js` adds Trine's tools, and has it ask before `trine_approve`. The one file works in OpenCode 1 (1.18.29 or newer) and 2 |
 | Pi | It has no such question. `~/.pi/agent/extensions/trine.js` adds Trine's tools and asks |
 
 For the last two, the tools and the question come from one file, so that there is never only the first.
@@ -144,6 +146,41 @@ an app without network access and without a secret that the owner typed, an agen
 command, environment and files by itself, and so have the app print a generated secret in a form that
 isn't recognised, or show it on its page. Changing how an app runs needs the owner once it has a typed
 secret, or another app is connected to it.
+
+## From elsewhere
+
+Agents also run on the owner's laptop, or in a cloud session that they started from their phone. The box
+has no address there, and nothing on the home network should be opened. So both ends call out:
+[iroh](https://www.iroh.computer) lets two computers find each other by a public key, through a relay,
+and from then on directly where their networks allow it. The relay sees who is connected and how much is
+sent. All of it is encrypted between the two ends.
+
+1. The owner has Trine pair something: `trine pair laptop`, the dashboard, or their agent with the tool
+   `pair`. They get a code, which works once, for ten minutes. It holds the box's public key.
+2. On the other computer, `trine join CODE` or the tool `join` trades it for a key that lasts. That stays in
+   `~/.config/trine/key`. From then on `trine`, `trine mcp` and `trine connect` work there.
+3. A cloud session begins on a new computer each time, so for those the owner gets a lasting key at once.
+   It goes in the variable `TRINE_KEY` in the settings of their environment.
+
+`trine door` is the box's end. It is a part of its own without rights, because it reads what strangers
+send. It decides nothing:
+
+- What comes from a device goes to the engine with the device's token on it, whatever it says. The engine
+  takes a password or a code only without a token, so nobody can sign in through the door.
+- Only the door may tell the engine where the box is found, because the owner's codes contain that.
+- It calls nobody until a code is out or a device is paired, and stops when the last one is shut out. It
+  opens no port, and asks no router to.
+
+| | A paired computer | A cloud session |
+|---|---|---|
+| What its agents may do | The same as those on the box | The same, but `approve` there never erases for good or shows a password: the owner does that in the dashboard |
+| The dashboard and the apps | `trine connect` brings them to its browser. The owner signs in as always | No |
+| Who can use its key | Whatever runs as that user | Whoever can read the environment's settings, or runs in a session there |
+
+`trine shut-out NAME` ends all of it at once, also what is connected.
+
+The public relays are those of iroh's makers. They are free and come without a promise. `relay` in
+`/etc/trine/config.toml` names one of the owner's own, and then nothing of anyone else's is used.
 
 ## A change
 
@@ -195,7 +232,7 @@ elsewhere until they say they did. Without it nothing can be read back.
 
 A copy in the backup is restored like one on the box. On a new box, `trine restore-box PLACE --owner`
 asks for the passwords and brings every app back, with those that provide something first.
-Agents' tokens, the history of changes and the owner's password aren't in the backup.
+What was paired, the history of changes and the owner's password aren't in the backup.
 
 Restic runs with the lowest priority. The password reaches it through a pipe.
 
@@ -228,7 +265,7 @@ agent. Its token is made for each run, handed over as a systemd credential, and 
 | `run` | How Trine starts it |
 |---|---|
 | `claude` | `claude -p` with `--tools ""`, `--strict-mcp-config` with `trine mcp`, `--allowedTools mcp__trine`, `--permission-mode dontAsk` |
-| `opencode` | `opencode run --pure --agent trine-wake`, an agent that denies everything but `trine_*` |
+| `opencode` | `opencode run --agent trine-wake`, in version 1 with `--pure` and in 2 with `--standalone`: an agent that denies everything but `trine_*` |
 | `pi` | `pi -p --no-extensions --tools 'mcp__trine__*'`, with an extension that adds `trine mcp` |
 | `command` | The program as written, with the prompt as its last argument. What it may do is its own affair |
 
@@ -276,7 +313,7 @@ systemd does on Linux, two others do there, in `crates/host/src/launchd.rs` and 
 
 | | Linux | Mac |
 |---|---|---|
-| Trine's own parts | systemd units | launchd jobs: `trine.engine`, `trine.web`, `trine.proxy` |
+| Trine's own parts | systemd units | launchd jobs: `trine.engine`, `trine.web`, `trine.proxy`, `trine.door` |
 | An app | The unit `trine-app@NAME` | The job `trine.app.NAME`, which runs `trine keep NAME` as root. That starts the VM, starts it again when it ends, and keeps its log |
 | The VM's user | One that exists while the app runs | A number that no other app has while it runs |
 | What the VM may touch | The unit's sandbox | It gets its files already open, and `sandbox-exec` keeps it from all others but its own sockets |

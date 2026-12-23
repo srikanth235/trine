@@ -52,9 +52,11 @@ env = { MAIL_PASSWORD = "{{secret.mail_password}}" }
 `,
 );
 // Trine finds the catalog in the folder it is started from.
+// Pairing would call a relay on the internet. Nothing answers at this address.
+const relay = ["--relay", "http://localhost:9"];
 const trine = spawn(
   join(import.meta.dirname, "../target/debug/trine"),
-  ["dev", "--demo", "--port", String(PORT), "--pages", join(import.meta.dirname, "dist")],
+  ["dev", "--demo", "--port", String(PORT), "--pages", join(import.meta.dirname, "dist"), ...relay],
   {
     cwd: folder,
     stdio: ["ignore", "pipe", "inherit"],
@@ -97,6 +99,19 @@ const send = async (token, body) => {
   return { status: reply.status, ...(await reply.json()) };
 };
 const asAgent = (body) => send(agentToken, body);
+/** On the engine's own socket, as the programs of this computer's user do. */
+const direct = (request, token = "") =>
+  new Promise((answer, fail) => {
+    const line = connect(socket, () => line.write(JSON.stringify({ token, agent: "claude", request }) + "\n"));
+    let text = "";
+    line
+      .on("data", (part) => {
+        text += part;
+        // The engine keeps the connection open for more.
+        if (text.endsWith("\n")) line.end(() => answer(JSON.parse(text)));
+      })
+      .on("error", fail);
+  });
 const app = async (name) => (await asAgent({ op: "status" })).apps.find((a) => a.name === name);
 /** Until the app is as expected. */
 const until = async (name, test) => {
@@ -106,6 +121,8 @@ const until = async (name, test) => {
   }
   assert.fail(name + " is " + JSON.stringify(await app(name)));
 };
+// What the page says when a change is over. That can take a while when the computer is busy.
+const over = (text) => page.getByRole("status").getByText(text).waitFor({ timeout: 25000 });
 const well = (a) => a.health === "healthy" && a.change === null;
 const signIn = async () => {
   await page.getByLabel("Password").fill(password);
@@ -342,7 +359,7 @@ async function flows() {
       .last()
       .click();
     await button("Restore", dialog).click();
-    await page.getByRole("status").getByText("Restored Miniflux.").waitFor();
+    await over("Restored Miniflux.");
     await until("miniflux", well);
   });
   await step("stopping, starting and restarting", async () => {
@@ -352,7 +369,7 @@ async function flows() {
     await button("Start").click();
     await button("Restart Vaultwarden").click();
     await button("Restart", dialog).click();
-    await page.getByRole("status").getByText("Restarted Vaultwarden.").waitFor();
+    await over("Restarted Vaultwarden.");
     await until("vaultwarden", well);
   });
   await step("installing from the catalog", async () => {
@@ -403,48 +420,48 @@ async function flows() {
     const { changes } = await asAgent({ op: "changes", app: "linkding", limit: 1 });
     assert.equal(changes[0].preview.effects[0], "Deletes the data of `linkding` and every copy of it on this box and in the backup, for good.");
   });
-  await step("adding an agent shows its token once, and removing it ends the token", async () => {
+  await step("another computer is paired with a code that works once, until it is shut out", async () => {
     await open("/agents");
-    await page.getByText("Use a token instead").click();
-    await page.getByLabel("Name").fill("Kitchen Pi");
-    await button("Make a token").click();
-    const token = /echo '(\S+)'/.exec(await page.getByRole("region", { name: "Only shown now" }).locator(".command pre").first().textContent())[1];
-    assert.equal((await send(token, { op: "status" })).you.name, "kitchen-pi");
+    await page.getByLabel("Name").fill("Kitchen Mac");
+    await button("Get a code").click();
+    const shown = page.getByRole("region", { name: "Only shown now" });
+    // Where the server is comes after the code.
+    const code = /^trine join (\w{24})\w{64}@http/.exec(await shown.locator(".command pre").last().textContent())[1];
+    const { token } = await direct({ op: "join", code });
+    assert.equal((await direct({ op: "join", code })).code, "sign_in");
+    assert.equal((await direct({ op: "status" }, token)).you.name, "claude@kitchen-mac");
+    await button("Shut out kitchen-mac").waitFor();
     await button("Done").click();
-    assert(!(await page.content()).includes(token));
-    await button("Remove kitchen-pi").click();
-    await button("Remove", dialog).click();
+    assert(!(await page.content()).includes(code));
+    await button("Shut out kitchen-mac").click();
+    await button("Shut out", dialog).click();
     await dialog.waitFor({ state: "hidden" });
-    assert.equal((await send(token, { op: "status" })).status, 401);
+    assert.equal((await direct({ op: "status" }, token)).code, "sign_in");
   });
-  await step("agents on this server need no token, until the owner removes them", async () => {
-    const direct = (request, token = "") =>
-      new Promise((answer, fail) => {
-        const line = connect(socket, () => line.write(JSON.stringify({ token, agent: "claude", request }) + "\n"));
-        let text = "";
-        line
-          .on("data", (part) => {
-            text += part;
-            // The engine keeps the connection open for more.
-            if (text.endsWith("\n")) line.end(() => answer(JSON.parse(text)));
-          })
-          .on("error", fail);
-      });
-    assert.equal((await direct({ op: "status" })).code, "sign_in");
-    await open("/agents");
-    await page.getByText("trine connect-agents").waitFor();
-    await direct({ op: "let_in" }, await saved());
+  await step("cloud sessions get a lasting key, and what to do with it", async () => {
+    await page.getByLabel("Cloud sessions").check();
+    await page.getByLabel("Name").fill("phone");
+    await button("Get a key").click();
+    const shown = page.getByRole("region", { name: "Only shown now" });
+    await shown.waitFor();
+    const steps = await shown.locator(".command pre").allTextContents();
+    const key = /^TRINE_KEY=(\w{48})/.exec(steps[0])[1];
+    assert(steps[1].endsWith("connect-agents"), steps[1]);
+    assert.equal((await direct({ op: "status" }, key)).you.name, "claude@phone");
+    await button("Done").click();
+  });
+  await step("agents on this server need no token, until the owner shuts them out", async () => {
     const user = userInfo().username;
     assert.equal((await direct({ op: "status" })).you.name, "claude@" + user);
-    await page.reload();
-    await page.getByText("Agents of " + user).waitFor();
     // Over the web the same words are worth nothing: everyone's requests come from one user there.
     const web = await fetch(box + "/api", { method: "POST", body: JSON.stringify({ op: "status", agent: "claude" }) });
     assert.equal(web.status, 401);
-    await button("Remove Agents of " + user).click();
-    await button("Remove", dialog).click();
+    await button("Shut out " + user).click();
+    await button("Shut out", dialog).click();
     await dialog.waitFor({ state: "hidden" });
     assert.equal((await direct({ op: "status" })).code, "sign_in");
+    await direct({ op: "let_in" }, await saved());
+    assert.equal((await direct({ op: "status" })).you.name, "claude@" + user);
   });
   await step("the owner can approve in the agent's own app, by Trine's words only", async () => {
     const { file } = await asAgent({ op: "app", app: "forgejo" });
@@ -455,11 +472,11 @@ async function flows() {
     assert.equal((await asAgent({ op: "approve", id: asked.id, allows: asked.allows })).reply, "change");
     await open("/changes/" + asked.id);
     await page.getByText("says the owner approved it in the chat.").waitFor();
-    const { id, allows } = await asAgent({ op: "propose", action: { do: "add_agent", name: "laptop" }, reason: "You asked for it." });
+    const { id, allows } = await asAgent({ op: "propose", action: { do: "pair", name: "laptop" }, reason: "You asked for it." });
     const { told } = await asAgent({ op: "approve", id, allows });
-    assert.equal((await send(told, { op: "status" })).you.name, "laptop");
+    assert(told.steps[0].copy.endsWith(" join " + told.text), told.steps[0].copy);
     await open("/activity");
-    await page.getByText("Let in the agent laptop").waitFor();
+    await page.getByText("Let in the device laptop").waitFor();
   });
   await step("a server that can't be reached is said, and the page stays", async () => {
     await open("/");

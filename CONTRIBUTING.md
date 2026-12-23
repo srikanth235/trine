@@ -16,7 +16,12 @@ cargo test
 installed where Node finds it.
 
 Most work needs no virtual machine: `target/debug/trine dev --demo --pages web/dist` runs the whole
-of Trine on a simulated one.
+of Trine on a simulated one. To pair something with that, without the internet:
+
+```sh
+cargo run -p trine-door --example relay 127.0.0.1:7477
+target/debug/trine dev --demo --pages web/dist --relay http://127.0.0.1:7477
+```
 
 ## Packages and real machines
 
@@ -65,6 +70,7 @@ emulated Raspberry Pi 4 with the real Raspberry Pi OS, and `PI=5` on something c
 | `crates/core` | The contracts: app file, API, the `Host` trait, the VM protocol |
 | `crates/engine` | Changes, rules, history and supervision. The only part that decides |
 | `crates/host` | The real machine: images, disks, starting apps with systemd or launchd, the outbound proxy |
+| `crates/door` | How paired devices reach the box, both ends of it |
 | `crates/web` | Serves the dashboard, the API and the apps over HTTP |
 | `crates/trine` | The `trine` program: commands, MCP server, doctor, `trine dev` |
 | `crates/runner` | One app's microVM |

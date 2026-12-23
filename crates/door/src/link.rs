@@ -233,10 +233,14 @@ async fn dial(key: &Key, hello: &Hello) -> Result<Open, Failure> {
     let endpoint = builder(key.at.relay.as_ref()).bind().await;
     let endpoint = endpoint.map_err(|e| away(format!("Can't use the network here: {e:#}")))?;
     let greeted = timeout(DIAL, async {
-        let connection = endpoint
-            .connect(key.at.clone(), ALPN)
-            .await
-            .map_err(|e| format!("{e:#}"))?;
+        let connection = loop {
+            match endpoint.connect(key.at.clone(), ALPN).await {
+                Ok(connection) => break connection,
+                // The server opened its door for this code only just now, and may not be known yet.
+                Err(_) if matches!(hello, Hello::Code(_)) => sleep(Duration::from_secs(1)).await,
+                Err(e) => return Err(format!("{e:#}")),
+            }
+        };
         let hello = async {
             let (mut send, mut recv) = connection.open_bi().await.map_err(io::Error::other)?;
             send.write_all(&serde_json::to_vec(hello)?).await?;

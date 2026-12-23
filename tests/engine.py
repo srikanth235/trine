@@ -1,5 +1,5 @@
 """The whole of Trine on a real box, used the way an agent uses it. `tests/apps.sh engine` runs this."""
-import json, os, re, socket, subprocess, sys, time
+import json, os, socket, subprocess, sys, time
 
 NAME = "notes"
 FILE = """
@@ -18,14 +18,16 @@ data = ["/usr/share/nginx/html"]
 ready = 80
 """
 GOOD = "echo %s >> log.txt; sync; exec nginx -g 'daemon off;'"
+# The agent runs as this user, whom the owner lets in.
+NOBODY = 65534
 started = time.time()
 
 
 def ok(true, what):
     print(f"{'ok' if true else 'FAILED'}: {what} ({time.time() - started:.0f}s)", flush=True)
     if not true:
-        subprocess.run(["trine", "changes"])
-        subprocess.run(["trine", "status"])
+        trine("changes")
+        trine("status")
         sys.exit(1)
 
 
@@ -38,13 +40,15 @@ def wait(what, done, seconds=150):
 
 def ask(token="", **request):
     with socket.socket(socket.AF_UNIX) as s:
+        os.seteuid(NOBODY)
         s.connect("/run/trine/engine.sock")
-        s.sendall((json.dumps({"token": token, "request": request}) + "\n").encode())
+        os.seteuid(0)
+        s.sendall((json.dumps({"token": token, "agent": "test", "request": request}) + "\n").encode())
         return json.loads(s.makefile().readline())
 
 
 def trine(*args):
-    run = subprocess.run(["trine", *args], capture_output=True, text=True)
+    run = subprocess.run(["trine", *args], capture_output=True, text=True, user=NOBODY)
     print("  $ trine", *args, "\n   ", (run.stdout + run.stderr).strip().replace("\n", "\n    "), flush=True)
     return run.returncode
 
@@ -55,7 +59,7 @@ def apply(text, *args, memory="128M"):
         f.write(FILE % {"image": image, "command": text, "memory": memory})
     code = trine("apply", "/tmp/app.toml", "--why", "Testing", *args)
     while code == 5:  # Still going after the time that one command may take.
-        code = trine("wait", re.search(r"\d+", subprocess.getoutput("trine changes --json --limit 1 | grep -o '\"id\": *[0-9]*'")).group())
+        code = trine("wait", str(ask(op="changes", limit=1)["changes"][0]["id"]))
     return code
 
 
@@ -66,7 +70,7 @@ def log():
 
 def healthy():
     try:
-        return next(a["health"] for a in ask(agent, op="status")["apps"] if a["name"] == NAME) == "healthy"
+        return next(a["health"] for a in ask(op="status")["apps"] if a["name"] == NAME) == "healthy"
     except (OSError, ValueError, KeyError, StopIteration):
         return False
 
@@ -85,8 +89,8 @@ time.sleep(3)
 sh("cp -r pulled/state/images /var/lib/trine/")
 code = sh("trine setup-code").split()[0]
 owner = ask(op="set_up", code=code, password="correct horse battery")["token"]
-agent = ask(owner, op="propose", action={"do": "add_agent", "name": "tester"}, reason="Testing")["told"]
-os.environ["TRINE_TOKEN"] = agent
+ask(owner, op="let_in")
+os.environ["TRINE_SOCKET"] = "/run/trine/engine.sock"
 
 ok(apply(GOOD % "one") == 0, "an agent installs an app")
 ok(log() == ["one"], "its page is on the web server")
@@ -98,7 +102,7 @@ ok(log()[0] == "one", "with its data")
 before = log()
 ok(apply(GOOD % "two", memory="160M") == 0, "an update works")
 ok(log() == before + ["two"], "and keeps the data")
-last = ask(agent, op="changes", app=NAME)["changes"][0]["id"]
+last = ask(op="changes", app=NAME)["changes"][0]["id"]
 ok(trine("undo", str(last), "--why", "Testing") == 0, "it is undone")
 ok(log() == before + ["one"], "with the data from before it")
 
@@ -116,10 +120,10 @@ ok(pid() == vm and log() == before, "the app didn't notice that the engine ended
 trine("restart", NAME, "--why", "Testing", "--no-wait")
 time.sleep(2)
 sh("systemctl kill -s KILL trine-engine")
-wait("the engine finishes a change that it was killed in", lambda: healthy() and ask(agent, op="changes", app=NAME)["changes"][0]["state"] in ("done", "rolled_back"))
+wait("the engine finishes a change that it was killed in", lambda: healthy() and ask(op="changes", app=NAME)["changes"][0]["state"] in ("done", "rolled_back"))
 ok(log()[: len(before)] == before, "with the data intact")
 
-app = ask(agent, op="app", app=NAME)
+app = ask(op="app", app=NAME)
 copies = [c for c in app["copies"] if c["change"] is None]
 print("  copies:", app["copies"])
 ok(trine("restore", NAME, copies[-1]["id"], "--why", "Testing") in (0, 5), "a backup is restored")

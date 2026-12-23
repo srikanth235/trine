@@ -12,7 +12,10 @@ trine() { runuser -u ana -- env HOME=/home/ana trine "$@"; }
 ask() { curl -fsS -H "Authorization: Bearer ${token:-}" -d "$1" http://localhost:7474/api; }
 # A value out of JSON on the input, as a Python expression on `j`.
 json() { python3 -c "import json,sys; j=json.load(sys.stdin); print($1)"; }
-sign_in() { token=$(ask "{\"op\":\"sign_in\",\"password\":\"$password\"}" | json 'j["token"]'); }
+sign_in() {
+    token=
+    token=$(ask "{\"op\":\"sign_in\",\"password\":\"$password\"}" | json 'j["token"]')
+}
 
 # A box with the package, a password and an agent's user.
 new_box() {

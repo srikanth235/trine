@@ -1,5 +1,6 @@
 #!/bin/bash
-# Builds build/packages/trine-macos-arm64.tar.gz, for a Mac with Apple silicon and macOS 15 or newer.
+# Builds build/packages/trine-macos-arm64.tar.gz, for a Mac with Apple silicon and macOS 15 or newer,
+# and beside it the program alone, for a Mac that only reaches a server: trine-macos-arm64.
 # This runs on Linux: only Linux builds the small Linux that apps run in, and the rest can be built
 # there too. `install.sh` installs the result.
 #
@@ -63,8 +64,9 @@ packaging/licenses.sh "$programs/restic" >"$share/doc/restic-licenses"
 cp kernel/build.sh kernel/config kernel/config-aarch64 "$share/doc/kernel/"
 cp -R $here/install $here/trine.entitlements $here/launchd "$all/"
 # The settings are the same, but not the words about them.
-sed 's|sudo systemctl restart.*|sudo launchctl kickstart -k system/trine.engine \&\& sudo launchctl kickstart -k system/trine.web|; s|/usr/share/doc/trine/|/usr/local/share/trine/doc/|' \
+sed 's|sudo systemctl restart.*|for part in engine web door; do sudo launchctl kickstart -k system/trine.$part; done|; s|/usr/share/doc/trine/|/usr/local/share/trine/doc/|' \
     packaging/config.toml >"$all/config.toml"
 tar czf build/packages/trine-macos-arm64.tar.gz --owner=0 --group=0 -C "$out" trine
+install "$all/files/bin/trine" build/packages/trine-macos-arm64
 (cd build/packages && sha256sum trine-* >SHA256SUMS)
 ls -lh build/packages/trine-macos-arm64.tar.gz

@@ -21,14 +21,15 @@ stop() {
 # The engine first, so that it doesn't start an app again.
 stop trine.engine
 for app in $(launchctl list | awk '$3 ~ /^trine\.app\./ { print $3 }'); do stop "$app"; done
-for part in web proxy awake; do stop "trine.$part"; done
+for part in web proxy door awake; do stop "trine.$part"; done
 rm -f /Library/LaunchDaemons/trine.engine.plist /Library/LaunchDaemons/trine.web.plist \
-    /Library/LaunchDaemons/trine.proxy.plist /Library/LaunchDaemons/trine.awake.plist
+    /Library/LaunchDaemons/trine.proxy.plist /Library/LaunchDaemons/trine.door.plist \
+    /Library/LaunchDaemons/trine.awake.plist
 rm -rf /usr/local/bin/trine /usr/local/lib/trine /usr/local/share/trine /var/run/trine
 if [ "${1:-}" = --all ]; then
     tmutil removeexclusion -p /var/db/trine 2>/dev/null || :
-    rm -rf /var/db/trine /var/log/trine /etc/trine
-    for user in _trineweb _trineproxy; do
+    rm -rf /var/db/trine /var/db/trine-door /var/log/trine /etc/trine
+    for user in _trineweb _trineproxy _trinedoor; do
         dscl . -delete "/Users/$user" 2>/dev/null || :
         dscl . -delete "/Groups/$user" 2>/dev/null || :
     done

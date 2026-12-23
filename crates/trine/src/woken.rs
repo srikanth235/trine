@@ -109,6 +109,20 @@ fn last_words(said: &str) -> String {
     let last = said.trim_end().rsplit("\n\n").next().unwrap_or_default();
     tail(last.trim(), WORDS)
 }
+/// The first number of OpenCode's version. The second takes other arguments than the first.
+fn opencode_version() -> Result<u32, String> {
+    let out = Command::new("opencode")
+        .arg("--version")
+        .env("PATH", crate::agents::search_path())
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("`opencode` can't be run: {e}"))?;
+    // 1.19.6, or opencode v2.6.7.
+    let said = String::from_utf8_lossy(&out.stdout);
+    said.split(|c: char| !c.is_ascii_digit())
+        .find_map(|number| number.parse().ok())
+        .ok_or_else(|| format!("`opencode --version` said: {}", said.trim()))
+}
 /// How each tool is run without anyone watching, with Trine's MCP tools as its only tools. None of
 /// them gets a shell or can read or write files.
 fn command(
@@ -147,7 +161,7 @@ fn command(
         }
         Some(Tool::Opencode) => {
             // An agent of its own, so that what the user allows elsewhere doesn't count here.
-            let config = json!({
+            let mut config = json!({
                 "mcp": {"trine": {"type": "local", "command": [trine, "mcp"], "environment": env, "enabled": true}},
                 "agent": {"trine-wake": {
                     "mode": "primary",
@@ -156,9 +170,18 @@ fn command(
                     "permission": {"*": "deny", "trine_*": "allow"},
                 }},
             });
+            // Each without what `connect-agents` made for when someone is there.
+            let run: &[_] = if opencode_version()? < 2 {
+                &["run", "--pure"]
+            } else {
+                config["plugins"] = json!(["-trine"]);
+                // Not by the server that the user's own sessions share: that has settings of its own.
+                &["run", "--standalone", "--archived"]
+            };
             let mut command = Command::new("opencode");
             command
-                .args(["run", "--pure", "--agent", "trine-wake", prompt])
+                .args(run)
+                .args(["--agent", "trine-wake", prompt])
                 .env("OPENCODE_CONFIG_CONTENT", config.to_string());
             command
         }
