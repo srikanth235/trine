@@ -6,7 +6,7 @@ use crate::{
     advice,
     client::{Client, Result, unexpected},
     commands::{Way, next},
-    show,
+    show, skill,
     tools::{TOOLS, Tool, invalid},
 };
 use serde_json::{Map, Value, json};
@@ -29,6 +29,8 @@ use trine_core::{
 const MODERN: &str = "2026-07-28";
 /// With a handshake, newest first.
 const LEGACY: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
+/// Clients that know this extension load the skill from here. Others have the tool `guide`.
+const SKILLS: &str = "io.modelcontextprotocol/skills";
 const VERSION_KEY: &str = "io.modelcontextprotocol/protocolVersion";
 /// Clients often give up on a call after a minute.
 const FOLLOW: Duration = Duration::from_secs(45);
@@ -123,14 +125,23 @@ fn answer(id: Value, message: &Value) -> Value {
         }
         "server/discover" => json!({
             "supportedVersions": [MODERN],
-            "capabilities": {"tools": {}},
+            "capabilities": {"tools": {}, "resources": {}, "extensions": {SKILLS: {}}},
             "instructions": INSTRUCTIONS,
-            "ttlMs": 3_600_000,
-            "cacheScope": "public",
         }),
         "ping" => json!({}),
-        "tools/list" => {
-            json!({"tools": tools().map(described).collect::<Vec<_>>(), "ttlMs": 3_600_000, "cacheScope": "public"})
+        "tools/list" => json!({"tools": tools().map(described).collect::<Vec<_>>()}),
+        "skills/list" => json!({"skills": [*skill::ENTRY]}),
+        "skills/get" if params["uri"] == skill::ENTRY["uri"] => json!({"skill": *skill::ENTRY}),
+        "resources/list" => json!({"resources": skill::resources()}),
+        "resources/templates/list" => json!({"resourceTemplates": []}),
+        "resources/read" | "skills/get" => {
+            let uri = params["uri"].as_str().unwrap_or_default();
+            match skill::read(uri).filter(|_| method == "resources/read") {
+                Some(text) => {
+                    json!({"contents": [{"uri": uri, "mimeType": "text/markdown", "text": text}]})
+                }
+                None => return error(id, -32602, &format!("There is nothing at {uri}.")),
+            }
         }
         "tools/call" => {
             let name = params["name"].as_str().unwrap_or_default();
@@ -153,6 +164,11 @@ fn answer(id: Value, message: &Value) -> Value {
         }
         _ => return error(id, -32601, &format!("Unknown method: {method}")),
     };
+    // All but the answers of tools stay the same for as long as this program is installed.
+    if method != "tools/call" && method != "initialize" && method != "ping" {
+        result["ttlMs"] = 3_600_000.into();
+        result["cacheScope"] = "public".into();
+    }
     if version.is_some() || method == "server/discover" {
         result["resultType"] = "complete".into();
         result["_meta"] = json!({"io.modelcontextprotocol/serverInfo": me});

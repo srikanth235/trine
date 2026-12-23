@@ -2,6 +2,7 @@
 mod common;
 use common::{Folder, Mcp, fake, in_terminal, said, trine};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::{
     fs,
     io::{Read, Write},
@@ -291,6 +292,39 @@ fn mcp_speaks_with_old_and_new_clients() {
     mcp.end();
 }
 #[test]
+fn mcp_brings_the_skill_along() {
+    let (_folder, socket) = engine(|_| json!({"reply": "done"}));
+    let mut mcp = Mcp::start(trine(&socket, "t"), &[]);
+    let mut ask = |method, uri: &Value| {
+        let version = json!({"io.modelcontextprotocol/protocolVersion": "2026-07-28"});
+        mcp.ask(method, json!({"_meta": version, "uri": uri}))
+    };
+    let listed = ask("skills/list", &Value::Null)["result"]["skills"][0].clone();
+    let about = &listed["frontmatter"];
+    assert_eq!(about["name"], "trine");
+    assert!(
+        about["description"]
+            .as_str()
+            .unwrap()
+            .ends_with("did there.")
+    );
+    assert_eq!(ask("skills/get", &listed["uri"])["result"]["skill"], listed);
+    // A client refuses a file that isn't as described.
+    for file in listed["resources"].as_array().unwrap() {
+        let read = ask("resources/read", &file["uri"]);
+        let text = read["result"]["contents"][0]["text"].as_str().unwrap();
+        assert_eq!(file["size"], text.len());
+        let digest = Sha256::digest(text);
+        let digest: String = digest.iter().map(|b| format!("{b:02x}")).collect();
+        assert_eq!(file["digest"], format!("sha256:{digest}"));
+    }
+    for method in ["skills/get", "resources/read"] {
+        let other = ask(method, &"skill://trine/../SKILL.md".into());
+        assert_eq!(other["error"]["code"], -32602);
+    }
+    mcp.end();
+}
+#[test]
 fn mcp_mistakes_are_told_so_that_a_model_can_correct_them() {
     let (_folder, socket) = engine(|ask| match ask["request"]["op"].as_str().unwrap() {
         "propose" => change("waiting"),
@@ -311,7 +345,7 @@ fn mcp_mistakes_are_told_so_that_a_model_can_correct_them() {
     assert_eq!(data["state"], "waiting");
     let unknown = mcp.ask("tools/call", json!({"name": "reveal", "arguments": {}}));
     assert_eq!(unknown["error"]["code"], -32602);
-    let unknown = mcp.ask("resources/list", json!({}));
+    let unknown = mcp.ask("prompts/list", json!({}));
     assert_eq!(unknown["error"]["code"], -32601);
     mcp.end();
 }

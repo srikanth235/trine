@@ -1,6 +1,8 @@
-//! Puts the skill where an agent looks for skills. The program carries it, so this also works on
-//! a laptop that has nothing of Trine but `trine`.
-use std::{env, fs, path::PathBuf};
+//! The skill: how an agent uses Trine well. The program carries it, so it always fits. Agents get it
+//! from `trine mcp`, and those that can't read skills there have it put where they look for them.
+use serde_json::{Map, Value, json};
+use sha2::{Digest, Sha256};
+use std::{env, fs, path::PathBuf, sync::LazyLock};
 
 const FILES: &[(&str, &str)] = &[
     ("SKILL.md", include_str!("../../../skill/trine/SKILL.md")),
@@ -13,6 +15,45 @@ const FILES: &[(&str, &str)] = &[
         include_str!("../../../skill/trine/references/fixing.md"),
     ),
 ];
+
+/// What it is called over MCP. Each file has its path below this.
+const ROOT: &str = "skill://trine/";
+
+/// The skill as MCP's skills extension describes one: what it is for, and every file with its digest.
+pub static ENTRY: LazyLock<Value> = LazyLock::new(|| {
+    let head = FILES[0].1.split("---\n").nth(1).expect("it has a head");
+    let about: Map<_, _> = head
+        .lines()
+        .filter_map(|line| line.split_once(": "))
+        .map(|(name, value)| (name.into(), value.into()))
+        .collect();
+    let files = FILES.iter().map(|(name, text)| {
+        let digest: String = Sha256::digest(text)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        json!({"uri": format!("{ROOT}{name}"), "digest": format!("sha256:{digest}"), "size": text.len()})
+    });
+    json!({
+        "uri": format!("{ROOT}{}", FILES[0].0),
+        "frontmatter": about,
+        "resources": files.collect::<Vec<_>>(),
+    })
+});
+/// The files as MCP resources.
+pub fn resources() -> Value {
+    let files = FILES.iter().map(
+        |(name, _)| json!({"uri": format!("{ROOT}{name}"), "name": name, "mimeType": "text/markdown"}),
+    );
+    files.collect()
+}
+pub fn read(uri: &str) -> Option<&'static str> {
+    let wanted = uri.strip_prefix(ROOT)?;
+    let mut files = FILES.iter();
+    files
+        .find(|(name, _)| *name == wanted)
+        .map(|(_, text)| *text)
+}
 
 /// Where each agent's documentation says it reads a user's skills from.
 fn skills(agent: &str, set: impl Fn(&str) -> Option<PathBuf>) -> Result<PathBuf, String> {

@@ -59,6 +59,9 @@ A person or an agent with root on the box can do anything; Trine's limits are fo
 So what is added there is in all of them, and nothing has to be compared. A request that is no tool
 says why, next to it: a password, for one, never goes through a chat.
 
+How to use the tools well is the skill, and `trine mcp` brings it along, so it always fits the tools. Agents
+that load skills over MCP (Claude Code does) take it from there. The others have the tool `guide`.
+
 Nobody asks every second whether something changed. `News` answers when it did, and the dashboard and
 a command that follows a change wait on that.
 
