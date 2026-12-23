@@ -89,13 +89,13 @@ pub fn run(command: &Command, args: &Args) -> Result {
         request => {
             let file = args.has("file") || matches!(request, Request::Catalog { name: Some(_) });
             let reply = client.send(request)?;
-            answer(json, file, &reply)?;
+            let code = answer(json, file, &reply)?;
             if let (false, Reply::Change(change)) = (json, &reply)
                 && change.state == State::Waiting
             {
                 print(&next(&client, change, Way::Shell));
             }
-            return Ok(ExitCode::SUCCESS);
+            return Ok(code);
         }
     };
     if let Some(owner) = &mut owner
