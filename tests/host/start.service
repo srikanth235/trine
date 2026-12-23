@@ -4,5 +4,5 @@ After=basic.target systemd-journald.service
 [Service]
 Type=oneshot
 ExecStart=/usr/local/sbin/start-test
-StandardOutput=file:/dev/ttyS0
+StandardOutput=file:/dev/console
 StandardError=inherit

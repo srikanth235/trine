@@ -10,7 +10,8 @@ Every change is on record. An app that is unwell after a change is put back by i
 What can't be undone, or lets an app reach further, waits until the owner approves it.
 
 Use the `trine` command, or the MCP tools. They have the same names, with `_` for `-`, and do the same.
-Not Docker, not systemd, not files under `/var/lib/trine`, and not `/etc/trine`, which is the owner's.
+Not Docker, not systemd or launchd, not files under `/var/lib/trine` (on a Mac `/var/db/trine`), and not
+`/etc/trine`, which is the owner's.
 `trine --help` lists all commands, and `trine COMMAND --help` explains one.
 
 ## The loop

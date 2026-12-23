@@ -3,7 +3,8 @@
 # connect an agent, install apps, back up and restore, wake an agent, upgrade, remove. Slow: several
 # minutes. The emulated KVM sometimes stops a VM with KVM_EXIT_INTERNAL_ERROR; run it again then.
 # Needs `tests/host.sh build`, packages from `packaging/build.sh`, and internet once for the images.
-# Usage: tests/install.sh [IMAGE]    IMAGE is another system, as tests/cloud.sh takes it
+# Usage: tests/install.sh [IMAGE]    IMAGE is another system, as tests/cloud.sh takes it. With PI=4 or
+#                                    PI=5 it is a Raspberry Pi's, as tests/pi.sh takes it
 #
 # `INSTALL_FIRST=FILE` is a script that runs first, such as one that sets a proxy. `PACKAGES` is where
 # the packages are, such as some that were built on an older system. `UPGRADE_FROM` is where older ones
@@ -13,17 +14,37 @@ cd "$(dirname "$0")/.."
 image=mirror.gcr.io/library/nginx:1.28-alpine
 dir=build/apps/install
 [ $# = 0 ] || dir=$dir-$(basename "$1" .qcow2)
+arch=amd64 machine=x86_64 example=(cargo run -q --release -p trine-host --example)
+if [ -n "${PI:-}" ]; then
+    dir=build/apps/install-pi arch=arm64 machine=aarch64
+    # So that it downloads what is for ARM. Needs qemu-user-static.
+    export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc
+    export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUNNER="qemu-aarch64-static -L /usr/aarch64-linux-gnu"
+    example=("${example[@]:0:4}" --target aarch64-unknown-linux-gnu "${example[@]:4}")
+    # There is no network, so what the package needs comes along.
+    if [ ! -d "$dir/needed" ]; then
+        mkdir -p "$dir/needed.part"
+        debian=http://deb.debian.org/debian
+        curl -fsSL "$debian/dists/trixie/main/binary-arm64/Packages.xz" | xz -dc >"$dir/index"
+        for name in squashfs-tools liblzo2-2 libnss-myhostname; do
+            file=$(awk -v name="$name" '$1 == "Package:" { this = $2 == name } this && $1 == "Filename:" { print $2 }' "$dir/index")
+            curl -fsSL -o "$dir/needed.part/$name.deb" "$debian/$file"
+        done
+        rm "$dir/index"
+        mv "$dir/needed.part" "$dir/needed"
+    fi
+fi
 if [ ! -f "$dir/pulled/refs.json" ]; then
-    cargo run -q --release -p trine-host --example apps pull "$dir/pulled" "$image"
+    "${example[@]}" apps pull "$dir/pulled" "$image"
 fi
 # One of the apps in the catalog, as the package has it. This one needs no approval.
-cargo run -q --release -p trine-host --example check pull build/check/store "$dir/shipped" apps/vaultwarden.toml
+"${example[@]}" check pull "build/check/store${PI:+-pi}" "$dir/shipped" apps/vaultwarden.toml
 packages=${PACKAGES:-build/packages}
-cp install.sh "$packages/trine-amd64.deb" "$packages/trine-x86_64.rpm" "$dir/"
+cp install.sh "$packages/trine-$arch.deb" "$packages/trine-$machine.rpm" "$dir/"
 cp "${INSTALL_FIRST:-/dev/null}" "$dir/first"
 older=${UPGRADE_FROM:-$packages}
-cp "$older/trine-amd64.deb" "$dir/older.deb"
-cp "$older/trine-x86_64.rpm" "$dir/older.rpm"
+cp "$older/trine-$arch.deb" "$dir/older.deb"
+cp "$older/trine-$machine.rpm" "$dir/older.rpm"
 # By its digest, the image is found on the box without asking the registry.
 digest=$(sed 's/.*"\(sha256:[0-9a-f]*\)".*/\1/' "$dir/pulled/refs.json")
 cat >"$dir/web.toml" <<T
@@ -93,16 +114,19 @@ follow() {
 }
 
 if command -v apt-get >/dev/null; then
-    package=./trine-amd64.deb older=./older.deb
+    package=./trine-$(dpkg --print-architecture).deb older=./older.deb
     again() { apt-get install -y --reinstall -o Dpkg::Options::=--force-confold "$package"; }
     remove() { apt-get remove -y trine; }
     purge() { apt-get purge -y trine; }
 else
-    package=./trine-x86_64.rpm older=./older.rpm
+    package=./trine-$(uname -m).rpm older=./older.rpm
     again() { dnf reinstall -y "$package"; }
     remove() { dnf remove -y trine; }
     purge() { rm -rf /var/lib/trine /etc/trine; }
 fi
+if [ -d needed ]; then dpkg -i needed/*.deb >/dev/null; fi
+# What a package only recommends can't be fetched without a network.
+if [ -d /etc/apt ]; then echo 'APT::Install-Recommends "false";' >/etc/apt/apt.conf.d/99-test; fi
 sh ./first
 
 step install
@@ -250,6 +274,8 @@ chmod +x "$dir/run"
 export HOST_MEMORY=4096
 if [ $# = 0 ]; then
     tests/host.sh run "$dir" "${INSTALL_TIME:-900}"
+elif [ -n "${PI:-}" ]; then
+    tests/pi.sh "$1" "$dir" "${INSTALL_TIME:-3600}"
 else
     tests/cloud.sh "$1" "$dir" "${INSTALL_TIME:-2400}"
 fi

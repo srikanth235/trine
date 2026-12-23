@@ -10,12 +10,21 @@ concurrency:
   cancel-in-progress: true
 jobs:
   code:
-    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        on: [ubuntu-24.04, ubuntu-24.04-arm, macos-15]
+    runs-on: ${{ matrix.on }}
     steps:
       - uses: actions/checkout@v4
       - uses: Swatinem/rust-cache@v2
-      # The backup tests use the real one.
-      - run: sudo apt-get update -q && sudo apt-get install -yq restic
+      # The tests use the real ones.
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -yq restic squashfs-tools
+      - if: runner.os == 'macOS'
+        run: |
+          brew install restic squashfs e2fsprogs
+          echo "$(brew --prefix e2fsprogs)/sbin" >>"$GITHUB_PATH"
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked

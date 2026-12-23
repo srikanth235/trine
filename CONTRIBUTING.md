@@ -27,6 +27,15 @@ of Trine on a simulated one.
 sudo apt-get install build-essential flex bison bc libelf-dev cpio curl xz-utils
 ```
 
+`MACHINE=aarch64 packaging/build.sh` makes the packages for 64-bit ARM, such as a Raspberry Pi, on any
+computer. That also needs `gcc-aarch64-linux-gnu`. `packaging/macos/build.sh` makes what a Mac installs,
+on Linux and with what those need. Once it has run, this quickly says whether a change still builds for
+a Mac:
+
+```sh
+PATH=$PWD/build/zig/bin:$PATH cargo-zigbuild check --target aarch64-apple-darwin -p trine -p trine-runner
+```
+
 The packages need the glibc of the system they were built on, or newer. Releases are built on
 Ubuntu 22.04 by `.github/workflows/release.yml`, for a tag like `v0.1.0`.
 
@@ -45,7 +54,9 @@ apps/check.sh miniflux  # one app of the catalog, for real
 ```
 
 Each takes 5 to 20 minutes. `tests/install.sh IMAGE` runs on another distribution's cloud image, with
-that distribution's own kernel; `tests/cloud.sh` says how.
+that distribution's own kernel; `tests/cloud.sh` says how. `PI=4 tests/install.sh IMAGE` runs on an
+emulated Raspberry Pi 4 with the real Raspberry Pi OS, and `PI=5` on something close to a Pi 5;
+`tests/pi.sh` says how. Those take half an hour.
 
 ## Layout
 
@@ -53,7 +64,7 @@ that distribution's own kernel; `tests/cloud.sh` says how.
 |---|---|
 | `crates/core` | The contracts: app file, API, the `Host` trait, the VM protocol |
 | `crates/engine` | Changes, rules, history and supervision. The only part that decides |
-| `crates/host` | The real machine: images, disks, systemd units, the outbound proxy |
+| `crates/host` | The real machine: images, disks, starting apps with systemd or launchd, the outbound proxy |
 | `crates/web` | Serves the dashboard, the API and the apps over HTTP |
 | `crates/trine` | The `trine` program: commands, MCP server, doctor, `trine dev` |
 | `crates/runner` | One app's microVM |

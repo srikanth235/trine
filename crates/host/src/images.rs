@@ -315,6 +315,7 @@ mod tests {
 
     /// What someone looking at a folder sees: every path with its kind, permissions, owner, time,
     /// contents, link target, capabilities and how many names it has.
+    #[cfg(target_os = "linux")]
     fn seen(root: &Path) -> std::collections::BTreeMap<PathBuf, String> {
         use std::os::unix::{ffi::OsStrExt, fs::MetadataExt};
         let mut all = std::collections::BTreeMap::new();
@@ -357,6 +358,7 @@ mod tests {
         all
     }
     /// Unpacks the layers one by one with tar and rm, inside the folder, as a reference.
+    #[cfg(target_os = "linux")]
     fn unpack(layers: &[PathBuf], to: &Path) {
         fs::create_dir_all(to).unwrap();
         for layer in layers {
@@ -383,6 +385,7 @@ mod tests {
     }
     #[test]
     #[ignore = "needs root, internet and minutes"]
+    #[cfg(target_os = "linux")]
     fn real_images_come_out_as_when_unpacked() {
         let names = std::env::var("IMAGES")
             .unwrap_or("mirror.gcr.io/library/postgres:17 ghcr.io/miniflux/miniflux:2.2.5".into());

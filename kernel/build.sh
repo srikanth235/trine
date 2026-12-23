@@ -1,6 +1,6 @@
 #!/bin/bash
 # Builds the guest kernel as OUTPUT. With more config files, builds one that adds those options.
-# Usage: kernel/build.sh OUTPUT [CONFIG...]
+# Usage: kernel/build.sh OUTPUT [CONFIG...]     A later file has the last word on an option.
 #   MACHINE=aarch64   for ARM, from any computer. Needs gcc-aarch64-linux-gnu on another one.
 #   PATCH=file        changes the source first.
 set -euo pipefail
@@ -20,7 +20,10 @@ out=$(realpath "$1")
 shift
 work=${KERNEL_WORK:-$(mktemp -d)}
 mkdir -p "$work"
-cat "$here/config" "$here/config-$machine" "$@" >"$work/config"
+cat "$here/config" "$here/config-$machine" "$@" |
+    awk '/^CONFIG_/ { last[substr($0, 1, index($0, "=") - 1)] = $0 }
+        /^# CONFIG_.* is not set$/ { last[$2] = $0 }
+        END { for (option in last) print last[option] }' >"$work/config"
 cd "$work"
 if [ ! -d "linux-$version" ]; then
     curl -fsSL --retry 3 "https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-$version.tar.xz" -o linux.tar.xz

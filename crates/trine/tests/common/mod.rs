@@ -152,7 +152,7 @@ pub fn in_terminal(mut command: Command, answers: &[(&str, &str)]) -> (i32, Stri
     unsafe {
         command.pre_exec(|| {
             libc::setsid();
-            libc::ioctl(0, libc::TIOCSCTTY, 0);
+            libc::ioctl(0, libc::TIOCSCTTY as _, 0);
             Ok(())
         });
     }

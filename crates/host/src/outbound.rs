@@ -281,21 +281,6 @@ impl Network {
 }
 /// The networks this box is in. A public address can be one of its neighbours at home.
 fn networks() -> io::Result<Vec<Network>> {
-    unsafe fn read(address: *const libc::sockaddr) -> Option<IpAddr> {
-        unsafe {
-            match i32::from(address.as_ref()?.sa_family) {
-                libc::AF_INET => {
-                    let v4 = &*address.cast::<libc::sockaddr_in>();
-                    Some(IpAddr::V4(v4.sin_addr.s_addr.to_ne_bytes().into()))
-                }
-                libc::AF_INET6 => {
-                    let v6 = &*address.cast::<libc::sockaddr_in6>();
-                    Some(IpAddr::V6(v6.sin6_addr.s6_addr.into()))
-                }
-                _ => None,
-            }
-        }
-    }
     let mut all = vec![];
     unsafe {
         let mut first = std::ptr::null_mut();
@@ -304,14 +289,44 @@ fn networks() -> io::Result<Vec<Network>> {
         }
         let mut next = first;
         while let Some(one) = next.as_ref() {
-            if let (Some(address), Some(mask)) = (read(one.ifa_addr), read(one.ifa_netmask)) {
+            next = one.ifa_next;
+            let (Some(address), Some(mask)) = (one.ifa_addr.as_ref(), one.ifa_netmask.as_ref())
+            else {
+                continue;
+            };
+            // A Mac's mask may not say its own kind.
+            let kind = i32::from(address.sa_family);
+            if let (Some(address), Some(mask)) = (read(address, kind), read(mask, kind)) {
                 all.push(Network { address, mask });
             }
-            next = one.ifa_next;
         }
         libc::freeifaddrs(first);
     }
     Ok(all)
+}
+/// `from` has to be followed by the rest of what it is the start of.
+unsafe fn read(from: *const libc::sockaddr, kind: i32) -> Option<IpAddr> {
+    use std::mem::offset_of;
+    let (start, length) = match kind {
+        libc::AF_INET => (offset_of!(libc::sockaddr_in, sin_addr), 4),
+        libc::AF_INET6 => (offset_of!(libc::sockaddr_in6, sin6_addr), 16),
+        _ => return None,
+    };
+    #[cfg(target_os = "linux")]
+    let there = start + length;
+    // A Mac leaves out the zeros at the end of a mask, and says how much is there.
+    #[cfg(not(target_os = "linux"))]
+    let there = unsafe { usize::from((*from).sa_len) };
+    let mut bytes = [0u8; 16];
+    let count = there.saturating_sub(start).min(length);
+    unsafe {
+        std::ptr::copy_nonoverlapping(from.cast::<u8>().add(start), bytes.as_mut_ptr(), count);
+    }
+    Some(if length == 4 {
+        IpAddr::from([bytes[0], bytes[1], bytes[2], bytes[3]])
+    } else {
+        IpAddr::from(bytes)
+    })
 }
 
 #[cfg(test)]

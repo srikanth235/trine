@@ -1,8 +1,8 @@
 # How Trine works
 
-Trine turns a Linux box into a home server that an AI agent looks after. You chat with the agent
-you already use: Claude Code, Codex, OpenCode, Pi or another. It installs, updates, checks and repairs.
-Trine is what makes that safe, and what keeps apps running when no agent is around.
+Trine turns a Linux box or a Mac into a home server that an AI agent looks after. You chat with the
+agent you already use: Claude Code, Codex, OpenCode, Pi or another. It installs, updates, checks and
+repairs. Trine is what makes that safe, and what keeps apps running when no agent is around.
 
 Trine has no chat and no agent of its own.
 
@@ -26,7 +26,7 @@ Trine has no chat and no agent of its own.
 |---|---|---|
 | `crates/core` | The contracts: app file, API, `Host`, VM protocol | |
 | `crates/engine` | Changes, rules, history, supervision. The only thing that decides | root |
-| `crates/host` | The real `Host`: images, disks, systemd units, the outbound proxy | root, proxy unprivileged |
+| `crates/host` | The real `Host`: images, disks, starting apps, the outbound proxy | root, proxy unprivileged |
 | `crates/web` | HTTP: serves the dashboard, passes `/api` to the engine, passes `<app>.localhost` to apps | unprivileged |
 | `crates/trine` | The `trine` program: every subcommand, the MCP server, `trine dev` | whoever runs it |
 | `crates/runner` | One app's microVM, with libkrun | a throwaway user per app |
@@ -255,5 +255,34 @@ There is no network card. Names that the app may reach get an address on the gue
 the guest forwards each connection over vsock to the proxy on the host. The proxy checks the name
 against the app's list, resolves it itself, and refuses private addresses.
 
-Logs are the console, so they are in the journal. The guest leaves lines out when a service writes more
-than about 15 of them a second for long, so that it can't push out what the others wrote.
+Logs are the console, so on Linux they are in the journal. The guest leaves lines out when a service
+writes more than about 15 of them a second for long, so that it can't push out what the others wrote.
+
+## Which computers
+
+The guest is the same everywhere: `kernel/config`, and a few options for each processor in
+`kernel/config-x86_64` and `kernel/config-aarch64`. Images are those for the box's own processor.
+
+**Linux on x86-64**, with `/dev/kvm`.
+
+**Linux on 64-bit ARM**, which means a Raspberry Pi 4 or newer. Its own 64-bit system can run virtual
+machines as it is. Two things are different there. The 32-bit system runs on a 64-bit kernel, so the
+installer looks at the system and not only at the kernel. And the Pi starts with memory limits turned
+off: `trine doctor` says how to turn them on. An app's VM never has more than its own memory, but
+without them nothing stops a VM that misbehaves.
+
+**A Mac** with Apple silicon and macOS 15 or newer. Nothing of this has run on a real one yet. What
+systemd does on Linux, two others do there, in `crates/host/src/launchd.rs` and `keeper.rs`:
+
+| | Linux | Mac |
+|---|---|---|
+| Trine's own parts | systemd units | launchd jobs: `trine.engine`, `trine.web`, `trine.proxy` |
+| An app | The unit `trine-app@NAME` | The job `trine.app.NAME`, which runs `trine keep NAME` as root. That starts the VM, starts it again when it ends, and keeps its log |
+| The VM's user | One that exists while the app runs | A number that no other app has while it runs |
+| What the VM may touch | The unit's sandbox | It gets its files already open, and `sandbox-exec` keeps it from all others but its own sockets |
+| Makes VMs with | KVM | Hypervisor.framework |
+| The data | `/var/lib/trine` | `/var/db/trine` |
+| What Trine says | The journal | `/var/log/trine` |
+
+A Mac stops apps while it sleeps. `trine.awake` keeps it awake while it is plugged in, though not when
+its lid is closed. With FileVault on, nothing runs after a restart until someone signs in.

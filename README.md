@@ -1,8 +1,8 @@
 # Trine
 
-Trine turns a Linux box into a home server that your AI agent looks after. You ask the agent you
-already use, such as Claude Code, Codex, OpenCode or Pi, to install, update or fix an app. Trine is what
-makes that safe, and it keeps the apps running when no agent is around.
+Trine turns a Linux box, a Raspberry Pi or a Mac into a home server that your AI agent looks after. You
+ask the agent you already use, such as Claude Code, Codex, OpenCode or Pi, to install, update or fix an
+app. Trine is what makes that safe, and it keeps the apps running when no agent is around.
 
 It is for people who want to self-host and would rather not be the system administrator.
 
@@ -38,7 +38,8 @@ It does not protect against:
 - **What you have shown in the chat.** An agent can tell you a password that Trine made, if you allow it.
   Whoever runs the AI model then has it too. The dashboard shows the same without that.
 - **Anyone who knows your password.** Don't tell it to an agent or type it in a chat.
-- **A flaw** in Linux, KVM or Trine itself that lets an app out of its virtual machine.
+- **A flaw** in Linux, macOS, the way they run virtual machines, or Trine itself that lets an app out of
+  its virtual machine.
 - **What you allow.** An app you let reach the internet can send your data there.
 - **An agent reading an app's own data.** An agent chooses what an app without network access runs,
   so it can have it print or show its data and the secrets Trine generated for it. A secret you
@@ -52,8 +53,15 @@ It does not protect against:
 
 ## Install
 
-You need an x86-64 machine with virtualisation (`/dev/kvm`), running Debian 12 or newer, Ubuntu
-22.04 or newer, or a current Fedora. Many rented servers have no virtualisation.
+You need one of these:
+
+- **An x86-64 machine with virtualisation** (`/dev/kvm`), running Debian 12 or newer, Ubuntu 22.04 or
+  newer, or a current Fedora. Many rented servers have no virtualisation.
+- **A Raspberry Pi 4 or newer** with a 64-bit system: Raspberry Pi OS (64-bit), Debian or Ubuntu. Give it
+  4 GB of memory or more for the bigger apps, and an SSD: apps write all the time, which wears SD cards
+  out. So far this has only been tried on emulated ones.
+- **A Mac with Apple silicon** and macOS 15 or newer. **This has not run on a real Mac yet**, so expect
+  it to fail. It keeps the Mac awake while it is plugged in, because apps stop when it sleeps.
 
 There is no release to download yet, so build the packages first. [CONTRIBUTING.md](CONTRIBUTING.md)
 says what the build needs. It takes a while, mostly for the small Linux kernel that the apps run on.
@@ -63,6 +71,16 @@ git clone https://github.com/srikanth235/trine && cd trine
 packaging/build.sh
 sudo sh install.sh build/packages/trine-amd64.deb     # Fedora: build/packages/trine-x86_64.rpm
 ```
+
+For the other two, build on a Linux computer, copy `install.sh` and the package over, and install it
+there in the same way:
+
+| For | Build with | Package in `build/packages` |
+|---|---|---|
+| Raspberry Pi | `MACHINE=aarch64 packaging/build.sh` | `trine-arm64.deb` |
+| Mac | `packaging/macos/build.sh` | `trine-macos-arm64.tar.gz` |
+
+To remove Trine from a Mac: `sudo /usr/local/lib/trine/uninstall`, with `--all` for the apps' data too.
 
 The installer checks the box, installs, and prints a link to set your password.
 

@@ -37,8 +37,7 @@ pub fn can_run() -> Result {
         return Ok(());
     }
     Err(
-        "This box can't run apps, because /dev/kvm is missing. Turn on \
-         virtualization (VT-x or AMD-V) in its BIOS settings."
+        "This box can't run apps, because /dev/kvm is missing. `trine doctor` says what to do."
             .into(),
     )
 }

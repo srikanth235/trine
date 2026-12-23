@@ -1,10 +1,6 @@
 # Added to the guest's options to make the emulated host that tests run on.
 CONFIG_VIRTUALIZATION=y
 CONFIG_KVM=y
-CONFIG_KVM_AMD=y
-CONFIG_KVM_IOAPIC=y
-CONFIG_CPU_SUP_AMD=y
-CONFIG_PVH=y
 CONFIG_MEMCG=y
 CONFIG_CGROUP_PIDS=y
 CONFIG_CGROUP_SCHED=y

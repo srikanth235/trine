@@ -19,7 +19,7 @@ case "${1:-}" in
 build)
     mkdir -p "$host"
     if [ ! -f "$host/vmlinux" ]; then
-        PATCH=$PWD/tests/host/kvm.patch kernel/build.sh "$host/vmlinux" "$PWD/tests/host/config"
+        PATCH=$PWD/tests/host/kvm.patch kernel/build.sh "$host/vmlinux" "$PWD"/tests/host/config{,-x86_64}
     fi
     if [ ! -d "$root" ]; then
         debootstrap --components=main,universe --variant=minbase \
@@ -44,7 +44,7 @@ run)
     trap 'rm -rf "$work"' EXIT
     size=$(du -sm --apparent-size "$2" | cut -f1)
     truncate -s $((size + size / 4 + 32))M "$work/share"
-    mke2fs -q -F -t ext4 -d "$2" "$work/share"
+    mke2fs -q -F -t ext4 -L trine-share -d "$2" "$work/share"
     net=()
     ip=
     if [ -n "${HOST_NET:-}" ]; then

@@ -1,0 +1,5 @@
+# What only the x86-64 one needs.
+CONFIG_KVM_AMD=y
+CONFIG_KVM_IOAPIC=y
+CONFIG_CPU_SUP_AMD=y
+CONFIG_PVH=y

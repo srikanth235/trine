@@ -1,6 +1,6 @@
 [workspace]
 members = ["crates/*"]
-# The runner needs a hypervisor library that only builds on Linux, so it is built by name.
+# The runner needs a hypervisor library that not every computer builds, so it is built by name.
 default-members = ["crates/core", "crates/engine", "crates/guest", "crates/host", "crates/trine", "crates/web"]
 resolver = "3"
 

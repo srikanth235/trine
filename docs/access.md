@@ -19,6 +19,9 @@ sudo systemctl restart trine-engine trine-web
 trine doctor
 ```
 
+On a Mac, the first is
+`sudo launchctl kickstart -k system/trine.engine && sudo launchctl kickstart -k system/trine.web`.
+
 Two things hold for every way:
 
 - `url` is the only address Trine answers to, besides `localhost`. Anything else is refused.

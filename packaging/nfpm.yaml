@@ -1,29 +1,31 @@
 # What the packages contain. `packaging/build.sh` fills in the @...@ and runs nfpm from the root of
 # the repository.
 name: trine
-arch: amd64
+arch: "@ARCH@"
 version: "@VERSION@"
 maintainer: Trine <noreply@github.com>
 description: |
   A home server that an AI agent looks after.
-  Apps run in their own small virtual machines. Needs x86-64, systemd and KVM.
+  Apps run in their own small virtual machines. Needs systemd and KVM.
 homepage: https://github.com/srikanth235/trine
 license: Apache-2.0
 
 overrides:
   deb:
     depends: ["libc6 (>= @GLIBC@)", libgcc-s1, "systemd (>= 249)", squashfs-tools, e2fsprogs, ca-certificates]
+    # Debian and Raspberry Pi OS don't find names like app.localhost by themselves.
+    recommends: [libnss-myhostname | systemd-resolved]
   rpm:
     depends: ["glibc >= @GLIBC@", libgcc, "systemd >= 249", squashfs-tools, e2fsprogs, ca-certificates, policycoreutils-python-utils]
 
 contents:
-  - { src: target/release/trine, dst: /usr/bin/trine, file_info: { mode: 0755 } }
-  - { src: target/release/trine-runner, dst: /usr/lib/trine/trine-runner, file_info: { mode: 0755 } }
+  - { src: "@PROGRAMS@/trine", dst: /usr/bin/trine, file_info: { mode: 0755 } }
+  - { src: "@PROGRAMS@/trine-runner", dst: /usr/lib/trine/trine-runner, file_info: { mode: 0755 } }
   - { src: packaging/prepare-app, dst: /usr/lib/trine/prepare-app, file_info: { mode: 0755 } }
-  - { src: build/bin/restic, dst: /usr/lib/trine/restic, file_info: { mode: 0755 } }
-  - { src: build/stage/restic-licenses, dst: /usr/share/doc/trine/restic-licenses, file_info: { mode: 0644 } }
-  - { src: build/vmlinux, dst: /usr/lib/trine/vmlinux, file_info: { mode: 0644 } }
-  - { src: build/initramfs, dst: /usr/lib/trine/initramfs, file_info: { mode: 0644 } }
+  - { src: "@OUT@/bin/restic", dst: /usr/lib/trine/restic, file_info: { mode: 0755 } }
+  - { src: "@OUT@/stage/restic-licenses", dst: /usr/share/doc/trine/restic-licenses, file_info: { mode: 0644 } }
+  - { src: "@OUT@/vmlinux", dst: /usr/lib/trine/vmlinux, file_info: { mode: 0644 } }
+  - { src: "@OUT@/initramfs", dst: /usr/lib/trine/initramfs, file_info: { mode: 0644 } }
   - { src: packaging/systemd/*.service, dst: /usr/lib/systemd/system/ }
   - { src: packaging/sysusers.d/trine.conf, dst: /usr/lib/sysusers.d/trine.conf }
   - { src: packaging/tmpfiles.d/trine.conf, dst: /usr/lib/tmpfiles.d/trine.conf }
@@ -31,13 +33,13 @@ contents:
   - { src: packaging/config.toml, dst: /etc/trine/config.toml, type: "config|noreplace", file_info: { mode: 0644 } }
   - { src: web/dist, dst: /usr/share/trine/web, type: tree }
   - { src: skill/trine, dst: /usr/share/trine/skill/trine, type: tree }
-  - { src: build/stage/apps, dst: /usr/share/trine/apps, type: tree }
+  - { src: "@OUT@/stage/apps", dst: /usr/share/trine/apps, type: tree }
   - { src: docs/access.md, dst: /usr/share/doc/trine/access.md }
   - { src: LICENSE, dst: /usr/share/doc/trine/LICENSE, file_info: { mode: 0644 } }
   # The kernel is Linux, which is GPL. These say how it was built from its published source.
   - { src: kernel/build.sh, dst: /usr/share/doc/trine/kernel/build.sh }
   - { src: kernel/config, dst: /usr/share/doc/trine/kernel/config }
-  - { src: kernel/config-x86_64, dst: /usr/share/doc/trine/kernel/config-x86_64 }
+  - { src: "kernel/config-@MACHINE@", dst: "/usr/share/doc/trine/kernel/config-@MACHINE@" }
 
 scripts:
   postinstall: packaging/scripts/postinstall.sh

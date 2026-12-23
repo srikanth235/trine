@@ -1,5 +1,5 @@
-//! What the engine needs from the machine it runs on. `trine-host` does it with systemd and
-//! microVMs. `trine dev` does it with a simulation.
+//! What the engine needs from the machine it runs on. `trine-host` does it with microVMs
+//! that systemd or launchd starts. `trine dev` does it with a simulation.
 //!
 //! Calls block. An error is a sentence that an agent or a person can act on.
 use crate::{

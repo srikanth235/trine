@@ -12,12 +12,15 @@ pub const RESTART: &str = "sudo systemctl restart trine-engine trine-web";
 pub const NAMES: &str = " Installing libnss-myhostname (apt) or systemd-resolved mends it.";
 /// Tools that come with Trine, besides restic.
 pub const BROUGHT: &[&str] = &[];
+const ARM: bool = cfg!(target_arch = "aarch64");
+const PROCESSOR: &str = if ARM { "64-bit ARM" } else { "x86-64" };
 
 pub fn before(_: &Paths) -> Vec<Check> {
     vec![
         system(),
         kvm(),
         kernel(&read("/proc/sys/kernel/osrelease")),
+        limits(&read("/sys/fs/cgroup/cgroup.controllers")),
         tools(),
     ]
 }
@@ -28,9 +31,6 @@ fn read(path: &str) -> String {
     fs::read_to_string(path).unwrap_or_default()
 }
 fn system() -> Check {
-    if std::env::consts::ARCH != "x86_64" {
-        return bad("system", "Trine needs an x86-64 machine.");
-    }
     if !Path::new("/run/systemd/system").is_dir() {
         return bad(
             "system",
@@ -52,11 +52,15 @@ fn system() -> Check {
             ),
         );
     }
-    good("system", format!("x86-64 with systemd {major}."))
+    good("system", format!("{PROCESSOR} with systemd {major}."))
 }
 
 /// Why there is no `/dev/kvm`, from what the processor says about itself.
 fn no_kvm(cpuinfo: &str) -> &'static str {
+    // An ARM processor doesn't say.
+    if ARM {
+        return "This system has no /dev/kvm, so no apps can run. Raspberry Pi OS (64-bit) has it on a Pi 4 or newer. Rented ARM servers mostly don't, unless they are bare metal.";
+    }
     let flag = |name| cpuinfo.split_whitespace().any(|f| f == name);
     if flag("vmx") || flag("svm") {
         "The processor can virtualise, but /dev/kvm is missing. Run `sudo modprobe kvm_intel` or `sudo modprobe kvm_amd`, then `sudo dmesg | grep -i kvm`. If it says disabled by BIOS, turn on virtualisation (Intel VT-x or AMD SVM) in the BIOS settings."
@@ -96,6 +100,19 @@ fn kernel(release: &str) -> Check {
     } else {
         good("kernel", format!("Linux {release}."))
     }
+}
+/// Raspberry Pi OS starts with memory limits turned off, and systemd then ignores ours.
+fn limits(controllers: &str) -> Check {
+    if controllers.split_whitespace().any(|c| c == "memory") {
+        return good(
+            "limits",
+            "The system can limit how much memory an app takes.",
+        );
+    }
+    warn(
+        "limits",
+        "The system doesn't limit how much memory a program takes, so nothing stops a virtual machine that misbehaves from taking more than its share. On a Raspberry Pi, add ` cgroup_enable=memory` to the end of the one line in /boot/firmware/cmdline.txt, then restart it.",
+    )
 }
 /// Debian keeps some tools where a user's PATH doesn't look.
 fn find(tool: &str) -> Option<PathBuf> {
@@ -213,6 +230,12 @@ mod tests {
     use super::{super::State, *};
 
     #[test]
+    fn missing_memory_limits_are_a_warning() {
+        assert_eq!(limits("cpuset cpu io memory pids\n").state, State::Ok);
+        assert_eq!(limits("cpuset cpu io pids\n").state, State::Warn);
+    }
+    #[test]
+    #[cfg(target_arch = "x86_64")]
     fn missing_kvm_is_explained_by_what_the_processor_says() {
         assert!(no_kvm("flags : fpu vmx").contains("modprobe"));
         assert!(no_kvm("flags : fpu hypervisor").contains("nested"));

@@ -15,36 +15,70 @@ die() {
 }
 
 [ "$(id -u)" = 0 ] || die "Run this as root, with sudo."
-[ "$(uname -m)" = x86_64 ] || die "Trine needs an x86-64 machine. This one is $(uname -m)."
-[ -d /run/systemd/system ] ||
-    die "Trine needs a Linux system run by systemd. Containers, and WSL without systemd, won't do."
-if command -v apt-get >/dev/null; then
-    file=trine-amd64.deb
-elif command -v dnf >/dev/null; then
-    file=trine-x86_64.rpm
-else
-    die "Trine has packages for Debian 12+, Ubuntu 22.04+ and Fedora. This system has neither apt nor dnf."
-fi
-systemd=$(systemctl --version | sed -n '1s/^systemd \([0-9]*\).*/\1/p')
-[ "$systemd" -ge 249 ] ||
-    die "This system is too old. Trine needs Debian 12+, Ubuntu 22.04+ or a current Fedora."
 
-# Apps run in virtual machines, so the processor has to be able to make them.
-if [ ! -e /dev/kvm ]; then
-    modprobe kvm_intel 2>/dev/null || modprobe kvm_amd 2>/dev/null || :
-fi
-if [ ! -e /dev/kvm ]; then
-    if grep -qwE 'vmx|svm' /proc/cpuinfo; then
-        die "The processor can virtualise, but /dev/kvm is missing. See 'sudo dmesg | grep -i kvm'.
+# Each says that Trine can run here, or why not, and which `file` it needs.
+check_mac() {
+    file=trine-macos-arm64.tar.gz
+    # A program for Intel's Macs is told that this is one of those.
+    [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = 1 ] ||
+        die "Trine needs a Mac with Apple silicon, an M1 or newer."
+    release=$(sw_vers -productVersion)
+    [ "${release%%.*}" -ge 15 ] || die "Trine needs macOS 15 or newer. This is $release."
+    [ "$(sysctl -n kern.hv_support)" = 1 ] ||
+        die "This Mac can't run virtual machines, so no apps could run. If it is one itself, use the
+Mac it runs on."
+}
+check_linux() {
+    machine=$(uname -m)
+    case $machine in
+        x86_64) arch=amd64 ;;
+        aarch64) arch=arm64 ;;
+        armv*) die "This is a 32-bit system. Trine needs a 64-bit one. A Raspberry Pi 4 or newer can run it:
+put Raspberry Pi OS (64-bit) on it." ;;
+        *) die "Trine needs a 64-bit Intel, AMD or ARM machine. This one is $machine." ;;
+    esac
+    # The 32-bit Raspberry Pi OS runs on a 64-bit kernel.
+    [ "$(getconf LONG_BIT)" = 64 ] ||
+        die "This is a 32-bit system on a 64-bit machine. Trine needs the 64-bit one, such as
+Raspberry Pi OS (64-bit)."
+    [ -d /run/systemd/system ] ||
+        die "Trine needs a Linux system run by systemd. Containers, and WSL without systemd, won't do."
+    if command -v apt-get >/dev/null; then
+        file=trine-$arch.deb
+    elif command -v dnf >/dev/null; then
+        file=trine-$machine.rpm
+    else
+        die "Trine has packages for Debian 12+, Ubuntu 22.04+ and Fedora. This system has neither apt nor dnf."
+    fi
+    systemd=$(systemctl --version | sed -n '1s/^systemd \([0-9]*\).*/\1/p')
+    [ "$systemd" -ge 249 ] ||
+        die "This system is too old. Trine needs Debian 12+, Ubuntu 22.04+ or a current Fedora."
+
+    # Apps run in virtual machines, so the processor has to be able to make them.
+    if [ ! -e /dev/kvm ]; then
+        modprobe kvm_intel 2>/dev/null || modprobe kvm_amd 2>/dev/null || :
+    fi
+    if [ ! -e /dev/kvm ]; then
+        if [ "$machine" = aarch64 ]; then
+            die "This system has no /dev/kvm, so no apps could run. Raspberry Pi OS (64-bit) has it on a Pi 4 or
+newer. Rented ARM servers mostly don't, unless they are bare metal."
+        elif grep -qwE 'vmx|svm' /proc/cpuinfo; then
+            die "The processor can virtualise, but /dev/kvm is missing. See 'sudo dmesg | grep -i kvm'.
 If it says disabled by BIOS, turn on Intel VT-x or AMD SVM in the BIOS settings."
-    elif grep -qw hypervisor /proc/cpuinfo; then
-        die "This is a virtual machine without nested virtualisation, so no apps could run.
+        elif grep -qw hypervisor /proc/cpuinfo; then
+            die "This is a virtual machine without nested virtualisation, so no apps could run.
 On your own hypervisor, turn on nested virtualisation for this VM. Many rented servers (VPS)
 don't offer it: use one that does, or real hardware."
-    else
-        die "Turn on Intel VT-x or AMD SVM in the BIOS settings. Without it no apps can run."
+        else
+            die "Turn on Intel VT-x or AMD SVM in the BIOS settings. Without it no apps can run."
+        fi
     fi
-fi
+}
+case $(uname -s) in
+    Darwin) check_mac ;;
+    Linux) check_linux ;;
+    *) die "Trine runs on Linux and on a Mac. This is $(uname -s)." ;;
+esac
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -63,17 +97,22 @@ else
     curl -fsSL -o "$work/SHA256SUMS" "$from/SHA256SUMS" ||
         die "Couldn't download from $from.
 Trine may have no published release yet. Then build the packages yourself:
-  git clone $repository && cd trine && packaging/build.sh
-  sudo sh install.sh build/packages/$file"
+  git clone $repository && cd trine
+See CONTRIBUTING.md there."
     curl -fL --progress-bar -o "$work/$file" "$from/$file" || die "Couldn't download $from/$file."
-    (cd "$work" && grep " $file\$" SHA256SUMS | sha256sum -c --quiet) ||
+    sums=sha256sum
+    command -v sha256sum >/dev/null || sums="shasum -a 256"
+    (cd "$work" && grep " $file\$" SHA256SUMS | $sums -c - >/dev/null) ||
         die "The download doesn't match the release's checksum. Nothing was installed. Try again."
     package=$work/$file
 fi
 
 before=
-if [ -f /var/lib/trine/trine.db ]; then before=yes; fi
-if command -v apt-get >/dev/null; then
+if [ -f /var/lib/trine/trine.db ] || [ -f /var/db/trine/trine.db ]; then before=yes; fi
+if [ "$(uname -s)" = Darwin ]; then
+    tar -xzf "$package" -C "$work"
+    "$work/trine/install"
+elif command -v apt-get >/dev/null; then
     apt-get update -q || echo "Couldn't refresh the package lists. Trying with the ones there are." >&2
     apt-get install -y "$package"
 else
@@ -94,6 +133,8 @@ if [ -n "$before" ]; then
     echo "If you forgot the password, or never set one: sudo trine setup-code"
 else
     trine setup-code
+fi
+if [ -z "$before" ] && [ "$(uname -s)" = Linux ]; then
     echo
     echo "From another computer, first open a tunnel to this box and keep it running:"
     echo "  ssh -N -L 7474:127.0.0.1:7474 ${SUDO_USER:-you}@$(uname -n)"

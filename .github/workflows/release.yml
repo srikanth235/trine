@@ -25,8 +25,10 @@ jobs:
           cache: false
       - run: |
           sudo apt-get update -q
-          sudo apt-get install -yq flex bison bc libelf-dev
+          sudo apt-get install -yq flex bison bc libelf-dev gcc-aarch64-linux-gnu
       - run: packaging/build.sh
+      - run: MACHINE=aarch64 packaging/build.sh
+      - run: packaging/macos/build.sh
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
