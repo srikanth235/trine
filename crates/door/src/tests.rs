@@ -7,7 +7,7 @@ use std::{
     net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream},
     os::unix::net::UnixStream,
     path::PathBuf,
-    sync::OnceLock,
+    sync::{Arc, OnceLock},
     thread,
     time::{Duration, Instant},
 };
@@ -195,8 +195,25 @@ fn a_device_comes_with_a_code_and_stays_until_it_is_shut_out() {
     held.read_exact(&mut [0]).unwrap();
     // With nobody left to let in, the door would close, and tell nothing.
     home.pair("phone", true);
+    // It asks all the time meanwhile, so one of its requests is still unanswered in that moment.
+    let link = Arc::new(link);
+    let asks = link.clone();
+    let asks = thread::spawn(move || {
+        let mut since = 0;
+        loop {
+            let line = asks.ask("claude".into(), Request::News { since })?;
+            match serde_json::from_str(&line).unwrap() {
+                Reply::News { since: now } => since = now,
+                Reply::Error(failure) => return Err::<(), _>(failure),
+                other => panic!("{other:?}"),
+            }
+        }
+    });
+    thread::sleep(Duration::from_millis(300));
     let name = String::from("laptop");
     home.does(Action::ShutOut { name });
+    let refused = asks.join().unwrap().unwrap_err();
+    assert_eq!(refused.code, Code::SignIn, "{}", refused.message);
     // What is open ends too.
     held.set_read_timeout(Some(Duration::from_secs(10)))
         .unwrap();

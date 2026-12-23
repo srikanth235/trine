@@ -1,10 +1,13 @@
 //! The way from a paired device to its box.
-use crate::{ALPN, ASK, Ask, Greeting, Hello, Key, PING, WEB, Welcome, builder};
+use crate::{
+    ALPN, ASK, Ask, Greeting, Hello, Key, PING, SHUT_OUT, WEB, Welcome, builder, shut_out,
+};
 use iroh::{
     Endpoint,
-    endpoint::{Connection, RecvStream, SendStream},
+    endpoint::{Connection, ConnectionError, RecvStream, SendStream},
 };
 use std::{
+    error::Error,
     io,
     net::{Ipv4Addr, Ipv6Addr},
     sync::{Arc, Weak},
@@ -52,6 +55,21 @@ fn away(message: impl Into<String>) -> Failure {
         message: message.into(),
     }
 }
+/// What to say when an answer didn't come.
+fn lost(e: impl Error + 'static) -> Failure {
+    let mut why: Option<&(dyn Error + 'static)> = Some(&e);
+    while let Some(e) = why {
+        if let Some(ConnectionError::ApplicationClosed(end)) = e.downcast_ref()
+            && end.error_code == SHUT_OUT.into()
+        {
+            return shut_out();
+        }
+        why = e.source();
+    }
+    away(format!(
+        "The connection to the server broke: {e}. {LEFT_OPEN}"
+    ))
+}
 fn runtime() -> Result<Runtime, Failure> {
     tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
@@ -90,12 +108,10 @@ impl Link {
         let ask = serde_json::to_vec(&Ask { agent, request }).expect("requests are plain data");
         self.runtime.block_on(async {
             let (mut send, mut recv) = self.way.stream(ASK).await?;
-            let lost = |e: String| away(format!("The connection to the server broke: {e}. {LEFT_OPEN}"));
             let answer = timeout(ANSWER, async {
-                send.write_all(&ask).await.map_err(|e| lost(e.to_string()))?;
+                send.write_all(&ask).await.map_err(lost)?;
                 let _ = send.finish();
-                let reply = recv.read_to_end(REPLY_BYTES).await;
-                reply.map_err(|e| lost(e.to_string()))
+                recv.read_to_end(REPLY_BYTES).await.map_err(lost)
             });
             let reply = answer.await.map_err(|_| {
                 away(format!(
@@ -103,7 +119,7 @@ impl Link {
                     ANSWER.as_secs()
                 ))
             })??;
-            String::from_utf8(reply).map_err(|e| lost(e.to_string()))
+            String::from_utf8(reply).map_err(lost)
         })
     }
     /// Who the server takes this device for. It connects for that.

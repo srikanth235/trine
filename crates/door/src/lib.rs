@@ -16,7 +16,7 @@ use iroh::{
 };
 use serde::{Deserialize, Serialize};
 use std::{env, fmt, str::FromStr};
-use trine_core::api::{Failure, Request};
+use trine_core::api::{Code, Failure, Request};
 
 mod door;
 mod link;
@@ -32,6 +32,14 @@ enum Hello {
     Token(String),
     /// A new device, with the code from the owner.
     Code(String),
+}
+/// Why the door ends a connection to a device that the owner shut out.
+const SHUT_OUT: u32 = 1;
+fn shut_out() -> Failure {
+    Failure {
+        code: Code::SignIn,
+        message: "The server doesn't let this device in any more.".into(),
+    }
 }
 type Greeting = Result<Welcome, Failure>;
 #[derive(Serialize, Deserialize, Clone)]

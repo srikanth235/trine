@@ -1,5 +1,7 @@
 //! `trine door`, on the box.
-use crate::{ALPN, ASK, Ask, Greeting, Hello, PING, Place, WEB, Welcome, builder};
+use crate::{
+    ALPN, ASK, Ask, Greeting, Hello, PING, Place, SHUT_OUT, WEB, Welcome, builder, shut_out,
+};
 use iroh::{
     Endpoint, SecretKey,
     endpoint::{Connection, Incoming, QuicTransportConfig, RecvStream, SendStream},
@@ -219,7 +221,7 @@ impl Door {
         known.inside.retain(|_, (token, connection)| {
             let stays = door.devices.contains_key(token);
             if !stays {
-                connection.close(0u32.into(), b"shut out");
+                connection.close(SHUT_OUT.into(), b"shut out");
             }
             stays
         });
@@ -307,10 +309,7 @@ impl Door {
                 port: (place.kind == PlaceKind::Device).then(|| self.web.port()),
                 token: new.then(|| token.clone()),
             }),
-            None => Err(failure(
-                Code::SignIn,
-                "The server doesn't let this device in any more.",
-            )),
+            None => Err(shut_out()),
         };
         (greeting, token)
     }
@@ -338,7 +337,7 @@ impl Door {
             let hash = hash(&token);
             // It may have been shut out in this moment.
             let Some(place) = known.device(&hash) else {
-                return connection.close(0u32.into(), b"shut out");
+                return connection.close(SHUT_OUT.into(), b"shut out");
             };
             let web = place.kind == PlaceKind::Device;
             known.inside.insert(id, (hash, connection.clone()));
