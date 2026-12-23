@@ -6,8 +6,8 @@ app. Trine is what makes that safe, and it keeps the apps running when no agent 
 
 It is for people who want to self-host and would rather not be the system administrator.
 
-**Trine is early.** There is no published release yet, and things will change without a way to
-upgrade. Don't keep data on it that you can't lose.
+**Trine is early.** Later versions may not be able to take over from this one. Don't keep data on it that
+you can't lose.
 
 ## What it does
 
@@ -65,22 +65,14 @@ You need one of these:
 - **A Mac with Apple silicon** and macOS 15 or newer. **This has not run on a real Mac yet**, so expect
   it to fail. It keeps the Mac awake while it is plugged in, because apps stop when it sleeps.
 
-There is no release to download yet, so build the packages first. [CONTRIBUTING.md](CONTRIBUTING.md)
-says what the build needs. It takes a while, mostly for the small Linux kernel that the apps run on.
+On that machine:
 
 ```sh
-git clone https://github.com/srikanth235/trine && cd trine
-packaging/build.sh
-sudo sh install.sh build/packages/trine-amd64.deb     # Fedora: build/packages/trine-x86_64.rpm
+curl -fsSL https://github.com/srikanth235/trine/releases/latest/download/install.sh | sudo sh
 ```
 
-For the other two, build on a Linux computer, copy `install.sh` and the package over, and install it
-there in the same way:
-
-| For | Build with | Package in `build/packages` |
-|---|---|---|
-| Raspberry Pi | `MACHINE=aarch64 packaging/build.sh` | `trine-arm64.deb` |
-| Mac | `packaging/macos/build.sh` | `trine-macos-arm64.tar.gz` |
+The same line brings a newer version later, and keeps your apps and settings.
+[CONTRIBUTING.md](CONTRIBUTING.md) says how to build the packages yourself.
 
 To remove Trine from a Mac: `sudo /usr/local/lib/trine/uninstall`, with `--all` for the apps' data too.
 
