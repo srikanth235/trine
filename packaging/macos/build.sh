@@ -40,7 +40,7 @@ packaging/initramfs.sh "$target/aarch64-unknown-linux-musl/release/trine-guest" 
 if [ ! -f "$out/tools/tools-licenses" ] || [ $here/tools.sh -nt "$out/tools/tools-licenses" ]; then
     $here/tools.sh "$out/tools"
 fi
-MACOSX_DEPLOYMENT_TARGET=15.0 CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS="-Lframework=$PWD/$here/frameworks" \
+MACOSX_DEPLOYMENT_TARGET=15.0 CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS="-Lframework=$PWD/$here/frameworks -Lnative=$PWD/$here/frameworks" \
     cargo zigbuild --locked --release -p trine -p trine-runner --target aarch64-apple-darwin
 (cd web && pnpm install --frozen-lockfile && pnpm build)
 CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go install -trimpath -ldflags="-s -w" \
