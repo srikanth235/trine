@@ -27,6 +27,7 @@ use trine_core::{
     api::{self, Code, Envelope, Failure, PlaceKind, Reply, Request},
     config::Config,
     paths::Paths,
+    relay,
 };
 
 /// An app file of 64 KiB, with every character escaped.
@@ -236,7 +237,7 @@ impl Door {
             // Only a few connections can wait at a socket until they are taken in.
             let mut stream = loop {
                 match UnixStream::connect(&self.engine).await {
-                    Err(e) if e.kind() == ErrorKind::WouldBlock && began.elapsed() < HELLO => {
+                    Err(e) if relay::full(&e, began.elapsed()) => {
                         sleep(Duration::from_millis(2)).await;
                     }
                     done => break done?,

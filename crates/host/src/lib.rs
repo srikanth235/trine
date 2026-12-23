@@ -45,6 +45,7 @@ use trine_core::{
     host::{Facts, Fetched, Host, Launch, Repository, Result, Running, Snapshot},
     manifest::{Image, is_name},
     paths::Paths,
+    relay,
     vm::{Ask, CONTROL_SOCKET, Vitals, WEB_SOCKET},
 };
 
@@ -159,9 +160,8 @@ fn line(stream: &UnixStream) -> Option<String> {
     let mut line = vec![];
     while line.last() != Some(&b'\n') {
         let left = until.checked_duration_since(Instant::now())?;
-        stream
-            .set_read_timeout(Some(left.max(Duration::from_millis(1))))
-            .ok()?;
+        let left = left.max(Duration::from_millis(1));
+        relay::limited(stream.set_read_timeout(Some(left))).ok()?;
         let some = from.fill_buf().ok()?;
         let n = some
             .iter()

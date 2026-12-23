@@ -426,7 +426,14 @@ fn doctor_looks_without_rights_and_without_a_token() {
     );
     assert_eq!(err, "");
     let checks = serde_json::from_str::<Value>(&out).unwrap()["checks"].clone();
-    for name in ["system", "kvm", "memory", "disk", "socket", "web", "names"] {
+    let machine = if cfg!(target_os = "macos") {
+        "machine"
+    } else {
+        "kvm"
+    };
+    for name in [
+        "system", machine, "memory", "disk", "socket", "web", "names",
+    ] {
         let found = checks.as_array().unwrap().iter().any(|c| c["name"] == name);
         assert!(found, "{name}: {out}");
     }

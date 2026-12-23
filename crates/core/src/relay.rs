@@ -11,6 +11,26 @@ use std::{
 /// Long enough for programs that keep a quiet connection open, such as mail clients.
 pub const IDLE: Duration = Duration::from_secs(3600);
 
+/// What setting a time limit on a socket came to. macOS refuses one on a socket that is closed both ways.
+/// Nothing waits there any more, but what has arrived can still be read.
+pub fn limited(set: io::Result<()>) -> io::Result<()> {
+    match set {
+        Err(e) if cfg!(target_os = "macos") && e.kind() == ErrorKind::InvalidInput => Ok(()),
+        set => set,
+    }
+}
+/// Whether to try again to connect to a socket on this computer, after having waited that long: only a
+/// few connections can wait there until they are taken in. macOS says the same when nobody listens.
+pub fn full(e: &io::Error, waited: Duration) -> bool {
+    match e.kind() {
+        ErrorKind::WouldBlock => waited < Duration::from_secs(10),
+        ErrorKind::ConnectionRefused if cfg!(target_os = "macos") => {
+            waited < Duration::from_secs(1)
+        }
+        _ => false,
+    }
+}
+
 pub trait Socket: Read + Write + Send + Sized {
     fn twin(&self) -> io::Result<Self>;
     fn read_limit(&self, wait: Duration) -> io::Result<()>;
@@ -24,10 +44,10 @@ macro_rules! socket {
                 self.try_clone()
             }
             fn read_limit(&self, wait: Duration) -> io::Result<()> {
-                self.set_read_timeout(Some(wait))
+                limited(self.set_read_timeout(Some(wait)))
             }
             fn write_limit(&self, wait: Duration) -> io::Result<()> {
-                self.set_write_timeout(Some(wait))
+                limited(self.set_write_timeout(Some(wait)))
             }
             fn close(&self, how: Shutdown) -> io::Result<()> {
                 self.shutdown(how)

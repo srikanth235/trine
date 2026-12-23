@@ -77,9 +77,12 @@ fn a_disk_and_its_record_come_back_as_they_were() {
     let back = folder.0.join("back");
     restic.fetch(&id, &back).unwrap();
     assert_eq!(fs::read(&back).unwrap(), fs::read(&disk).unwrap());
+    let takes = |path: &Path| fs::metadata(path).unwrap().blocks() * 512;
     assert!(
-        fs::metadata(&back).unwrap().blocks() * 512 < 4 << 20,
-        "holes stay holes"
+        takes(&back) < 4 << 20,
+        "holes stay holes: {} bytes became {}",
+        takes(&disk),
+        takes(&back)
     );
     restic.check().unwrap();
 }
@@ -171,8 +174,8 @@ fn a_folder_on_the_same_disk_as_the_apps_is_an_unplugged_disk() {
     let error = on_another_disk(to.to_str().unwrap(), &[&folder.0]).unwrap_err();
     assert!(error.contains("not to be plugged in"), "{error}");
     assert!(on_another_disk("local:/usr/x", &[Path::new("/")]).is_err());
-    // /proc stands for a disk of its own.
-    on_another_disk("/proc/x", &[&folder.0]).unwrap();
+    // /dev stands for a disk of its own.
+    on_another_disk("/dev/x", &[&folder.0]).unwrap();
     on_another_disk("sftp:me@host:/backups", &[&folder.0]).unwrap();
 }
 

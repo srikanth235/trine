@@ -18,6 +18,7 @@ use std::{
 use trine_core::{
     api::{Code, Envelope, Failure, Reply},
     paths::Paths,
+    relay,
 };
 
 /// An app file of 64 KiB, with every character escaped.
@@ -172,7 +173,7 @@ fn next_line(stream: &mut UnixStream, rest: &mut Vec<u8>) -> io::Result<Option<V
         if left.is_zero() {
             return Ok(None);
         }
-        stream.set_read_timeout(Some(left))?;
+        relay::limited(stream.set_read_timeout(Some(left)))?;
         let mut buffer = [0; 16384];
         match stream.read(&mut buffer)? {
             0 => return Ok(None),
