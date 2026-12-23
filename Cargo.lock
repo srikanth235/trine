@@ -4210,7 +4210,7 @@ dependencies = [
 
 [[package]]
 name = "trine"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "iroh-relay",
  "libc",
@@ -4230,7 +4230,7 @@ dependencies = [
 
 [[package]]
 name = "trine-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "schemars",
  "serde",
@@ -4240,11 +4240,12 @@ dependencies = [
 
 [[package]]
 name = "trine-door"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "getrandom 0.4.4",
  "iroh",
  "iroh-relay",
+ "rustls-native-certs",
  "serde",
  "serde_json",
  "sha2",
@@ -4255,7 +4256,7 @@ dependencies = [
 
 [[package]]
 name = "trine-engine"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "argon2",
  "getrandom 0.4.4",
@@ -4270,7 +4271,7 @@ dependencies = [
 
 [[package]]
 name = "trine-guest"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "libc",
  "serde",
@@ -4280,7 +4281,7 @@ dependencies = [
 
 [[package]]
 name = "trine-host"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "flate2",
  "libc",
@@ -4295,7 +4296,7 @@ dependencies = [
 
 [[package]]
 name = "trine-runner"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "env_logger",
  "libkrun",
@@ -4305,7 +4306,7 @@ dependencies = [
 
 [[package]]
 name = "trine-web"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "http-body-util",
  "hyper",

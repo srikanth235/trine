@@ -13,7 +13,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        on: [ubuntu-24.04, ubuntu-24.04-arm, macos-15]
+        # The first is the oldest system that Trine runs on, with the oldest tools.
+        on: [ubuntu-22.04, ubuntu-24.04-arm, macos-15]
     runs-on: ${{ matrix.on }}
     env:
       # What runs inside the apps' machines is Linux, also on a Mac. The runner needs a hypervisor library.

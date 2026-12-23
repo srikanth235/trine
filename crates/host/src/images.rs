@@ -217,9 +217,14 @@ impl Drop for Part {
         let _ = fs::remove_dir_all(&self.0);
     }
 }
+/// `sqfstar` is made for this, but the one of Debian 12 and Ubuntu 22.04 takes no compression level.
+/// There a folder that no layer mentions belongs to whoever runs this, which is root.
 pub fn pack(layers: &[PathBuf], to: &Path) -> Result {
-    let mut child = Command::new("sqfstar")
+    let mut child = Command::new("mksquashfs")
+        .arg("-")
+        .arg(to)
         .args([
+            "-tar",
             "-comp",
             "zstd",
             "-Xcompression-level",
@@ -227,20 +232,12 @@ pub fn pack(layers: &[PathBuf], to: &Path) -> Result {
             "-quiet",
             "-no-progress",
         ])
-        .args([
-            "-default-mode",
-            "755",
-            "-default-uid",
-            "0",
-            "-default-gid",
-            "0",
-        ])
-        .arg(to)
+        .args(["-root-mode", "755", "-root-uid", "0", "-root-gid", "0"])
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|e| missing("sqfstar", e))?;
+        .map_err(|e| missing("mksquashfs", e))?;
     let input = child.stdin.take().expect("it was asked for");
     let mut errors = child.stderr.take().expect("it was asked for");
     let errors = std::thread::spawn(move || {
@@ -249,10 +246,10 @@ pub fn pack(layers: &[PathBuf], to: &Path) -> Result {
         String::from_utf8_lossy(&text).trim().to_string()
     });
     let merged = layers::merge(layers, io::BufWriter::with_capacity(1 << 17, input));
-    let status = child.wait().map_err(|e| missing("sqfstar", e))?;
+    let status = child.wait().map_err(|e| missing("mksquashfs", e))?;
     let errors = errors.join().unwrap_or_default();
     match merged {
-        // When sqfstar gives up, all the merger sees is a closed pipe.
+        // When it gives up, all the merger sees is a closed pipe.
         Err(e) if e.kind() != io::ErrorKind::BrokenPipe => Err(e.to_string()),
         _ if !status.success() => Err(format!("The image could not be packed: {errors}")),
         merged => merged.map_err(|e| e.to_string()),
@@ -356,6 +353,34 @@ mod tests {
             }
         }
         all
+    }
+    #[test]
+    fn layers_are_packed_with_the_tools_of_this_system() {
+        let dir = std::env::temp_dir().join(format!("trine-pack-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let mut header = tar::Header::new_gnu();
+        header.set_mode(0o4750);
+        header.set_uid(70);
+        header.set_gid(71);
+        header.set_mtime(1);
+        header.set_size(5);
+        let mut layer = tar::Builder::new(fs::File::create(dir.join("layer")).unwrap());
+        layer
+            .append_data(&mut header, "app/run", &b"hello"[..])
+            .unwrap();
+        layer.finish().unwrap();
+        pack(&[dir.join("layer")], &dir.join("image")).unwrap();
+        let unsquashfs = |options: &[&str], path: &[&str]| {
+            let mut command = Command::new("unsquashfs");
+            command.args(options).arg(dir.join("image")).args(path);
+            String::from_utf8(command.output().unwrap().stdout).unwrap()
+        };
+        let list = unsquashfs(&["-lln"], &[]);
+        assert!(list.contains("-rwsr-x--- 70/71"), "{list}");
+        assert_eq!(unsquashfs(&["-cat"], &["app/run"]), "hello");
+        fs::write(dir.join("layer"), "not a layer").unwrap();
+        assert!(pack(&[dir.join("layer")], &dir.join("bad")).is_err());
+        fs::remove_dir_all(dir).unwrap();
     }
     /// Unpacks the layers one by one with tar and rm, inside the folder, as a reference.
     #[cfg(target_os = "linux")]

@@ -14,6 +14,7 @@ use iroh::{
     endpoint::{Builder, presets},
     tls::CaTlsConfig,
 };
+use rustls_native_certs::load_native_certs;
 use serde::{Deserialize, Serialize};
 use std::{env, fmt, str::FromStr};
 use trine_core::api::{Code, Failure, Request};
@@ -140,11 +141,12 @@ fn builder(relay: Option<&RelayUrl>) -> Builder {
         .find_map(|name| env::var(name).ok()?.parse().ok());
     match proxy {
         // Nothing else leads out of such a network. The proxy may look inside, with a certificate
-        // that the system knows.
+        // that the system knows. The system's own list can miss some of the usual ones, as in a
+        // container.
         Some(url) => builder
             .proxy_url(url)
             .clear_ip_transports()
-            .ca_tls_config(CaTlsConfig::system()),
+            .ca_tls_config(CaTlsConfig::embedded().with_extra_roots(load_native_certs().certs)),
         None => builder,
     }
 }

@@ -6,7 +6,7 @@ pub const RESTART: &str =
     "for part in engine web door; do sudo launchctl kickstart -k system/trine.$part; done";
 pub const NAMES: &str = "";
 /// A Mac has none of these, so they come with Trine.
-pub const BROUGHT: &[&str] = &["sqfstar", "mkfs.ext4", "e2fsck", "resize2fs"];
+pub const BROUGHT: &[&str] = &["mksquashfs", "mkfs.ext4", "e2fsck", "resize2fs"];
 
 pub fn before(_: &Paths) -> Vec<Check> {
     let machine = match trine_host::can_run() {

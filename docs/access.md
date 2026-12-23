@@ -56,8 +56,9 @@ The laptop can be Linux or a Mac with Apple silicon. On Windows, use WSL.
 **How they find each other.** Both call out to a relay, which brings them together. Where their networks
 allow it, they go on without it. No port is opened, and the box calls no relay as long as nothing is
 paired. A relay sees which two are connected, from where, and how much they send, but can't read it. The
-public ones belong to the makers of [iroh](https://www.iroh.computer), who promise nothing about them. To
-use one of your own, and nothing of theirs:
+public ones belong to the makers of [iroh](https://www.iroh.computer), who promise nothing about them.
+Without a direct way they are slow, about 50 KB a second: enough for agents, but an app's page can take a
+minute. To use one of your own, and nothing of theirs:
 
 ```toml
 relay = "https://relay.example.org"

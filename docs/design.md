@@ -179,7 +179,8 @@ send. It decides nothing:
 
 `trine shut-out NAME` ends all of it at once, also what is connected.
 
-The public relays are those of iroh's makers. They are free and come without a promise. `relay` in
+The public relays are those of iroh's makers. They are free, come without a promise, and
+pass on about 50 KB a second. That is plenty for an agent, and little for pages. `relay` in
 `/etc/trine/config.toml` names one of the owner's own, and then nothing of anyone else's is used.
 
 ## A change

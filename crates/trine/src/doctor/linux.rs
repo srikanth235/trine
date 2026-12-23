@@ -124,7 +124,7 @@ fn find(tool: &str) -> Option<PathBuf> {
 }
 fn tools() -> Check {
     let needed = [
-        ("sqfstar", "squashfs-tools"),
+        ("mksquashfs", "squashfs-tools"),
         ("mkfs.ext4", "e2fsprogs"),
         ("e2fsck", "e2fsprogs"),
         ("resize2fs", "e2fsprogs"),

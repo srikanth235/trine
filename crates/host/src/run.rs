@@ -30,7 +30,7 @@ pub fn missing(program: &str, error: io::Error) -> String {
         return format!("{program} could not run: {error}");
     }
     let package = match program {
-        "sqfstar" => "squashfs-tools (4.5 or newer)",
+        "mksquashfs" => "squashfs-tools (4.5 or newer)",
         "mkfs.ext4" | "e2fsck" | "resize2fs" => "e2fsprogs",
         other => other,
     };

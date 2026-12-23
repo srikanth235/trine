@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds what a Mac doesn't have and Trine needs, for a Mac with Apple silicon, on Linux: sqfstar,
+# Builds what a Mac doesn't have and Trine needs, for a Mac with Apple silicon, on Linux: mksquashfs,
 # mkfs.ext4, e2fsck and resize2fs. Usage: packaging/macos/tools.sh OUTPUT_FOLDER
 # Needs `zig` in the PATH; `build.sh` next to this sees to that.
 set -euo pipefail
@@ -32,8 +32,7 @@ get https://github.com/plougher/squashfs-tools/archive/refs/tags/4.6.1.tar.gz \
 make -s "$jobs" -C squashfs/squashfs-tools mksquashfs CC=mac-cc COMP_DEFAULT=zstd ZSTD_SUPPORT=1 \
     GZIP_SUPPORT=0 XZ_SUPPORT=0 LZO_SUPPORT=0 LZ4_SUPPORT=0 XATTR_SUPPORT=1 XATTR_DEFAULT=1 \
     EXTRA_CFLAGS="-w -I$work/zstd/lib -I$here/include" EXTRA_LDFLAGS="-s -L$work/zstd/lib"
-# It goes by the name it is called with.
-install squashfs/squashfs-tools/mksquashfs "$out/sqfstar"
+install squashfs/squashfs-tools/mksquashfs "$out/"
 
 get https://cdn.kernel.org/pub/linux/kernel/people/tytso/e2fsprogs/v1.47.3/e2fsprogs-1.47.3.tar.xz \
     857e6ef800feaa2bb4578fbc810214be5d3c88b072ea53c5384733a965737329 e2fsprogs
@@ -51,7 +50,7 @@ install e2fsck/e2fsck resize/resize2fs "$out/"
 
 # Their licences come with them.
 {
-    printf '== zstd, which sqfstar is built with\n\n' && cat ../zstd/LICENSE
-    printf '\n== sqfstar, from squashfs-tools\n\n' && cat ../squashfs/COPYING
+    printf '== zstd, which mksquashfs is built with\n\n' && cat ../zstd/LICENSE
+    printf '\n== mksquashfs, from squashfs-tools\n\n' && cat ../squashfs/COPYING
     printf '\n== mkfs.ext4, e2fsck and resize2fs, from e2fsprogs\n\n' && cat NOTICE
 } >"$out/tools-licenses"

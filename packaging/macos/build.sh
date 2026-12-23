@@ -51,7 +51,7 @@ rm -rf "$all"
 programs=$all/files/lib/trine share=$all/files/share/trine
 mkdir -p "$all/files/bin" "$programs" "$share/apps" "$share/doc/kernel"
 install "$target/aarch64-apple-darwin/release/trine" "$all/files/bin/"
-install "$target/aarch64-apple-darwin/release/trine-runner" "$out"/tools/{sqfstar,mkfs.ext4,e2fsck,resize2fs} \
+install "$target/aarch64-apple-darwin/release/trine-runner" "$out"/tools/{mksquashfs,mkfs.ext4,e2fsck,resize2fs} \
     "$(go env GOPATH)/bin/darwin_arm64/restic" $here/uninstall "$programs/"
 install -m 644 "$arm/vmlinux" "$arm/initramfs" "$programs/"
 cp -R web/dist "$share/web"
