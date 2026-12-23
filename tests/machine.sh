@@ -34,12 +34,14 @@ boot_and_cut() {
     local run=$!
     while kill -0 "$run" 2>/dev/null; do
         if grep -q '^CUT NOW' "$log"; then
+            # On a real machine this is the end of it. The next boot goes on.
+            if [ -n "${HERE:-}" ]; then echo b >/proc/sysrq-trigger; fi
             kill -9 "$(cat "$HOST_PIDFILE")"
             wait "$run" || :
             echo "    $(grep '^CUT NOW' "$log" | tr -d '\r') after $((SECONDS - began)) s"
             return 0
         fi
-        sleep 0.2
+        sleep 0.05
     done
     echo "    ended without a cut"
     return 1

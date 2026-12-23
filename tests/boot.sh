@@ -19,13 +19,13 @@ cat >"$work/machine.json" <<J
    {"name":"app","image":0,"argv":["sh","-c","echo hello; sleep 1000"],"env":{},"cwd":"/","user":"",
     "data":["/data"],"ready":null,"stop_signal":15}]}}
 J
-RUNTIME_DIRECTORY=$work "$runner" "$work/machine.json" </dev/null &
+RUNTIME_DIRECTORY=$work "$runner" "$work/machine.json" </dev/null >"$work/said" 2>&1 &
 vm=$!
-python3 - "$work/control.sock" $vm <<'P'
+python3 - "$work/control.sock" $vm "$work/said" <<'P'
 import json, os, socket, sys, time
 def ask(what):
     s = socket.socket(socket.AF_UNIX); s.settimeout(3); s.connect(sys.argv[1])
-    s.sendall((json.dumps({"ask": what}) + "\n").encode())
+    s.sendall((json.dumps({"ask": what, "now": int(time.time())}) + "\n").encode())
     return json.loads(s.makefile().readline())
 start = time.time()
 while True:
@@ -38,8 +38,15 @@ while True:
         if time.time() - start > float(os.environ.get("BOOT_WAIT", 30)): raise SystemExit("the VM did not answer")
         time.sleep(0.05)
 print(f"answered after {time.time() - start:.2f}s", vitals)
+# It runs for a moment even when it can't do its work.
+while "hello" not in open(sys.argv[3]).read():
+    if time.time() - start > float(os.environ.get("BOOT_WAIT", 30)):
+        raise SystemExit("the service said nothing. The VM: " + open(sys.argv[3]).read())
+    time.sleep(0.05)
+vitals = ask("status")
 service = vitals["services"][0]
-assert service["name"] == "app" and vitals["disk_free_mib"] > 10, vitals
+assert service["name"] == "app" and service["running"] and service["restarts"] == 0, vitals
+assert vitals["disk_free_mib"] > 10, vitals
 ask("stop")
 P
 timeout 10 tail --pid=$vm -f /dev/null

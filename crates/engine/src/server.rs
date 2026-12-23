@@ -91,6 +91,15 @@ impl Drop for Place {
         }
     }
 }
+/// The user of whoever is at the other end.
+#[cfg(target_os = "macos")]
+fn user_of(stream: &UnixStream) -> u32 {
+    let (mut user, mut group) = (u32::MAX, 0);
+    // SAFETY: the descriptor is open, and both are there to be written to.
+    unsafe { libc::getpeereid(stream.as_raw_fd(), &raw mut user, &raw mut group) };
+    user
+}
+#[cfg(target_os = "linux")]
 fn user_of(stream: &UnixStream) -> u32 {
     let mut peer = libc::ucred {
         pid: 0,

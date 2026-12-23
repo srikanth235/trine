@@ -15,7 +15,7 @@ use std::{
 use trine_core::{
     api::{Change, Reply, Request, State},
     config::Config,
-    paths::Paths,
+    paths::{Paths, log_of},
 };
 
 /// Signed in until this is dropped.
@@ -101,9 +101,10 @@ pub fn test_wake(json: bool) -> Result {
     if json {
         print_json(&Reply::Done);
     } else {
-        print(
-            "Started. `trine status` shows what the agent says.\nIts whole output: journalctl -u trine-wake",
-        );
+        print(&format!(
+            "Started. `trine status` shows what the agent says.\nIts whole output: {}",
+            log_of("wake")
+        ));
     }
     Ok(ExitCode::SUCCESS)
 }

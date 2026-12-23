@@ -1,0 +1,53 @@
+#!/bin/bash
+# `HERE=1 tests/host.sh run DIR [SECS]` does this: it runs DIR/run on this machine itself, a real one,
+# with DIR as /share like on the emulated box. For a server that was made for this and is thrown
+# away afterwards: a test that wants a new box gets this one with Trine and all its data deleted.
+# HOST_DISK then only marks that the box isn't new any more, and HOST_DISK2 that its second disk has
+# been wiped. That disk is OTHER_DISK, like /dev/nvme1n1, and is /dev/vdc in the tests. Its journal is
+# deleted with a box, so that nothing counts what the one before it wrote.
+set -euo pipefail
+if [ "$(cat /etc/trine-test-box 2>/dev/null)" != "throw me away" ]; then
+    echo "This deletes Trine and its data. If this machine is only for tests:" >&2
+    echo "  echo throw me away >/etc/trine-test-box" >&2
+    exit 2
+fi
+if [ -n "${HOST_DISK2:-}" ]; then
+    # By a rule, so that /etc/fstab finds it at the next boots too. Those may number the disks
+    # differently, but its serial number stays.
+    serial=$(udevadm info --query=property --property=ID_SERIAL --value "$OTHER_DISK")
+    if [ -z "$serial" ]; then echo "$OTHER_DISK has no serial number." >&2; exit 2; fi
+    echo "SUBSYSTEM==\"block\", ENV{DEVTYPE}==\"disk\", ENV{ID_SERIAL}==\"$serial\", SYMLINK+=\"vdc\"" \
+        >/etc/udev/rules.d/99-trine-test.rules
+    udevadm control --reload
+    udevadm trigger --settle "$(realpath "$OTHER_DISK")"
+fi
+if [ -z "${HOST_DISK:-}" ] || [ ! -e "$HOST_DISK" ]; then
+    systemctl stop trine-engine trine-web trine-proxy 'trine-app@*' trine-wake 2>/dev/null || :
+    umount /mnt/backup /mnt/full 2>/dev/null || :
+    sed -i '/ \/mnt\/backup /d' /etc/fstab
+    DEBIAN_FRONTEND=noninteractive apt-get purge -y -q trine >/dev/null 2>&1 || :
+    if id ana >/dev/null 2>&1; then userdel -rf ana 2>/dev/null || :; fi
+    rm -rf /var/lib/trine /etc/trine /run/trine /root/marks /root/cut-change /root/backup-password /root/other
+    journalctl --quiet --rotate --vacuum-time=1s 2>/dev/null || :
+    if [ -n "${HOST_DISK2:-}" ] && [ ! -e "$HOST_DISK2" ]; then
+        mke2fs -q -F -t ext4 /dev/vdc
+        touch "$HOST_DISK2"
+    fi
+    [ -z "${HOST_DISK:-}" ] || touch "$HOST_DISK"
+fi
+if mountpoint -q /share; then umount -l /share; fi
+size=$(du -sm --apparent-size "$1" | cut -f1)
+image=/var/tmp/trine-share.img
+rm -f "$image"
+truncate -s $((size + size / 4 + 32))M "$image"
+mke2fs -q -F -t ext4 -d "$1" "$image"
+mkdir -p /share
+# In two steps: some kernels don't mount a device that is open for writing, as `mount -o loop` has it.
+loop=$(losetup --find --show "$image")
+mount "$loop" /share
+losetup --detach "$loop" # Once it is unmounted.
+cd /share
+code=0
+HOME=/root timeout "${2:-3600}" ./run || code=$?
+echo "test ended with $code"
+exit "$code"

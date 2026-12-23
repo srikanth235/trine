@@ -128,7 +128,10 @@ fn control(mut stream: UnixStream, keeper: &Keeper) -> io::Result<()> {
     let mut line = String::new();
     BufReader::new(&stream).take(4096).read_line(&mut line)?;
     match serde_json::from_str(&line)? {
-        Ask::Status => writeln!(stream, "{}", serde_json::to_string(&vitals(keeper)?)?),
+        Ask::Status { now } => {
+            sys::set_clock(now);
+            writeln!(stream, "{}", serde_json::to_string(&vitals(keeper)?)?)
+        }
         Ask::Stop => {
             writeln!(stream, "{{}}")?;
             drop(stream);

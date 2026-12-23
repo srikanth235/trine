@@ -22,6 +22,8 @@ const SKILL: &str = concat!(
 );
 /// A repair takes a few dozen calls. More means it is going round in circles.
 const TURNS: &str = "40";
+/// It ends after this many seconds, whatever it is doing.
+const LIMIT: u32 = 15 * 60;
 /// How much of the end of what it said is kept.
 const WORDS: usize = 600;
 
@@ -30,6 +32,8 @@ pub fn run(args: &[String]) -> Result<(), String> {
         .first()
         .and_then(|job| serde_json::from_str(job).ok())
         .ok_or("Only Trine runs this.")?;
+    // This program ends then, and with it all that it started: systemd and launchd see to that.
+    unsafe { libc::alarm(LIMIT) };
     let token_file = env::var_os("TRINE_TOKEN_FILE")
         .map(PathBuf::from)
         .or_else(|| Some(Path::new(&env::var_os("CREDENTIALS_DIRECTORY")?).join("trine-token")))
@@ -80,7 +84,7 @@ fn start(job: &Job, token_file: &Path, folder: &Path) -> Result<(bool, String), 
         for line in BufReader::new(out).split(b'\n') {
             let Ok(line) = line else { break };
             let line = String::from_utf8_lossy(&line).into_owned();
-            // The journal gets all of it.
+            // The log gets all of it.
             println!("{line}");
             said.push_str(&line);
             said.push('\n');

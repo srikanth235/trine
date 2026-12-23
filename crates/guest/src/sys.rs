@@ -174,3 +174,16 @@ pub fn loopback(extra: [u8; 4], mask: [u8; 4]) -> io::Result<()> {
     })?;
     Ok(())
 }
+/// Sets the clock when it is off by more than a question takes to get here.
+pub fn set_clock(now: i64) {
+    let mut time = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    unsafe { libc::clock_gettime(libc::CLOCK_REALTIME, &mut time) };
+    if (time.tv_sec - now).abs() > 2 {
+        println!("trine: the clock was {} seconds off", now - time.tv_sec);
+        time.tv_sec = now;
+        unsafe { libc::clock_settime(libc::CLOCK_REALTIME, &time) };
+    }
+}

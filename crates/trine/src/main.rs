@@ -17,7 +17,7 @@ mod woken;
 
 use args::Command;
 use commands::Problem;
-use std::{env, path::Path, process::ExitCode};
+use std::{env, process::ExitCode};
 use trine_core::{api::Reply, config::Config, paths::Paths};
 
 fn main() -> ExitCode {
@@ -26,12 +26,14 @@ fn main() -> ExitCode {
         Some((name, rest)) => (name.as_str(), rest),
         None => ("--help", &[][..]),
     };
-    // systemd and developers run these. They stay out of the help.
+    // systemd or launchd, and developers, run these. They stay out of the help.
     let part = match name {
         "dev" => Some(dev::run(rest)),
         "engine" => Some(engine()),
         "web" => Some(web()),
         "proxy" => Some(proxy()),
+        #[cfg(target_os = "macos")]
+        "keep" => Some(trine_host::keep(rest.first().map_or("", String::as_str))),
         "woken" => Some(woken::run(rest)),
         "pretend-agent" => Some(pretend::run(rest)),
         _ => None,
@@ -139,7 +141,7 @@ fn engine() -> Result<(), String> {
 fn web() -> Result<(), String> {
     let paths = Paths::default();
     let config = Config::load(&paths.config)?;
-    trine_web::run(&paths, &config, Path::new("/usr/share/trine/web"))
+    trine_web::run(&paths, &config, &paths.pages)
 }
 fn proxy() -> Result<(), String> {
     trine_host::proxy(&Paths::default())

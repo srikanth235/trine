@@ -27,6 +27,12 @@ const DOCKER: &str = "docker.io";
 const LARGEST_TEXT: u64 = 8 << 20;
 const LARGEST_LAYER: u64 = 32 << 30;
 const ATTEMPTS: u32 = 3;
+/// What images call this kind of computer.
+const MACHINE: &str = if cfg!(target_arch = "aarch64") {
+    "arm64"
+} else {
+    "amd64"
+};
 const KINDS: &str = "application/vnd.oci.image.index.v1+json, \
     application/vnd.docker.distribution.manifest.list.v2+json, \
     application/vnd.oci.image.manifest.v1+json, \
@@ -250,14 +256,10 @@ impl Source {
         let value: Value = serde_json::from_slice(&bytes).map_err(|e| self.unreachable(e))?;
         if let Some(choices) = value["manifests"].as_array() {
             let ours = choices.iter().find(|m| {
-                m["platform"]["os"] == "linux" && m["platform"]["architecture"] == "amd64"
+                m["platform"]["os"] == "linux" && m["platform"]["architecture"] == MACHINE
             });
-            let ours = ours.and_then(|m| m["digest"].as_str()).ok_or_else(|| {
-                format!(
-                    "{} isn't made for this kind of computer (linux/amd64).",
-                    self.name
-                )
-            })?;
+            let ours = ours.and_then(|m| m["digest"].as_str());
+            let ours = ours.ok_or_else(|| self.not_for_us())?;
             hex(ours)?;
             let (digest, bytes) = self.text(&format!("manifests/{ours}"), Some(ours))?;
             return Ok((digest, self.contents(&bytes)?));
@@ -274,7 +276,18 @@ impl Source {
     }
     pub fn settings(&mut self, piece: &Piece) -> Result<Value> {
         let (_, bytes) = self.text(&format!("blobs/{}", piece.digest), Some(&piece.digest))?;
-        serde_json::from_slice(&bytes).map_err(|e| self.unreachable(e))
+        let settings: Value = serde_json::from_slice(&bytes).map_err(|e| self.unreachable(e))?;
+        // An image that is for one kind of computer only has no list to choose from.
+        match settings["architecture"].as_str() {
+            Some(made_for) if made_for != MACHINE => Err(self.not_for_us()),
+            _ => Ok(settings),
+        }
+    }
+    fn not_for_us(&self) -> String {
+        format!(
+            "{} isn't made for this kind of computer (linux/{MACHINE}).",
+            self.name
+        )
     }
     /// `progress` gets the bytes so far.
     pub fn layer(&mut self, piece: &Piece, to: &Path, progress: &mut dyn FnMut(u64)) -> Result {

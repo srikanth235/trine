@@ -2,23 +2,21 @@
 //!
 //! Each app has a folder with a socket that only its own VM can see, so which socket a connection
 //! arrives on says which app is asking. The app's list is next to it, written by the engine.
-use crate::disks::failed;
+use crate::{disks::failed, system::Changes};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, HashMap},
-    ffi::CString,
     fs,
     io::{self, BufRead, BufReader, Read, Write},
     net::{IpAddr, Ipv4Addr, Ipv6Addr, TcpStream, ToSocketAddrs},
     os::{
-        fd::{AsRawFd, FromRawFd, OwnedFd},
+        fd::AsRawFd,
         unix::{
-            ffi::OsStrExt,
             fs::{DirBuilderExt, MetadataExt, PermissionsExt, chown},
             net::{UnixListener, UnixStream},
         },
     },
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::Arc,
     thread,
     time::{Duration, Instant},
@@ -80,9 +78,7 @@ pub fn open(paths: &Paths, app: &str, list: &List, proxy: (u32, u32)) -> Result 
     let until = Instant::now() + PATIENCE;
     while !socket(paths, app).exists() {
         if Instant::now() > until {
-            return Err(
-                "The outbound proxy isn't running. See `journalctl -u trine-proxy`.".into(),
-            );
+            return Err("The outbound proxy isn't running. `trine doctor` says more.".into());
         }
         thread::sleep(Duration::from_millis(20));
     }
@@ -103,9 +99,8 @@ pub fn proxy(paths: &Paths) -> Result {
 /// The same, with another idea of which addresses apps may reach. For tests.
 pub fn proxy_with(paths: &Paths, allowed: fn(IpAddr) -> bool) -> Result {
     let dir = folder(paths);
-    let watch = watch(&dir).map_err(failed(&dir))?;
+    let mut changes = Changes::of(&dir).map_err(failed(&dir))?;
     let mut listening: HashMap<String, (u64, UnixListener)> = HashMap::new();
-    let mut events = fs::File::from(watch);
     loop {
         let mut found = HashMap::new();
         for entry in fs::read_dir(&dir).map_err(failed(&dir))?.flatten() {
@@ -131,23 +126,7 @@ pub fn proxy_with(paths: &Paths, allowed: fn(IpAddr) -> bool) -> Result {
                 Err(e) => eprintln!("{app}: {e}"),
             }
         }
-        // Waits for the next change. What it was doesn't matter.
-        let _ = events.read(&mut [0; 4096]).map_err(failed(&dir))?;
-    }
-}
-fn watch(dir: &Path) -> io::Result<OwnedFd> {
-    let path = CString::new(dir.as_os_str().as_bytes())?;
-    let mask = libc::IN_CREATE | libc::IN_MOVED_TO | libc::IN_DELETE;
-    unsafe {
-        let fd = libc::inotify_init1(libc::IN_CLOEXEC);
-        if fd < 0 {
-            return Err(io::Error::last_os_error());
-        }
-        let fd = OwnedFd::from_raw_fd(fd);
-        if libc::inotify_add_watch(fd.as_raw_fd(), path.as_ptr(), mask) < 0 {
-            return Err(io::Error::last_os_error());
-        }
-        Ok(fd)
+        changes.wait().map_err(failed(&dir))?;
     }
 }
 fn listen(paths: &Paths, app: &str, allowed: fn(IpAddr) -> bool) -> io::Result<UnixListener> {

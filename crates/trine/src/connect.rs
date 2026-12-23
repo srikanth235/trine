@@ -1,8 +1,9 @@
 //! `trine connect USER@BOX`, on the owner's own computer: an SSH tunnel to the dashboard and the
 //! apps, so that the box doesn't have to offer them to any network.
+#[cfg(target_os = "linux")]
+use std::os::unix::process::CommandExt;
 use std::{
     net::{TcpListener, TcpStream},
-    os::unix::process::CommandExt,
     process::{Child, Command},
     thread,
     time::{Duration, Instant},
@@ -23,7 +24,8 @@ fn ssh(target: &str, port: u16) -> Command {
         &format!("{port}:127.0.0.1:{port}"),
         target,
     ]);
-    // Ctrl-C reaches both. This also ends the tunnel when only `trine` is killed.
+    // Ctrl-C reaches both. This also ends the tunnel when only `trine` is killed, on Linux.
+    #[cfg(target_os = "linux")]
     // SAFETY: prctl is safe to call between fork and exec.
     unsafe {
         command.pre_exec(|| {

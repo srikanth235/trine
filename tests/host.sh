@@ -9,6 +9,8 @@
 # a network card, `HOST_MEMORY` sets MiB (3072). For a machine that lives on: `HOST_DISK=FILE` keeps
 # the system's disk in FILE, `HOST_DISK2=FILE` adds a second disk that is kept, /dev/vdc, and
 # `HOST_PIDFILE=FILE` says which process to kill for a power cut.
+#
+# `HERE=1` runs it on this machine itself instead. tests/host/here says what that means.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 host=build/host
@@ -37,6 +39,7 @@ build)
     mke2fs -q -F -t ext4 -d "$root" "$root.img"
     ;;
 run)
+    if [ -n "${HERE:-}" ]; then exec tests/host/here "${@:2}"; fi
     work=$(mktemp -d)
     trap 'rm -rf "$work"' EXIT
     size=$(du -sm --apparent-size "$2" | cut -f1)

@@ -110,7 +110,7 @@ impl Client {
     fn over_socket(&self, path: &PathBuf, request: Request) -> Result<String> {
         let away = |e: std::io::Error| {
             internal(format!(
-                "Can't reach Trine at {}: {e}. Is it running here? `systemctl status 'trine*'` tells. From another computer, set TRINE_URL to the dashboard's address.",
+                "Can't reach Trine at {}: {e}. Is it running here? `trine doctor` tells. From another computer, set TRINE_URL to the dashboard's address.",
                 path.display()
             ))
         };

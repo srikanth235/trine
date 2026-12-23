@@ -1,5 +1,8 @@
 //! Each app's disk, and the copies of it. A disk is a file with an ext4 filesystem in it.
-use crate::run::{run, run_any};
+use crate::{
+    run::{run, run_any},
+    system,
+};
 use std::{
     fs::{self, File},
     io::{self, Read, Seek, SeekFrom},
@@ -64,10 +67,7 @@ fn whole(to: &Path, make: impl FnOnce(&Path) -> Result) -> Result {
 /// as it is: if the repair fails, that is still the best there is.
 fn copy(from: &Path, to: &Path) -> Result {
     whole(to, |part| {
-        run(
-            "cp",
-            &["--reflink=auto", "--sparse=always", text(from), text(part)],
-        )?;
+        system::copy(from, part)?;
         repair(part)
     })
 }

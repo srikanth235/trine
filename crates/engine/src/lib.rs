@@ -61,7 +61,7 @@ pub fn run(
     let outside: Arc<dyn outside::Outside> = if simulated {
         Arc::new(outside::Process::new(paths))
     } else {
-        Arc::new(outside::Systemd)
+        Arc::new(outside::System)
     };
     let engine = Engine::new(
         store,

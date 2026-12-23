@@ -2,12 +2,13 @@
 //!
 //! The password goes to restic through a pipe, never as an argument. The address and its
 //! credentials go through the environment, which only root can read.
+use crate::system;
 use std::{
     collections::BTreeMap,
-    fs::{self, DirBuilder, File},
+    fs::{self, DirBuilder},
     io::{BufRead, BufReader, Read, Write},
     os::{
-        fd::{AsRawFd, FromRawFd},
+        fd::AsRawFd,
         unix::{fs::DirBuilderExt, fs::MetadataExt, process::CommandExt},
     },
     path::{Path, PathBuf},
@@ -225,7 +226,7 @@ impl Restic<'_> {
     ) -> std::result::Result<String, Failed> {
         let other = |e: std::io::Error| Failed::new(format!("restic can't be run: {e}"));
         let cache = self.folder("cache").map_err(Failed::new)?;
-        let (password, mut write) = pipe().map_err(other)?;
+        let (password, mut write) = std::io::pipe().map_err(other)?;
         // Far less than a pipe holds, so this doesn't wait for restic.
         write
             .write_all(self.to.password.as_bytes())
@@ -249,7 +250,7 @@ impl Restic<'_> {
             .env("TMPDIR", self.folder("tmp").map_err(Failed::new)?)
             .envs(&self.to.env)
             .env("RESTIC_REPOSITORY", &self.to.to)
-            .env("RESTIC_PASSWORD_FILE", format!("/proc/self/fd/{fd}"))
+            .env("RESTIC_PASSWORD_FILE", format!("/dev/fd/{fd}"))
             .env("RESTIC_PROGRESS_FPS", "0.5")
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -261,11 +262,8 @@ impl Restic<'_> {
                 libc::fcntl(fd, libc::F_SETFD, 0);
                 if gentle {
                     libc::setpriority(libc::PRIO_PROCESS, 0, 19);
-                    // The idle class of disk use.
-                    libc::syscall(libc::SYS_ioprio_set, 1, 0, 3 << 13);
                 }
-                // It ends with the engine.
-                libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM);
+                system::give_way(gentle);
                 Ok(())
             });
         }
@@ -459,17 +457,6 @@ fn write_private(path: &Path, bytes: &[u8]) -> Result {
         .and_then(|mut file| file.write_all(bytes))
         .map_err(|e| format!("{}: {e}", path.display()))
 }
-/// A pipe whose ends other programs don't inherit.
-fn pipe() -> std::io::Result<(File, File)> {
-    let mut ends = [0; 2];
-    // SAFETY: the array has room for both ends.
-    if unsafe { libc::pipe2(ends.as_mut_ptr(), libc::O_CLOEXEC) } != 0 {
-        return Err(std::io::Error::last_os_error());
-    }
-    // SAFETY: both are new, open and ours.
-    Ok(unsafe { (File::from_raw_fd(ends[0]), File::from_raw_fd(ends[1])) })
-}
-
 /// Credentials from a file that only its owner, which is whoever runs this, can read. None when
 /// there is no file.
 pub fn credentials(file: &Path) -> Result<BTreeMap<String, String>> {

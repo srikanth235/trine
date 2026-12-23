@@ -28,8 +28,8 @@ pub fn shared_socket(port: u16) -> String {
     format!("shared/port-{port}.sock")
 }
 
-/// Written by the engine and read by the runner, as JSON. It holds secrets, so it is only ever a
-/// systemd credential.
+/// Written by the engine and read by the runner, as JSON. It holds secrets, so what hands it on is
+/// only ever root's: systemd, or a Mac's keeper.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Machine {
@@ -111,7 +111,9 @@ pub struct Dialled {
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 #[serde(tag = "ask", rename_all = "lowercase")]
 pub enum Ask {
-    Status,
+    /// A guest's clock stands still while its host sleeps, so each question brings the time in
+    /// seconds since 1970.
+    Status { now: i64 },
     /// Stops the services in reverse order, unmounts the disk and powers off.
     /// The reply comes first.
     Stop,

@@ -10,11 +10,13 @@ use trine_core::{
     vm::{File, Guest, Machine, Reach, Service},
 };
 
-const KERNEL: &str = "/usr/lib/trine/vmlinux";
-const INITRAMFS: &str = "/usr/lib/trine/initramfs";
-
 /// The list is what the proxy enforces. The guest only gets the names in it.
-pub fn plan(launch: &Launch, images: &Images, disk: &Path) -> Result<(Machine, List)> {
+pub fn plan(
+    launch: &Launch,
+    images: &Images,
+    disk: &Path,
+    programs: &Path,
+) -> Result<(Machine, List)> {
     let app = &launch.manifest;
     let value = |word: &str| match word.strip_prefix("secret.") {
         Some(name) => launch.secrets.get(name).cloned(),
@@ -88,8 +90,8 @@ pub fn plan(launch: &Launch, images: &Images, disk: &Path) -> Result<(Machine, L
         app: app.name.clone(),
         cpus: app.cpus,
         memory_mib: app.memory.mib,
-        kernel: KERNEL.into(),
-        initramfs: INITRAMFS.into(),
+        kernel: path(&programs.join("vmlinux")),
+        initramfs: path(&programs.join("initramfs")),
         images: digests
             .iter()
             .map(|d| Ok(path(&images.file(d)?)))

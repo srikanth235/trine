@@ -15,6 +15,7 @@ use std::{
 use trine_core::{
     api::{Actor, Health, Run, State},
     config::Wake,
+    paths::log_of,
     wake::{AGENT, Job},
 };
 
@@ -325,15 +326,13 @@ impl Engine {
             return Ok(());
         };
         kept.run.ended = Some(now());
-        kept.run.outcome = Some(outcome.unwrap_or_else(|| {
-            match kept.ok {
-                Some(true) => "The agent finished.",
-                Some(false) => {
-                    "The agent's program ended with an error. `journalctl -u trine-wake` says why."
-                }
-                None => "It ended without a word: it ran out of time, or was stopped.",
-            }
-            .into()
+        kept.run.outcome = Some(outcome.unwrap_or_else(|| match kept.ok {
+            Some(true) => "The agent finished.".into(),
+            Some(false) => format!(
+                "The agent's program ended with an error. `{}` says why.",
+                log_of("wake")
+            ),
+            None => "It ended without a word: it ran out of time, or was stopped.".into(),
         }));
         kept.run.changes = self.changes_of_run(kept.after)?;
         let about = kept.about.clone();

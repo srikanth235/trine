@@ -1,15 +1,29 @@
-//! Runs apps as microVMs under systemd.
+//! Runs apps as microVMs.
 //!
-//! The unit file for an app is `packaging/systemd/trine-app@.service`. It knows the same places as
-//! [`Paths::default`], so apps only start on an installed box.
+//! What differs between systems is in `linux.rs` and `mac.rs`, and in `unit`, which keeps an app's VM
+//! running: with systemd (`unit.rs`), or with launchd and a keeper of our own (`launchd.rs`,
+//! `keeper.rs`). Both know the same places as [`Paths::default`], so apps only start on an installed
+//! box.
 pub mod backup;
 mod disks;
 mod images;
+#[cfg(any(target_os = "macos", test))]
+mod keeper;
 mod layers;
 mod machine;
 mod outbound;
 mod registry;
 mod run;
+#[cfg(target_os = "linux")]
+#[path = "linux.rs"]
+mod system;
+#[cfg(target_os = "macos")]
+#[path = "mac.rs"]
+mod system;
+#[cfg(target_os = "macos")]
+#[path = "launchd.rs"]
+mod unit;
+#[cfg(target_os = "linux")]
 mod unit;
 
 use backup::Restic;
@@ -35,6 +49,8 @@ use trine_core::{
 };
 
 pub use outbound::{proxy, proxy_with, public};
+#[cfg(target_os = "macos")]
+pub use unit::keep;
 
 /// What a VM needs besides its own memory.
 const OVERHEAD_MIB: u32 = 128;
@@ -77,12 +93,62 @@ fn user(name: &str) -> Result<(u32, u32)> {
         .map(|u| (u.pw_uid, u.pw_gid))
         .ok_or_else(|| format!("The user {name} is missing. Install Trine again."))
 }
-fn read_mib(name: &str) -> Result<u64> {
-    let path = Path::new("/proc/meminfo");
-    let text = fs::read_to_string(path).map_err(failed(path))?;
-    let line = text.lines().find_map(|l| l.strip_prefix(name));
-    let kib = line.and_then(|l| l.split_whitespace().next()?.parse::<u64>().ok());
-    Ok(kib.ok_or("/proc/meminfo is not as expected.")? / 1024)
+/// Whether both users exist that parts of Trine run as.
+pub fn users() -> Result {
+    user(system::WEB).and(user(system::PROXY)).map(drop)
+}
+pub use system::{can_run, memory};
+/// The disk that `path` is on.
+#[allow(clippy::unnecessary_cast)] // The numbers are shorter on some systems.
+pub fn room(path: &Path) -> std::io::Result<Usage> {
+    let path = CString::new(path.as_os_str().as_encoded_bytes())?;
+    let mut disk: libc::statvfs = unsafe { std::mem::zeroed() };
+    if unsafe { libc::statvfs(path.as_ptr(), &mut disk) } != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    let mib = |blocks: u64| (blocks * disk.f_frsize as u64) >> 20;
+    let used = disk.f_blocks as u64 - disk.f_bfree as u64;
+    Ok(Usage {
+        // What only root may use counts as neither.
+        total_mib: mib(used + disk.f_bavail as u64),
+        used_mib: mib(used),
+    })
+}
+fn hostname() -> String {
+    let mut name = [0u8; 256];
+    // One less, so that it always ends.
+    unsafe { libc::gethostname(name.as_mut_ptr().cast(), name.len() - 1) };
+    let name = String::from_utf8_lossy(&name);
+    let name = name.split('\0').next().unwrap_or_default();
+    // A Mac adds this for its neighbours.
+    name.trim_end_matches(".local").into()
+}
+fn now() -> i64 {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    now.map_or(0, |d| d.as_secs() as i64)
+}
+/// How an app's VM is doing.
+#[derive(Debug, PartialEq, Default)]
+pub struct State {
+    /// The VM's process runs.
+    pub up: bool,
+    /// Something of it is running, or is about to.
+    pub active: bool,
+    /// It ended, and will be started again in a moment.
+    pub waits: bool,
+    /// It ended by itself too often, so nobody starts it again.
+    pub crashed: bool,
+}
+/// What a guest wrote to its console. It puts `[service] ` before each line of a service.
+fn log_line(at: i64, text: String) -> LogLine {
+    let labelled = text
+        .strip_prefix('[')
+        .and_then(|rest| rest.split_once("] "));
+    let (service, text) = match labelled.filter(|(name, _)| is_name(name)) {
+        Some((name, text)) => (Some(name.into()), text.to_string()),
+        None => (None, text),
+    };
+    LogLine { at, service, text }
 }
 /// Reads one line from a guest, which may send anything at any speed.
 fn line(stream: &UnixStream) -> Option<String> {
@@ -136,14 +202,19 @@ impl Machines {
     fn vitals(&self, app: &str) -> Option<Vitals> {
         let mut guest = UnixStream::connect(self.sockets(app).join(CONTROL_SOCKET)).ok()?;
         guest.set_write_timeout(Some(PATIENCE)).ok()?;
-        writeln!(guest, "{}", serde_json::to_string(&Ask::Status).ok()?).ok()?;
+        writeln!(
+            guest,
+            "{}",
+            serde_json::to_string(&Ask::Status { now: now() }).ok()?
+        )
+        .ok()?;
         serde_json::from_str(&line(&guest)?).ok()
     }
     fn stopped(&self, app: &str) -> Result {
         named(app)?;
         let state = unit::state(app)?;
         if state.waits {
-            // systemd is about to start it again. Whoever asks wants something else.
+            // It is about to be started again. Whoever asks wants something else.
             return unit::stop(app);
         }
         if state.active {
@@ -154,28 +225,10 @@ impl Machines {
 }
 impl Host for Machines {
     fn facts(&self) -> Result<Facts> {
-        let state = CString::new(self.paths.state.as_os_str().as_encoded_bytes());
-        let mut disk: libc::statvfs = unsafe { std::mem::zeroed() };
-        if unsafe { libc::statvfs(state.expect("a path").as_ptr(), &mut disk) } != 0 {
-            return Err(failed(&self.paths.state)(std::io::Error::last_os_error()));
-        }
-        let mib = |blocks: u64| (blocks * disk.f_frsize) >> 20;
-        let total = read_mib("MemTotal:")?;
-        let name = Path::new("/proc/sys/kernel/hostname");
         Ok(Facts {
-            name: fs::read_to_string(name)
-                .map_err(failed(name))?
-                .trim()
-                .into(),
-            memory: Usage {
-                total_mib: total,
-                used_mib: total.saturating_sub(read_mib("MemAvailable:")?),
-            },
-            disk: Usage {
-                // What only root may use counts as neither.
-                total_mib: mib(disk.f_blocks - disk.f_bfree + disk.f_bavail),
-                used_mib: mib(disk.f_blocks - disk.f_bfree),
-            },
+            name: hostname(),
+            memory: memory()?,
+            disk: room(&self.paths.state).map_err(failed(&self.paths.state))?,
         })
     }
     fn fetch(&self, image: &Image, progress: &dyn Fn(&str)) -> Result<Fetched> {
@@ -188,24 +241,23 @@ impl Host for Machines {
     fn start(&self, launch: &Launch) -> Result {
         let app = launch.manifest.name.as_str();
         self.stopped(app)?;
-        if !Path::new("/dev/kvm").exists() {
-            return Err(
-                "This box can't run apps, because /dev/kvm is missing. Turn on \
-                 virtualization (VT-x or AMD-V) in its BIOS settings."
-                    .into(),
-            );
-        }
+        system::can_run()?;
         let dial = outbound::socket(&self.paths, app);
-        let (mut machine, list) = machine::plan(launch, &self.images, &self.disks.disk(app))?;
+        let (mut machine, list) = machine::plan(
+            launch,
+            &self.images,
+            &self.disks.disk(app),
+            &self.paths.programs,
+        )?;
         self.disks.ensure(app, launch.manifest.disk)?;
         if list.reach.is_empty() {
             outbound::close(&self.paths, app)?;
         } else {
-            outbound::open(&self.paths, app, &list, user("trine-proxy")?)?;
+            outbound::open(&self.paths, app, &list, user(system::PROXY)?)?;
             machine.dial = Some(dial.display().to_string());
         }
 
-        // The unit reads this as a credential, also when systemd starts it again by itself.
+        // For root alone, who hands it to the VM's program, also when that is started again.
         let file = self.machine_file(app);
         let text = serde_json::to_vec(&machine).expect("plain data is always valid JSON");
         let _ = fs::remove_file(&file);
@@ -284,6 +336,7 @@ impl Host for Machines {
     }
     fn erase(&self, app: &str) -> Result {
         self.stop(app)?;
+        unit::forget(app);
         self.disks.erase(app)
     }
 
@@ -297,8 +350,6 @@ impl Host for Machines {
         record: &str,
         progress: &dyn Fn(&str),
     ) -> Result<String> {
-        let now = SystemTime::now().duration_since(UNIX_EPOCH);
-        let now = now.map_or(0, |d| d.as_secs() as i64);
         let copy = match disk {
             Some((app, id)) => {
                 named(app)?;
@@ -309,7 +360,7 @@ impl Host for Machines {
         };
         let app = disk.map(|(app, _)| app);
         self.restic(to)
-            .save(app, now, copy.as_deref(), record, progress)
+            .save(app, now(), copy.as_deref(), record, progress)
     }
     fn backups(&self, to: &Repository) -> Result<Vec<Snapshot>> {
         self.restic(to).list()

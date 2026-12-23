@@ -59,17 +59,17 @@ change_works() {
     test "$(memory)" = "$1"
     echo "the next change worked: memory $1"
 }
-# Says CUT NOW when the change has got to this step, and waits for the end.
+# Says CUT NOW and where the change is when it has got to this step, and waits for the end.
 cut_at() {
     local id=$1 text=$2 said
     for _ in $(seq 600); do
         said=$(ask "{\"op\":\"change\",\"id\":$id}")
         if echo "$said" | grep -qF "$text"; then
-            echo "CUT NOW change=$id at \"$text\" state=$(echo "$said" | json 'j["state"]')"
+            echo "$said" | json '"CUT NOW change=%d at \"%s\", %s" % (j["id"], j["steps"][-1]["text"], j["state"])'
             sleep 600
         fi
         test "$(echo "$said" | json 'j["state"]')" = running || { echo "$said"; false; }
-        sleep 0.2
+        sleep 0.05
     done
     false
 }

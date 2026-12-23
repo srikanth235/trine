@@ -6,6 +6,8 @@ pub mod config;
 #[cfg(feature = "manifest")]
 pub mod host;
 #[cfg(feature = "manifest")]
+pub mod launchd;
+#[cfg(feature = "manifest")]
 pub mod manifest;
 #[cfg(feature = "manifest")]
 pub mod paths;

@@ -9,30 +9,41 @@ pub struct Paths {
     pub config: PathBuf,
     /// App files Trine ships, one `*.toml` each.
     pub apps: PathBuf,
+    /// The dashboard.
+    pub pages: PathBuf,
+    /// What only Trine runs: the VM's program, the guest's kernel, restic.
+    pub programs: PathBuf,
 }
 impl Default for Paths {
     fn default() -> Self {
+        let (state, run, installed) = if cfg!(target_os = "macos") {
+            ("/var/db/trine", "/var/run/trine", "/usr/local")
+        } else {
+            ("/var/lib/trine", "/run/trine", "/usr")
+        };
+        let installed = Path::new(installed);
         Self {
-            state: "/var/lib/trine".into(),
-            run: "/run/trine".into(),
+            state: state.into(),
+            run: run.into(),
             config: "/etc/trine/config.toml".into(),
-            apps: "/usr/share/trine/apps".into(),
+            apps: installed.join("share/trine/apps"),
+            pages: installed.join("share/trine/web"),
+            programs: installed.join("lib/trine"),
         }
     }
 }
 impl Paths {
     /// The app files are the repository's when this runs in it.
     pub fn inside(dir: &Path) -> Self {
+        let installed = Self::default();
         let apps = PathBuf::from("apps");
         Self {
             state: dir.join("state"),
             run: dir.join("run"),
             config: dir.join("config.toml"),
-            apps: if apps.is_dir() {
-                apps
-            } else {
-                Self::default().apps
-            },
+            apps: if apps.is_dir() { apps } else { installed.apps },
+            pages: installed.pages,
+            programs: installed.programs,
         }
     }
     /// Takes one [`Envelope`](crate::api::Envelope) per line and answers each with one line.
@@ -43,5 +54,14 @@ impl Paths {
     /// `<app>.sock` in here is the app's web port. The host makes them; the web server uses them.
     pub fn web(&self) -> PathBuf {
         self.run.join("web")
+    }
+}
+
+/// The command that shows what a part of Trine said: `engine`, `web`, `proxy` or `wake`.
+pub fn log_of(part: &str) -> String {
+    if cfg!(target_os = "macos") {
+        format!("sudo tail -n 50 /var/log/trine/{part}.log")
+    } else {
+        format!("journalctl -u trine-{part} -n 50")
     }
 }

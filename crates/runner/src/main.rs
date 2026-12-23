@@ -22,6 +22,21 @@ use trine_core::vm::{
     WEB_SOCKET, shared_socket,
 };
 
+/// How this kind of computer starts Linux: the file `kernel/build.sh` makes, how it is told of the
+/// serial port, and what else it needs to hear.
+#[cfg(target_arch = "x86_64")]
+const KERNEL: KernelFormat = KernelFormat::Elf;
+#[cfg(target_arch = "x86_64")]
+const SERIAL: &str = "earlyprintk=ttyS0 console=ttyS0";
+#[cfg(target_arch = "x86_64")]
+const OPTIONS: &str = "panic=-1 reboot=k no-kvmapf";
+#[cfg(target_arch = "aarch64")]
+const KERNEL: KernelFormat = KernelFormat::Raw;
+#[cfg(target_arch = "aarch64")]
+const SERIAL: &str = "earlycon console=ttyAMA0";
+#[cfg(target_arch = "aarch64")]
+const OPTIONS: &str = "panic=-1";
+
 type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 /// A systemd credential, or a path for tests.
@@ -115,12 +130,12 @@ fn main() -> Result {
     let debug = env::var_os("TRINE_DEBUG").is_some();
     let payload = Payload::load_external(
         Path::new(&machine.kernel),
-        KernelFormat::Elf,
+        KERNEL,
         Some(Path::new(&machine.initramfs)),
-        if debug {
-            "earlyprintk=ttyS0 console=ttyS0 console=hvc0 panic=-1 reboot=k no-kvmapf"
+        &if debug {
+            format!("{SERIAL} console=hvc0 {OPTIONS}")
         } else {
-            "console=hvc0 quiet panic=-1 reboot=k no-kvmapf"
+            format!("console=hvc0 quiet {OPTIONS}")
         },
     )?;
     let mut vm = VmmBuilder::new();

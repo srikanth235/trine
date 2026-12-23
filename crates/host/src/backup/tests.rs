@@ -31,7 +31,7 @@ impl Folder {
     /// A disk of 8 MiB, mostly holes.
     fn disk(&self, name: &str, says: &[u8]) -> PathBuf {
         let path = self.0.join(name);
-        let mut file = File::create(&path).unwrap();
+        let mut file = fs::File::create(&path).unwrap();
         file.set_len(8 << 20).unwrap();
         file.seek(SeekFrom::Start(3 << 20)).unwrap();
         file.write_all(says).unwrap();

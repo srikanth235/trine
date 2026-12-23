@@ -367,7 +367,7 @@ Exit codes: 0 good, 1 error, 2 typed wrong, 3 waits for the owner,
 
 TRINE_URL    the dashboard's address, when the server is another computer
 TRINE_TOKEN  who you are, with TRINE_URL. Otherwise ~/.config/trine/token
-TRINE_SOCKET the engine's socket, if it isn't /run/trine/engine.sock",
+TRINE_SOCKET the engine's socket, if it isn't the usual one",
     );
     page
 }

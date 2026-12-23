@@ -239,8 +239,9 @@ pub fn run(guest: &Guest, service: &Service) -> io::Result<()> {
     devices(&root)?;
     data(&root, service, owner)?;
     if root.find("/tmp").is_err() {
-        let tmp = root::path(&root.folder("/tmp")?);
-        fs::set_permissions(tmp, fs::Permissions::from_mode(0o1777))?;
+        let tmp = root.folder("/tmp")?;
+        fs::set_permissions(root::path(&tmp), fs::Permissions::from_mode(0o1777))
+            .during("making /tmp")?;
     }
     let hostname = format!("{}\n", guest.hostname);
     let resolver = "nameserver 127.0.0.1\noptions ndots:0\n";

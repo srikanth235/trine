@@ -3,19 +3,23 @@
 use crate::{client::Client, commands::print};
 use serde::Serialize;
 use std::{
-    ffi::CString,
-    fs,
     net::{IpAddr, SocketAddr, ToSocketAddrs},
-    os::unix::fs::MetadataExt,
-    path::{Path, PathBuf},
+    path::Path,
     process::{Command, ExitCode},
     time::Duration,
 };
 use trine_core::{
-    api::{Code, Request},
+    api::{Code, Request, Usage},
     config::Config,
-    paths::Paths,
+    paths::{Paths, log_of},
 };
+
+#[cfg(target_os = "linux")]
+#[path = "doctor/linux.rs"]
+mod system;
+#[cfg(target_os = "macos")]
+#[path = "doctor/mac.rs"]
+mod system;
 
 #[derive(Serialize, Debug, PartialEq, Clone, Copy)]
 #[serde(rename_all = "snake_case")]
@@ -79,32 +83,24 @@ fn checks(paths: &Paths) -> Vec<Check> {
             (config, good("config", at))
         }
         Err(e) => {
-            let text =
-                format!("{e} Correct it, then: sudo systemctl restart trine-web trine-engine");
+            let text = format!("{e} Correct it, then: {}", system::RESTART);
             (Config::default(), bad("config", text))
         }
     };
-    let mut checks = vec![
-        system(),
-        kvm(),
-        kernel(&read("/proc/sys/kernel/osrelease")),
-        memory(&read("/proc/meminfo")),
+    let mut checks = system::before(paths);
+    checks.extend([
+        memory(trine_host::memory()),
         disk(&paths.state),
-        files(),
-        users(&read("/etc/passwd")),
-        tools(),
+        files(paths),
+        users(),
         config_check,
-    ];
-    checks.extend(units());
+    ]);
+    checks.extend(system::services());
     checks.push(engine(&paths.engine()));
     checks.push(web(&config));
     checks.push(names(&config));
-    checks.push(clock());
-    checks.push(guard());
+    checks.extend(system::after());
     checks
-}
-fn read(path: &str) -> String {
-    fs::read_to_string(path).unwrap_or_default()
 }
 /// What a program says, when it could be run and was content.
 fn said(program: &str, args: &[&str]) -> Option<String> {
@@ -122,84 +118,15 @@ fn version(text: &str) -> (u32, u32) {
     (numbers.next().unwrap_or(0), numbers.next().unwrap_or(0))
 }
 
-fn system() -> Check {
-    if std::env::consts::ARCH != "x86_64" {
-        return bad("system", "Trine needs an x86-64 machine.");
-    }
-    if !Path::new("/run/systemd/system").is_dir() {
-        return bad(
-            "system",
-            "systemd isn't running this box. Trine needs it, so a container or WSL without systemd won't do.",
-        );
-    }
-    let said = said("systemctl", &["--version"]).unwrap_or_default();
-    let (major, _) = version(
-        said.lines()
-            .next()
-            .unwrap_or_default()
-            .trim_start_matches("systemd "),
-    );
-    if major < 249 {
-        return bad(
-            "system",
-            format!(
-                "systemd {major} is too old. Trine needs 249 or newer: Debian 12, Ubuntu 22.04 or a current Fedora."
-            ),
-        );
-    }
-    good("system", format!("x86-64 with systemd {major}."))
-}
-
-/// Why there is no `/dev/kvm`, from what the processor says about itself.
-fn no_kvm(cpuinfo: &str) -> &'static str {
-    let flag = |name| cpuinfo.split_whitespace().any(|f| f == name);
-    if flag("vmx") || flag("svm") {
-        "The processor can virtualise, but /dev/kvm is missing. Run `sudo modprobe kvm_intel` or `sudo modprobe kvm_amd`, then `sudo dmesg | grep -i kvm`. If it says disabled by BIOS, turn on virtualisation (Intel VT-x or AMD SVM) in the BIOS settings."
-    } else if flag("hypervisor") {
-        "This is a virtual machine without nested virtualisation, so no apps can run. On your own hypervisor, turn on nested virtualisation for this VM. Many rented servers (VPS) don't offer it: use one that does, or real hardware."
-    } else {
-        "The processor's virtualisation is turned off or missing. Turn on Intel VT-x or AMD SVM in the BIOS settings."
-    }
-}
-fn kvm() -> Check {
-    let Ok(device) = fs::metadata("/dev/kvm") else {
-        return bad("kvm", no_kvm(&read("/proc/cpuinfo")));
+fn memory(usage: Result<Usage, String>) -> Check {
+    let Usage {
+        total_mib: total,
+        used_mib: used,
+    } = match usage {
+        Ok(usage) => usage,
+        Err(e) => return warn("memory", e),
     };
-    // Each app's user gets in by being in the group `kvm`.
-    let groups = read("/etc/group");
-    let kvm = groups.lines().find_map(|line| {
-        let mut parts = line.strip_prefix("kvm:")?.split(':');
-        parts.nth(1)?.parse::<u32>().ok()
-    });
-    let open = device.mode() & 0o006 == 0o006;
-    if open || (kvm == Some(device.gid()) && device.mode() & 0o060 == 0o060) {
-        good("kvm", "/dev/kvm is there.")
-    } else {
-        bad(
-            "kvm",
-            "Apps can't open /dev/kvm: it should belong to the group kvm with mode 660. Run `sudo udevadm trigger /dev/kvm`, or restart the box.",
-        )
-    }
-}
-fn kernel(release: &str) -> Check {
-    let release = release.trim();
-    if version(release) < (5, 15) {
-        bad(
-            "kernel",
-            format!("Linux {release} is older than 5.15. Update the system."),
-        )
-    } else {
-        good("kernel", format!("Linux {release}."))
-    }
-}
-fn memory(meminfo: &str) -> Check {
-    let mib = |name: &str| {
-        let line = meminfo.lines().find_map(|l| l.strip_prefix(name));
-        line.and_then(|l| l.split_whitespace().next()?.parse::<u64>().ok())
-            .unwrap_or(0)
-            / 1024
-    };
-    let (total, free) = (mib("MemTotal:"), mib("MemAvailable:"));
+    let free = total - used;
     let text = format!("{free} MiB of {total} MiB of memory are free.");
     if total < 1800 {
         bad(
@@ -215,23 +142,16 @@ fn memory(meminfo: &str) -> Check {
         good("memory", text)
     }
 }
-/// Free MiB where `path` is, or where it will be.
-fn free_mib(path: &Path) -> Option<u64> {
-    let there = path.ancestors().find(|p| p.exists())?;
-    let there = CString::new(there.as_os_str().as_encoded_bytes()).ok()?;
-    // SAFETY: a zeroed struct is valid, and the path is a string that ends.
-    let mut about: libc::statvfs = unsafe { std::mem::zeroed() };
-    // SAFETY: as above.
-    let failed = unsafe { libc::statvfs(there.as_ptr(), &mut about) } != 0;
-    (!failed).then(|| (about.f_bavail * about.f_frsize) >> 20)
-}
 fn disk(state: &Path) -> Check {
-    let Some(free) = free_mib(state) else {
+    // Where it is, or where it will be.
+    let there = state.ancestors().find(|p| p.exists());
+    let Some(Ok(room)) = there.map(trine_host::room) else {
         return warn(
             "disk",
             format!("Can't tell how much room {} has.", state.display()),
         );
     };
+    let free = room.total_mib - room.used_mib;
     let text = format!("{} GiB free for {}.", free / 1024, state.display());
     if free < 2048 {
         bad(
@@ -247,116 +167,37 @@ fn disk(state: &Path) -> Check {
         good("disk", text)
     }
 }
-fn files() -> Check {
-    let missing: Vec<_> = [
-        "/usr/lib/trine/trine-runner",
-        "/usr/lib/trine/vmlinux",
-        "/usr/lib/trine/initramfs",
-        "/usr/lib/trine/restic",
-        "/usr/share/trine/web/index.html",
-    ]
-    .into_iter()
-    .filter(|f| !Path::new(f).is_file())
-    .collect();
-    if missing.is_empty() {
-        good("files", "Trine's own files are in place.")
-    } else {
-        bad(
-            "files",
-            format!(
-                "Missing: {}. Install the Trine package again.",
-                missing.join(", ")
-            ),
-        )
-    }
-}
-fn users(passwd: &str) -> Check {
-    let missing: Vec<_> = ["trine-web", "trine-proxy"]
-        .into_iter()
-        .filter(|user| !passwd.lines().any(|l| l.split(':').next() == Some(user)))
+fn files(paths: &Paths) -> Check {
+    let ours = ["trine-runner", "vmlinux", "initramfs", "restic"].iter();
+    let missing: Vec<_> = ours
+        .chain(system::BROUGHT)
+        .map(|file| paths.programs.join(file))
+        .chain([paths.pages.join("index.html")])
+        .filter(|file| !file.is_file())
+        .map(|file| file.display().to_string())
         .collect();
     if missing.is_empty() {
-        good("users", "The users trine-web and trine-proxy exist.")
-    } else {
-        bad(
-            "users",
-            format!(
-                "Missing the user {}. Run: sudo systemd-sysusers",
-                missing.join(" and ")
-            ),
-        )
+        return good("files", "Trine's own files are in place.");
+    }
+    let missing = missing.join(", ");
+    bad("files", format!("Missing: {missing}. Install Trine again."))
+}
+fn users() -> Check {
+    match trine_host::users() {
+        Ok(()) => good("users", "The users that Trine's parts run as exist."),
+        Err(e) => bad("users", e),
     }
 }
-/// Debian keeps some tools where a user's PATH doesn't look.
-fn find(tool: &str) -> Option<PathBuf> {
-    let path = std::env::var_os("PATH").unwrap_or_default();
-    std::env::split_paths(&path)
-        .chain(["/usr/sbin".into(), "/sbin".into()])
-        .map(|dir| dir.join(tool))
-        .find(|file| file.is_file())
-}
-fn tools() -> Check {
-    let needed = [
-        ("sqfstar", "squashfs-tools"),
-        ("mkfs.ext4", "e2fsprogs"),
-        ("e2fsck", "e2fsprogs"),
-        ("resize2fs", "e2fsprogs"),
-    ];
-    let missing: Vec<_> = needed
-        .iter()
-        .filter(|(tool, _)| find(tool).is_none())
-        .map(|(tool, package)| format!("{tool} (package {package})"))
-        .collect();
-    if missing.is_empty() {
-        good("tools", "squashfs-tools and e2fsprogs are installed.")
-    } else {
-        bad(
-            "tools",
-            format!(
-                "Missing: {}. Install the package with apt or dnf.",
-                missing.join(", ")
-            ),
-        )
+/// One of the parts that always run: `engine`, `web` or `proxy`.
+fn service(part: &str, runs: bool) -> Check {
+    if runs {
+        return good("service", format!("The {part} runs."));
     }
-}
-
-fn units() -> Vec<Check> {
-    let mut checks: Vec<Check> = ["trine-engine", "trine-web", "trine-proxy"]
-        .into_iter()
-        .map(|unit| {
-            let state = Command::new("systemctl")
-                .args(["is-active", unit])
-                .output()
-                .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
-                .unwrap_or_default();
-            if state == "active" {
-                good("service", format!("{unit} runs."))
-            } else {
-                bad("service", format!("{unit} doesn't run. `journalctl -u {unit} -n 50` says why. Then: sudo systemctl restart {unit}"))
-            }
-        })
-        .collect();
-    let failed = said(
-        "systemctl",
-        &[
-            "list-units",
-            "--state=failed",
-            "--plain",
-            "--no-legend",
-            "trine-app@*",
-        ],
+    let (log, restart) = (log_of(part), system::RESTART);
+    bad(
+        "service",
+        format!("The {part} doesn't run. `{log}` says why. Then: {restart}"),
     )
-    .unwrap_or_default();
-    for unit in failed.lines().filter_map(|l| l.split_whitespace().next()) {
-        let app = unit
-            .trim_start_matches("trine-app@")
-            .trim_end_matches(".service");
-        checks.push(warn(
-            "app",
-            format!("{app} is down. `trine logs {app}` says why."),
-        ));
-    }
-    checks
 }
 fn engine(socket: &Path) -> Check {
     // Without a token it refuses, which shows that it is there.
@@ -364,8 +205,9 @@ fn engine(socket: &Path) -> Check {
         Err(failure) if failure.code == Code::Internal => bad(
             "socket",
             format!(
-                "The engine doesn't answer on {}. `journalctl -u trine-engine -n 50` says why.",
-                socket.display()
+                "The engine doesn't answer on {}. `{}` says why.",
+                socket.display(),
+                log_of("engine")
             ),
         ),
         _ => good("socket", "The engine answers on its socket."),
@@ -402,7 +244,8 @@ fn web(config: &Config) -> Check {
         return bad(
             "web",
             format!(
-                "The dashboard doesn't answer on {local}: {e}. `journalctl -u trine-web -n 50` says why."
+                "The dashboard doesn't answer on {local}: {e}. `{}` says why.",
+                log_of("web")
             ),
         );
     }
@@ -443,7 +286,10 @@ fn names(config: &Config) -> Check {
     } else if local {
         warn(
             "names",
-            "Names like app.localhost don't resolve here. Browsers manage without; other programs on the box may not. Installing libnss-myhostname (apt) or systemd-resolved mends it.",
+            format!(
+                "Names like app.localhost don't resolve here. Browsers manage without; other programs on the box may not.{}",
+                system::NAMES
+            ),
         )
     } else if found.is_empty() {
         bad(
@@ -454,79 +300,23 @@ fn names(config: &Config) -> Check {
         good("names", format!("Names below {host} resolve."))
     }
 }
-fn clock() -> Check {
-    match said(
-        "timedatectl",
-        &["show", "--property=NTPSynchronized", "--value"],
-    )
-    .as_deref()
-    {
-        Some("yes") => good("clock", "The clock is set from the network."),
-        Some("no") => warn(
-            "clock",
-            "The clock isn't set from the network, so certificates and backup times may be wrong. Try: sudo timedatectl set-ntp true",
-        ),
-        _ => warn(
-            "clock",
-            "Can't tell whether the clock is right. Check it with `date`.",
-        ),
-    }
-}
-/// SELinux and AppArmor can forbid what the units allow. Only root can read what they refused.
-fn guard() -> Check {
-    let refused = said(
-        "journalctl",
-        &[
-            "--dmesg",
-            "--since=-1d",
-            "--quiet",
-            "--no-pager",
-            "--grep=(apparmor=\"DENIED\"|avc: +denied).*trine",
-        ],
-    )
-    .and_then(|text| text.lines().last().map(str::to_owned));
-    if let Some(last) = refused {
-        return warn(
-            "security",
-            format!("The system's security module refused something of Trine's today: {last}"),
-        );
-    }
-    if read("/sys/fs/selinux/enforce").trim() == "1" {
-        good(
-            "security",
-            "SELinux is on. If apps don't start, look at `sudo ausearch -m avc -ts recent`.",
-        )
-    } else {
-        good(
-            "security",
-            "No refusals from SELinux or AppArmor that can be seen from here.",
-        )
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn missing_kvm_is_explained_by_what_the_processor_says() {
-        assert!(no_kvm("flags : fpu vmx").contains("modprobe"));
-        assert!(no_kvm("flags : fpu hypervisor").contains("nested"));
-        assert!(no_kvm("flags : fpu").contains("BIOS"));
-    }
-    #[test]
     fn little_memory_is_told_apart_from_used_memory() {
-        let meminfo = |total: u64, free: u64| {
-            memory(&format!(
-                "MemTotal: {} kB\nMemAvailable: {} kB\n",
-                total * 1024,
-                free * 1024
-            ))
+        let state = |total_mib: u64, free: u64| {
+            let used_mib = total_mib - free;
+            memory(Ok(Usage {
+                total_mib,
+                used_mib,
+            }))
             .state
         };
-        assert_eq!(meminfo(1000, 900), State::Fail);
-        assert_eq!(meminfo(8000, 200), State::Warn);
-        assert_eq!(meminfo(8000, 4000), State::Ok);
+        assert_eq!(state(1000, 900), State::Fail);
+        assert_eq!(state(8000, 200), State::Warn);
+        assert_eq!(state(8000, 4000), State::Ok);
     }
     #[test]
     fn addresses_are_read_as_a_browser_would() {
@@ -540,10 +330,5 @@ mod tests {
             here("0.0.0.0:80".parse().unwrap()).to_string(),
             "127.0.0.1:80"
         );
-    }
-    #[test]
-    fn an_old_kernel_is_refused() {
-        assert_eq!(kernel("5.10.0-28-amd64\n").state, State::Fail);
-        assert_eq!(kernel("6.8.0-49-generic\n").state, State::Ok);
     }
 }

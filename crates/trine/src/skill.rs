@@ -3,6 +3,7 @@
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use std::{env, fs, path::PathBuf, sync::LazyLock};
+use trine_core::paths::Paths;
 
 const FILES: &[(&str, &str)] = &[
     ("SKILL.md", include_str!("../../../skill/trine/SKILL.md")),
@@ -71,7 +72,8 @@ fn skills(agent: &str, set: impl Fn(&str) -> Option<PathBuf>) -> Result<PathBuf,
         "pi" => home()?.join(".pi/agent"),
         _ => {
             return Err(format!(
-                "There is no agent \"{agent}\" here. Say claude, opencode or pi. For another one, copy /usr/share/trine/skill/trine to where it reads skills."
+                "There is no agent \"{agent}\" here. Say claude, opencode or pi. For another one, copy {} to where it reads skills.",
+                Paths::default().apps.with_file_name("skill/trine").display()
             ));
         }
     }

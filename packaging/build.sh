@@ -24,7 +24,7 @@ if [ ${#missing[@]} -gt 0 ]; then
 fi
 
 # The kernel takes minutes, so it is only built when it or its recipe changed.
-if [ ! -f build/vmlinux ] || [ kernel/config -nt build/vmlinux ] || [ kernel/build.sh -nt build/vmlinux ]; then
+if [ ! -f build/vmlinux ] || [ -n "$(find kernel -newer build/vmlinux)" ]; then
     kernel/build.sh build/vmlinux
 fi
 target=${CARGO_TARGET_DIR:-target}

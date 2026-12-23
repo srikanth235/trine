@@ -1,22 +1,11 @@
 //! An app's systemd unit and its journal.
-use crate::{disks::failed, registry::digest, run::run};
+use crate::{State, disks::failed, log_line, registry::digest, run::run};
 use serde_json::Value;
 use std::{fs, path::PathBuf};
-use trine_core::{api::LogLine, host::Result, manifest::is_name};
+use trine_core::{api::LogLine, host::Result};
 
 fn name(app: &str) -> String {
     format!("trine-app@{app}.service")
-}
-#[derive(Debug, PartialEq, Default)]
-pub struct State {
-    /// The VM's process runs.
-    pub up: bool,
-    /// Something of it is running, or is about to.
-    pub active: bool,
-    /// It ended, and systemd will start it again in a moment.
-    pub waits: bool,
-    /// It ended by itself too often, so systemd has given up.
-    pub crashed: bool,
 }
 fn read(said: &str) -> State {
     let value = |key: &str| {
@@ -103,20 +92,10 @@ fn entry(line: &str) -> Option<LogLine> {
         }
         _ => return None,
     };
-    // The guest puts `[service] ` before each line that a service writes.
-    let labelled = text
-        .strip_prefix('[')
-        .and_then(|rest| rest.split_once("] "));
-    let (service, text) = match labelled.filter(|(name, _)| is_name(name)) {
-        Some((name, text)) => (Some(name.into()), text.to_string()),
-        None => (None, text),
-    };
-    Some(LogLine {
-        at: at / 1_000_000,
-        service,
-        text,
-    })
+    Some(log_line(at / 1_000_000, text))
 }
+/// Nothing is left of an app that was erased. The journal clears itself.
+pub fn forget(_app: &str) {}
 
 #[cfg(test)]
 mod tests {

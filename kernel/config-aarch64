@@ -1,0 +1,17 @@
+# What only an ARM guest needs. A device tree tells it which devices it has.
+# Programs are often built for small pages only.
+CONFIG_ARM64_4K_PAGES=y
+CONFIG_ARM64_VA_BITS_48=y
+CONFIG_ARM64_USE_LSE_ATOMICS=y
+CONFIG_ARM64_HW_AFDBM=y
+CONFIG_ARM64_PAN=y
+CONFIG_ARM64_PTR_AUTH=y
+CONFIG_ARM64_BTI=y
+CONFIG_PARAVIRT=y
+# Devices
+CONFIG_SERIAL_AMBA_PL011=y
+CONFIG_SERIAL_AMBA_PL011_CONSOLE=y
+# Sets the clock when the guest starts. An x86-64 guest gets the time from the hypervisor.
+CONFIG_RTC_CLASS=y
+CONFIG_RTC_HCTOSYS=y
+CONFIG_RTC_DRV_PL031=y
