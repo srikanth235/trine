@@ -1,0 +1,245 @@
+//! The engine, the door, a relay and a device, all on this computer.
+use super::{Key, Link};
+use iroh_relay::server::{RelayConfig, Server, ServerConfig};
+use std::{
+    collections::BTreeMap,
+    io::{BufRead, BufReader, Read, Write},
+    net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream},
+    os::unix::net::UnixStream,
+    path::PathBuf,
+    sync::OnceLock,
+    thread,
+    time::{Duration, Instant},
+};
+use tokio::runtime::Runtime;
+use trine_core::{
+    api::{Action, Actor, Code, Envelope, Failure, Reply, Request},
+    config::Config,
+    paths::Paths,
+};
+use trine_engine::simulated::Simulated;
+
+/// Nothing of this leaves the computer.
+fn relay() -> &'static str {
+    static RELAY: OnceLock<(Runtime, Server, String)> = OnceLock::new();
+    let (_, _, url) = RELAY.get_or_init(|| {
+        for name in ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"] {
+            // SAFETY: every test gets here before it does anything else, and only one at a time.
+            unsafe { std::env::remove_var(name) };
+        }
+        let runtime = Runtime::new().unwrap();
+        let mut config = ServerConfig::default();
+        config.relay = Some(RelayConfig::new((Ipv4Addr::LOCALHOST, 0)));
+        let server = runtime.block_on(Server::spawn(config)).unwrap();
+        let url = format!("http://{}", server.http_addr().unwrap());
+        (runtime, server, url)
+    });
+    url
+}
+struct Home {
+    paths: Paths,
+    owner: String,
+    web: SocketAddr,
+}
+impl Home {
+    fn new(name: &str) -> Self {
+        let relay = relay().to_owned();
+        let dir = std::env::temp_dir().join(format!("trine-door-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let paths = Paths::inside(&dir);
+        let access = trine_engine::prepare_dev(&paths).unwrap();
+        // It gives back what it gets, in capitals.
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let web = listener.local_addr().unwrap();
+        thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                thread::spawn(move || {
+                    let mut buffer = [0; 1024];
+                    while let Ok(n @ 1..) = stream.read(&mut buffer) {
+                        let _ = stream.write_all(&buffer[..n].to_ascii_uppercase());
+                    }
+                });
+            }
+        });
+        let config = Config {
+            listen: web,
+            relay: Some(relay),
+            ..Config::default()
+        };
+        let host = Box::new(Simulated::with_pace(&paths, 0.0));
+        let (p, c) = (paths.clone(), config.clone());
+        thread::spawn(move || trine_engine::run(&p, &c, host, true).unwrap());
+        let (p, c) = (paths.clone(), config);
+        thread::spawn(move || super::run(&p, &c).unwrap());
+        let mut home = Self {
+            paths,
+            owner: String::new(),
+            web,
+        };
+        let password = access.password;
+        until(|| home.paths.engine().exists());
+        let Reply::Token { token } = home.ask(Request::SignIn { password }) else {
+            panic!("not signed in");
+        };
+        home.owner = token;
+        home
+    }
+    fn ask(&self, request: Request) -> Reply {
+        let envelope = Envelope {
+            token: self.owner.clone(),
+            agent: None,
+            request,
+        };
+        let mut stream = UnixStream::connect(self.paths.engine()).unwrap();
+        writeln!(stream, "{}", serde_json::to_string(&envelope).unwrap()).unwrap();
+        let mut line = String::new();
+        BufReader::new(stream).read_line(&mut line).unwrap();
+        serde_json::from_str(&line).unwrap()
+    }
+    fn does(&self, action: Action) -> Option<String> {
+        let request = Request::Propose {
+            action,
+            reason: "A test".into(),
+            secrets: BTreeMap::new(),
+        };
+        match self.ask(request) {
+            Reply::Change(change) => change.told.map(|told| told.text),
+            // Until the door has said where it is.
+            _ => None,
+        }
+    }
+    fn pair(&self, name: &str, cloud: bool) -> Key {
+        let mut told = None;
+        until(|| {
+            let name = name.into();
+            told = self.does(Action::Pair { name, cloud });
+            told.is_some()
+        });
+        let key: Key = told.as_ref().unwrap().parse().ok().unwrap();
+        assert_eq!((key.is_code(), key.to_string()), (!cloud, told.unwrap()));
+        key
+    }
+}
+impl Drop for Home {
+    fn drop(&mut self) {
+        let dir = self.paths.state.parent().map(PathBuf::from);
+        let _ = std::fs::remove_dir_all(dir.unwrap());
+    }
+}
+fn until(mut done: impl FnMut() -> bool) {
+    let began = Instant::now();
+    while !done() {
+        assert!(began.elapsed() < Duration::from_secs(20), "not in time");
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+fn ask(link: &Link, request: Request) -> Reply {
+    let line = link.ask("claude".into(), request).unwrap();
+    serde_json::from_str(&line).unwrap()
+}
+fn who(link: &Link) -> Actor {
+    match ask(link, Request::Status) {
+        Reply::Status(status) => status.you,
+        other => panic!("{other:?}"),
+    }
+}
+fn agent(name: &str) -> Actor {
+    Actor::Agent { name: name.into() }
+}
+/// What a browser on this computer gets through that port.
+fn browse(port: u16) -> Option<String> {
+    let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).ok()?;
+    stream.write_all(b"hello").ok()?;
+    let mut answer = [0; 5];
+    stream.read_exact(&mut answer).ok()?;
+    Some(String::from_utf8_lossy(&answer).into())
+}
+/// Lets browsers through at a port that nobody else has.
+fn let_browsers_in(link: Link) -> (u16, std::sync::mpsc::Receiver<Failure>) {
+    let free = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let port = free.local_addr().unwrap().port();
+    drop(free);
+    let (end, ended) = std::sync::mpsc::channel();
+    thread::spawn(move || {
+        let _ = end.send(link.serve_web(port, |_| {}).unwrap_err());
+    });
+    until(|| TcpStream::connect((Ipv4Addr::LOCALHOST, port)).is_ok());
+    (port, ended)
+}
+
+#[test]
+fn a_device_comes_with_a_code_and_stays_until_it_is_shut_out() {
+    let home = Home::new("device");
+    let code = home.pair("laptop", false);
+    let (key, name) = Link::join(&code).unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!((key.is_code(), name.as_str()), (false, "laptop"));
+    let used = Link::join(&code).err().unwrap();
+    assert_eq!(used.code, Code::SignIn, "{}", used.message);
+
+    let link = Link::new(key.clone()).unwrap();
+    assert_eq!(link.welcome().unwrap().port, Some(home.web.port()));
+    assert_eq!(who(&link), agent("claude@laptop"));
+    // Several programs with one key, at the same time.
+    let other = Link::new(key.to_string().parse().ok().unwrap()).unwrap();
+    assert_eq!(who(&other), who(&link));
+    // The door has rights that a device hasn't.
+    let id = String::from("elsewhere");
+    let door = Request::Door { id, since: 0 };
+    assert!(matches!(ask(&link, door), Reply::Error(e) if e.code == Code::Invalid));
+
+    let (port, ended) = let_browsers_in(other);
+    assert_eq!(browse(port).unwrap(), "HELLO");
+    let mut held = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+    held.write_all(b"a").unwrap();
+    held.read_exact(&mut [0]).unwrap();
+    // With nobody left to let in, the door would close, and tell nothing.
+    home.pair("phone", true);
+    let name = String::from("laptop");
+    home.does(Action::ShutOut { name });
+    // What is open ends too.
+    held.set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    let end = held.read(&mut [0]);
+    let ended_well = |e: &std::io::Error| e.kind() == std::io::ErrorKind::ConnectionReset;
+    assert!(end.as_ref().map_or_else(ended_well, |n| *n == 0), "{end:?}");
+    let refused = link.ask("claude".into(), Request::Status).unwrap_err();
+    assert_eq!(refused.code, Code::SignIn);
+    assert_eq!(browse(port), None);
+    let why = ended.recv_timeout(Duration::from_secs(10)).unwrap();
+    assert_eq!(why.code, Code::SignIn);
+}
+#[test]
+fn a_cloud_key_is_for_requests_only() {
+    let home = Home::new("cloud");
+    let link = Link::new(home.pair("phone", true)).unwrap();
+    assert_eq!(who(&link), agent("claude@phone"));
+    assert_eq!(link.welcome().unwrap().port, None);
+    let (port, _ended) = let_browsers_in(link);
+    assert_eq!(browse(port), None);
+    assert!(browse(home.web.port()).is_some());
+}
+#[test]
+fn a_connection_that_broke_is_made_again() {
+    let home = Home::new("again");
+    let link = Link::new(home.pair("phone", true)).unwrap();
+    assert_eq!(who(&link), agent("claude@phone"));
+    link.breaks();
+    assert_eq!(who(&link), agent("claude@phone"));
+    link.sleeps();
+    assert_eq!(who(&link), agent("claude@phone"));
+}
+#[test]
+fn a_key_is_read_only_whole() {
+    let id = "ab".repeat(32);
+    let _ = relay();
+    for wrong in [
+        "",
+        "abc",
+        &id,
+        &format!("se cret{id}"),
+        &format!("{id}@http://x"),
+    ] {
+        assert!(wrong.parse::<Key>().is_err(), "{wrong}");
+    }
+}

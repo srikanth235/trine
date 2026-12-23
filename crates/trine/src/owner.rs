@@ -33,11 +33,12 @@ impl Owner {
         Self::with(Terminal::open()?)
     }
     pub fn with(mut terminal: Terminal) -> Result<Self> {
+        let nobody = Client::here()?;
         let password = terminal.ask_hidden("Your Trine password: ")?;
-        let Reply::Token { token } = Client::nobody().send(Request::SignIn { password })? else {
+        let Reply::Token { token } = nobody.send(Request::SignIn { password })? else {
             return Err(unexpected().into());
         };
-        let client = Client::nobody().with(token);
+        let client = nobody.with(token);
         Ok(Self { client, terminal })
     }
     /// Shows a waiting change and asks whether to go ahead.
@@ -109,16 +110,17 @@ pub fn test_wake(json: bool) -> Result {
     Ok(ExitCode::SUCCESS)
 }
 pub fn set_up(json: bool) -> Result {
+    let nobody = Client::here()?;
     let mut terminal = Terminal::open()?;
     let code = terminal.ask("Code from the installer: ")?;
     let password = terminal.ask_hidden("New password for the dashboard: ")?;
     if terminal.ask_hidden("The same again: ")? != password {
         return Err(internal("Those two were different. Nothing was set.".into()).into());
     }
-    let reply = Client::nobody().send(Request::SetUp { code, password })?;
+    let reply = nobody.send(Request::SetUp { code, password })?;
     if let Reply::Token { token } = &reply {
         // It signs in too, which isn't needed here.
-        let _ = Client::nobody().with(token.clone()).send(Request::SignOut);
+        let _ = nobody.with(token.clone()).send(Request::SignOut);
     }
     if json {
         print_json(&Reply::Done);

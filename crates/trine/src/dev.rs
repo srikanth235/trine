@@ -1,5 +1,5 @@
 //! `trine dev`: all of Trine on a pretend machine, for trying it and for tests.
-use crate::client::{Client, unexpected};
+use crate::client::{Client, call_me, unexpected};
 use std::{
     fs,
     os::unix::net::UnixStream,
@@ -16,12 +16,14 @@ use trine_core::{
 };
 use trine_engine::simulated::Simulated;
 
-const USAGE: &str = "Usage: trine dev [--port N] [--dir FOLDER] [--pages FOLDER] [--demo]
+const USAGE: &str = "Usage: trine dev [--port N] [--dir FOLDER] [--pages FOLDER] [--demo] [--wake]
+                 [--relay URL]
   --port   where the dashboard is, 7474 unless said
   --dir    keeps everything in this folder, instead of one that is deleted at the end
   --pages  the built dashboard, web/dist unless said
   --demo   begins with some apps, a change to decide on, a problem and a backup
   --wake   wakes a pretend agent when something stays broken, which repairs lack of memory
+  --relay  the address of a relay for paired devices, instead of iroh's public ones
 
 Backups go to a folder inside, with the real restic.";
 
@@ -34,6 +36,7 @@ struct Options {
     pages: PathBuf,
     demo: bool,
     wake: bool,
+    relay: Option<String>,
 }
 fn options(args: &[String]) -> Result<Options, String> {
     let mut options = Options {
@@ -42,6 +45,7 @@ fn options(args: &[String]) -> Result<Options, String> {
         pages: "web/dist".into(),
         demo: false,
         wake: false,
+        relay: None,
     };
     let mut args = args.iter();
     while let Some(arg) = args.next() {
@@ -58,6 +62,7 @@ fn options(args: &[String]) -> Result<Options, String> {
             "--port" => options.port = value.parse().map_err(|_| USAGE)?,
             "--dir" => options.dir = Some(value.into()),
             "--pages" => options.pages = value.into(),
+            "--relay" => options.relay = Some(value.into()),
             _ => return Err(USAGE.into()),
         }
     }
@@ -113,6 +118,7 @@ fn serve(dir: &Path, options: Options) -> Result<(), String> {
         approve: trine_core::config::Approve::Chat,
         listen: ([127, 0, 0, 1], port).into(),
         url: format!("http://localhost:{port}"),
+        relay: options.relay,
         wake: pretend,
         backup: Some(Backup {
             to: backup.to_string_lossy().into_owned(),
@@ -143,6 +149,10 @@ fn serve(dir: &Path, options: Options) -> Result<(), String> {
     thread::spawn(move || {
         let _ = tell.send(trine_web::run(&p, &c, &pages));
     });
+    let (p, c, tell) = (paths.clone(), config.clone(), end.clone());
+    thread::spawn(move || {
+        let _ = tell.send(trine_door::run(&p, &c));
+    });
     thread::spawn(move || {
         let ready = wait_for(&paths, &config).and_then(|()| {
             println!(
@@ -151,7 +161,7 @@ fn serve(dir: &Path, options: Options) -> Result<(), String> {
                  To connect your own agents to it:\n\n  \
                  TRINE_SOCKET={socket} trine connect-agents\n\n\
                  For the `trine` command, as an agent with a token:\n\n  \
-                 export TRINE_URL={url} TRINE_TOKEN={token}\n",
+                 export TRINE_SOCKET={socket} TRINE_TOKEN={token}\n",
                 socket = paths.engine().display(),
                 url = config.url,
                 password = access.password,
@@ -198,12 +208,12 @@ fn wait_for(paths: &Paths, config: &Config) -> Result<(), String> {
 
 /// A box that an agent has looked after for a while. All of it goes through the API.
 fn seed(paths: &Paths, password: &str) -> Result<(), Failure> {
-    let as_token = |token| Client::at(paths.engine()).with(token);
+    let agent = Client::at(paths.engine());
     let password = password.to_owned();
-    let Reply::Token { token } = as_token(String::new()).send(Request::SignIn { password })? else {
+    let Reply::Token { token } = agent.send(Request::SignIn { password })? else {
         return Err(unexpected());
     };
-    let owner = as_token(token);
+    let owner = agent.clone().with(token);
     let does = |who: &Client, action, reason: &str| {
         let change = who.expect_change(Request::Propose {
             action,
@@ -215,9 +225,9 @@ fn seed(paths: &Paths, password: &str) -> Result<(), Failure> {
     if matches!(owner.send(Request::Status)?, Reply::Status(status) if !status.apps.is_empty()) {
         return Ok(()); // It was seeded in an earlier run.
     }
-    let name = "study-laptop".into();
-    let added = does(&owner, Action::AddAgent { name }, "From the dashboard.")?;
-    let agent = as_token(added.told.ok_or_else(unexpected)?);
+    // From here on it is an agent of whoever runs this.
+    call_me("claude");
+    owner.send(Request::LetIn)?;
     let apply = |file: String, reason: &str| does(&agent, Action::Apply { file }, reason);
 
     let feeds = "docker.io/miniflux/miniflux:2.2.12";

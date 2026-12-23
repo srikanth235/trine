@@ -7,7 +7,7 @@ use crate::{
     policy::{Plan, Target},
     text::clean,
 };
-use trine_core::api::{Action, Actor, Code, Failure, Reply, State};
+use trine_core::api::{Action, Actor, Code, Failure, Reply, State, Told};
 
 impl Engine {
     pub(crate) fn plan_at_once(&self, action: &Action, by: &Actor) -> Result<Plan, Failure> {
@@ -65,9 +65,15 @@ impl Engine {
     }
     /// Does it, and tells whoever approved it what they asked to see. Nobody holds `busy`.
     pub(crate) fn do_at_once(&self, id: u64, action: &Action, by: &Actor) -> Answer {
+        let plainly = |text| {
+            Some(Told {
+                text,
+                steps: vec![],
+            })
+        };
         let told = match action {
-            Action::ShowSecret { app, secret } => self.secret(app, secret, by).map(Some),
-            Action::ShowBackupPassword => self.backup_password().map(Some).map_err(internal),
+            Action::ShowSecret { app, secret } => self.secret(app, secret, by).map(plainly),
+            Action::ShowBackupPassword => self.backup_password().map(plainly).map_err(internal),
             Action::KeptBackupPassword => self.password_saved().map(|()| None).map_err(internal),
             Action::Pair { name, cloud } => self.pair(name, *cloud).map(Some),
             Action::ShutOut { name } => self.shut_out(name).map(|()| None),

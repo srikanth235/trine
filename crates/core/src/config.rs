@@ -14,6 +14,8 @@ pub struct Config {
     /// How people reach it, without a path. Apps are one name below: `http://miniflux.localhost:7474`.
     pub url: String,
     pub approve: Approve,
+    /// A relay of the owner's own, by which paired devices find this box. Otherwise iroh's public ones.
+    pub relay: Option<String>,
     /// Without it nothing is backed up elsewhere.
     pub backup: Option<Backup>,
     /// The agent to start when something stays broken. None unless said.
@@ -57,6 +59,7 @@ impl Default for Config {
             listen: ([127, 0, 0, 1], 7474).into(),
             url: "http://localhost:7474".into(),
             approve: Approve::Chat,
+            relay: None,
             backup: None,
             wake: None,
         }

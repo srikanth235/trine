@@ -90,9 +90,29 @@ fn own() -> impl Iterator<Item = Command> {
             "[claude|codex|opencode|pi]…",
             "Gives your agents on this computer Trine's tools.",
             "Run it as the user your agents run as, without sudo. It finds Claude Code, Codex, OpenCode and Pi
-and adds Trine to each as an MCP server. They ask you before they approve a change. The first time
-this asks for your Trine password, to let in what runs as this user. No agent gets a password or
-token.",
+and adds Trine to each as an MCP server. They ask you before they approve a change.
+
+On the server, this asks for your Trine password the first time, to let in what runs as this user.
+No agent gets a password. Another computer is paired instead: see `trine join --help`.",
+        ),
+        command(
+            Part::Connect,
+            "join",
+            "CODE",
+            "On another computer: pairs it with your server, and gives its agents Trine's tools.",
+            "You get the code in the dashboard under Agents, or on the server with `trine pair NAME --owner`. It
+works once, for ten minutes. The two computers then find each other from anywhere, by a key that
+only this one has: it stays in ~/.config/trine/key. No port is opened, and nobody in between can
+read along.
+
+To undo it: trine shut-out NAME",
+        ),
+        command(
+            Part::Connect,
+            "connect",
+            "",
+            "On a paired computer: opens your server's dashboard and apps in the browser there.",
+            "Runs until you stop it, and connects again when the connection drops.",
         ),
         command(
             Part::Connect,
@@ -149,15 +169,6 @@ It asks for your Trine password.",
             "Makes a new code for `set-up`, as root. Also for a forgotten password.",
             "",
         ),
-        command(
-            Part::Here,
-            "connect",
-            "USER@BOX [--port N]",
-            "On your own computer: opens the server's dashboard and apps over SSH.",
-            "Runs until you stop it, and connects again when the connection drops. It uses your `ssh`,
-with its keys and ~/.ssh/config. The dashboard is then at http://localhost:7474.
---port N  the port Trine has on the server, if it isn't 7474. The same is used here.",
-        ),
     ]
     .into_iter()
 }
@@ -211,10 +222,6 @@ impl Command {
         };
         match tool.name.as_str() {
             "app" => option("file", "Only its app.toml, to edit and apply again"),
-            "add_agent" => option(
-                "save",
-                "Keeps the token in ~/.config/trine/token here, where `trine` finds it",
-            ),
             _ => {}
         }
         if tool.is_action {
@@ -365,9 +372,9 @@ On a change
 Exit codes: 0 good, 1 error, 2 typed wrong, 3 waits for the owner,
             4 it didn't work or was turned down, 5 still going
 
-TRINE_URL    the dashboard's address, when the server is another computer
-TRINE_TOKEN  who you are, with TRINE_URL. Otherwise ~/.config/trine/token
-TRINE_SOCKET the engine's socket, if it isn't the usual one",
+TRINE_KEY    in a cloud session: the key to your server
+TRINE_SOCKET the engine's socket, if it isn't the usual one
+TRINE_TOKEN  who you are there, instead of the user that this runs as",
     );
     page
 }

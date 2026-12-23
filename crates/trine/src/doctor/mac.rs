@@ -16,7 +16,7 @@ pub fn before(_: &Paths) -> Vec<Check> {
 }
 pub fn services() -> Vec<Check> {
     let look = |part| service(part, launchd::runs("system", &format!("trine.{part}")));
-    vec![look("engine"), look("web"), look("proxy")]
+    vec![look("engine"), look("web"), look("proxy"), look("door")]
 }
 pub fn after() -> Vec<Check> {
     vec![awake(), restarts()]

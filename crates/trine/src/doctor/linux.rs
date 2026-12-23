@@ -7,7 +7,7 @@ use std::{
 };
 use trine_core::paths::Paths;
 
-pub const RESTART: &str = "sudo systemctl restart trine-engine trine-web";
+pub const RESTART: &str = "sudo systemctl restart trine-engine trine-web trine-door";
 /// What mends names like `app.localhost`.
 pub const NAMES: &str = " Installing libnss-myhostname (apt) or systemd-resolved mends it.";
 /// Tools that come with Trine, besides restic.
@@ -152,7 +152,7 @@ pub fn services() -> Vec<Check> {
         let state = said("systemctl", &["is-active", &format!("trine-{part}")]);
         service(part, state.as_deref() == Some("active"))
     };
-    let mut checks = vec![look("engine"), look("web"), look("proxy")];
+    let mut checks = vec![look("engine"), look("web"), look("proxy"), look("door")];
     let failed = said(
         "systemctl",
         &[

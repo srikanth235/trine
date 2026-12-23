@@ -2,14 +2,13 @@
 use crate::{
     advice,
     args::{Args, Command},
-    client::{Client, internal, token_file, unexpected},
+    client::{Client, unexpected},
     owner::Owner,
     show,
 };
 use std::{
-    fs::{self, File, OpenOptions},
+    fs,
     io::{Read, Write},
-    os::unix::fs::OpenOptionsExt,
     process::ExitCode,
     time::Duration,
 };
@@ -66,8 +65,6 @@ pub fn run(command: &Command, args: &Args) -> Result {
             })?,
         },
     };
-    // Before anything is done, so that no token is made without a place for it.
-    let save = args.has("save").then(new_token_file).transpose()?;
     // Mistakes were found before the password is asked for.
     let mut owner = for_owner.then(Owner::sign_in).transpose()?;
     let client = match &owner {
@@ -106,11 +103,6 @@ pub fn run(command: &Command, args: &Args) -> Result {
         && change.preview.needs_approval.is_empty()
     {
         change = owner.approve(change)?;
-    }
-    if let (Some(token), Some(mut file)) = (&change.told, save) {
-        writeln!(file, "{token}").map_err(|e| internal(format!("Couldn't save it: {e}")))?;
-        change.told = None;
-        println!("Saved. An agent that runs as you can use `trine` now, with TRINE_URL set.");
     }
     if args.has("no-wait") {
         return answer(json, false, &Reply::Change(change));
@@ -224,11 +216,13 @@ fn as_before(client: &Client, app: &str) -> String {
 fn done(client: &Client, change: &Change) -> String {
     let mut out = String::from("Done.");
     if let Some(told) = &change.told {
-        out = format!(
-            "{told}\n\nFor the owner alone: tell it to them once, and don't use it or write it anywhere."
-        );
-        if matches!(change.action, Action::AddAgent { .. }) {
-            out.push_str(" It isn't shown again. On the other computer it goes into ~/.config/trine/token, readable only by the user that the agent runs as.");
+        out = "For the owner alone: tell it to them once, and don't use it or write it anywhere.\n"
+            .into();
+        if told.steps.is_empty() {
+            out.push_str(&format!("\n{}\n", told.text));
+        }
+        for step in &told.steps {
+            out.push_str(&format!("\n{}\n\n  {}\n", step.about, step.copy));
         }
     }
     let app = change
@@ -299,26 +293,6 @@ fn read(path: &str) -> Result<String> {
     }
     fs::read_to_string(path)
         .map_err(|e| Problem::Usage(format!("Can't read {path}: {e}. FILE is the path of an app file. For one from the catalog: trine catalog NAME > NAME.toml")))
-}
-fn new_token_file() -> Result<File> {
-    let path = token_file().ok_or_else(|| internal("HOME isn't set, so --save can't.".into()))?;
-    let failed = |e| internal(format!("Can't write {}: {e}", path.display()));
-    if fs::read_to_string(&path).is_ok_and(|text| !text.trim().is_empty()) {
-        return Err(internal(format!(
-            "There is a token in {} already. Remove that file first if it should be replaced.",
-            path.display()
-        ))
-        .into());
-    }
-    let _ = fs::remove_file(&path);
-    fs::create_dir_all(path.parent().expect("it has a folder")).map_err(failed)?;
-    let file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&path)
-        .map_err(failed)?;
-    Ok(file)
 }
 pub fn print(text: &str) {
     // A closed pipe, as with `| head`, is no reason to fail.

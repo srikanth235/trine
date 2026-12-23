@@ -158,7 +158,7 @@ impl Home {
     }
     fn paired(&self, name: &str) -> String {
         let told = self.told(pair(name, false));
-        match self.join(told.strip_prefix("BOX").unwrap()) {
+        match self.join(told.strip_suffix("BOX").unwrap()) {
             Reply::Joined(joined) => joined.token,
             other => panic!("{other:?}"),
         }
@@ -177,10 +177,10 @@ fn a_code_pairs_one_device_once() {
 
     let old = home.told(pair("laptop", false));
     let told = home.told(pair("laptop", false));
-    let code = told.strip_prefix("BOX").unwrap();
+    let code = told.strip_suffix("BOX").unwrap();
     assert!(home.door().expects);
     assert!(home.door().devices.is_empty());
-    for wrong in [old.strip_prefix("BOX").unwrap(), &told, ""] {
+    for wrong in [old.strip_suffix("BOX").unwrap(), &told, ""] {
         assert_eq!(error(home.join(wrong)).0, Code::SignIn);
     }
     let Reply::Joined(Joined { name, token }) = home.join(code) else {
@@ -256,7 +256,10 @@ fn a_name_is_one_place() {
     let told = home.told(pair("ana", false));
     let ana = Known::User(12);
     home.engine.store.put_place("ana", &ana, 1).unwrap();
-    assert_eq!(error(home.join(&told[3..])).0, Code::SignIn);
+    assert_eq!(
+        error(home.join(told.strip_suffix("BOX").unwrap())).0,
+        Code::SignIn
+    );
 }
 #[test]
 fn only_the_door_says_where_the_box_is() {
@@ -265,7 +268,7 @@ fn only_the_door_says_where_the_box_is() {
     let id = String::from("ELSEWHERE");
     let other = home.as_nobody(Request::Door { id, since: 0 }, 1);
     assert_eq!(error(other).0, Code::Invalid);
-    assert!(home.told(pair("laptop", false)).starts_with("BOX"));
+    assert!(home.told(pair("laptop", false)).ends_with("BOX"));
 }
 #[test]
 fn a_cloud_key_never_erases_and_never_shows_a_secret() {
@@ -273,7 +276,7 @@ fn a_cloud_key_never_erases_and_never_shows_a_secret() {
     home.door();
     home.owner_does(apply(NOTES));
     let told = home.told(pair("phone", true));
-    let key = told.strip_prefix("BOX").unwrap();
+    let key = told.strip_suffix("BOX").unwrap();
     let laptop = home.paired("laptop");
     let ask = |token: &str, action: Action| change(home.device(token, propose(action)));
     let allow = |token: &str, change: &Change| {

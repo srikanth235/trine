@@ -1,6 +1,9 @@
 //! `trine doctor`: what is wrong with this box, in plain words, and how to mend it. It only looks,
 //! and needs no rights.
-use crate::{client::Client, commands::print};
+use crate::{
+    client::{Client, Home, link, not_paired},
+    commands::print,
+};
 use serde::Serialize;
 use std::{
     net::{IpAddr, SocketAddr, ToSocketAddrs},
@@ -53,7 +56,10 @@ fn check(name: &'static str, state: State, text: impl Into<String>) -> Check {
 
 /// Exits with 1 when something is broken. Warnings don't count.
 pub fn run(json: bool) -> ExitCode {
-    let checks = checks(&Paths::default());
+    let checks = match Home::find() {
+        Ok(Home::Here(_)) => checks(&Paths::default()),
+        elsewhere => vec![paired(elsewhere)],
+    };
     let broken = checks.iter().filter(|c| c.state == State::Fail).count();
     let doubts = checks.iter().filter(|c| c.state == State::Warn).count();
     if json {
@@ -76,6 +82,23 @@ pub fn run(json: bool) -> ExitCode {
     ExitCode::from(u8::from(broken > 0))
 }
 
+/// All there is to look at on another computer.
+fn paired(home: crate::client::Result<Home>) -> Check {
+    let welcome = home.and_then(|home| match home {
+        Home::Paired(key) => link(key)?.welcome(),
+        _ => Err(not_paired()),
+    });
+    match welcome {
+        Ok(welcome) => good(
+            "paired",
+            format!(
+                "Your Trine server is another computer. It answers, and knows this one as {}. Run `trine doctor` there to look at it.",
+                welcome.name
+            ),
+        ),
+        Err(e) => bad("paired", e.message),
+    }
+}
 fn checks(paths: &Paths) -> Vec<Check> {
     let (config, config_check) = match Config::load(&paths.config) {
         Ok(config) => {
@@ -188,7 +211,7 @@ fn users() -> Check {
         Err(e) => bad("users", e),
     }
 }
-/// One of the parts that always run: `engine`, `web` or `proxy`.
+/// One of the parts that always run: `engine`, `web`, `proxy` or `door`.
 fn service(part: &str, runs: bool) -> Check {
     if runs {
         return good("service", format!("The {part} runs."));
@@ -253,7 +276,7 @@ fn web(config: &Config) -> Check {
     if name == "localhost" {
         return good(
             "web",
-            "The dashboard answers. From another computer: trine connect USER@THIS-BOX",
+            "The dashboard answers. Another computer is paired first: `trine pair NAME --owner`. Then, there: `trine connect`.",
         );
     }
     match agent.get(&config.url).call() {

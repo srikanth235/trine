@@ -311,28 +311,16 @@ impl Action {
 pub enum Reply {
     Status(Status),
     App(AppDetail),
-    Logs {
-        lines: Vec<LogLine>,
-    },
-    Catalog {
-        apps: Vec<CatalogEntry>,
-    },
-    Changes {
-        changes: Vec<Change>,
-    },
+    Logs { lines: Vec<LogLine> },
+    Catalog { apps: Vec<CatalogEntry> },
+    Changes { changes: Vec<Change> },
     Change(Change),
     Preview(Preview),
-    Agents {
-        places: Vec<Place>,
-    },
-    Token {
-        token: String,
-    },
+    Agents { places: Vec<Place> },
+    Token { token: String },
     Joined(Joined),
     Door(Door),
-    News {
-        since: u64,
-    },
+    News { since: u64 },
     Done,
     Error(Failure),
 }
@@ -580,10 +568,23 @@ pub struct Change {
     /// the owner's own approval in the dashboard will do.
     #[serde(default)]
     pub allows: Option<String>,
-    /// The secret, code or key that the owner asked to see. Only in the answer to whoever approved the
-    /// change, and never on record.
+    /// What the owner asked to see. Only in the answer to whoever approved the change, and never on
+    /// record.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub told: Option<String>,
+    pub told: Option<Told>,
+}
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+pub struct Told {
+    /// The secret, code or key.
+    pub text: String,
+    /// What to do with it, unless that goes without saying.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub steps: Vec<ToDo>,
+}
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+pub struct ToDo {
+    pub about: String,
+    pub copy: String,
 }
 impl Change {
     /// What it is in a few words. `app` is what to call its app.

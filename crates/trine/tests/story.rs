@@ -208,8 +208,6 @@ fn the_owner_does_everything_from_a_terminal_too() {
     by_hand(&["remove", "notes"], &[]);
     let screen = by_hand(&["erase", "notes"], &[]);
     assert!(screen.contains("Done."), "{screen}");
-    by_hand(&["add-agent", "laptop"], &[]);
-    assert!(a.wants(0, &["agents"]).contains("laptop"));
     let mail = "[secrets]\nmail = { about = \"The mail password\" }";
     let file = a
         .folder

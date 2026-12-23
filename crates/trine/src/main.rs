@@ -7,6 +7,7 @@ mod commands;
 mod connect;
 mod dev;
 mod doctor;
+mod join;
 mod mcp;
 mod owner;
 mod pretend;
@@ -32,6 +33,7 @@ fn main() -> ExitCode {
         "engine" => Some(engine()),
         "web" => Some(web()),
         "proxy" => Some(proxy()),
+        "door" => Some(door()),
         #[cfg(target_os = "macos")]
         "keep" => Some(trine_host::keep(rest.first().map_or("", String::as_str))),
         "woken" => Some(woken::run(rest)),
@@ -86,10 +88,14 @@ fn run(command: &'static Command, rest: &[String]) -> ExitCode {
                     }
                     mcp::serve(args.has("approve")).map_err(Problem::Failed)
                 }
-                "connect-agents" => agents::connect(&args),
+                "connect-agents" => agents::connect(&args.words, true),
+                "join" => join_box(&args),
                 "doctor" => Ok(doctor::run(json)),
                 "install-skill" => install_skill(&args),
-                "connect" => connect_box(&args),
+                "connect" => {
+                    connect::run()?;
+                    Ok(ExitCode::SUCCESS)
+                }
                 "set-up" => owner::set_up(json),
                 "setup-code" => owner::setup_code(),
                 "test-wake" => owner::test_wake(json),
@@ -125,11 +131,16 @@ fn install_skill(args: &args::Args) -> commands::Result {
     }
     Ok(ExitCode::SUCCESS)
 }
-fn connect_box(args: &args::Args) -> commands::Result {
-    let port = args.get("port").unwrap_or("7474").parse();
-    let port = port.map_err(|_| Problem::Usage("--port needs a number.".into()))?;
-    connect::run(&args.words[0], port).map_err(|e| Problem::Failed(client::internal(e)))?;
-    Ok(ExitCode::SUCCESS)
+fn join_box(args: &args::Args) -> commands::Result {
+    let name = join::join(&args.words[0])?;
+    if args.has("json") {
+        commands::print(&serde_json::json!({ "name": name }).to_string());
+        return Ok(ExitCode::SUCCESS);
+    }
+    commands::print(&format!(
+        "Paired. Your Trine server knows this computer as {name}.\nIts dashboard and apps, here: trine connect\n"
+    ));
+    agents::connect(&[], false)
 }
 
 fn engine() -> Result<(), String> {
@@ -145,4 +156,8 @@ fn web() -> Result<(), String> {
 }
 fn proxy() -> Result<(), String> {
     trine_host::proxy(&Paths::default())
+}
+fn door() -> Result<(), String> {
+    let paths = Paths::default();
+    trine_door::run(&paths, &Config::load(&paths.config)?)
 }

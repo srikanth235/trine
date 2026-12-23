@@ -49,9 +49,9 @@ pub fn run(args: &[String]) -> Result<(), String> {
         eprintln!("{e}");
         (false, String::new())
     });
-    Client::nobody()
-        .with(token.trim().into())
-        .send(Request::WakeReport { ok, words })
+    Client::here()
+        .map(|client| client.with(token.trim().into()))
+        .and_then(|client| client.send(Request::WakeReport { ok, words }))
         .map(drop)
         .map_err(|e| e.message)
 }
@@ -72,7 +72,7 @@ fn start(job: &Job, token_file: &Path, folder: &Path) -> Result<(bool, String), 
         .env("PATH", crate::agents::search_path())
         .env("TRINE_TOKEN_FILE", token_file)
         .env_remove("TRINE_TOKEN")
-        .env_remove("TRINE_URL")
+        .env_remove("TRINE_KEY")
         .stdin(Stdio::null())
         .stdout(Stdio::piped());
     let program = command.get_program().to_string_lossy().into_owned();

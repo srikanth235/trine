@@ -1,10 +1,11 @@
-//! Sends requests to the engine: over its socket on the box itself, or over HTTP from elsewhere.
+//! Sends requests to the engine: over its socket on the box itself, or through the door from a paired
+//! device.
 use std::{
     env, fs,
     io::{BufRead, BufReader, ErrorKind, Write},
     os::unix::{fs::PermissionsExt, net::UnixStream},
-    path::PathBuf,
-    sync::OnceLock,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, OnceLock, PoisonError},
     time::{Duration, Instant},
 };
 use trine_core::{
@@ -12,36 +13,28 @@ use trine_core::{
     manifest::is_name,
     paths::Paths,
 };
+use trine_door::{Key, LEFT_OPEN, Link};
 
 pub type Result<T> = std::result::Result<T, Failure>;
 
 #[derive(Clone)]
 pub struct Client {
     way: Way,
-    token: String,
     /// It is told how to get in, when it isn't.
     is_agent: bool,
 }
 #[derive(Clone)]
 enum Way {
-    Socket(PathBuf),
-    Http(String),
+    Socket { path: PathBuf, token: String },
+    Door(Arc<Link>),
 }
 const PATIENCE: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 60 });
-/// It had been sent, so asking again could do it twice.
-const LEFT_OPEN: &str = "What was asked may still have been done: look at `trine status` and `trine changes` before asking again.";
 
 pub fn internal(message: String) -> Failure {
     Failure {
         code: Code::Internal,
         message,
     }
-}
-fn no_answer() -> Failure {
-    internal(format!(
-        "Trine didn't answer within {} seconds, so the box may be very busy. {LEFT_OPEN}",
-        PATIENCE.as_secs()
-    ))
 }
 pub fn unexpected() -> Failure {
     internal(
@@ -52,121 +45,152 @@ fn set(name: &str) -> Option<String> {
     env::var(name).ok().filter(|v| !v.is_empty())
 }
 
-impl Client {
-    /// Without a token, for signing in.
-    pub fn nobody() -> Self {
-        let Some(url) = set("TRINE_URL") else {
-            let socket = set("TRINE_SOCKET").map(PathBuf::from);
-            return Self::at(socket.unwrap_or_else(|| Paths::default().engine()));
+/// Where Trine is, seen from here.
+pub enum Home {
+    /// On this computer, with the engine's socket.
+    Here(PathBuf),
+    /// Elsewhere. The key is from the variable TRINE_KEY, or from the file of `trine join`.
+    Paired(Key),
+    Nowhere,
+}
+impl Home {
+    pub fn find() -> Result<Self> {
+        if let Some(socket) = set("TRINE_SOCKET") {
+            return Ok(Self::Here(socket.into()));
+        }
+        if let Some(key) = set("TRINE_KEY") {
+            let key: Key = key.parse().map_err(|()| {
+                internal("TRINE_KEY isn't the whole key of a Trine server. Copy it again.".into())
+            })?;
+            if key.is_code() {
+                return Err(internal(
+                    "TRINE_KEY holds a code, which pairs one computer, once. For cloud sessions, the owner makes a key in Trine's dashboard under Agents.".into(),
+                ));
+            }
+            return Ok(Self::Paired(key));
+        }
+        let paths = Paths::default();
+        if paths.programs.join("trine-runner").exists() {
+            return Ok(Self::Here(paths.engine()));
+        }
+        let Some(file) = key_file() else {
+            return Ok(Self::Nowhere);
         };
+        let failed = |why: &str| internal(format!("{}: {why}", file.display()));
+        let key = match fs::read_to_string(&file) {
+            Ok(text) => text.parse(),
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Self::Nowhere),
+            Err(e) => return Err(failed(&e.to_string())),
+        };
+        if fs::metadata(&file).is_ok_and(|m| m.permissions().mode() & 0o077 != 0) {
+            eprintln!(
+                "Warning: others can read this computer's key. Run: chmod 600 {}",
+                file.display()
+            );
+        }
+        key.map(Self::Paired)
+            .map_err(|()| failed("This isn't a key any more. Delete the file and pair again."))
+    }
+}
+/// This computer's own key, once it is paired.
+pub fn key_file() -> Option<PathBuf> {
+    set("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .or_else(|| Some(PathBuf::from(set("HOME")?).join(".config")))
+        .map(|dir| dir.join("trine/key"))
+}
+pub fn not_paired() -> Failure {
+    Failure {
+        code: Code::SignIn,
+        message: format!(
+            "This computer isn't paired with a Trine server yet. {}",
+            HOW_TO_PAIR
+        ),
+    }
+}
+const HOW_TO_PAIR: &str = "The owner gets a code in Trine's dashboard under Agents, or on the server with: trine pair NAME --owner. With the code, run `trine join CODE` here, or call the tool `join`. For cloud sessions they get a key instead, for the variable TRINE_KEY in the settings of their environment.";
+/// The connection, which later requests of this process use too.
+pub fn link(key: Key) -> Result<Arc<Link>> {
+    static LAST: Mutex<Option<(String, Arc<Link>)>> = Mutex::new(None);
+    let mut last = LAST.lock().unwrap_or_else(PoisonError::into_inner);
+    let text = key.to_string();
+    if let Some((of, link)) = last.as_ref()
+        && *of == text
+    {
+        return Ok(link.clone());
+    }
+    let link = Arc::new(Link::new(key)?);
+    *last = Some((text, link.clone()));
+    Ok(link)
+}
+
+impl Client {
+    pub fn at(path: PathBuf) -> Self {
+        let token = String::new();
         Self {
-            way: Way::Http(url.trim_end_matches('/').into()),
-            token: String::new(),
+            way: Way::Socket { path, token },
             is_agent: false,
         }
     }
-    pub fn at(socket: PathBuf) -> Self {
-        Self {
-            way: Way::Socket(socket),
-            token: String::new(),
-            is_agent: false,
+    /// Without a token, for the owner to sign in. They only do that on the box itself: no password
+    /// goes through the door.
+    pub fn here() -> Result<Self> {
+        match Home::find()? {
+            Home::Here(socket) => Ok(Self::at(socket)),
+            Home::Paired(_) => Err(internal(
+                "This needs your password, which stays between you and the server. Do it there, or in the dashboard: `trine connect` opens it from here.".into(),
+            )),
+            Home::Nowhere => Err(not_paired()),
         }
     }
-    /// On the box itself, the engine knows the caller by the user it runs as. The saved token is
-    /// for elsewhere.
+    /// On the box itself the engine knows the caller by the user it runs as, unless Trine started it.
     pub fn agent() -> Result<Self> {
-        let client = Self::nobody();
-        let elsewhere = matches!(client.way, Way::Http(_));
+        let way = match Home::find()? {
+            Home::Here(path) => {
+                let token = token()?;
+                Way::Socket { path, token }
+            }
+            Home::Paired(key) => Way::Door(link(key)?),
+            Home::Nowhere => return Err(not_paired()),
+        };
         Ok(Self {
+            way,
             is_agent: true,
-            token: token(elsewhere)?,
-            ..client
         })
     }
-    pub fn is_elsewhere(&self) -> bool {
-        matches!(self.way, Way::Http(_))
-    }
-    pub fn with(mut self, token: String) -> Self {
-        self.token = token;
+    /// The same place, for whoever has this token.
+    pub fn with(mut self, new: String) -> Self {
+        if let Way::Socket { token, .. } = &mut self.way {
+            *token = new;
+        }
         self
     }
     /// A refusal is an error here, not a reply.
     pub fn send(&self, request: Request) -> Result<Reply> {
-        let text = match &self.way {
-            Way::Socket(path) => self.over_socket(path, request),
-            Way::Http(url) => self.over_http(url, request),
-        }?;
-        match serde_json::from_str(&text) {
-            Ok(Reply::Error(mut failure)) => {
-                if self.is_agent && failure.code == Code::SignIn {
-                    failure.message = format!("{} {}", failure.message, how_to_get_in());
-                }
-                Err(failure)
-            }
+        let answer = match &self.way {
+            Way::Socket { path, token } => over_socket(path, token, request),
+            Way::Door(link) => link.ask(name(), request),
+        };
+        let answer = answer.and_then(|text| match serde_json::from_str(&text) {
+            Ok(Reply::Error(failure)) => Err(failure),
             Ok(reply) => Ok(reply),
             Err(_) => Err(unexpected()),
-        }
-    }
-    fn over_socket(&self, path: &PathBuf, request: Request) -> Result<String> {
-        let away = |e: std::io::Error| {
-            internal(format!(
-                "Can't reach Trine at {}: {e}. Is it running here? `trine doctor` tells. From another computer, set TRINE_URL to the dashboard's address.",
-                path.display()
-            ))
-        };
-        let mut stream = UnixStream::connect(path).map_err(away)?;
-        stream.set_read_timeout(Some(PATIENCE)).map_err(away)?;
-        let mut line = serde_json::to_string(&Envelope {
-            token: self.token.clone(),
-            agent: Some(name()),
-            request,
+        });
+        answer.map_err(|mut failure| {
+            if self.is_agent && failure.code == Code::SignIn {
+                failure.message = format!("{} {}", failure.message, self.how_to_get_in());
+            }
+            failure
         })
-        .expect("requests are plain data");
-        line.push('\n');
-        stream.write_all(line.as_bytes()).map_err(away)?;
-        let mut reply = String::new();
-        match BufReader::new(stream).read_line(&mut reply) {
-            Ok(0) => Err(internal(format!(
-                "Trine stopped before it answered. {LEFT_OPEN}"
-            ))),
-            Ok(_) => Ok(reply),
-            Err(e) if e.kind() == ErrorKind::WouldBlock => Err(no_answer()),
-            Err(e) => Err(away(e)),
-        }
     }
-    fn over_http(&self, url: &str, request: Request) -> Result<String> {
-        let away = |e: ureq::Error| match e {
-            ureq::Error::Timeout(ureq::Timeout::Global) => no_answer(),
-            e => internal(format!(
-                "Can't reach Trine at {url}: {e}. Check TRINE_URL, and that the box is on."
-            )),
-        };
-        let agent: ureq::Agent = ureq::Agent::config_builder()
-            .timeout_connect(Some(Duration::from_secs(10)))
-            .timeout_global(Some(PATIENCE))
-            // Errors have a reply in the body too.
-            .http_status_as_error(false)
-            // A redirect could take the token to another place.
-            .max_redirects(0)
-            .build()
-            .into();
-        let body = serde_json::to_string(&request).expect("requests are plain data");
-        let mut post = agent
-            .post(format!("{url}/api"))
-            .header("Content-Type", "application/json");
-        if !self.token.is_empty() {
-            post = post.header("Authorization", format!("Bearer {}", self.token));
+    fn how_to_get_in(&self) -> &'static str {
+        match self.way {
+            Way::Socket { .. } => HOW_TO_BE_LET_IN,
+            Way::Door(_) if set("TRINE_KEY").is_some() => {
+                "The owner makes a new key in Trine's dashboard under Agents, and puts it in TRINE_KEY in the settings of this environment."
+            }
+            Way::Door(_) => HOW_TO_PAIR,
         }
-        post.send(body)
-            .and_then(|mut reply| {
-                // An app file and long logs fit; the default is less than Trine sends.
-                reply
-                    .body_mut()
-                    .with_config()
-                    .limit(32 << 20)
-                    .read_to_string()
-            })
-            .map_err(away)
     }
 
     pub fn change(&self, id: u64) -> Result<Change> {
@@ -211,12 +235,37 @@ impl Client {
     }
 }
 
-pub fn token_file() -> Option<PathBuf> {
-    set("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .or_else(|| Some(PathBuf::from(set("HOME")?).join(".config")))
-        .map(|dir| dir.join("trine/token"))
+fn over_socket(path: &Path, token: &str, request: Request) -> Result<String> {
+    let away = |e: std::io::Error| {
+        internal(format!(
+            "Can't reach Trine at {}: {e}. Is it running here? `trine doctor` tells.",
+            path.display()
+        ))
+    };
+    let mut stream = UnixStream::connect(path).map_err(away)?;
+    stream.set_read_timeout(Some(PATIENCE)).map_err(away)?;
+    let mut line = serde_json::to_string(&Envelope {
+        token: token.into(),
+        agent: Some(name()),
+        request,
+    })
+    .expect("requests are plain data");
+    line.push('\n');
+    stream.write_all(line.as_bytes()).map_err(away)?;
+    let mut reply = String::new();
+    match BufReader::new(stream).read_line(&mut reply) {
+        Ok(0) => Err(internal(format!(
+            "Trine stopped before it answered. {LEFT_OPEN}"
+        ))),
+        Ok(_) => Ok(reply),
+        Err(e) if e.kind() == ErrorKind::WouldBlock => Err(internal(format!(
+            "Trine didn't answer within {} seconds, so the box may be very busy. {LEFT_OPEN}",
+            PATIENCE.as_secs()
+        ))),
+        Err(e) => Err(away(e)),
+    }
 }
+
 static NAME: OnceLock<String> = OnceLock::new();
 /// What this agent is called in Trine's record, from `trine mcp --as NAME`.
 pub fn call_me(name: &str) {
@@ -234,47 +283,27 @@ fn name() -> String {
     })
 }
 /// Empty when there is none.
-fn token(elsewhere: bool) -> Result<String> {
+fn token() -> Result<String> {
     if let Some(token) = set("TRINE_TOKEN") {
         return Ok(token);
     }
     // The agent that Trine woke gets its token this way.
-    if let Some(file) = set("TRINE_TOKEN_FILE") {
-        return match fs::read_to_string(&file) {
-            Ok(token) => Ok(token.trim().into()),
-            Err(e) => Err(internal(format!("{file}: {e}"))),
-        };
-    }
-    let Some(path) = token_file().filter(|_| elsewhere) else {
+    let Some(file) = set("TRINE_TOKEN_FILE") else {
         return Ok(String::new());
     };
-    let text = match fs::read_to_string(&path) {
-        Ok(text) => text,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(String::new()),
-        Err(e) => return Err(internal(format!("{}: {e}", path.display()))),
-    };
-    if fs::metadata(&path).is_ok_and(|m| m.permissions().mode() & 0o077 != 0) {
-        eprintln!(
-            "Warning: others can read your token. Run: chmod 600 {}",
-            path.display()
-        );
-    }
-    Ok(text.trim().into())
-}
-
-/// What to do when the engine doesn't know the caller.
-pub fn how_to_get_in() -> &'static str {
-    if Client::nobody().is_elsewhere() {
-        "An agent on another computer needs a token. The owner makes one there with: trine add-agent NAME --owner --save"
-    } else {
-        "The owner lets this user's agents in once, in a terminal: trine connect-agents"
+    match fs::read_to_string(&file) {
+        Ok(token) => Ok(token.trim().into()),
+        Err(e) => Err(internal(format!("{file}: {e}"))),
     }
 }
+/// For the agents of a user of the box itself.
+pub const HOW_TO_BE_LET_IN: &str =
+    "The owner lets this user's agents in once, in a terminal: trine connect-agents";
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{net::TcpListener, os::unix::net::UnixListener, thread};
+    use std::{os::unix::net::UnixListener, thread};
 
     fn said(client: Client) -> String {
         client.send(Request::Status).unwrap_err().message
@@ -298,16 +327,5 @@ mod tests {
         assert!(gone.starts_with("Trine stopped before"), "{gone}");
         stops.join().unwrap();
         fs::remove_file(&path).unwrap();
-
-        let door = TcpListener::bind("127.0.0.1:0").unwrap();
-        let elsewhere = Client {
-            way: Way::Http(format!("http://{}", door.local_addr().unwrap())),
-            token: String::new(),
-            is_agent: false,
-        };
-        let busy = said(elsewhere.clone());
-        assert!(busy.starts_with("Trine didn't answer within"), "{busy}");
-        drop(door);
-        assert!(said(elsewhere).starts_with("Can't reach Trine"));
     }
 }

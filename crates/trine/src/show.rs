@@ -7,7 +7,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 use trine_core::api::{
-    Account, Actor, Agent, AppDetail, BackupState, CatalogEntry, Change, Health, Kept, LogLine,
+    Actor, AppDetail, BackupState, CatalogEntry, Change, Health, Kept, LogLine, Place, PlaceKind,
     Preview, Reply, State, Status, Step, Usage,
 };
 
@@ -187,8 +187,13 @@ pub fn reply(reply: &Reply) -> Option<String> {
         Reply::Change(c) => change(c),
         Reply::Preview(p) => preview(p),
         Reply::Catalog { apps } => catalog(apps),
-        Reply::Agents { agents, accounts } => self::agents(agents, accounts),
-        Reply::Token { .. } | Reply::News { .. } | Reply::Done | Reply::Error(_) => return None,
+        Reply::Agents { places } => self::places(places),
+        Reply::Token { .. }
+        | Reply::Joined(_)
+        | Reply::Door(_)
+        | Reply::News { .. }
+        | Reply::Done
+        | Reply::Error(_) => return None,
     })
 }
 pub fn status(s: &Status) -> String {
@@ -508,26 +513,26 @@ pub fn change(c: &Change) -> String {
     }
     out
 }
-pub fn agents(agents: &[Agent], accounts: &[Account]) -> String {
-    if agents.is_empty() && accounts.is_empty() {
+fn places(places: &[Place]) -> String {
+    if places.is_empty() {
         return "No agent is let in yet.\n".into();
     }
-    let row = |name: String, how: &str, added: i64, seen: Option<i64>| {
+    let row = |place: &Place| {
+        let kind = match place.kind {
+            PlaceKind::User => "a user of this server",
+            PlaceKind::Device => "a paired device",
+            PlaceKind::Cloud => "cloud sessions",
+        };
         vec![
-            name,
-            how.into(),
-            format!("added {}", ago(added)),
-            seen.map_or("never seen".into(), |at| format!("seen {}", ago(at))),
+            place.name.clone(),
+            kind.into(),
+            format!("added {}", ago(place.added)),
+            place
+                .last_seen
+                .map_or("never seen".into(), |at| format!("seen {}", ago(at))),
         ]
     };
-    let mut rows = vec![];
-    for a in accounts {
-        let name = format!("@{}", clean(&a.user));
-        rows.push(row(name, "all agents of this user", a.added, a.last_seen));
-    }
-    for a in agents {
-        rows.push(row(a.name.clone(), "with a token", a.added, a.last_seen));
-    }
+    let rows: Vec<_> = places.iter().map(row).collect();
     table(&rows, "", |_| "")
 }
 

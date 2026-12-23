@@ -9,7 +9,7 @@ use crate::{
 };
 use std::time::{Duration, Instant};
 use trine_core::{
-    api::{Actor, Code, Door, Failure, Joined, PlaceKind, Reply},
+    api::{Actor, Code, Door, Failure, Joined, PlaceKind, Reply, ToDo, Told},
     manifest::is_name,
     paths::DOOR,
 };
@@ -18,6 +18,8 @@ const CODE_SECONDS: i64 = 600;
 /// Nobody guesses either.
 const CODE_LETTERS: usize = 24;
 const TOKEN_LETTERS: usize = 48;
+/// On a computer without Trine. It takes a command of `trine` to run there.
+const INSTALL: &str = "curl -fsSL https://github.com/srikanth235/trine/releases/latest/download/install.sh | sh -s --";
 
 /// Where devices find the door, and when it last asked.
 pub(crate) struct At {
@@ -75,44 +77,73 @@ impl Engine {
             ),
         }
     }
-    /// The code, or the key for cloud sessions. Both begin with where to find this box.
-    pub(crate) fn pair(&self, name: &str, cloud: bool) -> Result<String, Failure> {
+    /// The code, or the key for cloud sessions. Both end with where to find this box.
+    pub(crate) fn pair(&self, name: &str, cloud: bool) -> Result<Told, Failure> {
         let at = self.may_pair(name)?;
         let secret = |letters| auth::random_text(letters).map_err(internal);
+        let step = |about: &str, copy: String| ToDo {
+            about: about.into(),
+            copy,
+        };
         if !cloud {
             let code = secret(CODE_LETTERS)?;
             self.store
                 .put_code(name, &auth::hash(&code), now() + CODE_SECONDS)
                 .map_err(internal)?;
-            return Ok(at + &code);
+            let text = code + &at;
+            let steps = vec![
+                step(
+                    "Run this on the other computer, as the user your agents run as. The code works once, for ten minutes.",
+                    format!("{INSTALL} join {text}"),
+                ),
+                step(
+                    "If it has the `trine` command already, this is enough.",
+                    format!("trine join {text}"),
+                ),
+            ];
+            return Ok(Told { text, steps });
         }
         let key = secret(TOKEN_LETTERS)?;
-        self.let_in_device(name, &key, true)?;
-        Ok(at + &key)
-    }
-    fn let_in_device(&self, name: &str, key: &str, cloud: bool) -> Result<(), Failure> {
-        let token = auth::hash(key);
+        let token = auth::hash(&key);
         self.store
             .put_place(name, &Known::Device { token, cloud }, now())
-            .map_err(internal)
+            .map_err(internal)?;
+        let text = key + &at;
+        let relays = match self.config.relay.as_deref() {
+            Some(url) => url
+                .split(['/', ':'])
+                .find(|part| part.contains('.'))
+                .unwrap_or(url),
+            None => "*.iroh.link",
+        };
+        let steps = vec![
+            step(
+                "In the settings of your cloud environment, add this variable. The key works until you shut it out.",
+                format!("TRINE_KEY={text}"),
+            ),
+            step(
+                "Put this in the environment's setup script. It gives the agents there Trine's tools.",
+                format!("{INSTALL} connect-agents"),
+            ),
+            step(
+                "Let its network reach this, besides what it reaches now.",
+                relays.into(),
+            ),
+        ];
+        Ok(Told { text, steps })
     }
     pub(crate) fn join(&self, code: &str) -> Answer {
-        let _busy = self.decide();
-        let name = self
+        let token = auth::random_text(TOKEN_LETTERS).map_err(internal)?;
+        let joined = self
             .store
-            .use_code(&auth::hash(code), now())
-            .map_err(internal)?;
-        // The name may have been taken since.
-        let free = |name: &String| self.may_pair(name).is_ok();
-        let Some(name) = name.filter(free) else {
-            return fail(
+            .join(&auth::hash(code), &auth::hash(&token), now());
+        match joined.map_err(internal)? {
+            Some(name) => Ok(Reply::Joined(Joined { name, token })),
+            None => fail(
                 Code::SignIn,
                 "That code was used already, or its ten minutes are over. The owner makes a new one, in the dashboard under Agents or with `trine pair NAME` on the server.",
-            );
-        };
-        let token = auth::random_text(TOKEN_LETTERS).map_err(internal)?;
-        self.let_in_device(&name, &token, false)?;
-        Ok(Reply::Joined(Joined { name, token }))
+            ),
+        }
     }
 
     pub(crate) fn is_let_in(&self, name: &str) -> Result<(), Failure> {

@@ -196,8 +196,11 @@ impl Store {
             .map_err(fail)
     }
     pub fn put_agent(&self, name: &str, token: &str) -> Result {
-        self.run("insert or replace into agent values (?1, ?2)", [name, token])
-            .map(drop)
+        self.run(
+            "insert or replace into agent values (?1, ?2)",
+            [name, token],
+        )
+        .map(drop)
     }
     pub fn places(&self) -> Result<Vec<(Place, Known)>> {
         self.all(
@@ -234,7 +237,10 @@ impl Store {
     pub fn put_place(&self, name: &str, known: &Known, now: i64) -> Result {
         let (kind, uid, token) = match known {
             Known::User(uid) => ("user", Some(uid), None),
-            Known::Device { token, cloud: false } => ("device", None, Some(token)),
+            Known::Device {
+                token,
+                cloud: false,
+            } => ("device", None, Some(token)),
             Known::Device { token, cloud: true } => ("cloud", None, Some(token)),
         };
         self.run(
@@ -269,17 +275,33 @@ impl Store {
             .query_row(codes, [now], |r| r.get(0))
             .map_err(fail)
     }
-    /// The name that the code is for. It works once.
-    pub fn use_code(&self, code: &str, now: i64) -> Result<Option<String>> {
-        self.run("delete from code where expires <= ?1", [now])?;
-        self.db()
+    /// Lets in the device that came with the code, unless its name was taken meanwhile. The code is
+    /// used up. Both at once: the door may close when it sees neither a code nor a device.
+    pub fn join(&self, code: &str, token: &str, now: i64) -> Result<Option<String>> {
+        let mut db = self.db();
+        let tx = db.transaction().map_err(fail)?;
+        tx.execute("delete from code where expires <= ?1", [now])
+            .map_err(fail)?;
+        let name = tx
             .query_row(
                 "delete from code where code = ?1 returning name",
                 [code],
-                |r| r.get(0),
+                |r| r.get::<_, String>(0),
             )
             .optional()
-            .map_err(fail)
+            .map_err(fail)?;
+        let mut added = 0;
+        if let Some(name) = &name {
+            added = tx
+                .execute(
+                    "insert or ignore into place (name, kind, token, added)
+                     values (?1, 'device', ?2, ?3)",
+                    params![name, token, now],
+                )
+                .map_err(fail)?;
+        }
+        tx.commit().map_err(fail)?;
+        Ok(name.filter(|_| added > 0))
     }
     pub fn sessions(&self, now: i64) -> Result<Vec<String>> {
         self.all("select token from session where expires > ?1", [now], |r| {

@@ -93,9 +93,11 @@ fn user(name: &str) -> Result<(u32, u32)> {
         .map(|u| (u.pw_uid, u.pw_gid))
         .ok_or_else(|| format!("The user {name} is missing. Install Trine again."))
 }
-/// Whether both users exist that parts of Trine run as.
+/// Whether the users exist that parts of Trine run as.
 pub fn users() -> Result {
-    user(system::WEB).and(user(system::PROXY)).map(drop)
+    [system::WEB, system::PROXY, trine_core::paths::DOOR]
+        .iter()
+        .try_for_each(|name| user(name).map(drop))
 }
 pub use system::{can_run, memory};
 /// The disk that `path` is on.

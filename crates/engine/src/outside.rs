@@ -74,7 +74,7 @@ impl Outside for Process {
             .args(["woken", &job])
             .env("TRINE_SOCKET", &self.socket)
             .env("TRINE_TOKEN_FILE", token)
-            .env_remove("TRINE_URL")
+            .env_remove("TRINE_KEY")
             .env_remove("TRINE_TOKEN")
             .stdin(Stdio::null())
             .stdout(Stdio::null())

@@ -245,7 +245,8 @@ impl Home {
     }
     /// What the owner gets to see when they ask for a secret or a token.
     fn told(&self, action: Action) -> String {
-        change(self.owner(propose(action))).told.expect("told")
+        let told = change(self.owner(propose(action))).told;
+        told.expect("told").text
     }
     fn wait_for(&self, app: &str, health: Health) {
         let start = Instant::now();

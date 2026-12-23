@@ -396,10 +396,9 @@ fn the_setup_code_works_once() {
     let old = crate::setup_code(&paths).unwrap();
     let code = crate::setup_code(&paths).unwrap();
     let set_up = |code: &str| {
-        home.agent(Request::SetUp {
-            code: code.into(),
-            password: "a long password".into(),
-        })
+        let password = "a long password".into();
+        let code = code.into();
+        home.ask("", Request::SetUp { code, password })
     };
     assert_eq!(error(set_up(&old)).0, Code::SignIn);
     let Reply::Token { token } = set_up(&code) else {

@@ -1,8 +1,7 @@
 //! `trine connect-agents`: finds the agents of whoever runs it, and adds Trine to each as an MCP
 //! server. Files that aren't Trine's own are never edited here.
 use crate::{
-    args::Args,
-    client::{Client, how_to_get_in, internal},
+    client::{Client, HOW_TO_BE_LET_IN, Home, internal, not_paired},
     commands::{Problem, Result, print},
     owner::{Owner, Terminal},
 };
@@ -77,16 +76,11 @@ const AGENTS: [Agent; 4] = [
     },
 ];
 
-pub fn connect(args: &Args) -> Result {
-    if Client::nobody().is_elsewhere() {
-        return Err(internal(
-            "This is for agents on the computer that Trine runs on. For this one, see \"Agents on another computer\" in docs/access.md.".into(),
-        )
-        .into());
-    }
+/// Those that are named, or all that are found. When there `must` be one, finding none is an error.
+pub fn connect(names: &[String], must: bool) -> Result {
     let path = search_path();
     let mut chosen = vec![];
-    for word in &args.words {
+    for word in names {
         let agent = AGENTS.iter().find(|a| a.id == word).ok_or_else(|| {
             Problem::Usage(format!(
                 "Trine doesn't know the agent \"{word}\". For another one that speaks MCP, add the command `trine mcp --as NAME` in its settings."
@@ -100,8 +94,12 @@ pub fn connect(args: &Args) -> Result {
         })?;
         chosen.push((agent, program));
     }
-    if args.words.is_empty() {
+    if names.is_empty() {
         chosen.extend(AGENTS.iter().filter_map(|a| Some((a, find(a.id, &path)?))));
+        if chosen.is_empty() && !must {
+            print("Found no agent here yet. Once there is one: trine connect-agents");
+            return Ok(ExitCode::SUCCESS);
+        }
         if chosen.is_empty() {
             return Err(internal(
                 "Found none of Claude Code, Codex, OpenCode and Pi for this user. Install one, or add the command `trine mcp --as NAME` to an agent of yours that speaks MCP.".into(),
@@ -109,11 +107,11 @@ pub fn connect(args: &Args) -> Result {
             .into());
         }
         if std::io::stdin().is_terminal() {
-            let names: Vec<_> = chosen.iter().map(|(a, _)| a.name).collect();
+            let found: Vec<_> = chosen.iter().map(|(a, _)| a.name).collect();
             let answer = Terminal::open()?.ask(&format!(
                 "Found {}. Give Trine's tools to {}? [Y/n] ",
-                names.join(", "),
-                if names.len() == 1 { "it" } else { "them" }
+                found.join(", "),
+                if found.len() == 1 { "it" } else { "them" }
             ))?;
             if !matches!(answer.trim(), "" | "y" | "Y" | "yes") {
                 return Err(internal(
@@ -123,7 +121,12 @@ pub fn connect(args: &Args) -> Result {
             }
         }
     }
-    let_in()?;
+    // Elsewhere, that it is paired is enough. That may still come: a cloud environment is set up
+    // before its key is there.
+    let home = Home::find()?;
+    if let Home::Here(_) = home {
+        let_in()?;
+    }
     let server = server()?;
     let mut failed = false;
     for (agent, program) in chosen {
@@ -135,7 +138,10 @@ pub fn connect(args: &Args) -> Result {
             }
         }
     }
-    print("Start your agents again, then ask one: How is my Trine server doing?");
+    print(&match home {
+        Home::Nowhere => not_paired().message,
+        _ => "Start your agents again, then ask one: How is my Trine server doing?".into(),
+    });
     Ok(if failed {
         ExitCode::FAILURE
     } else {
@@ -145,7 +151,7 @@ pub fn connect(args: &Args) -> Result {
 
 /// Has the owner let in what runs as this user, unless they did before.
 fn let_in() -> Result<()> {
-    let without_token = Client::nobody();
+    let without_token = Client::here()?;
     match without_token.send(Request::Status) {
         Ok(_) => return Ok(()),
         Err(e) if e.code == Code::SignIn => {}
@@ -153,8 +159,7 @@ fn let_in() -> Result<()> {
     }
     let mut terminal = Terminal::open().map_err(|_| {
         internal(format!(
-            "Agents of this user aren't let in yet, and only the owner can do that. {}",
-            how_to_get_in()
+            "Agents of this user aren't let in yet, and only the owner can do that. {HOW_TO_BE_LET_IN}"
         ))
     })?;
     terminal.say("What runs as this user may then use Trine as an agent: look after apps, and ask you for the rest.\n");

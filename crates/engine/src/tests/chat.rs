@@ -137,7 +137,7 @@ fn a_secret_is_shown_once_the_owner_allows_it_and_that_is_on_record() {
     assert_eq!(refused.0, Code::Invalid);
 
     let shown = change(in_chat(&home, asked.id, &allows));
-    let value = shown.told.clone().unwrap();
+    let value = shown.told.clone().unwrap().text;
     assert_eq!(home.told(show.clone()), value, "the owner sees the same");
     // Whoever looks at the change afterwards doesn't get it.
     let record = home.change(asked.id);
@@ -153,7 +153,10 @@ fn an_owner_in_the_dashboard_sees_what_an_agent_asked_for() {
     let home = set_up();
     let asked = waiting(&home, show("notes", "session"));
     let approved = change(home.owner(super::approve(asked.id, &[])));
-    assert_eq!(approved.told, Some(home.told(show("notes", "session"))));
+    assert_eq!(
+        approved.told.unwrap().text,
+        home.told(show("notes", "session"))
+    );
     assert_eq!(home.change(asked.id).told, None, "the agent doesn't");
 }
 #[test]

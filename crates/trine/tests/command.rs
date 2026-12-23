@@ -107,7 +107,7 @@ fn owner_commands_refuse_without_a_terminal() {
     for args in [
         &["approve", "7"][..],
         &["reject", "7", "--owner"],
-        &["add-agent", "me", "--owner"],
+        &["pair", "me", "--owner"],
         &["test-wake"],
         &["set-up"],
     ] {
@@ -159,38 +159,7 @@ fn the_owner_approves_with_a_password_and_types_what_is_asked() {
     assert!(!screen.contains("connect-agents"), "{screen}");
 }
 #[test]
-fn a_new_agent_token_is_saved_for_this_user_only() {
-    let (folder, socket) = engine(|ask| match ask["request"]["op"].as_str().unwrap() {
-        "sign_in" => json!({"reply": "token", "token": "owner"}),
-        "propose" => {
-            assert_eq!(ask["token"], "owner");
-            let add = json!({"do": "add_agent", "name": "claude"});
-            assert_eq!(ask["request"]["action"], add);
-            let mut added = change("done");
-            added["app"] = Value::Null;
-            added["told"] = "abc".into();
-            added
-        }
-        _ => json!({"reply": "done"}),
-    });
-    let add = || {
-        let mut command = trine(&socket, "");
-        command.args(["add-agent", "claude", "--owner", "--save"]);
-        command
-    };
-    let (exit, screen) = in_terminal(add(), &[("password: ", "x")]);
-    assert!(exit == 0 && !screen.contains("abc"), "{screen}");
-    let path = folder.0.join(".config/trine/token");
-    assert_eq!(fs::read_to_string(&path).unwrap(), "abc\n");
-    assert_eq!(
-        fs::metadata(path).unwrap().permissions().mode() & 0o777,
-        0o600
-    );
-    let (exit, screen) = in_terminal(add(), &[]);
-    assert!(exit == 1 && screen.contains("already"), "{screen}");
-}
-#[test]
-fn the_saved_token_is_for_another_computer_and_others_should_not_read_it() {
+fn whoever_isnt_let_in_learns_how() {
     let (folder, socket) = engine(|ask| {
         assert_eq!(
             (&ask["token"], &ask["agent"]),
@@ -198,74 +167,37 @@ fn the_saved_token_is_for_another_computer_and_others_should_not_read_it() {
         );
         json!({"reply": "error", "code": "sign_in", "message": "Who?"})
     });
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let url = format!("http://{}", listener.local_addr().unwrap());
-    thread::spawn(move || {
-        for stream in listener.incoming() {
-            let mut stream = stream.unwrap();
-            let mut ask = [0; 4096];
-            let n = stream.read(&mut ask).unwrap();
-            let ask = String::from_utf8_lossy(&ask[..n]).to_lowercase();
-            assert!(ask.contains("authorization: bearer from-file"), "{ask}");
-            let body = r#"{"reply":"error","code":"sign_in","message":"Who?"}"#;
-            let head = format!("Content-Length: {}\r\nConnection: close", body.len());
-            write!(stream, "HTTP/1.1 401 No\r\n{head}\r\n\r\n{body}").unwrap();
-        }
-    });
-    fs::create_dir_all(folder.0.join(".config/trine")).unwrap();
-    let file = folder.write(".config/trine/token", "from-file\n");
-    let here = || {
+    let run = |change: &dyn Fn(&mut Command)| {
         let mut command = trine(&socket, "");
         command
             .arg("status")
             .env_remove("CLAUDECODE")
             .env_remove("AI_AGENT");
-        command
+        change(&mut command);
+        let (exit, _, err) = said(command.output().unwrap());
+        assert_eq!(exit, 1);
+        err
     };
-    let run = || said(here().env("TRINE_URL", &url).output().unwrap()).2;
-    fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
-    let err = run();
-    assert!(err.contains("chmod 600"), "{err}");
-    assert!(err.contains("trine add-agent"), "{err}");
-    fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
-    assert!(!run().contains("chmod"));
-    let err = said(here().output().unwrap()).2;
+    let err = run(&|_| {});
     assert!(err.contains("trine connect-agents"), "{err}");
-}
-#[test]
-fn over_http_the_token_is_a_header() {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let url = format!("http://{}/", listener.local_addr().unwrap());
-    let server = thread::spawn(move || {
-        let mut stream = listener.accept().unwrap().0;
-        let mut ask = String::new();
-        while !ask.ends_with('}') {
-            let mut buffer = [0; 1024];
-            let n = stream.read(&mut buffer).unwrap();
-            ask.push_str(std::str::from_utf8(&buffer[..n]).unwrap());
-        }
-        let body = r#"{"reply":"error","code":"not_found","message":"There is no app x."}"#;
-        write!(
-            stream,
-            "HTTP/1.1 404 Not Found\r\nContent-Length: {}\r\n\r\n{body}",
-            body.len()
-        )
-        .unwrap();
-        ask
-    });
-    let mut command = trine(&PathBuf::from("/nowhere/x"), "secret-token");
-    let output = command.env("TRINE_URL", url).args(["app", "x"]).output();
-    assert_eq!(
-        said(output.unwrap()),
-        (1, "".into(), "There is no app x.\n".into())
-    );
-    let ask = server.join().unwrap();
-    assert!(ask.starts_with("POST /api HTTP/1.1"), "{ask}");
+
+    // On another computer.
+    let away = |c: &mut Command| drop(c.env_remove("TRINE_SOCKET"));
+    let err = run(&away);
     assert!(
-        ask.to_lowercase()
-            .contains("authorization: bearer secret-token")
+        err.contains("isn't paired") && err.contains("trine join CODE"),
+        "{err}"
     );
-    assert!(ask.ends_with(r#"{"op":"app","app":"x"}"#), "{ask}");
+    let short = "a1".repeat(30);
+    let err = run(&|c| {
+        away(c);
+        c.env("TRINE_KEY", &short);
+    });
+    assert!(err.contains("TRINE_KEY isn't the whole key"), "{err}");
+    fs::create_dir_all(folder.0.join(".config/trine")).unwrap();
+    let file = folder.write(".config/trine/key", &short);
+    let err = run(&away);
+    assert!(err.contains(&file) && err.contains("chmod 600"), "{err}");
 }
 
 #[test]

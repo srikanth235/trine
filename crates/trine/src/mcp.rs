@@ -4,9 +4,9 @@
 //! each request instead. Both work here: nothing is remembered between requests.
 use crate::{
     advice,
-    client::{Client, Result, unexpected},
+    client::{Client, Home, Result, unexpected},
     commands::{Way, next},
-    show, skill,
+    join, show, skill,
     tools::{TOOLS, Tool, invalid},
 };
 use serde_json::{Map, Value, json};
@@ -49,9 +49,13 @@ const FIXING: &str = include_str!("../../../skill/trine/references/fixing.md");
 static CALLS: LazyLock<Mutex<HashMap<String, bool>>> = LazyLock::new(Mutex::default);
 /// Whether the program that started this asks its user before `approve` runs.
 static ASKS: AtomicBool = AtomicBool::new(false);
+/// Whether the server is another computer, which this one has to be paired with.
+static AWAY: AtomicBool = AtomicBool::new(false);
 
 pub fn serve(asks: bool) -> Result<ExitCode> {
     ASKS.store(asks, Relaxed);
+    // What is wrong with a key is for the agent to read, when it calls a tool.
+    AWAY.store(!matches!(Home::find(), Ok(Home::Here(_))), Relaxed);
     // What was asked before the input ended is still answered.
     thread::scope(|scope| {
         // As bytes, because one line that isn't text is no reason to stop.
@@ -177,7 +181,7 @@ fn answer(id: Value, message: &Value) -> Value {
 }
 
 /// Those that aren't in the API.
-static MORE: LazyLock<[Tool; 3]> = LazyLock::new(|| {
+static MORE: LazyLock<[Tool; 4]> = LazyLock::new(|| {
     let file = &Tool::find("apply").expect("it is there").takes["file"];
     [
         Tool::extra(
@@ -198,12 +202,25 @@ static MORE: LazyLock<[Tool; 3]> = LazyLock::new(|| {
             json!({"id": {"type": "integer", "description": "The change's number"}}),
             "id",
         ),
+        Tool {
+            destructive: Some(false),
+            ..Tool::extra(
+                "join",
+                "Pairs this computer with the owner's server, so that you can use the other tools. Only when one says that it isn't paired, and with a code that the owner gives you.",
+                json!({"code": {"type": "string", "description": "It works once"}}),
+                "code",
+            )
+        },
     ]
 });
 fn tools() -> impl Iterator<Item = &'static Tool> {
-    let asks = ASKS.load(Relaxed);
+    let (asks, away) = (ASKS.load(Relaxed), AWAY.load(Relaxed));
     let all = TOOLS.iter().chain(MORE.iter());
-    all.filter(move |tool| asks || tool.name != "approve")
+    all.filter(move |tool| match tool.name.as_str() {
+        "approve" => asks,
+        "join" => away,
+        _ => true,
+    })
 }
 fn described(tool: &Tool) -> Value {
     let hints = match tool.destructive {
@@ -228,9 +245,17 @@ fn described(tool: &Tool) -> Value {
 /// The answer as data and as text.
 fn call(tool: &Tool, given: Map<String, Value>) -> Result<(Value, String)> {
     let given = tool.check(given)?;
+    match tool.name.as_str() {
+        "guide" => return guide(given["topic"].as_str()),
+        "join" => {
+            let name = join::join(given["code"].as_str().unwrap_or_default())?;
+            let text = format!("Paired. The server knows this computer as {name}. Go on.");
+            return Ok((json!({"name": name, "next": text}), text));
+        }
+        _ => {}
+    }
     let client = Client::agent()?;
     let request = match tool.name.as_str() {
-        "guide" => return guide(given["topic"].as_str()),
         "preview" => return preview(&client, given["file"].as_str().unwrap_or_default()),
         "wait" => {
             let id = given["id"].as_u64().unwrap_or_default();

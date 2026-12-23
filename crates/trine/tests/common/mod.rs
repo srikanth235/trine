@@ -43,7 +43,7 @@ impl Drop for Folder {
 pub fn trine(socket: &Path, token: &str) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_trine"));
     command
-        .env_remove("TRINE_URL")
+        .env_remove("TRINE_KEY")
         .env("HOME", socket.parent().unwrap())
         .env_remove("XDG_CONFIG_HOME")
         .env("TRINE_SOCKET", socket)
