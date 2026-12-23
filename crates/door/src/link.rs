@@ -246,7 +246,7 @@ async fn end_when_idle(way: Weak<Way>) {
 }
 
 async fn dial(key: &Key, hello: &Hello) -> Result<Open, Failure> {
-    let endpoint = builder(key.at.relay.as_ref()).bind().await;
+    let endpoint = builder(key.at.relay.as_ref(), 0).bind().await;
     let endpoint = endpoint.map_err(|e| away(format!("Can't use the network here: {e:#}")))?;
     let greeted = timeout(DIAL, async {
         let connection = loop {

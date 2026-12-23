@@ -4245,6 +4245,7 @@ dependencies = [
  "getrandom 0.4.4",
  "iroh",
  "iroh-relay",
+ "noq-proto",
  "rustls-native-certs",
  "serde",
  "serde_json",

@@ -1,6 +1,6 @@
 //! The engine, the door, a relay and a device, all on this computer.
-use super::{Key, Link};
-use iroh_relay::server::{RelayConfig, Server, ServerConfig};
+use super::{ALPN, Key, Link, builder};
+use iroh_relay::server::{ClientRateLimit, RelayConfig, Server, ServerConfig};
 use std::{
     collections::BTreeMap,
     io::{BufRead, BufReader, Read, Write},
@@ -11,7 +11,10 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use tokio::runtime::Runtime;
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    runtime::Runtime,
+};
 use trine_core::{
     api::{Action, Actor, Code, Envelope, Failure, Reply, Request},
     config::Config,
@@ -28,13 +31,20 @@ fn relay() -> &'static str {
             unsafe { std::env::remove_var(name) };
         }
         let runtime = Runtime::new().unwrap();
-        let mut config = ServerConfig::default();
-        config.relay = Some(RelayConfig::new((Ipv4Addr::LOCALHOST, 0)));
-        let server = runtime.block_on(Server::spawn(config)).unwrap();
-        let url = format!("http://{}", server.http_addr().unwrap());
+        let (server, url) = runtime.block_on(start_relay(None));
         (runtime, server, url)
     });
     url
+}
+async fn start_relay(bytes_a_second: Option<u32>) -> (Server, String) {
+    let mut relay = RelayConfig::new((Ipv4Addr::LOCALHOST, 0));
+    let limit = bytes_a_second.map(|n| ClientRateLimit::new(n.try_into().unwrap()));
+    relay.limits.client_rx = limit;
+    let mut config = ServerConfig::default();
+    config.relay = Some(relay);
+    let server = Server::spawn(config).await.unwrap();
+    let url = format!("http://{}", server.http_addr().unwrap());
+    (server, url)
 }
 struct Home {
     paths: Paths,
@@ -259,4 +269,51 @@ fn a_key_is_read_only_whole() {
     ] {
         assert!(wrong.parse::<Key>().is_err(), "{wrong}");
     }
+}
+/// The public relays pass on about 50 KB a second.
+#[test]
+fn a_question_gets_through_a_slow_relay_that_a_page_loads_over() {
+    relay();
+    Runtime::new().unwrap().block_on(async {
+        let (_server, url) = start_relay(Some(50_000)).await;
+        let url = url.parse().unwrap();
+        let end = async |alpns| {
+            let builder = builder(Some(&url), 8).clear_ip_transports().alpns(alpns);
+            let end = builder.bind().await.unwrap();
+            end.online().await;
+            end
+        };
+        let door = end(vec![ALPN.to_vec()]).await;
+        let (browser, agent) = (end(vec![]).await, end(vec![]).await);
+        let at = door.addr();
+        // It sends as many KB as it is asked for.
+        tokio::spawn(async move {
+            while let Some(incoming) = door.accept().await {
+                let device = incoming.await.unwrap();
+                tokio::spawn(async move {
+                    while let Ok((mut send, mut recv)) = device.accept_bi().await {
+                        let size = recv.read_u16().await.unwrap();
+                        let _ = send.write_all(&vec![0; usize::from(size) * 1000]).await;
+                    }
+                });
+            }
+        });
+        let get = async |device: &iroh::endpoint::Connection, size| {
+            let (mut send, recv) = device.open_bi().await.unwrap();
+            send.write_u16(size).await.unwrap();
+            recv
+        };
+        let page = browser.connect(at.clone(), ALPN).await.unwrap();
+        let mut page = get(&page, 5000).await;
+        tokio::spawn(async move { tokio::io::copy(&mut page, &mut tokio::io::sink()).await });
+        for _ in 0..3 {
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            let asked = Instant::now();
+            let device = agent.connect(at.clone(), ALPN).await.unwrap();
+            let answer = get(&device, 1).await.read_to_end(1000).await;
+            assert_eq!(answer.unwrap().len(), 1000);
+            let waited = asked.elapsed();
+            assert!(waited < Duration::from_secs(4), "{waited:?}");
+        }
+    });
 }

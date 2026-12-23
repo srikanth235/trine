@@ -11,12 +11,13 @@
 //! a request for the engine, or one browser connection to the web server.
 use iroh::{
     Endpoint, EndpointAddr, EndpointId, RelayMode, RelayUrl,
-    endpoint::{Builder, presets},
+    endpoint::{Builder, QuicTransportConfig, presets},
     tls::CaTlsConfig,
 };
+use noq_proto::congestion::Bbr3Config;
 use rustls_native_certs::load_native_certs;
 use serde::{Deserialize, Serialize};
-use std::{env, fmt, str::FromStr};
+use std::{env, fmt, str::FromStr, sync::Arc};
 use trine_core::api::{Code, Failure, Request};
 
 mod door;
@@ -127,8 +128,8 @@ impl From<Place> for EndpointAddr {
 }
 
 /// With a relay of the owner's own, nothing of anyone else's is used. Else iroh's makers have the
-/// relays, and the list of which one a box is at now.
-fn builder(relay: Option<&RelayUrl>) -> Builder {
+/// relays, and the list of which one a box is at now. The other end can have so many `streams` open.
+fn builder(relay: Option<&RelayUrl>, streams: u32) -> Builder {
     let builder = match relay {
         Some(url) => {
             let relays = RelayMode::custom([url.clone()]);
@@ -136,6 +137,13 @@ fn builder(relay: Option<&RelayUrl>) -> Builder {
         }
         None => Endpoint::builder(presets::N0),
     };
+    let transport = QuicTransportConfig::builder()
+        // It sends no faster than the way takes it. Else a page would fill a slow relay's queue, and
+        // an agent's question behind it would wait for the better part of a minute.
+        .congestion_controller_factory(Arc::new(Bbr3Config::default()))
+        .max_concurrent_bidi_streams(streams.into())
+        .max_concurrent_uni_streams(0u32.into());
+    let builder = builder.transport_config(transport.build());
     let proxy = ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"]
         .iter()
         .find_map(|name| env::var(name).ok()?.parse().ok());

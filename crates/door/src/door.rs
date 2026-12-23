@@ -4,7 +4,7 @@ use crate::{
 };
 use iroh::{
     Endpoint, SecretKey,
-    endpoint::{Connection, Incoming, QuicTransportConfig, RecvStream, SendStream},
+    endpoint::{Connection, Incoming, RecvStream, SendStream},
 };
 use sha2::{Digest, Sha256};
 use std::{
@@ -192,14 +192,9 @@ impl Door {
         }
     }
     async fn bind(&self, key: &SecretKey) -> Result<Endpoint, String> {
-        let streams = QuicTransportConfig::builder()
-            .max_concurrent_bidi_streams(STREAMS.into())
-            .max_concurrent_uni_streams(0u32.into())
-            .build();
-        builder(self.at.relay.as_ref())
+        builder(self.at.relay.as_ref(), STREAMS)
             .secret_key(key.clone())
             .alpns(vec![ALPN.to_vec()])
-            .transport_config(streams)
             .bind()
             .await
             .map_err(|e| format!("{e:#}"))
