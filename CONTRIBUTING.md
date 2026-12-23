@@ -12,6 +12,9 @@ cargo test
 (cd web && pnpm install && pnpm build) && node web/flows.mjs    # if you touched web/
 ```
 
+On a Mac, add `--workspace --exclude trine-guest --exclude trine-runner` to the `cargo` commands. The first
+runs inside the apps' machines, which are Linux there too. `packaging/macos/build.sh` builds both.
+
 `node web/flows.mjs` drives the dashboard in Chromium with Playwright. It needs `playwright` to be
 installed where Node finds it.
 

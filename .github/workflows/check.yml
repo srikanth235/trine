@@ -15,6 +15,9 @@ jobs:
       matrix:
         on: [ubuntu-24.04, ubuntu-24.04-arm, macos-15]
     runs-on: ${{ matrix.on }}
+    env:
+      # What runs inside the apps' machines is Linux, also on a Mac. The runner needs a hypervisor library.
+      PARTS: ${{ startsWith(matrix.on, 'macos') && '--workspace --exclude trine-guest --exclude trine-runner' || '' }}
     steps:
       - uses: actions/checkout@v4
       - uses: Swatinem/rust-cache@v2
@@ -26,8 +29,8 @@ jobs:
           brew install restic squashfs e2fsprogs
           echo "$(brew --prefix e2fsprogs)/sbin" >>"$GITHUB_PATH"
       - run: cargo fmt --check
-      - run: cargo clippy --locked --all-targets -- -D warnings
-      - run: cargo test --locked
+      - run: cargo clippy --locked $PARTS --all-targets -- -D warnings
+      - run: cargo test --locked --no-fail-fast $PARTS
   dashboard:
     runs-on: ubuntu-24.04
     steps:
