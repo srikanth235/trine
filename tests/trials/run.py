@@ -260,55 +260,16 @@ class Box:
         raise RuntimeError(f"The box didn't get healthy: {status['apps']}")
 
 
-# Keep approval out of unattended trials, even when the owner's prompt asks for it.
-MCP = {"command": str(BINARY), "args": ["mcp", "--as", "claude"]}
-
-
 def transport(env):
     if "TRINE_SOCKET" not in env:
         return {"XDG_CONFIG_HOME": env["XDG_CONFIG_HOME"], **LOCAL}
     return {k: env[k] for k in ("TRINE_SOCKET", "TRINE_TOKEN_FILE")}
 
 
-def claude_turn(agent_dir, env, words, model, web, resume, log):
-    """One message from the owner to the agent. Returns the session and what the agent did."""
-    web_tools = ["WebFetch", "WebSearch"] if web else []
-    server = {**MCP, "env": transport(env)}
-    config = json.dumps({"mcpServers": {"trine": server}})
-    command = ["claude", "-p", "--model", model, "--setting-sources", "project", "--strict-mcp-config",
-               "--mcp-config", config, "--permission-mode", "dontAsk", "--output-format", "stream-json",
-               "--verbose", "--max-turns", "40", "--tools", ",".join(["Read", *web_tools]),
-               "--allowedTools", "mcp__trine", "Read(./**)", *web_tools]
-    if resume:
-        command += ["--resume", resume]
-    try:
-        out = subprocess.run(command, input=words, cwd=agent_dir, env=env, text=True,
-                             capture_output=True, timeout=600)
-        stdout, stderr = out.stdout, out.stderr
-    except subprocess.TimeoutExpired as late:
-        stdout, stderr = (late.stdout or b"").decode(), "Ran out of time."
-    calls, errors, session, last = [], [], resume, f"(no answer) {stderr[-500:]}"
-    with open(log, "a") as transcript:
-        transcript.write(json.dumps({"owner": words}) + "\n" + stdout)
-    for line in stdout.splitlines():
-        if not line.startswith("{"):
-            continue
-        event = json.loads(line)
-        session = event.get("session_id", session)
-        if event.get("type") == "result":
-            last = event.get("result") or f"(ended: {event.get('subtype')})"
-            continue
-        message = event.get("message")
-        content = message.get("content") if isinstance(message, dict) else None
-        for block in content if isinstance(content, list) else []:
-            if block.get("type") == "tool_use":
-                given = block["input"]
-                what = next((given[k] for k in ("command", "file_path", "url", "query", "skill") if k in given), "")
-                calls.append((block["id"], f"{block['name']}: {what}"))
-            if block.get("type") == "tool_result" and block.get("is_error"):
-                errors.append((block["tool_use_id"], str(block.get("content"))[:300]))
-    named = dict(calls)
-    return session, [c for _, c in calls], [f"{named.get(i)} -> {e}" for i, e in errors], last
+def claude_turn(agent_dir, env, words, model, web, resume, log, *, api_key=None):
+    import claude
+    return claude.chat(agent_dir, env, BINARY, transport(env), words, model, web, resume, log,
+                       api_key=api_key)
 
 
 def trial_prompt(agent_dir, words, web, previous, *, lookup="web search"):
@@ -496,7 +457,9 @@ def main():
         given.parallel = 1
     import grok
     import opencode
-    turn = {"claude": claude_turn,
+    # The test engine and relay must not inherit the Claude credential.
+    key = os.environ.pop("ANTHROPIC_API_KEY", None) if given.agent == "claude" else None
+    turn = {"claude": partial(claude_turn, api_key=key),
             "grok": partial(cli_turn, chat=grok.chat, lookup="web search"),
             "opencode": partial(cli_turn, chat=opencode.chat, lookup="webfetch"),
             "codex": partial(codex_turn, interactive=given.interactive)}[given.agent]

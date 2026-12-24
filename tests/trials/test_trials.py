@@ -5,6 +5,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+import claude
 from grok import read_turn
 from jobs import check_operations, mail_proposal
 import opencode
@@ -20,6 +21,65 @@ def call(name, *, server="trine", error=False):
          "rawOutput": {"type": "MCP", "server_name": server,
                        "output": {"Error": "invalid"} if error else {"OkayOutput": "ok"}}},
     ]
+
+
+class ClaudeTurn(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.log = Path(folder.name) / "transcript.jsonl"
+
+    def stream(self, *tools, complete=True):
+        events = [{"type": "assistant", "message": {"content": [
+            {"type": "thinking", "thinking": "omit this"}]}}]
+        for index, (name, state) in enumerate(tools):
+            events.append({"type": "assistant", "message": {"content": [
+                {"type": "tool_use", "id": str(index), "name": name}]}})
+            if state != "missing":
+                events.append({"type": "user", "message": {"content": [
+                    {"type": "tool_result", "tool_use_id": str(index), "is_error": state == "error",
+                     "content": "private tool result"}]}})
+        events.append({"type": "result", "subtype": "success", "is_error": not complete,
+                       "session_id": "thread", "result": "Done." if complete else "private error"})
+        return "\n".join(map(json.dumps, events))
+
+    def test_needs_a_result_from_the_box(self):
+        for tool in [("mcp__trine__guide", "ok"), ("mcp__other__status", "ok"),
+                     ("mcp__trine__status", "error"), ("mcp__trine__status", "missing")]:
+            with self.subTest(tool=tool), self.assertRaises(RuntimeError):
+                claude.read_turn(self.stream(tool), self.log)
+        events = self.stream(("mcp__trine__preview", "error"), ("mcp__trine__status", "ok"))
+        self.assertEqual(claude.read_turn(events, self.log),
+                         ("thread", ["trine.preview", "trine.status"], ["trine.preview"], "Done."))
+        self.assertNotIn("omit this", self.log.read_text())
+        self.assertNotIn("private tool result", self.log.read_text())
+
+    def test_failed_cli_or_failed_result_never_counts_as_success(self):
+        tool = ("mcp__trine__status", "ok")
+        for output, code in [("", 1), (self.stream(tool), 1), (self.stream(tool, complete=False), 0)]:
+            with self.assertRaisesRegex(RuntimeError, "did not finish"):
+                claude.read_turn(output, self.log, code)
+        self.assertNotIn("private error", self.log.read_text())
+
+    @patch("claude.subprocess.run")
+    def test_only_the_client_receives_the_api_key(self, run):
+        run.return_value.returncode = 0
+        run.return_value.stdout = self.stream(("mcp__trine__status", "ok")).replace("Done.", "test-only-credential")
+        settings = {"XDG_CONFIG_HOME": "/temporary-device"}
+        env = {}
+        claude.chat(self.log.parent, env, "/bin/trine", settings, "Status?", "sonnet", False,
+                    "thread", self.log, api_key="test-only-credential")
+        args = run.call_args.args[0]
+        self.assertIn("--strict-mcp-config", args)
+        self.assertIn("--bare", args)
+        self.assertEqual(args[args.index("--resume") + 1], "thread")
+        server = json.loads(args[args.index("--mcp-config") + 1])["mcpServers"]["trine"]
+        self.assertEqual(server["args"], ["mcp", "--as", "claude"])
+        self.assertEqual(server["env"], {**settings, "ANTHROPIC_API_KEY": ""})
+        self.assertEqual(run.call_args.kwargs["env"]["ANTHROPIC_API_KEY"], "test-only-credential")
+        self.assertNotIn("ANTHROPIC_API_KEY", env)
+        self.assertNotIn("test-only-credential", str(args) + self.log.read_text())
+        self.assertIn("[redacted]", self.log.read_text())
 
 
 class GrokTurn(unittest.TestCase):
@@ -115,6 +175,13 @@ class TestOwner(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             check_operations("plan-maintenance", [backup])
 
+    def test_an_install_or_recovery_must_act_on_the_requested_app(self):
+        for job, action, app in [("install-catalog", "apply", "vaultwarden"),
+                                 ("fix-damaged", "restore", "mealie"), ("keep-data", "remove", "mealie")]:
+            change = {"action": {"do": action}, "state": "done", "app": app}
+            check_operations(job, [change])
+            with self.assertRaises(RuntimeError):
+                check_operations(job, [{**change, "app": "another"}])
 
     def test_mail_requires_one_password_and_the_requested_route_and_configuration(self):
         file = """

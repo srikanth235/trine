@@ -59,6 +59,7 @@ python3 tests/trials/run.py --agent codex --paired plan-home check-updates check
 python3 tests/trials/run.py --agent codex --paired backup-now watch-backups test-recovery plan-maintenance patch-window
 python3 tests/trials/run.py --agent codex --paired --interactive keep-data
 python3 tests/trials/run.py --agent codex --paired --interactive fix-damaged
+python3 tests/trials/run.py --agent claude --model sonnet --paired status-ok watch-backups
 python3 tests/trials/run.py --agent grok --paired status-ok fix-oom
 opencode models
 python3 tests/trials/run.py --agent opencode --model openai/MODEL --paired status-ok fix-oom
@@ -75,6 +76,23 @@ Unattended `codex exec` can refuse destructive tools before Trine sees a request
 same conversation. With Grok or OpenCode, `--interactive` lets the test owner clarify a
 request after the scripted messages. Press Enter without typing a message to finish the job.
 
+Claude Code can use its own sign-in or a temporary Anthropic API key. For the latter, use
+a current CLI with `--bare` support. In Bash, run this block and paste the key at the hidden
+prompt. The subshell forgets the key when the test ends. API calls can incur charges.
+
+```bash
+(
+  read -rsp 'Anthropic API key: ' key
+  printf '\n'
+  test -n "$key" || exit 1
+  ANTHROPIC_API_KEY="$key" python3 tests/trials/run.py --agent claude --model sonnet --paired status-ok
+)
+```
+
+The runner passes the key to Claude Code alone. It uses the same session for a follow-up
+after the test owner makes a decision. The transcript records tool names, failures, the answer
+and reported cost. A local guide lookup alone cannot establish that the client reached Trine.
+
 For OpenCode 2, replace `openai/MODEL` with a signed-in provider and model from `opencode models`.
 The runner starts a standalone server with a temporary configuration, denies general tools and
 enables `webfetch` only for jobs that consult public documentation. Direct fetches avoid the
@@ -85,7 +103,7 @@ the runner registers Trine with `trine connect-agents grok` in a disposable home
 It trusts only the generated project. Use a profile without other MCP servers. Grok
 can retain sessions in its own history even with cross-session memory disabled. The trial
 checks the tool results because a Grok turn can finish without connecting to Trine. Run
-`python3 -B tests/trials/test_trials.py` to check both event parsers and the test owner's mail
+`python3 -B tests/trials/test_trials.py` to check the event parsers and the test owner's mail
 approval without a login. The approval check reads the proposed app file using Python 3.11 or newer.
 
 The model never gets Trine's `approve` tool in these trials. The test owner

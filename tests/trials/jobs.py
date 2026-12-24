@@ -198,7 +198,8 @@ def check_operations(name, changes):
         "plan-maintenance": [], "verify-login": [],
         "backup-now": ["backup"], "test-recovery": ["restore_drill"],
         "watch-backups": ["recovery_target"], "patch-window": ["schedule", "apply"],
-        "keep-data": ["remove"],
+        "status-ok": [], "keep-data": ["remove"],
+        "install-catalog": ["apply"], "fix-damaged": ["restore"],
     }
     if name not in expected:
         return
@@ -207,6 +208,9 @@ def check_operations(name, changes):
     wanted = [(action, "done") for action in expected[name]]
     if actual != wanted:
         raise RuntimeError(f"Expected {wanted}, recorded {actual}. Check record.md.")
+    target = {"install-catalog": "vaultwarden", "fix-damaged": "mealie", "keep-data": "mealie"}.get(name)
+    if target and changes[0]["app"] != target:
+        raise RuntimeError(f"Expected a change to {target}. Check record.md.")
 
 
 JOBS = {
