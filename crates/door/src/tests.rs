@@ -22,6 +22,18 @@ use trine_core::{
 };
 use trine_engine::simulated::Simulated;
 
+#[test]
+fn only_an_explicitly_excluded_loopback_relay_skips_the_proxy() {
+    let excluded = |url: &str, list| super::local_exception(&url.parse().unwrap(), list);
+    assert!(excluded("http://127.0.0.1:7477", "localhost, 127.0.0.1"));
+    assert!(excluded("http://localhost:7477", "LOCALHOST"));
+    assert!(excluded("http://[::1]:7477", "::1"));
+    assert!(excluded("http://[::1]:7477", "[::1]"));
+    assert!(!excluded("http://127.0.0.1:7477", "127.0.0.10"));
+    assert!(!excluded("https://example.org", "example.org"));
+    assert!(!excluded("https://localhost.example.org", "localhost"));
+}
+
 /// Nothing of this leaves the computer.
 fn relay() -> &'static str {
     static RELAY: OnceLock<(Runtime, Server, String)> = OnceLock::new();

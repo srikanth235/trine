@@ -127,6 +127,26 @@ impl From<Place> for EndpointAddr {
     }
 }
 
+/// A proxy on another machine can't reach a relay on this computer's loopback interface.
+/// Match explicit loopback entries only. Keep the proxy for other relays.
+fn local_exception(relay: &RelayUrl, exceptions: &str) -> bool {
+    let Some(host) = relay.host_str() else {
+        return false;
+    };
+    let host = host.trim_matches(['[', ']']);
+    let local = host == "localhost"
+        || host
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback());
+    local
+        && exceptions.split(',').any(|entry| {
+            entry
+                .trim()
+                .trim_matches(['[', ']'])
+                .eq_ignore_ascii_case(host)
+        })
+}
+
 /// With a relay of the owner's own, nothing of anyone else's is used. Else iroh's makers have the
 /// relays, and the list of which one a box is at now. The other end can have so many `streams` open.
 fn builder(relay: Option<&RelayUrl>, streams: u32) -> Builder {
@@ -151,10 +171,20 @@ fn builder(relay: Option<&RelayUrl>, streams: u32) -> Builder {
         // Nothing else leads out of such a network. The proxy may look inside, with a certificate
         // that the system knows. The system's own list can miss some of the usual ones, as in a
         // container.
-        Some(url) => builder
-            .proxy_url(url)
-            .clear_ip_transports()
-            .ca_tls_config(CaTlsConfig::embedded().with_extra_roots(load_native_certs().certs)),
+        Some(url) => {
+            let builder = builder
+                .clear_ip_transports()
+                .ca_tls_config(CaTlsConfig::embedded().with_extra_roots(load_native_certs().certs));
+            if relay.is_some_and(|relay| {
+                ["NO_PROXY", "no_proxy"]
+                    .iter()
+                    .any(|name| env::var(name).is_ok_and(|list| local_exception(relay, &list)))
+            }) {
+                builder
+            } else {
+                builder.proxy_url(url)
+            }
+        }
         None => builder,
     }
 }
