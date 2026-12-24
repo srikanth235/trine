@@ -48,8 +48,10 @@ A rejected change ends that request.
 [Browser flows](../web/flows.mjs) compare the operations and fields they exercise with the
 advertised MCP tools. [Scripted journeys](../tests/trials/mcp.py) drive the real MCP process
 against simulated servers and verify outcomes, including recovery through restic. The
-[pairing tests](../crates/trine/tests/paired.rs) run a local relay. [Model trials](../tests/trials/run.py)
-check how a specific agent uses the tools. [App checks](../apps/checks) cover the actual images.
+[pairing tests](../crates/trine/tests/paired.rs) run a local relay. The
+[Codex client test](../tests/trials/codex.py) checks MCP registration and execution. Use
+[signed-in trials](../CONTRIBUTING.md#agent-trials) to check the model's own choices, including
+owner prompts and paired access. [App checks](../apps/checks) cover the actual images.
 Each answers a different question.
 
 ## Proposed next steps

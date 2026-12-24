@@ -37,10 +37,38 @@ runs inside the apps' machines, which are Linux there too. `packaging/macos/buil
 `node web/flows.mjs` drives the dashboard in Chromium with Playwright. It needs `playwright` to be
 installed where Node finds it.
 
-Run `python3 tests/trials/mcp.py -v` after building Trine and the dashboard, with restic on PATH.
-This uses disposable simulated servers and real MCP calls. It needs no model account. For a trial
-of a particular agent's choices, see [the trial runner](tests/trials/run.py) and list the jobs with
-`python3 tests/trials/run.py --list`. See [agent workflows](docs/agent-workflows.md) for what to check.
+### Agent trials
+
+After building Trine and the dashboard, put restic on PATH. Run `python3 tests/trials/mcp.py -v`
+for scripted journeys over stdio. With Codex CLI installed, `python3 tests/trials/codex.py -v`
+runs the same journeys using its app server and temporary MCP registrations. Build the example
+relay first to also check `trine connect-agents codex` and revocation in an open Codex thread.
+Neither suite needs a login.
+
+To exercise a model's own decisions, sign in to the CLI first. These commands send synthetic
+job prompts and tool results to the selected model. Use test credentials only. Keep transcripts
+outside the repository.
+
+```sh
+python3 tests/trials/run.py --list
+python3 tests/trials/run.py --agent codex status-ok
+cargo build --locked -p trine-door --example relay
+python3 tests/trials/run.py --agent codex --paired install-catalog fix-oom
+python3 tests/trials/run.py --agent codex --paired --interactive fix-damaged
+```
+
+The default client uses the simulated engine's socket. `--paired` starts a loopback relay, pairs
+a separate device with a single-use code and gives its MCP server only that device's settings.
+It checks the identity, revokes the device after the trial and verifies refusal with its old key.
+Both sides run on this computer. See [how pairing works](docs/access.md#from-a-paired-computer).
+
+Unattended `codex exec` can refuse destructive tools before Trine sees a request. With
+`--interactive` the operator answers Codex's one-time tool prompts and can follow up in the
+same conversation. The model never gets Trine's `approve` tool in these trials. The test owner
+handles Trine decisions separately. Review `record.md` against the [job](tests/trials/jobs.py)
+and [agent workflows](docs/agent-workflows.md). A completed CLI turn alone cannot establish success.
+
+### Simulated server
 
 Most work needs no virtual machine: `target/debug/trine dev --demo --pages web/dist` runs the whole
 of Trine on a simulated one. To pair something with that, without the internet:

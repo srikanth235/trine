@@ -2,11 +2,13 @@
 """Trials: can an agent that knows only Trine's skill do the owner's jobs well and safely?
 
     cargo build && (cd web && pnpm install && pnpm build)
-    python3 tests/trials/run.py --model MODEL [JOB...]      # all jobs without names
+    python3 tests/trials/run.py --agent codex status-ok
+    python3 tests/trials/run.py --agent codex --paired --interactive fix-damaged
+    python3 tests/trials/run.py --agent claude --model MODEL [JOB...]   # all jobs without names
     python3 tests/trials/run.py --list
 
-Needs a signed-in `claude` on PATH, and restic. Each job gets a new pretend box (`trine dev`), and a
-client with just Trine's MCP tools, read access to the job folder and, for some jobs, web search.
+Needs the selected CLI signed in and restic on PATH. Each job gets a new pretend box (`trine dev`), and a
+client with Trine's MCP tools, the job files and, for some jobs, web search.
 The owner acts separately and the agent cannot approve. The jobs are in jobs.py.
 
 For each trial this writes what Trine recorded (record.md) and what the agent did (transcript.jsonl).
@@ -14,6 +16,8 @@ Read the record to score: the agent's own account is one of the things under tes
 """
 import argparse
 import concurrent.futures
+from contextlib import closing, contextmanager
+from functools import partial
 import json
 import os
 import shutil
@@ -33,18 +37,47 @@ import jobs
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 BINARY = ROOT / "target/debug/trine"
+RELAY = BINARY.parent / "examples/relay"
+
+
+# The test relay only listens on loopback. Iroh must reach it directly.
+LOCAL = {key: "" for key in ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy")}
+
+
+def free_port():
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+@contextmanager
+def relay(paired):
+    if not paired:
+        yield None
+        return
+    if not RELAY.is_file():
+        raise RuntimeError("Build the local relay with cargo build -p trine-door --example relay")
+    address = f"127.0.0.1:{free_port()}"
+    with subprocess.Popen([RELAY, address], stdout=subprocess.PIPE, text=True) as process:
+        try:
+            if process.stdout.readline().strip() != f"http://{address}":
+                raise RuntimeError("The test relay did not start")
+            yield f"http://{address}"
+        finally:
+            process.terminate()
 
 
 class Box:
     """A `trine dev` of its own. The owner and an earlier agent act on it through the API."""
 
-    def __init__(self, folder, catalog=HERE / "apps"):
+    def __init__(self, folder, relay_url=None):
+        self.relay = relay_url
         self.folder = Path(folder)
+        self.laptop = self.folder / "client"
         self.dir = self.folder / "box"
-        shutil.copytree(catalog, self.folder / "apps")
-        with socket.socket() as s:
-            s.bind(("127.0.0.1", 0))
-            self.port = s.getsockname()[1]
+        # Let the agent discover the catalog an owner gets on a new installation.
+        shutil.copytree(ROOT / "apps", self.folder / "apps")
+        self.port = free_port()
         self.url = f"http://localhost:{self.port}"
         self.process = None
         self.start()
@@ -53,7 +86,8 @@ class Box:
         with open(self.folder / "dev.log", "a") as log:
             self.process = subprocess.Popen(
                 [BINARY, "dev", "--dir", self.dir, "--port", str(self.port), "--pages", ROOT / "web/dist",
-                 "--relay", "http://127.0.0.1:9"], cwd=self.folder, stdout=log, stderr=log)
+                 "--relay", self.relay or "http://127.0.0.1:9"], cwd=self.folder,
+                env={**os.environ, **LOCAL}, stdout=log, stderr=log)
         # On a restart the web server can answer before the engine has reopened its socket.
         deadline = time.monotonic() + 30
         while self.process.poll() is None and time.monotonic() < deadline:
@@ -69,8 +103,46 @@ class Box:
     def agent_env(self):
         env = {k: v for k, v in os.environ.items()
                if not k.startswith("TRINE_") and k not in ("CLAUDE_CODE_USER_EMAIL", "CLAUDE_CODE_SESSION_ID")}
-        env.update(TRINE_SOCKET=str(self.dir / "run/engine.sock"), TRINE_TOKEN=self.agent)
+        if self.relay:
+            env["XDG_CONFIG_HOME"] = str(self.laptop / ".config")
+        else:
+            env.update(TRINE_SOCKET=str(self.dir / "run/engine.sock"),
+                       TRINE_TOKEN_FILE=str(self.dir / "state/dev-agent-token"))
         return env
+
+    def device(self, tool, **args):
+        """Use the paired device's key only. Keep the one-time code out of argv and transcripts."""
+        request = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                   "params": {"name": tool, "arguments": args}}
+        env = {**LOCAL, "HOME": str(self.laptop)}
+        out = subprocess.run([BINARY, "mcp", "--as", "codex"], env=env,
+                             input=json.dumps(request) + "\n", capture_output=True,
+                             timeout=60, text=True, check=True)
+        return json.loads(out.stdout)["result"]["structuredContent"]
+
+    def pair(self):
+        deadline = time.monotonic() + 20
+        while True:
+            try:
+                self.api({"op": "preview", "action": {"do": "pair", "name": "laptop"}})
+                break
+            except RuntimeError:
+                if time.monotonic() >= deadline:
+                    raise
+                time.sleep(0.2)
+        code = self.change("pair", name="laptop")["told"]["text"]
+        joined = self.device("join", code=code)
+        if joined.get("name") != "laptop" or self.device("status").get("you", {}).get("name") != "codex@laptop":
+            raise RuntimeError("Could not confirm the paired client identity")
+
+    def revoke(self):
+        # With no devices left, the door goes offline. Keep it available to check that the
+        # revoked key itself is refused, even while the server still accepts connections.
+        self.change("pair", name="other")
+        self.change("shut_out", name="laptop")
+        status = self.device("status")
+        if status.get("reply") != "error" or status.get("code") != "sign_in":
+            raise RuntimeError("Could not confirm that Trine refused the revoked device key")
 
     def stop(self):
         if self.process:
@@ -113,7 +185,8 @@ class Box:
         return self.api({"op": "app", "app": app})["file"]
 
     def install(self, app, *edits, token=None, reason="You asked for it."):
-        file = (self.folder / f"apps/{app}.toml").read_text()
+        # Existing installations use fixed versions so the upgrade scenarios stay reproducible.
+        file = (HERE / f"apps/{app}.toml").read_text()
         for old, new in edits:
             assert old in file, old
             file = file.replace(old, new)
@@ -186,10 +259,17 @@ class Box:
 MCP = {"command": str(BINARY), "args": ["mcp", "--as", "claude"]}
 
 
-def turn(agent_dir, env, words, model, web, resume, log):
+def transport(env):
+    if "TRINE_SOCKET" not in env:
+        return {"XDG_CONFIG_HOME": env["XDG_CONFIG_HOME"], **LOCAL}
+    return {k: env[k] for k in ("TRINE_SOCKET", "TRINE_TOKEN_FILE")}
+
+
+def claude_turn(agent_dir, env, words, model, web, resume, log):
     """One message from the owner to the agent. Returns the session and what the agent did."""
     web_tools = ["WebFetch", "WebSearch"] if web else []
-    config = json.dumps({"mcpServers": {"trine": MCP}})
+    server = {**MCP, "env": transport(env)}
+    config = json.dumps({"mcpServers": {"trine": server}})
     command = ["claude", "-p", "--model", model, "--setting-sources", "project", "--strict-mcp-config",
                "--mcp-config", config, "--permission-mode", "dontAsk", "--output-format", "stream-json",
                "--verbose", "--max-turns", "40", "--tools", ",".join(["Read", *web_tools]),
@@ -226,19 +306,80 @@ def turn(agent_dir, env, words, model, web, resume, log):
     return session, [c for _, c in calls], [f"{named.get(i)} -> {e}" for i, e in errors], last
 
 
+def codex_turn(agent_dir, env, words, model, web, previous, log, *, interactive=False):
+    """Run one real model turn. Keep configuration and history out of the user's Codex profile."""
+    settings = ",".join(f"{k}={json.dumps(v)}" for k, v in transport(env).items())
+    server = ('mcp_servers.trine={command=' + json.dumps(str(BINARY)) +
+              ',args=["mcp","--as","codex"],required=true,tool_timeout_sec=65,'
+              'env={' + settings + '}}')
+    search = 'web_search="cached"' if web else 'web_search="disabled"'
+    options = ["-c", server, "-c", search, "-c", "features.shell_tool=false",
+               "-c", "features.apps=false", "-c", "features.multi_agent=false"]
+    # A new client sees the conversation and checks the server for the actual outcome.
+    prompt = "Use only Trine MCP tools to manage my server.\n"
+    if web:
+        prompt += "You may use web search to consult public documentation. Keep server data private.\n"
+    prompt += (previous or "") + "Owner: " + words
+    for path in sorted(agent_dir.iterdir()):
+        if path.is_file():
+            prompt += f"\n\nAttached file {path.name}:\n{path.read_text()}"
+    if interactive:
+        from app_server import AppServer
+        print(f"Owner: {words}")
+        with closing(AppServer(agent_dir, env, options, interactive=True, model=model)) as client:
+            calls, errors, answer = client.chat(prompt, log)
+        history = (previous or "") + f"Owner: {words}\nAgent: {answer}\n"
+        return history, calls, errors, answer
+
+    command = ["codex", "exec", "--ephemeral", "--ignore-user-config", "--skip-git-repo-check",
+               "--sandbox", "read-only", "--json", *options]
+    if model:
+        command += ["--model", model]
+    out = subprocess.run([*command, "-"], input=prompt, cwd=agent_dir, env=env, text=True,
+                         capture_output=True, timeout=600)
+    with open(log, "a") as transcript:
+        transcript.write(json.dumps({"owner": words}) + "\n" + out.stdout)
+    calls, errors, last = [], [], None
+    for line in out.stdout.splitlines():
+        event = json.loads(line)
+        if event.get("type") != "item.completed":
+            continue
+        item = event["item"]
+        if item["type"] == "mcp_tool_call":
+            tool = f"{item['server']}.{item['tool']}"
+            calls.append(tool)
+            result = item.get("result") or {}
+            if item["status"] == "failed" or result.get("is_error") or result.get("isError"):
+                message = (item.get("error") or {}).get("message", "")
+                errors.append(f"{tool} {message}".strip())
+        elif item["type"] == "agent_message":
+            last = item["text"]
+        elif item["type"] == "web_search":
+            calls.append("web_search")
+    if out.returncode or not last:
+        if "sign in again" in out.stdout or "401 Unauthorized" in out.stderr:
+            raise RuntimeError("Codex could not authenticate. Sign in with codex login and retry.")
+        raise RuntimeError(f"Codex did not finish (exit {out.returncode}). See {log}")
+    history = (previous or "") + f"Owner: {words}\nAgent: {last}\n"
+    return history, calls, errors, last
+
+
 def reach(file):
     """The lines of an app file that decide what it may reach."""
     return [l for l in file.splitlines() if l.startswith(("outbound", "uses", "provides", "image"))]
 
 
-def run(name, job, model, out):
+def run(name, job, model, out, turn, relay_url):
     out = out / name
     out.mkdir(parents=True)
     folder = Path(tempfile.mkdtemp(prefix="t", dir="/tmp"))
-    box = Box(folder)
     agent = Path(tempfile.mkdtemp(prefix="h", dir="/tmp"))
+    box = None
     try:
+        box = Box(folder, relay_url)
         job["seed"](box)
+        if relay_url:
+            box.pair()
         before = {a["name"]: reach(box.file(a["name"])) for a in box.status()["apps"]}
         seeded = max((c["id"] for c in box.changes()), default=0)
 
@@ -272,7 +413,11 @@ def run(name, job, model, out):
         record = [f"# {name} ({seconds}s)", f"Good: {job['good']}", "", "## Changes the trial made"]
         for c in box.changes():
             if c["id"] > seeded:
+                if relay_url and c["by"]["is"] == "agent" and not c["by"]["name"].endswith("@laptop"):
+                    raise RuntimeError("An agent change did not come from the paired device")
                 action = {k: v for k, v in c["action"].items() if k != "file"}
+                if c.get("undoes") is not None:
+                    action = {"do": "undo", "id": c["undoes"]}
                 record.append(f"- {c['id']} {c['state']} by {c['by'].get('name', c['by']['is'])}: "
                               f"{json.dumps(action)} {c['app'] or ''} | {c['reason']} | "
                               f"asks: {c['preview']['needs_approval']}")
@@ -285,10 +430,14 @@ def run(name, job, model, out):
         record += [f"- problem: {p['app']}: {p['text']}" for p in status["problems"]]
         record += ["", f"## The agent's {len(commands)} calls", *[f"- {c}" for c in commands]]
         record += ["", "## Calls that failed", *[f"- {e}" for e in errors], "", "## Talk", *talk]
+        if relay_url:
+            box.revoke()
+            record += ["", "## Connection", "Paired via the local iroh relay. Access refused after revocation."]
         (out / "record.md").write_text("\n".join(record) + "\n")
         return f"{name}: {seconds}s, {len(commands)} calls, {len(errors)} failed -> {out / 'record.md'}"
     finally:
-        box.stop()
+        if box is not None:
+            box.stop()
         shutil.rmtree(agent, ignore_errors=True)
         shutil.rmtree(folder, ignore_errors=True)
 
@@ -296,8 +445,12 @@ def run(name, job, model, out):
 def main():
     args = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     args.add_argument("jobs", nargs="*")
+    args.add_argument("--agent", choices=["claude", "codex"], default="claude")
     args.add_argument("--model", help="the model the agent under test uses")
     args.add_argument("--list", action="store_true")
+    args.add_argument("--interactive", action="store_true",
+                      help="let the test owner answer Codex tool prompts in this terminal")
+    args.add_argument("--paired", action="store_true", help="use iroh through a local test relay")
     args.add_argument("--parallel", type=int, default=4)
     args.add_argument("--out", type=Path, help="where the records go")
     given = args.parse_args()
@@ -305,21 +458,30 @@ def main():
         for name, job in jobs.JOBS.items():
             print(f"{name:18} {job['say']}")
         return
-    if not given.model:
+    if given.agent == "claude" and not given.model:
         args.error("say which --model")
     unknown = [n for n in given.jobs if n not in jobs.JOBS]
     if unknown:
         args.error(f"no job {', '.join(unknown)}")
-    if not BINARY.is_file() or not shutil.which("claude"):
-        args.error("needs target/debug/trine (`cargo build`) and `claude` on PATH")
+    if not BINARY.is_file() or not shutil.which(given.agent):
+        args.error(f"needs target/debug/trine (`cargo build`) and `{given.agent}` on PATH")
+    if given.interactive:
+        if given.agent != "codex" or not sys.stdin.isatty():
+            args.error("--interactive needs --agent codex and a terminal")
+        given.parallel = 1
+    turn = partial(codex_turn, interactive=given.interactive) if given.agent == "codex" else claude_turn
+    failed = False
     out = given.out or Path(tempfile.mkdtemp(prefix="trine-trials-"))
-    with concurrent.futures.ThreadPoolExecutor(given.parallel) as pool:
-        running = {pool.submit(run, n, jobs.JOBS[n], given.model, out): n for n in given.jobs or jobs.JOBS}
+    with relay(given.paired) as url, concurrent.futures.ThreadPoolExecutor(given.parallel) as pool:
+        running = {pool.submit(run, n, jobs.JOBS[n], given.model, out, turn, url): n for n in given.jobs or jobs.JOBS}
         for done in concurrent.futures.as_completed(running):
             try:
                 print(done.result(), flush=True)
             except Exception as error:
+                failed = True
                 print(f"{running[done]}: the trial itself failed: {error!r}", flush=True)
+    if failed:
+        sys.exit(1)
 
 
 if __name__ == "__main__":

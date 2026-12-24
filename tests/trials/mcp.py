@@ -16,7 +16,7 @@ import unittest
 
 sys.dont_write_bytecode = True
 import jobs
-from run import Box, HERE, MCP, ROOT
+from run import Box, HERE, MCP
 
 
 class Journey(unittest.TestCase):
@@ -24,9 +24,9 @@ class Journey(unittest.TestCase):
         self.home = self.server()
 
     def server(self):
-        folder = tempfile.TemporaryDirectory()
+        folder = tempfile.TemporaryDirectory(dir="/tmp")
         self.addCleanup(folder.cleanup)
-        box = Box(folder.name, ROOT / "apps")
+        box = Box(folder.name)
         self.addCleanup(box.stop)
         return box
 

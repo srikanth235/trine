@@ -34,14 +34,21 @@ less, so a page can still make it open another app's pages, though not see them.
 
 ## From a paired computer
 
-On the server, or in the dashboard under Agents:
+Ask a connected agent to pair a laptop, use Agents in the dashboard, or run
+`trine pair laptop --owner` on the server. Approve the new device and run the command Trine
+gives you on the laptop. With Trine already installed, that command is `trine join CODE`. A
+code works once for ten minutes. The command offers to register Trine with the agents it finds.
+To connect just Codex later, run `trine connect-agents codex` on that laptop. An agent with
+Trine's `join` tool can also redeem the code.
 
-```sh
-trine pair laptop --owner
-```
+**For Codex and other agents**, start a fresh conversation and ask which Trine server and
+identity they see in `status`. A paired Codex client should see `codex@laptop`. Codex starts
+`trine mcp --as codex` locally and speaks MCP over standard input and output. Trine reads the
+device key, connects through iroh to `trine door` on the server and sends requests to the
+engine. The engine checks the device on every request. For the client on the server itself,
+Trine uses a local Unix socket.
 
-This gives you a code and the command to run on the laptop. The code works once, for ten minutes. Then, on
-the laptop:
+**For a browser**, run this on the paired laptop:
 
 ```sh
 trine connect
