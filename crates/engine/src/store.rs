@@ -14,7 +14,7 @@ use std::{
     time::Duration,
 };
 use trine_core::{
-    api::{Actor, Change, Place, PlaceKind, State, Step},
+    api::{Actor, Change, Door, Place, PlaceKind, State, Step},
     paths::Paths,
 };
 
@@ -211,10 +211,14 @@ impl Store {
         .map(drop)
     }
     pub fn places(&self) -> Result<Vec<(Place, Known)>> {
-        self.all(
-            "select name, kind, added, last_seen, uid, token from place order by name",
-            [],
-            |r| {
+        Self::read_places(&self.db())
+    }
+    fn read_places(db: &Connection) -> Result<Vec<(Place, Known)>> {
+        let mut query = db
+            .prepare("select name, kind, added, last_seen, uid, token from place order by name")
+            .map_err(fail)?;
+        let rows = query
+            .query_map([], |r| {
                 let kind = match r.get::<_, String>(1)?.as_str() {
                     "user" => PlaceKind::User,
                     "device" => PlaceKind::Device,
@@ -234,8 +238,9 @@ impl Store {
                     last_seen: r.get(3)?,
                 };
                 Ok((place, known))
-            },
-        )
+            })
+            .map_err(fail)?;
+        rows.collect::<rusqlite::Result<_>>().map_err(fail)
     }
     pub fn place(&self, name: &str) -> Result<Option<Place>> {
         let mut places = self.places()?.into_iter().map(|(place, _)| place);
@@ -277,11 +282,24 @@ impl Store {
         )
         .map(drop)
     }
-    pub fn has_codes(&self, now: i64) -> Result<bool> {
+    /// Read both under the same lock. Otherwise a join between the reads can hide
+    /// both the last code and the first device and close the door mid-handshake.
+    pub fn door(&self, now: i64, since: u64) -> Result<Door> {
+        let db = self.db();
+        let devices = Self::read_places(&db)?
+            .into_iter()
+            .filter_map(|(place, known)| match known {
+                Known::Device { token, .. } => Some((token, place)),
+                Known::User(_) => None,
+            })
+            .collect();
         let codes = "select exists (select 1 from code where expires > ?1)";
-        self.db()
-            .query_row(codes, [now], |r| r.get(0))
-            .map_err(fail)
+        let expects = db.query_row(codes, [now], |r| r.get(0)).map_err(fail)?;
+        Ok(Door {
+            devices,
+            expects,
+            since,
+        })
     }
     /// Lets in the device that came with the code, unless its name was taken meanwhile. The code is
     /// used up. Both at once: the door may close when it sees neither a code nor a device.

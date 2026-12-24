@@ -9,7 +9,7 @@ use crate::{
 };
 use std::time::{Duration, Instant};
 use trine_core::{
-    api::{Actor, Code, Door, Failure, Joined, PlaceKind, Reply, ToDo, Told},
+    api::{Actor, Code, Failure, Joined, PlaceKind, Reply, ToDo, Told},
     manifest::is_name,
     paths::DOOR,
 };
@@ -184,15 +184,9 @@ impl Engine {
         let seen = Instant::now();
         *lock(&self.door) = Some(At { id, seen });
         let since = self.store.news.wait(since, NEWS);
-        let places = self.store.places().map_err(internal)?;
-        let devices = places.into_iter().filter_map(|(place, known)| match known {
-            Known::Device { token, .. } => Some((token, place)),
-            Known::User(_) => None,
-        });
-        Ok(Reply::Door(Door {
-            devices: devices.collect(),
-            expects: self.store.has_codes(now()).map_err(internal)?,
-            since,
-        }))
+        self.store
+            .door(now(), since)
+            .map(Reply::Door)
+            .map_err(internal)
     }
 }

@@ -225,13 +225,40 @@ fn a_code_pairs_one_device_once() {
     assert!(home.door().devices.is_empty());
 }
 #[test]
+fn the_door_stays_open_while_the_last_code_becomes_a_device() {
+    let home = Home::new();
+    let store = &home.engine.store;
+    let now = now();
+    store.put_code("laptop", "code", now + 600).unwrap();
+    std::thread::scope(|scope| {
+        let writer = scope.spawn(|| {
+            for _ in 0..32 {
+                assert_eq!(
+                    store.join("code", "token", now).unwrap().as_deref(),
+                    Some("laptop")
+                );
+                store.put_code("laptop", "code", now + 600).unwrap();
+                assert!(store.remove_place("laptop").unwrap());
+            }
+        });
+        loop {
+            let door = home.door();
+            assert!(door.expects || door.devices.contains_key("token"));
+            if writer.is_finished() {
+                break;
+            }
+        }
+    });
+}
+
+#[test]
 fn a_code_ends_after_ten_minutes() {
     let home = Home::new();
     home.door();
     home.told(pair("laptop", false));
     let store = &home.engine.store;
-    assert!(store.has_codes(now() + 590).unwrap());
-    assert!(!store.has_codes(now() + 610).unwrap());
+    assert!(store.door(now() + 590, 0).unwrap().expects);
+    assert!(!store.door(now() + 610, 0).unwrap().expects);
     let code = auth::hash("late");
     store.put_code("phone", &code, now() - 1).unwrap();
     assert_eq!(error(home.join("late")).0, Code::SignIn);
