@@ -17,7 +17,8 @@ import unittest
 
 sys.dont_write_bytecode = True
 import jobs
-from run import Box, HERE, MCP
+from claude import MCP_ARGS
+from run import BINARY, Box, HERE
 
 
 class Journey(unittest.TestCase):
@@ -33,7 +34,7 @@ class Journey(unittest.TestCase):
 
     def rpc(self, method, params, *, prompt=False):
         # Every call starts a fresh client. No session state can help it resume a change.
-        command = [MCP["command"], *MCP["args"]]
+        command = [BINARY, *MCP_ARGS]
         if prompt:
             command.append("--approve")  # Only for the explicitly scripted owner decisions below.
         message = {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}

@@ -2,6 +2,9 @@
 import json
 import subprocess
 
+# The direct journeys exercise the same unattended tools as Claude Code.
+MCP_ARGS = ("mcp", "--as", "claude")
+
 
 def read_turn(output, log, exit_code=0):
     pending, calls, errors = {}, [], []
@@ -50,7 +53,7 @@ def read_turn(output, log, exit_code=0):
 def chat(folder, env, binary, settings, words, model, web, resume, log, *, api_key=None):
     web_tools = ["WebFetch", "WebSearch"] if web else []
     # An unattended model can propose a change but cannot approve one.
-    server = {"command": str(binary), "args": ["mcp", "--as", "claude"],
+    server = {"command": str(binary), "args": MCP_ARGS,
               "env": {**settings, "ANTHROPIC_API_KEY": ""}}
     config = json.dumps({"mcpServers": {"trine": server}})
     command = ["claude", "-p", "--model", model, "--setting-sources", "project", "--strict-mcp-config",
