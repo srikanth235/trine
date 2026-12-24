@@ -37,6 +37,7 @@ const FOLLOW: Duration = Duration::from_secs(45);
 
 const INSTRUCTIONS: &str = "Trine runs apps on the owner's home server. Look before you change: status, then app and logs. \
 Read `guide` with topic overview for the workflow, app_files before writing a file, and fixing before a repair. \
+Before updating, check upstream release notes for required migrations and intermediate versions, even for a catalog tag. \
 Make the smallest change, preview it, and check the app after. A change that doesn't work is put back by itself. \
 When a change waits for the owner, do what the answer says and nothing else: don't look for a way around it. \
 Never ask for a password or key in the chat: the owner types secrets in the dashboard. \

@@ -47,7 +47,10 @@ Use Trine's MCP tools when connected. For a shell client, the equivalent command
 Otherwise read [references/app-files.md](references/app-files.md) and write its file.
 Afterwards give the owner the address and how to sign in the first time.
 
-**Update.** Read [Updating](references/app-files.md#updating). Change only the image tag, unless the release notes ask for more.
+**Update.** Read [Updating](references/app-files.md#updating). Check the project's release notes from the installed
+version to the target before applying, even for a catalog tag. Tell the owner about required migration steps.
+If you cannot verify the upgrade path, say what is missing and pause. Keep the existing database and settings
+unless the release notes require a change.
 
 **Fix.** Read [references/fixing.md](references/fixing.md).
 
