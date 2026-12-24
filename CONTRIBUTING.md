@@ -1,5 +1,24 @@
 # Working on Trine
 
+## Commits and pull requests
+
+On a fresh clone, enable the tracked hooks with `git config --local core.hooksPath .githooks`.
+Claude Code does this at session start if no hooks path is set. If you use your own hooks, call
+the [pre-commit](.githooks/pre-commit) and [commit-msg](.githooks/commit-msg) scripts from them.
+
+Use Conventional Commits with a trailing issue or PR number. The scope is optional.
+Examples include `fix(engine): restore app data (#42)` and `docs: explain pairing (#12)`.
+For a breaking change, put `!` before the colon. Keep the whole subject within 100 characters.
+Use `feat`, `fix`, `chore`, `docs`, `refactor`, `test`, `perf`, `build`, `ci`, `revert` or `style`.
+Git's merge, revert and autosquash subjects are exempt locally. CI checks PR titles with the same
+script so a squash commit has a valid subject.
+
+The pre-commit hook checks staged whitespace, local credential filenames and build outputs.
+Run `tests/hooks.sh` to try both hooks in a disposable repository.
+
+See [AGENTS.md](AGENTS.md) for contributor skills shared by Codex and Claude Code. The
+[server skill](skill/trine/SKILL.md) goes to agents running Trine.
+
 ## Build and test
 
 You need Rust (with rustup), Node 22 and pnpm.

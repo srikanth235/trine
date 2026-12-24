@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [[ $1 == --title ]]; then
+    subject=$2
+else
+    subject=$(sed -n '/^[[:space:]]*#/d; /[^[:space:]]/{p;q;}' "$1")
+    # Git generates these subjects for local history, never for a PR title.
+    case "$subject" in
+        "Merge "* | 'Revert "'* | "fixup! "* | "squash! "* | "amend! "*) exit 0 ;;
+    esac
+fi
+
+types='feat|fix|chore|docs|refactor|test|perf|build|ci|revert|style'
+pattern="^($types)(\\([^()[:space:]]+\\))?!?: [^[:space:]](.*[^[:space:]])? \\(#[1-9][0-9]*\\)$"
+if [[ ! $subject =~ $pattern || $subject == *$'\n'* ]]; then
+    echo 'commit-msg: expected type(scope): subject (#N), e.g. fix(engine): restore app data (#42)' >&2
+    echo "  scope is optional, types: ${types//|/, }" >&2
+    exit 1
+fi
+if ((${#subject} > 100)); then
+    echo "commit-msg: subject is ${#subject} characters, the limit is 100" >&2
+    exit 1
+fi
