@@ -55,13 +55,15 @@ fn away(message: impl Into<String>) -> Failure {
         message: message.into(),
     }
 }
+/// Whether the server ended the connection because its owner shut this device out.
+fn says_shut_out(e: &ConnectionError) -> bool {
+    matches!(e, ConnectionError::ApplicationClosed(end) if end.error_code == SHUT_OUT.into())
+}
 /// What to say when an answer didn't come.
 fn lost(e: impl Error + 'static) -> Failure {
     let mut why: Option<&(dyn Error + 'static)> = Some(&e);
     while let Some(e) = why {
-        if let Some(ConnectionError::ApplicationClosed(end)) = e.downcast_ref()
-            && end.error_code == SHUT_OUT.into()
-        {
+        if e.downcast_ref().is_some_and(says_shut_out) {
             return shut_out();
         }
         why = e.source();
@@ -189,6 +191,16 @@ impl Way {
     /// A new stream of that kind, over the connection there is or a new one.
     async fn stream(self: &Arc<Self>, kind: u8) -> Result<(SendStream, RecvStream), Failure> {
         let mut open = self.open.lock().await;
+        // Without any device left the server listens no more, so dialling would only end in a guess.
+        if let Some(there) = open.as_ref()
+            && there
+                .connection
+                .close_reason()
+                .as_ref()
+                .is_some_and(says_shut_out)
+        {
+            return Err(shut_out());
+        }
         if let Some(there) = open.as_mut()
             && there.works().await
             && let Ok(stream) = there.stream(kind).await
@@ -306,6 +318,11 @@ impl Link {
         let open = self.way.open.blocking_lock();
         let connection = &open.as_ref().expect("connected").connection;
         connection.close(0u32.into(), b"a test");
+    }
+    pub(crate) fn is_closed(&self) -> bool {
+        let open = self.way.open.blocking_lock();
+        let connection = &open.as_ref().expect("connected").connection;
+        connection.close_reason().is_some()
     }
     pub(crate) fn sleeps(&self) {
         let mut open = self.way.open.blocking_lock();

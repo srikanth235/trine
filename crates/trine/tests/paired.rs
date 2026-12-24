@@ -14,6 +14,10 @@ use std::{
 };
 use tokio::runtime::Runtime;
 
+/// The door writes its key to the disk before it first asks the engine. A busy disk, as right after a
+/// build, can take more than 20 seconds for that.
+const DOOR: Duration = Duration::from_secs(60);
+
 /// The tests' own relay is found without the proxy that leads to the internet.
 fn direct(command: &mut Command) -> &mut Command {
     for name in ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"] {
@@ -73,7 +77,7 @@ impl Server {
                 break;
             }
             assert!(
-                data["code"] == "internal" && begin.elapsed() < Duration::from_secs(30),
+                data["code"] == "internal" && begin.elapsed() < DOOR,
                 "{text}"
             );
             std::thread::sleep(Duration::from_millis(100));
@@ -212,7 +216,11 @@ fn an_agent_can_pair_its_computer_itself() {
     let (_, _, agents) = mcp.call("agents", json!({}));
     assert_eq!(agents["places"][0]["name"], "laptop");
     allow("shut_out");
-    assert!(mcp.call("status", json!({})).0);
+    let (error, text, _) = mcp.call("status", json!({}));
+    assert!(
+        error && text.contains("doesn't let this device in"),
+        "{text}"
+    );
     there.end();
     mcp.end();
 }

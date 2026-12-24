@@ -237,6 +237,19 @@ fn a_device_comes_with_a_code_and_stays_until_it_is_shut_out() {
     assert_eq!(why.code, Code::SignIn);
 }
 #[test]
+fn the_last_device_shut_out_is_told_so_at_once() {
+    let home = Home::new("last");
+    let link = Link::new(home.pair("phone", true)).unwrap();
+    assert_eq!(who(&link), agent("claude@phone"));
+    let name = String::from("phone");
+    home.does(Action::ShutOut { name });
+    until(|| link.is_closed());
+    let began = Instant::now();
+    let refused = link.ask("claude".into(), Request::Status).unwrap_err();
+    assert_eq!(refused.code, Code::SignIn, "{}", refused.message);
+    assert!(began.elapsed() < Duration::from_secs(5));
+}
+#[test]
 fn a_cloud_key_is_for_requests_only() {
     let home = Home::new("cloud");
     let link = Link::new(home.pair("phone", true)).unwrap();
