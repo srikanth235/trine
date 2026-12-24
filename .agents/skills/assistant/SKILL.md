@@ -27,6 +27,10 @@ The [server skill](../../../skill/trine/SKILL.md) is embedded by [skill.rs](../.
 When its files change, check the embedded list, MCP resources, `guide` and installation paths.
 Keep the repository's contributor skills separate.
 
+Exercise the [owner's workflow](../../../docs/agent-workflows.md) over stdio. Compare tool inputs
+and effects with the dashboard. Test the default tool set as well as a client that asks before
+`approve`. After a disconnect, resume by change ID and check the effect without resubmitting.
+
 Check [command and MCP tests](../../../crates/trine/tests/command.rs), [pairing](../../../crates/trine/tests/paired.rs),
 [chat](../../../crates/engine/src/tests/chat.rs) and [wake](../../../crates/engine/src/tests/wake.rs) as relevant.
 For a real [agent trial](../../../tests/trials/run.py), compare the recorded changes with the request.

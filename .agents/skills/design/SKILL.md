@@ -9,6 +9,10 @@ Answer the owner's immediate questions in plain language. Which app needs me? Wh
 to my data? How can I act or recover? Name the actor and put the consequence before technical detail.
 Use [shared words](../../../web/src/words.ts) and [controls](../../../web/src/ui.tsx) across pages.
 
+Start with what an agent receives in text and structured data. Check that a person can act on
+its answer without knowing which page to open. Give a direct link for a private owner step and
+a change number the agent can follow after the owner returns.
+
 - For a decision, show the engine's effects and reasons separately from the agent's explanation.
   Keep hidden characters visible in untrusted text. Follow the [change page](../../../web/src/pages/ChangePage.tsx)
   and [chat approval](../assistant/SKILL.md) for secrets and consent.

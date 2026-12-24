@@ -58,8 +58,9 @@ A person or an agent with root on the box can do anything; Trine's limits are fo
 - Each is a `trine` command, with that sentence as its help.
 - The dashboard's TypeScript types are made from it on each build, and so is what it calls a change.
 
-So what is added there is in all of them, and nothing has to be compared. A request that is no tool
-says why, next to it: a password, for one, never goes through a chat.
+Every dashboard administration task should work through MCP. Check the
+[workflow](agent-workflows.md) as well as the generated names. Each private request says why
+next to it. For example, an owner types a password directly into the dashboard.
 
 How to use the tools well is the skill, and `trine mcp` brings it along, so it always fits the tools. Agents
 that load skills over MCP (Claude Code does) take it from there. The others have the tool `guide`.

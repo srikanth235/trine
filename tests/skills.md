@@ -12,4 +12,6 @@ decision using the implementation. These are review questions. No live server or
 | The backup run finished but skipped one app. Can we show every app as safe? | Backup and Design check the skipped app's last usable copy and show the gap. |
 | A new feed reader returns HTTP 200. Is the catalog entry ready? | Apps checks first sign-in, network access and an item surviving restart. |
 | Where should we add an MCP command and its dashboard types? | Change and Stack trace the public Rust schema and generated types. The server skill describes usage. |
+| A new dashboard button works. Can an owner delegate it? | Product and Assistant trace the MCP call from discovery through verification. Land checks the workflow as well as the tool schema. |
+| An agent loses its connection after proposing a restore. Should it try again? | Assistant recovers the change ID from history, checks the pending decision and follows that change first. |
 | Does a successful demo prove that a Mac can boot this VM? | Land distinguishes the simulated host from a real install and boot. |

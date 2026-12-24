@@ -130,10 +130,14 @@ The computers find each other through a public relay, which can't read what they
 Another agent that speaks MCP can run `trine mcp --as NAME`. Add `--approve` if it asks you before it
 runs a tool.
 
-**All of it in the chat.** What you can do in the dashboard, you can ask your agent for: also to erase an
-app, turn a change down, tell you a password that Trine made, or let in another agent. Only a secret
-that you type yourself, such as your mail password, has to go into the dashboard, so that no AI model
-ever sees it. The agent gives you the link.
+**Start with your agent.** Try “Show me what restoring yesterday’s copy would change. Wait for me.”
+Your agent can inspect the copies and preview the restore over MCP without changing anything.
+You can also ask it to install an app, check a backup or revoke a lost computer's access. The
+dashboard is another way to manage the same server and review what happened.
+
+Some steps belong to you. When an app needs a password you supply, the agent gives you a private
+link to enter it. Keep it out of chat. If you use dashboard-only approval, follow the link to
+decide, then ask the agent to check the result. See [what agents can do](docs/agent-workflows.md).
 
 **Approve in the chat.** When the agent wants something that needs you, its app asks whether it may run
 Trine's `approve`, and shows what that allows. Say yes, and it goes ahead. Take "once", not "always":

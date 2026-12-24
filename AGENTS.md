@@ -4,6 +4,9 @@ Trine runs self-hosted apps for people who would rather leave administration to 
 The agent proposes work. The engine decides what may happen, records it and keeps apps running
 when the agent is gone. Start with the [design](docs/design.md) and the [code map](CONTRIBUTING.md#layout).
 
+Design [the MCP workflow](docs/agent-workflows.md) first. Every dashboard administration task
+needs an agent path through the same engine. Keep owner authentication, consent and secret entry private.
+
 ## Checks
 
 - On a fresh clone run `git config --local core.hooksPath .githooks`. Claude Code sets this at

@@ -37,6 +37,11 @@ runs inside the apps' machines, which are Linux there too. `packaging/macos/buil
 `node web/flows.mjs` drives the dashboard in Chromium with Playwright. It needs `playwright` to be
 installed where Node finds it.
 
+Run `python3 tests/trials/mcp.py -v` after building Trine and the dashboard, with restic on PATH.
+This uses disposable simulated servers and real MCP calls. It needs no model account. For a trial
+of a particular agent's choices, see [the trial runner](tests/trials/run.py) and list the jobs with
+`python3 tests/trials/run.py --list`. See [agent workflows](docs/agent-workflows.md) for what to check.
+
 Most work needs no virtual machine: `target/debug/trine dev --demo --pages web/dist` runs the whole
 of Trine on a simulated one. To pair something with that, without the internet:
 
