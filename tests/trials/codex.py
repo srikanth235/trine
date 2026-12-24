@@ -8,7 +8,7 @@ Each client has a temporary home and a real Trine MCP registration. The script c
 tools. The separate approval client only replays the decisions in mcp.py. This does not test
 the approval UI.
 """
-from contextlib import closing
+from contextlib import ExitStack
 import os
 from pathlib import Path
 import subprocess
@@ -61,28 +61,63 @@ class CodexJourney(mcp.Journey):
 
 @unittest.skipUnless(RELAY.is_file(), "build with cargo build -p trine-door --example relay")
 class PairedCodex(unittest.TestCase):
+    def setUp(self):
+        resources = ExitStack()
+        self.addCleanup(resources.close)
+        url = resources.enter_context(relay(True))
+        folder = resources.enter_context(tempfile.TemporaryDirectory(dir="/tmp"))
+        self.box = Box(folder, url)
+        self.addCleanup(self.box.stop)
+        self.home = self.box.laptop
+        self.home.mkdir()
+        self.env = {"HOME": str(self.home), "PATH": os.environ["PATH"]}
+
+    def register(self):
+        registration = subprocess.run([BINARY, "connect-agents", "codex"], env=self.env, cwd=self.home,
+                                      capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL)
+        self.assertEqual(registration.returncode, 0, registration.stderr)
+
+    def start(self):
+        self.client = AppServer(self.home, self.env)
+        self.addCleanup(self.client.close)
+        self.assertIn("approve", self.client.tools)
+
+    def call(self, tool, **args):
+        result = self.client.ask("mcpServer/tool/call", {"threadId": self.client.thread, "server": "trine",
+                                                          "tool": tool, "arguments": args})
+        return result["structuredContent"]
+
     def test_connect_agents_and_revoke_in_the_same_thread(self):
-        with relay(True) as url, tempfile.TemporaryDirectory(dir="/tmp") as folder:
-            box = Box(folder, url)
-            try:
-                box.pair()
-                # Use exactly the registration an owner gets. The client has just its home
-                # directory, with the key saved by join. It has no token or socket override.
-                env = {"HOME": str(box.laptop), "PATH": os.environ["PATH"]}
-                registration = subprocess.run([BINARY, "connect-agents", "codex"], env=env, cwd=box.laptop,
-                                              capture_output=True, text=True, timeout=20, stdin=subprocess.DEVNULL)
-                self.assertEqual(registration.returncode, 0, registration.stderr)
-                with closing(AppServer(box.laptop, env)) as client:
-                    self.assertIn("approve", client.tools)
-                    request = {"threadId": client.thread, "server": "trine", "tool": "status", "arguments": {}}
-                    before = client.ask("mcpServer/tool/call", request)
-                    self.assertEqual(before["structuredContent"]["you"]["name"], "codex@laptop")
-                    box.revoke()
-                    after = client.ask("mcpServer/tool/call", request)
-                    self.assertTrue(after["isError"])
-                    self.assertEqual(after["structuredContent"]["code"], "sign_in")
-            finally:
-                box.stop()
+        # Only the device key saved by join. No token or socket override.
+        self.box.pair()
+        self.register()
+        self.start()
+        self.assertEqual(self.call("status")["you"]["name"], "codex@laptop")
+        self.box.revoke()
+        self.assertEqual(self.call("status")["code"], "sign_in")
+
+    def test_cloud_setup_before_the_key_and_owner_only_decisions(self):
+        self.register()
+        self.box.install("miniflux")
+        key = self.box.change("pair", name="cloud", cloud=True)["told"]["text"]
+        self.env["TRINE_KEY"] = key
+        config = self.home / ".codex/config.toml"
+        self.assertIn("TRINE_KEY", config.read_text())
+        self.start()
+        self.assertEqual(self.call("status")["you"]["name"], "codex@cloud")
+        for action, fields in [("show_secret", {"secret": "admin_password"}), ("erase", {})]:
+            if action == "erase":
+                self.box.change("remove", app="miniflux")
+            proposed = self.call(action, app="miniflux", why="Test owner review.", **fields)
+            self.assertEqual(proposed["state"], "waiting")
+            self.assertFalse(proposed.get("allows") or proposed.get("told"))
+            refused = self.call("approve", id=proposed["id"], allows="Test owner review.")
+            self.assertEqual(refused["code"], "owner_only")
+            self.box.api({"op": "reject", "id": proposed["id"], "why": "Keep it private."})
+        self.box.change("pair", name="other")
+        self.box.change("shut_out", name="cloud")
+        self.assertEqual(self.call("status")["code"], "sign_in")
+        self.assertFalse(key in config.read_text())
 
 
 if __name__ == "__main__":

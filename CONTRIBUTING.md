@@ -42,7 +42,8 @@ installed where Node finds it.
 After building Trine and the dashboard, put restic on PATH. Run `python3 tests/trials/mcp.py -v`
 for scripted journeys over stdio. With Codex CLI installed, `python3 tests/trials/codex.py -v`
 runs the same journeys using its app server and temporary MCP registrations. Build the example
-relay first to also check `trine connect-agents codex` and revocation in an open Codex thread.
+relay first to also check `trine connect-agents codex`, revocation in an open Codex thread
+and a cloud session that receives its key after setup.
 Neither suite needs a login.
 
 To exercise a model's own decisions, sign in to the CLI first. These commands send synthetic

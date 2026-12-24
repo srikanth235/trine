@@ -15,6 +15,8 @@ use std::{
 };
 use trine_core::api::{Code, Request};
 
+mod codex;
+
 struct Agent {
     /// The program, and what it is called in Trine's record.
     id: &'static str,
@@ -124,13 +126,14 @@ pub fn connect(names: &[String], must: bool) -> Result {
     // Elsewhere, that it is paired is enough. That may still come: a cloud environment is set up
     // before its key is there.
     let home = Home::find()?;
-    if let Home::Here(_) = home {
+    let local = matches!(home, Home::Here(_));
+    if local {
         let_in()?;
     }
     let server = server()?;
     let mut failed = false;
     for (agent, program) in chosen {
-        match add(agent, &program, &path, &server) {
+        match add(agent, &program, &path, &server, local) {
             Ok(()) => print(&format!("{}: connected.", agent.name)),
             Err(why) => {
                 failed = true;
@@ -185,9 +188,13 @@ fn add(
     program: &Path,
     path: &OsString,
     server: &[OsString],
+    local: bool,
 ) -> std::result::Result<(), String> {
     let own = ["--as", agent.id, "--approve"].map(OsString::from);
     let server = [server, &own].concat();
+    if agent.id == "codex" && !local {
+        return codex::remote(program, path, &server);
+    }
     let (add, remove) = match &agent.how {
         How::Command { add, remove } => (*add, *remove),
         How::AddOn { folder, file, text } => {

@@ -118,9 +118,9 @@ the agents it finds there. An agent that has the tools already can do it too: gi
 
 **From your phone.** Two ways:
 
-- Claude Code in the cloud. In the dashboard under Agents, choose Cloud sessions. You get a key and what
-  to put in the settings of your cloud environment. From then on every session there has Trine's tools,
-  and asks you before it approves something. It can't erase anything for good or see a password.
+- Codex CLI or Claude Code in a cloud environment. Under Agents, choose Cloud sessions. Trine gives
+  you a key and the setup command. [Set up the cloud session](docs/access.md#cloud-sessions-such-as-claude-code-on-your-phone)
+  and ask your agent to check its identity. A cloud agent cannot approve permanent erasure or password disclosure.
 - An agent that runs on the server or on your laptop, with its own way to reach it from the phone, such as
   Remote Control in Claude Code.
 

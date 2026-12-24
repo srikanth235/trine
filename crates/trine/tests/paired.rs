@@ -51,17 +51,35 @@ impl Server {
             .arg("--dir")
             .arg(&folder.0)
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(Stdio::inherit())
             .spawn()
             .unwrap();
         let mut said = BufReader::new(program.stdout.take().unwrap()).lines();
         assert!(said.any(|line| line.unwrap().contains("Password   trine")));
-        Self {
+        let server = Self {
             folder,
             program,
             port,
             _relay: (runtime, relay),
+        };
+        // The dashboard and engine can answer before the door has checked in. Probe without
+        // repeatedly signing in as the owner or issuing pairing codes while it starts.
+        let token = fs::read_to_string(server.folder.0.join("state/dev-agent-token")).unwrap();
+        let mut probe = Mcp::start(trine(&server.socket(), &token), &[]);
+        let begin = Instant::now();
+        loop {
+            let (error, text, data) = probe.call("preview", json!({"do":"pair", "name":"laptop"}));
+            if !error {
+                break;
+            }
+            assert!(
+                data["code"] == "internal" && begin.elapsed() < Duration::from_secs(30),
+                "{text}"
+            );
+            std::thread::sleep(Duration::from_millis(100));
         }
+        probe.end();
+        server
     }
     fn socket(&self) -> PathBuf {
         self.folder.0.join("run/engine.sock")
@@ -76,18 +94,9 @@ impl Server {
     }
     /// What comes after `before` when the owner pairs something.
     fn pairs(&self, args: &[&str], before: &str) -> String {
-        let begin = Instant::now();
-        loop {
-            // The door may not have come up yet.
-            let mut command = trine(&self.socket(), "");
-            command.arg("pair").args(args).arg("--owner");
-            let (exit, screen) = in_terminal(command, &[("password: ", "trine")]);
-            if exit == 0 {
-                let text = screen.rsplit_once(before).unwrap().1;
-                return text.split_whitespace().next().unwrap().into();
-            }
-            assert!(begin.elapsed() < Duration::from_secs(20), "{screen}");
-        }
+        let screen = self.owner(&[&["pair"][..], args].concat());
+        let text = screen.rsplit_once(before).unwrap().1;
+        text.split_whitespace().next().unwrap().into()
     }
 }
 /// Another computer, with nothing of Trine's but the program.
@@ -179,19 +188,6 @@ fn an_agent_can_pair_its_computer_itself() {
     let token = fs::read_to_string(server.folder.0.join("state/dev-agent-token")).unwrap();
     let mut there = Mcp::start(trine(&server.socket(), &token), &["--approve"]);
     assert!(!has_join(&mut there));
-    let begin = Instant::now();
-    loop {
-        let (error, text, data) = there.call("preview", json!({"do":"pair", "name":"laptop"}));
-        if !error {
-            break;
-        }
-        // The local relay may still be starting.
-        assert!(
-            data["code"] == "internal" && begin.elapsed() < Duration::from_secs(20),
-            "{text}"
-        );
-        std::thread::sleep(Duration::from_millis(100));
-    }
     let mut allow = |tool: &str| {
         let (error, text, asked) =
             there.call(tool, json!({"name":"laptop", "why":"The owner asked."}));

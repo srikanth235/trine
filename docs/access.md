@@ -90,6 +90,18 @@ Agents, choose Cloud sessions, or run `trine pair phone --cloud --owner`. It tel
 in the settings of your cloud environment: the variable `TRINE_KEY`, a line for the setup script, and
 a host that its network has to allow.
 
+**For Codex CLI**, set `TRINE_KEY` in the environment where Codex runs. With Trine installed,
+run `trine connect-agents codex` in the setup script. Setup can run before the variable is
+available. Start a new session and ask Codex to call Trine's `status`. For the example above,
+the server should report `codex@phone`. A cloud key gives access to MCP through iroh. It
+cannot open the dashboard or the apps in a browser.
+
+If Codex reports an unpaired computer, check that the variable reaches the Codex process.
+Re-run `trine connect-agents codex` after upgrading an older registration. A current Codex
+CLI with `app-server` support is needed. The registration lists `TRINE_KEY` and
+`XDG_CONFIG_HOME` under `env_vars`. Never paste the key into chat, command arguments or
+Codex settings.
+
 **Dangers.** Everyone who can see the settings of that environment has the key, and so has everything
 that runs in its sessions. So make an environment of its own for this if you share yours. With the key an
 agent can do what your agents can, but `approve` there never erases anything for good or shows a

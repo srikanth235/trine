@@ -163,6 +163,12 @@ sent. All of it is encrypted between the two ends.
 3. A cloud session begins on a new computer each time, so for those the owner gets a lasting key at once.
    It goes in the variable `TRINE_KEY` in the settings of their environment.
 
+Codex filters the environment of MCP processes. On a remote computer `trine connect-agents`
+uses Codex's app server to register Trine with the variable names `TRINE_KEY` and
+`XDG_CONFIG_HOME`. This supports both a fresh cloud session and a laptop with a non-default
+configuration directory. Codex reads the values when starting the MCP process. Trine keeps
+the key value out of the registration.
+
 `trine door` is the box's end. It is a part of its own without rights, because it reads what strangers
 send. It decides nothing:
 
