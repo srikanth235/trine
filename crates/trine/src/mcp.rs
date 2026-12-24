@@ -36,7 +36,7 @@ const VERSION_KEY: &str = "io.modelcontextprotocol/protocolVersion";
 const FOLLOW: Duration = Duration::from_secs(45);
 
 const INSTRUCTIONS: &str = "Trine runs apps on the owner's home server. Look before you change: status, then app and logs. \
-Before you write an app file, read `guide` with topic app_files, and before you repair, with topic fixing. \
+Read `guide` with topic overview for the workflow, app_files before writing a file, and fixing before a repair. \
 Make the smallest change, preview it, and check the app after. A change that doesn't work is put back by itself. \
 When a change waits for the owner, do what the answer says and nothing else: don't look for a way around it. \
 Never ask for a password or key in the chat: the owner types secrets in the dashboard. \
@@ -123,7 +123,7 @@ fn answer(id: Value, message: &Value) -> Value {
             let version = LEGACY.iter().find(|v| **v == wanted).unwrap_or(&LEGACY[0]);
             json!({
                 "protocolVersion": version,
-                "capabilities": {"tools": {}},
+                "capabilities": {"tools": {}, "resources": {}},
                 "serverInfo": me,
                 "instructions": INSTRUCTIONS,
             })
@@ -153,8 +153,12 @@ fn answer(id: Value, message: &Value) -> Value {
             let Some(tool) = tools().find(|tool| tool.name == name) else {
                 return error(id, -32602, &format!("Unknown tool: {name}"));
             };
-            let given = params["arguments"].as_object().cloned();
-            match call(tool, given.unwrap_or_default()) {
+            let given = match params.get("arguments") {
+                None => Map::new(),
+                Some(Value::Object(args)) => args.clone(),
+                _ => return error(id, -32602, "Tool arguments must be an object."),
+            };
+            match call(tool, given) {
                 Ok((data, text)) => json!({
                     "content": [{"type": "text", "text": text}],
                     "structuredContent": data,
@@ -183,20 +187,14 @@ fn answer(id: Value, message: &Value) -> Value {
 
 /// Those that aren't in the API.
 static MORE: LazyLock<[Tool; 4]> = LazyLock::new(|| {
-    let file = &Tool::find("apply").expect("it is there").takes["file"];
     [
         Tool::extra(
             "guide",
-            "How to do it well. `app_files`: writing an app.toml, also from a Docker Compose file, and updating. `fixing`: what is likely wrong, and which way back is safe.",
-            json!({"topic": {"type": "string", "enum": ["app_files", "fixing"]}}),
+            "How to do it well. `overview`: the whole workflow, approvals and recovery. `app_files`: writing an app.toml, also from a Docker Compose file, and updating. `fixing`: what is likely wrong, and which way back is safe.",
+            json!({"topic": {"type": "string", "enum": ["overview", "app_files", "fixing"]}}),
             "topic",
         ),
-        Tool::extra(
-            "preview",
-            "Checks an app.toml and tells what applying it would do and whether the owner has to approve. Does nothing.",
-            json!({"file": file}),
-            "file",
-        ),
+        preview_tool(),
         Tool::extra(
             "wait",
             "Follows a change for up to 45 seconds, until it is finished or waits for the owner.",
@@ -214,6 +212,31 @@ static MORE: LazyLock<[Tool; 4]> = LazyLock::new(|| {
         },
     ]
 });
+/// Use the action tools' own fields so new actions can always be tried without committing them.
+fn preview_tool() -> Tool {
+    let mut names = vec![];
+    let mut fields = Map::new();
+    for tool in TOOLS.iter().filter(|t| t.is_action) {
+        names.push(&tool.name);
+        for (name, field) in &tool.takes {
+            if name != "why" {
+                fields.entry(name).or_insert_with(|| field.clone());
+            }
+        }
+    }
+    fields.insert(
+        "do".into(),
+        json!({"type": "string", "enum": names, "default": "apply"}),
+    );
+    Tool {
+        name: "preview".into(),
+        about: "Read only. Shows effects, approval and whether undo is possible. Pass file for an app.toml, or do with the action's fields except why, e.g. do=undo and id=7.".into(),
+        destructive: None,
+        takes: fields,
+        needs: vec![],
+        is_action: false,
+    }
+}
 fn tools() -> impl Iterator<Item = &'static Tool> {
     let (asks, away) = (ASKS.load(Relaxed), AWAY.load(Relaxed));
     let all = TOOLS.iter().chain(MORE.iter());
@@ -257,14 +280,22 @@ fn call(tool: &Tool, given: Map<String, Value>) -> Result<(Value, String)> {
     }
     let client = Client::agent()?;
     let request = match tool.name.as_str() {
-        "preview" => return preview(&client, given["file"].as_str().unwrap_or_default()),
+        "preview" => return preview(&client, given),
         "wait" => {
             let id = given["id"].as_u64().unwrap_or_default();
             return follow(&client, client.change(id)?);
         }
         _ => tool.request(given)?,
     };
+    let named = matches!(request, Request::Catalog { name: Some(_) });
     match (client.send(request)?, tool.destructive) {
+        (Reply::Catalog { mut apps }, _) if named => {
+            let app = apps.pop().ok_or_else(unexpected)?;
+            Ok((
+                json!({"file": app.file, "installed": app.installed}),
+                app.file,
+            ))
+        }
         (Reply::Change(change), Some(_)) => follow(&client, change),
         (Reply::Change(change), None) if change.state == State::Waiting => {
             Ok(with_next(&client, change))
@@ -274,16 +305,32 @@ fn call(tool: &Tool, given: Map<String, Value>) -> Result<(Value, String)> {
 }
 fn guide(topic: Option<&str>) -> Result<(Value, String)> {
     let text = match topic {
+        Some("overview") => skill::read("skill://trine/SKILL.md").ok_or_else(unexpected)?,
         Some("app_files") => APP_FILES,
         Some("fixing") => FIXING,
-        _ => return Err(invalid("`topic` must be app_files or fixing.".into())),
+        _ => {
+            return Err(invalid(
+                "`topic` must be overview, app_files or fixing.".into(),
+            ));
+        }
     };
     let text = format!("Where this says `trine NAME`, use the tool NAME.\n\n{text}");
     Ok((json!({"guide": text}), text))
 }
-fn preview(client: &Client, file: &str) -> Result<(Value, String)> {
-    let advice = Manifest::parse(file).map_or(vec![], |app| advice::on(&app));
-    let action = Action::Apply { file: file.into() };
+fn preview(client: &Client, mut given: Map<String, Value>) -> Result<(Value, String)> {
+    let name = given.remove("do");
+    let name = name.as_ref().and_then(Value::as_str).unwrap_or("apply");
+    let tool = Tool::find(name)
+        .filter(|t| t.is_action)
+        .ok_or_else(|| invalid(format!("There is no action `{name}` to preview.")))?;
+    given.insert("why".into(), "Preview only.".into());
+    let Request::Propose { action, .. } = tool.request(given)? else {
+        return Err(unexpected());
+    };
+    let advice = match &action {
+        Action::Apply { file } => Manifest::parse(file).map_or(vec![], |app| advice::on(&app)),
+        _ => return both(client.send(Request::Preview { action })?),
+    };
     let (mut data, mut text) = both(client.send(Request::Preview { action })?)?;
     data["consider"] = json!(advice);
     for line in advice {
@@ -299,12 +346,6 @@ fn both(reply: Reply) -> Result<(Value, String)> {
         Reply::App(_) => drop(data.as_object_mut().map(|d| d.remove("manifest"))),
         Reply::Status(_) => changes_in(&mut data["waiting"]),
         Reply::Changes { .. } => changes_in(&mut data["changes"]),
-        // One was asked for by name.
-        Reply::Catalog { apps } if apps.len() == 1 => {
-            let app = &apps[0];
-            let data = json!({"file": app.file, "installed": app.installed});
-            return Ok((data, app.file.clone()));
-        }
         Reply::Catalog { apps } => {
             data = apps
                 .iter()

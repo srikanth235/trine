@@ -239,8 +239,22 @@ fn done(client: &Client, change: &Change) -> String {
         }
         out.push('.');
         let installed = matches!(change.action, Action::Apply { .. }) && change.before.is_none();
+        let generated = detail
+            .manifest
+            .secrets
+            .values()
+            .any(|s| s.generate.is_some());
         if let (true, Some(text)) = (installed, &detail.manifest.first_use) {
             out.push_str(&format!("\nTell the owner: {}", show::clean(text)));
+            if client.is_agent && generated {
+                if let Some((base, _)) = change.link.rsplit_once("/changes/") {
+                    out.push_str(&format!(
+                        "\nPrivate access for the owner: {base}/apps/{} under Secrets.",
+                        a.name
+                    ));
+                }
+                out.push_str("\nOnly if the owner asks for a generated secret in chat, warn that the model provider will see it too. Propose `show_secret` (`trine show-secret`) for approval.");
+            }
         }
     }
     out

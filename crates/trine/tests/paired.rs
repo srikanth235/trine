@@ -99,6 +99,8 @@ impl Laptop {
     fn trine(&self, args: &[&str]) -> Command {
         let mut command = trine(&self.0.0.join("nothing"), "");
         direct(&mut command)
+            // Pair only the agents in this laptop's temporary home.
+            .env("PATH", "")
             .env_remove("TRINE_SOCKET")
             .env_remove("TRINE_TOKEN")
             .args(args);
@@ -174,9 +176,31 @@ fn an_agent_can_pair_its_computer_itself() {
         let tools = tools["result"]["tools"].as_array().unwrap().clone();
         tools.iter().any(|tool| tool["name"] == "join")
     };
-    let mut there = Mcp::start(trine(&server.socket(), "t"), &[]);
+    let token = fs::read_to_string(server.folder.0.join("state/dev-agent-token")).unwrap();
+    let mut there = Mcp::start(trine(&server.socket(), &token), &["--approve"]);
     assert!(!has_join(&mut there));
-    there.end();
+    let begin = Instant::now();
+    loop {
+        let (error, text, data) = there.call("preview", json!({"do":"pair", "name":"laptop"}));
+        if !error {
+            break;
+        }
+        // The local relay may still be starting.
+        assert!(
+            data["code"] == "internal" && begin.elapsed() < Duration::from_secs(20),
+            "{text}"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let mut allow = |tool: &str| {
+        let (error, text, asked) =
+            there.call(tool, json!({"name":"laptop", "why":"The owner asked."}));
+        assert!(!error && asked["state"] == "waiting", "{text}");
+        let approval = json!({"id": asked["id"], "allows": asked["allows"]});
+        let (error, _, approved) = there.call("approve", approval);
+        assert!(!error && approved["state"] == "done");
+        approved
+    };
 
     let mut mcp = Mcp::start(laptop.trine(&[]), &["--as", "codex"]);
     assert!(has_join(&mut mcp));
@@ -184,11 +208,16 @@ fn an_agent_can_pair_its_computer_itself() {
     assert!(error && text.contains("the tool `join`"), "{text}");
     let (error, text, _) = mcp.call("join", json!({"code": "guess"}));
     assert!(error && text.contains("whole code"), "{text}");
-    let code = server.pairs(&["laptop"], "trine join ");
+    let code = allow("pair")["told"]["text"].clone();
     let (error, text, _) = mcp.call("join", json!({"code": code}));
     assert!(!error, "{text}");
     let (error, text, data) = mcp.call("status", json!({}));
     assert!(!error && data["you"]["name"] == "codex@laptop", "{text}");
+    let (_, _, agents) = mcp.call("agents", json!({}));
+    assert_eq!(agents["places"][0]["name"], "laptop");
+    allow("shut_out");
+    assert!(mcp.call("status", json!({})).0);
+    there.end();
     mcp.end();
 }
 #[test]

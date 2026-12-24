@@ -222,12 +222,21 @@ fn the_owner_does_everything_from_a_terminal_too() {
 fn the_same_over_mcp() {
     let a = Server::start();
     let mut mcp = Mcp::start(trine(&a.paths.engine(), &a.access.agent_token), &[]);
-    let (_, file, _) = mcp.call("catalog", json!({"name": "notes"}));
+    let (_, list, data) = mcp.call("catalog", json!({}));
+    assert!(list.contains("Keeps notes.") && data["apps"][0]["name"] == "notes");
+    assert!(data.get("file").is_none());
+    let (_, file, entry) = mcp.call("catalog", json!({"name": "notes"}));
+    assert_eq!(entry["file"], NOTES);
     let (_, text, _) = mcp.call("preview", json!({"file": file}));
     assert!(text.contains("needs no approval"), "{text}");
     let (error, text, data) = mcp.call("apply", json!({"file": file, "why": "Wanted"}));
     assert!(!error && data["state"] == "done", "{text}");
     assert!(text.contains("Tell the owner: Sign in as admin."), "{text}");
+    assert!(
+        text.contains("/apps/notes") && text.contains("show_secret"),
+        "{text}"
+    );
+    assert!(data.get("told").is_none_or(Value::is_null));
     let (_, _, data) = mcp.call("changes", json!({"app": "notes"}));
     assert!(data["changes"][0]["action"].get("file").is_none());
     let (_, text, data) = mcp.call("status", json!({}));
@@ -236,6 +245,22 @@ fn the_same_over_mcp() {
     assert!(data["file"] == file && data.get("manifest").is_none());
     let (_, text, _) = mcp.call("remove", json!({"app": "notes", "why": "Asked"}));
     assert!(text.contains("is done"), "{text}");
+    let (error, text, data) = mcp.call("preview", json!({"do":"undo", "id":"2"}));
+    assert!(!error && data["reply"] == "preview", "{text}");
+    let (error, text, data) = mcp.call("preview", json!({"do":"erase", "app":"notes"}));
+    assert!(
+        !error && data["undoable"] == false && data["needs_approval"][0].is_string(),
+        "{text}"
+    );
+    for bad in [
+        json!({"do":"approve","id":2}),
+        json!({"do":"undo"}),
+        json!({"do":"erase","app":"notes","copy":"x"}),
+    ] {
+        assert!(mcp.call("preview", bad).0);
+    }
+    let (_, _, data) = mcp.call("changes", json!({}));
+    assert_eq!(data["changes"].as_array().unwrap().len(), 2);
     let (_, text, data) = mcp.call("erase", json!({"app": "notes", "why": "Asked"}));
     assert!(
         data["state"] == "waiting" && text.contains("`wait` with id 3"),

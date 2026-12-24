@@ -60,7 +60,7 @@ pub enum Request {
     /// From where agents are let in: users of this server, paired devices and cloud sessions. `claude@laptop` is the agent `claude` on the device `laptop`.
     Agents,
     /// What `action` would do, without doing it.
-    #[schemars(extend("private" = "the tool `preview` takes only an app file"))]
+    #[schemars(extend("private" = "the tool `preview` takes the action's fields directly"))]
     Preview { action: Action },
     /// Replies [`Reply::Change`] at once.
     #[schemars(extend("private" = "each action is a tool of its own"))]

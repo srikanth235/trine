@@ -191,6 +191,7 @@ fn whoever_isnt_let_in_learns_how() {
     assert!(err.contains("TRINE_KEY isn't the whole key"), "{err}");
     fs::create_dir_all(folder.0.join(".config/trine")).unwrap();
     let file = folder.write(".config/trine/key", &short);
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
     let err = run(&away);
     assert!(err.contains(&file) && err.contains("chmod 600"), "{err}");
 }
@@ -203,10 +204,31 @@ fn mcp_speaks_with_old_and_new_clients() {
         let hello = mcp.ask("initialize", json!({"protocolVersion": wanted}));
         assert_eq!(hello["result"]["protocolVersion"], given);
         assert_eq!(hello["result"]["serverInfo"]["name"], "trine");
+        assert!(hello["result"]["capabilities"]["resources"].is_object());
     }
     mcp.send(&json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
     let old = mcp.ask("tools/list", json!({}));
     assert!(old["result"].get("resultType").is_none());
+    let tools = old["result"]["tools"].as_array().unwrap();
+    let preview = tools.iter().find(|t| t["name"] == "preview").unwrap();
+    assert_eq!(preview["annotations"]["readOnlyHint"], true);
+    let fields = &preview["inputSchema"]["properties"];
+    assert!(fields.get("why").is_none());
+    let actions = fields["do"]["enum"].as_array().unwrap();
+    for tool in tools {
+        let takes = tool["inputSchema"]["properties"].as_object().unwrap();
+        if !tool["inputSchema"]["required"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("why"))
+        {
+            continue;
+        }
+        assert!(actions.contains(&tool["name"]));
+        for (name, field) in takes.iter().filter(|(name, _)| *name != "why") {
+            assert_eq!(fields[name]["type"], field["type"], "{name}");
+        }
+    }
 
     let meta = |version| json!({"_meta": {"io.modelcontextprotocol/protocolVersion": version}});
     let found = mcp.ask("server/discover", meta("2026-07-28"));
@@ -274,6 +296,8 @@ fn mcp_mistakes_are_told_so_that_a_model_can_correct_them() {
     assert_eq!(unknown["error"]["code"], -32602);
     let unknown = mcp.ask("prompts/list", json!({}));
     assert_eq!(unknown["error"]["code"], -32601);
+    let bad = mcp.ask("tools/call", json!({"name": "status", "arguments": []}));
+    assert_eq!(bad["error"]["code"], -32602);
     mcp.end();
 }
 
@@ -320,6 +344,8 @@ fn only_an_agent_that_asks_its_user_can_approve() {
     assert!(!error && data["state"] == "done");
     let owner = text.split_once("For the owner alone").unwrap().1;
     assert!(owner.contains("\n\nhunter2\n"), "{text}");
+    let (_, text, _) = mcp.call("guide", json!({"topic": "overview"}));
+    assert!(text.contains(include_str!("../../../skill/trine/SKILL.md")));
     let (_, text, _) = mcp.call("guide", json!({"topic": "app_files"}));
     assert!(text.contains("[services."), "{text}");
     assert!(mcp.call("guide", json!({"topic": "x"})).0);

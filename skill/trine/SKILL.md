@@ -9,12 +9,23 @@ Trine runs each app in its own small VM, described by one file, `app.toml`.
 Every change is on record. An app that is unwell after a change is put back by itself, data included.
 What can't be undone, or lets an app reach further, waits until the owner approves it.
 
-Use the `trine` command, or the MCP tools. They have the same names, with `_` for `-`, and do the same.
-Not Docker, not systemd or launchd, not files under `/var/lib/trine` (on a Mac `/var/db/trine`), and not
-`/etc/trine`, which is the owner's.
-`trine --help` lists all commands, and `trine COMMAND --help` explains one.
+Use Trine's MCP tools when connected. For a shell client, the equivalent commands below use
+`-` in place of `_`. Leave host services, VM files and the owner's configuration to Trine and the owner.
 
-## The loop
+## Working over MCP
+
+1. Start with `status`. If work is already waiting, use `change` with its `id` before proposing anything.
+2. For a new app, call `catalog`, then `catalog` with its `name`. For an installed app, read `app` with
+   its `app` name. Both give you the full `file` text. Use `guide` with topic `app_files` to write one.
+3. Pass that text to `preview` as `file`, then to `apply` with a short `why`. For other changes use
+   `preview` with `do` and the action's inputs, for example `{"do":"undo","id":7}`. Preview only reads.
+   Explain any data loss before calling the action itself.
+4. Follow `state` and `next`. If a call times out, find the change in `changes` and use `wait` with its
+   `id`. Don't submit the same change twice. A rollback means the requested change didn't take effect.
+5. Check the result against the owner's request. For an install, give them the app address and first
+   sign-in steps. For a repair, check health and fresh logs. Read `guide` with topic `fixing` first.
+
+## From a shell
 
 1. `trine status`: health, problems, and what already waits for the owner.
 2. `trine app NAME`, then `trine logs NAME`. Read before you decide. `trine changes NAME` shows what changed last.
@@ -32,7 +43,7 @@ Not Docker, not systemd or launchd, not files under `/var/lib/trine` (on a Mac `
 
 ## Jobs
 
-**Install.** `trine catalog` first. If the app is there: `trine catalog NAME | trine apply - --why "…"`.
+**Install.** Use `trine catalog` first. Save `trine catalog NAME` to a file and preview it before applying it.
 Otherwise read [references/app-files.md](references/app-files.md) and write its file.
 Afterwards give the owner the address and how to sign in the first time.
 
@@ -73,8 +84,9 @@ Either way:
   the owner's.
 - Never ask for a password, token or key in the chat, and never repeat one that you come across.
   Declare it as a secret with `about` and without `generate`: the dashboard then asks the owner.
-- To show the owner a generated password, point to the app's page in the dashboard. If they want it in the chat,
-  use `show_secret`: they then allow it. Say it once, and never use it yourself.
+- For a generated password, give the owner the private app settings link. If they explicitly want it in chat,
+  warn that the model provider will see it too. Propose `show_secret` with the right app and secret name.
+  Only relay an approved value once. Never use it yourself.
 - `show_backup_password`, `pair` and `shut_out` are only for when they asked for that.
 - An address with localhost opens on the server itself, and on a computer where the owner runs `trine connect`.
   Say so with it: they may be reading on their phone.
