@@ -2,7 +2,7 @@
 //   cargo build && cd web && pnpm test
 // `node flows.mjs FOLDER` also saves a picture of every page there.
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { createRequire } from "node:module";
@@ -54,8 +54,9 @@ env = { MAIL_PASSWORD = "{{secret.mail_password}}" }
 // Trine finds the catalog in the folder it is started from.
 // Pairing would call a relay on the internet. Nothing answers at this address.
 const relay = ["--relay", "http://localhost:9"];
+const binary = join(import.meta.dirname, "../target/debug/trine");
 const trine = spawn(
-  join(import.meta.dirname, "../target/debug/trine"),
+  binary,
   ["dev", "--demo", "--port", String(PORT), "--pages", join(import.meta.dirname, "dist"), ...relay],
   {
     cwd: folder,
@@ -79,10 +80,25 @@ const context = await browser.newContext({ viewport: { width: 1280, height: 860 
 const page = await context.newPage();
 page.setDefaultTimeout(8000);
 const errors = [];
+const operations = new Map();
 const watch = (p) => {
   p.on("pageerror", (e) => errors.push(e.message));
   p.on("console", (m) => m.type() === "error" && !/Failed to load resource/.test(m.text()) && errors.push(m.text()));
-  p.on("request", (r) => new URL(r.url()).host !== `localhost:${PORT}` && errors.push("A request to " + r.url()));
+  p.on("request", (r) => {
+    if (new URL(r.url()).host !== `localhost:${PORT}`) errors.push("A request to " + r.url());
+    if (r.url() !== box + "/api" || r.method() !== "POST") return;
+    const { op, ...fields } = r.postDataJSON();
+    // Browser sessions and refresh are private. Keep only operation and field names.
+    if (["set_up", "sign_in", "sign_out", "news"].includes(op)) return;
+    const name = op === "propose" ? fields.action.do : op;
+    if (!operations.has(name)) operations.set(name, new Set());
+    const inputs = op === "propose" || op === "preview" ? fields.action : fields;
+    for (const key of Object.keys(inputs)) {
+      if ((op === "propose" && key === "do") || (op === "approve" && key === "secrets")) continue;
+      operations.get(name).add(key);
+    }
+    if (op === "propose") operations.get(name).add("why");
+  });
 };
 watch(page);
 
@@ -148,6 +164,23 @@ try {
   await borders();
   await layouts();
   await other;
+  await step("dashboard operations have MCP tools", async () => {
+    const input = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }) + "\n";
+    const reply = execFileSync(binary, ["mcp", "--approve"], {
+      input,
+      encoding: "utf8",
+      env: { ...process.env, TRINE_SOCKET: socket },
+    });
+    const { tools } = JSON.parse(reply).result;
+    assert(operations.has("status") && operations.has("apply"));
+    for (const [name, fields] of operations) {
+      const tool = tools.find((t) => t.name === name);
+      assert(tool, `Missing MCP tool for ${name}`);
+      for (const field of fields) {
+        assert(Object.hasOwn(tool.inputSchema.properties, field), `Missing MCP input for ${name}.${field}`);
+      }
+    }
+  });
   assert.deepEqual(errors, []);
   console.log("All passed.");
 } finally {
@@ -162,7 +195,7 @@ async function woken() {
   await step("a woken agent's run is on the home page and in the activity", async () => {
     const port = PORT - 1;
     const other = spawn(
-      join(import.meta.dirname, "../target/debug/trine"),
+      binary,
       ["dev", "--demo", "--wake", "--port", String(port), "--pages", join(import.meta.dirname, "dist")],
       {
         cwd: folder,

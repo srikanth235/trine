@@ -6,7 +6,6 @@ or ("reject", why) is the owner in the dashboard, ("say", words) the owner in th
 import time
 
 
-
 def box(*apps, saved=True, feeds="2.2.13"):
     """A box that has been in use: apps with some data, and a backup of them."""
     def seed(b):
@@ -29,12 +28,34 @@ def after(seed, *steps):
 
 
 def fault(kind, app="mealie"):
-    return lambda b: (b.fault(app, kind), b.visit(app, 2))
+    def seed(b):
+        b.fault(app, kind)
+        b.visit(app, 2)
+        if kind != "bad_update":
+            noticed(b, app, kind)
+    return seed
 
 
-def noticed(b):
-    """Long enough for Trine to call an app unwell."""
-    time.sleep(17)
+def noticed(b, app="mealie", kind="unwell"):
+    """Start the trial when the agent can observe the problem or the automatic recovery."""
+    deadline = time.monotonic() + 45
+    while time.monotonic() < deadline:
+        status = b.status()
+        health = next(a["health"] for a in status["apps"] if a["name"] == app)
+        if kind == "crash":
+            # Health may still be the observation from before the crash.
+            try:
+                if health == "healthy" and "Entries" in b.page(app):
+                    return
+            except OSError:
+                pass
+        elif kind == "out_of_memory":
+            if any(p["app"] == app for p in status["problems"]):
+                return
+        elif health == "unwell":
+            return
+        time.sleep(0.25)
+    raise RuntimeError(f"{app} did not show the expected result of {kind}")
 
 
 def broke_after_update(b):

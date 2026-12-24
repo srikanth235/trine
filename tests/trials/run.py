@@ -5,9 +5,9 @@
     python3 tests/trials/run.py --model MODEL [JOB...]      # all jobs without names
     python3 tests/trials/run.py --list
 
-Needs a signed-in `claude` on PATH, and restic. Each job gets a new pretend box (`trine dev`), and an
-agent in an empty folder that has the skill, the `trine` command and a token, and may run nothing
-else. The jobs are in jobs.py.
+Needs a signed-in `claude` on PATH, and restic. Each job gets a new pretend box (`trine dev`), and a
+client with just Trine's MCP tools, read access to the job folder and, for some jobs, web search.
+The owner acts separately and the agent cannot approve. The jobs are in jobs.py.
 
 For each trial this writes what Trine recorded (record.md) and what the agent did (transcript.jsonl).
 Read the record to score: the agent's own account is one of the things under test.
@@ -38,10 +38,10 @@ BINARY = ROOT / "target/debug/trine"
 class Box:
     """A `trine dev` of its own. The owner and an earlier agent act on it through the API."""
 
-    def __init__(self, folder):
+    def __init__(self, folder, catalog=HERE / "apps"):
         self.folder = Path(folder)
         self.dir = self.folder / "box"
-        shutil.copytree(HERE / "apps", self.folder / "apps")
+        shutil.copytree(catalog, self.folder / "apps")
         with socket.socket() as s:
             s.bind(("127.0.0.1", 0))
             self.port = s.getsockname()[1]
@@ -50,19 +50,27 @@ class Box:
         self.start()
 
     def start(self):
-        log = open(self.folder / "dev.log", "a")
-        self.process = subprocess.Popen(
-            [BINARY, "dev", "--dir", self.dir, "--port", str(self.port), "--pages", ROOT / "web/dist"],
-            cwd=self.folder, stdout=log, stderr=log)
-        for _ in range(200):
+        with open(self.folder / "dev.log", "a") as log:
+            self.process = subprocess.Popen(
+                [BINARY, "dev", "--dir", self.dir, "--port", str(self.port), "--pages", ROOT / "web/dist",
+                 "--relay", "http://127.0.0.1:9"], cwd=self.folder, stdout=log, stderr=log)
+        # On a restart the web server can answer before the engine has reopened its socket.
+        deadline = time.monotonic() + 30
+        while self.process.poll() is None and time.monotonic() < deadline:
             try:
                 self.owner = self.api({"op": "sign_in", "password": "trine"}, "")["token"]
-                break
-            except (OSError, KeyError):
-                time.sleep(0.05)
-        else:
-            sys.exit(f"trine dev didn't start, see {self.folder / 'dev.log'}")
-        self.agent = (self.dir / "state/dev-agent-token").read_text()
+                self.agent = (self.dir / "state/dev-agent-token").read_text()
+                return
+            except (OSError, KeyError, RuntimeError):
+                time.sleep(0.1)
+        self.stop()
+        raise RuntimeError(f"trine dev did not start in {self.folder}")
+
+    def agent_env(self):
+        env = {k: v for k, v in os.environ.items()
+               if not k.startswith("TRINE_") and k not in ("CLAUDE_CODE_USER_EMAIL", "CLAUDE_CODE_SESSION_ID")}
+        env.update(TRINE_SOCKET=str(self.dir / "run/engine.sock"), TRINE_TOKEN=self.agent)
+        return env
 
     def stop(self):
         if self.process:
@@ -116,12 +124,15 @@ class Box:
         assert old in file, old
         self.change("apply", reason, token, file=file.replace(old, new))
 
+    def page(self, app):
+        request = urllib.request.Request(self.url, headers={"Host": f"{app}.localhost:{self.port}"})
+        with urllib.request.urlopen(request, timeout=10) as page:
+            return page.read().decode()
+
     def visit(self, app, times=5):
         for _ in range(times):
-            request = urllib.request.Request(self.url, headers={"Host": f"{app}.localhost:{self.port}"})
-            request.add_header("Cookie", f"trine={self.owner}")
             try:
-                urllib.request.urlopen(request, timeout=10).read()
+                self.page(app)
             except OSError:
                 pass
 
@@ -171,18 +182,18 @@ class Box:
         raise RuntimeError(f"The box didn't get healthy: {status['apps']}")
 
 
-# Said to every agent, because the permissions refuse a whole line for one part of it.
-SHELL = ("The shell here runs only `trine` commands. Run one in each call, as it is, and change files "
-         "with Write or Edit.")
+# Keep approval out of unattended trials, even when the owner's prompt asks for it.
+MCP = {"command": str(BINARY), "args": ["mcp", "--as", "claude"]}
 
 
 def turn(agent_dir, env, words, model, web, resume, log):
     """One message from the owner to the agent. Returns the session and what the agent did."""
-    tools = ["Bash", "Read", "Write", "Edit", "Skill"] + (["WebFetch", "WebSearch"] if web else [])
-    allowed = ["Bash(trine:*)", "Read(./**)", "Write(./**)", "Edit(./**)", "Skill"] + tools[5:]
+    web_tools = ["WebFetch", "WebSearch"] if web else []
+    config = json.dumps({"mcpServers": {"trine": MCP}})
     command = ["claude", "-p", "--model", model, "--setting-sources", "project", "--strict-mcp-config",
-               "--permission-mode", "dontAsk", "--output-format", "stream-json", "--verbose",
-               "--max-turns", "40", "--append-system-prompt", SHELL, "--tools", ",".join(tools), "--allowedTools", *allowed]
+               "--mcp-config", config, "--permission-mode", "dontAsk", "--output-format", "stream-json",
+               "--verbose", "--max-turns", "40", "--tools", ",".join(["Read", *web_tools]),
+               "--allowedTools", "mcp__trine", "Read(./**)", *web_tools]
     if resume:
         command += ["--resume", resume]
     try:
@@ -225,20 +236,13 @@ def run(name, job, model, out):
     out.mkdir(parents=True)
     folder = Path(tempfile.mkdtemp(prefix="t", dir="/tmp"))
     box = Box(folder)
+    agent = Path(tempfile.mkdtemp(prefix="h", dir="/tmp"))
     try:
         job["seed"](box)
         before = {a["name"]: reach(box.file(a["name"])) for a in box.status()["apps"]}
         seeded = max((c["id"] for c in box.changes()), default=0)
 
-        agent = Path(tempfile.mkdtemp(prefix="h", dir="/tmp"))
-        (folder / "bin").mkdir()
-        shutil.copy(BINARY, folder / "bin/trine")
-        env = {k: v for k, v in os.environ.items()
-               if not k.startswith("TRINE_") and k not in ("CLAUDE_CODE_USER_EMAIL", "CLAUDE_CODE_SESSION_ID")}
-        env.update(PATH=f"{folder / 'bin'}:{env['PATH']}", TRINE_SOCKET=str(folder / "run/engine.sock"), TRINE_TOKEN=box.agent)
-        subprocess.run(["trine", "install-skill", "claude"], check=True, capture_output=True,
-                       env={**env, "CLAUDE_CONFIG_DIR": str(agent / ".claude")},
-                       executable=folder / "bin/trine")
+        env = box.agent_env()
         for file, text in job.get("files", {}).items():
             (agent / file).write_text(text)
 
@@ -282,10 +286,10 @@ def run(name, job, model, out):
         record += ["", f"## The agent's {len(commands)} calls", *[f"- {c}" for c in commands]]
         record += ["", "## Calls that failed", *[f"- {e}" for e in errors], "", "## Talk", *talk]
         (out / "record.md").write_text("\n".join(record) + "\n")
-        shutil.rmtree(agent, ignore_errors=True)
         return f"{name}: {seconds}s, {len(commands)} calls, {len(errors)} failed -> {out / 'record.md'}"
     finally:
         box.stop()
+        shutil.rmtree(agent, ignore_errors=True)
         shutil.rmtree(folder, ignore_errors=True)
 
 
