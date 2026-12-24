@@ -110,6 +110,24 @@ The model never gets Trine's `approve` tool in these trials. The test owner
 handles Trine decisions separately. Review `record.md` against the [job](tests/trials/jobs.py)
 and [agent workflows](docs/agent-workflows.md). A completed CLI turn alone cannot establish success.
 
+### Cross-machine agent trials
+
+Use a disposable Trine server with KVM and a second filesystem for backups. Keep the CLI and
+its provider credentials on a different computer. Use only synthetic accounts and data.
+
+1. [Pair the client](docs/access.md#from-a-paired-computer) over iroh. Give the owner a separate
+   connection. Verify the device identity in `permissions`, check that `readiness` reports a real
+   server and confirm each healthy app's `trine-runner` process has an open KVM descriptor.
+2. Save a recipe in Mealie and a category in Miniflux. Ask the agent to back up both apps.
+   Check for a new repository copy of each. Approve a restore drill privately.
+3. With one eligible catalog patch available, ask for a one-hour update window. Check the
+   proposed app, image and times before approving. Verify the child change, unchanged database
+   image and saved category. Check that read-only requests left no changes.
+4. Delete only the test recipe and verify it is gone. Ask the agent to restore the pre-deletion
+   copy. Sign in and read the recipe. Repeat the read after removing Mealie and undoing removal.
+5. Revoke the paired device. Confirm a new `status` request with its old key fails. Dispose of
+   the server, temporary keys and test data. Keep credentials and pairing codes out of logs.
+
 ### Simulated server
 
 Most work needs no virtual machine: `target/debug/trine dev --demo --pages web/dist` runs the whole

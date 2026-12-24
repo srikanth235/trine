@@ -17,6 +17,19 @@ use trine_core::api::{Code, Request};
 
 mod codex;
 
+// These clients filter the environment of MCP servers. Register names so the key and any
+// proxy credentials stay out of settings and setup can run before the device is paired.
+const PAIRED_ENV: &[&str] = &[
+    "TRINE_KEY",
+    "XDG_CONFIG_HOME",
+    "HTTPS_PROXY",
+    "https_proxy",
+    "HTTP_PROXY",
+    "http_proxy",
+    "NO_PROXY",
+    "no_proxy",
+];
+
 struct Agent {
     /// The program, and what it is called in Trine's record.
     id: &'static str,
@@ -68,19 +81,7 @@ const AGENTS: [Agent; 5] = [
         how: How::Command {
             // Auto mode can allow a call without asking the owner. Leave consent to Trine.
             asks: false,
-            // Live sessions only pass selected variables to MCP. Grok expands these at launch.
-            // The empty defaults also work before pairing, or when using the standard key file.
-            add: &[
-                "mcp",
-                "add",
-                "--scope",
-                "user",
-                "trine",
-                "-e",
-                "TRINE_KEY=${TRINE_KEY:-}",
-                "-e",
-                "XDG_CONFIG_HOME=${XDG_CONFIG_HOME:-}",
-            ],
+            add: &["mcp", "add", "--scope", "user", "trine"],
             remove: &[],
         },
     },
@@ -249,6 +250,12 @@ fn add(
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         if !server.is_empty() {
+            if agent.id == "grok" {
+                // Grok expands these at launch. An unset variable must have an empty default.
+                for name in PAIRED_ENV {
+                    command.arg("-e").arg(format!("{name}=${{{name}:-}}"));
+                }
+            }
             command.arg("--").args(server);
         }
         command.output().map_err(|e| e.to_string())

@@ -50,6 +50,11 @@ device key, connects through iroh to `trine door` on the server and sends reques
 engine. The engine checks the device on every request. For the client on the server itself,
 Trine uses a local Unix socket.
 
+If this computer needs an HTTP proxy to reach the iroh relay, set `HTTPS_PROXY` in the
+environment that starts the CLI. The Codex and Grok registrations pass proxy variables at
+launch. Re-run `trine connect-agents codex` or `trine connect-agents grok` to update an older
+registration. A local guide lookup can succeed offline. Use `status` to test the connection.
+
 **For a browser**, run this on the paired laptop:
 
 ```sh

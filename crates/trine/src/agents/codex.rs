@@ -20,7 +20,7 @@ pub(super) fn remote(program: &Path, path: &OsString, server: &[OsString]) -> Re
         .ok_or("Codex needs a UTF-8 path to trine.")?;
     let config = json!({
         "command": server[0], "args": &server[1..],
-        "env_vars": ["TRINE_KEY", "XDG_CONFIG_HOME"],
+        "env_vars": super::PAIRED_ENV,
     });
     let mut child = Command::new(program)
         .arg("app-server")

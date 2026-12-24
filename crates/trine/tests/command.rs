@@ -418,10 +418,22 @@ fn connecting_agents_asks_once_and_uses_their_own_commands() {
         socket.display(),
         env!("CARGO_BIN_EXE_trine")
     );
+    let grok = [
+        "TRINE_KEY",
+        "XDG_CONFIG_HOME",
+        "HTTPS_PROXY",
+        "https_proxy",
+        "HTTP_PROXY",
+        "http_proxy",
+        "NO_PROXY",
+        "no_proxy",
+    ]
+    .map(|name| format!("-e {name}=${{{name}:-}}"))
+    .join(" ");
     assert_eq!(
         fs::read_to_string(&log).unwrap(),
         format!(
-            "claude mcp remove --scope user trine\nclaude mcp add --scope user trine {server} claude --approve\ncodex mcp add trine {server} codex --approve\ngrok mcp add --scope user trine -e TRINE_KEY=${{TRINE_KEY:-}} -e XDG_CONFIG_HOME=${{XDG_CONFIG_HOME:-}} {server} grok\n"
+            "claude mcp remove --scope user trine\nclaude mcp add --scope user trine {server} claude --approve\ncodex mcp add trine {server} codex --approve\ngrok mcp add --scope user trine {grok} {server} grok\n"
         )
     );
     // These run any tool without a question, so a file of Trine's has them ask.

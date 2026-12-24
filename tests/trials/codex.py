@@ -112,12 +112,16 @@ class PairedCodex(unittest.TestCase):
         self.box.revoke()
 
     def test_cloud_setup_before_the_key_and_owner_only_decisions(self):
+        self.env["HTTPS_PROXY"] = "http://test-proxy.invalid:3128"
         self.register()
+        proxy = self.env.pop("HTTPS_PROXY")
         self.box.install("miniflux")
         key = self.box.change("pair", name="cloud", cloud=True)["told"]["text"]
         self.env["TRINE_KEY"] = key
         config = self.home / ".codex/config.toml"
         self.assertIn("TRINE_KEY", config.read_text())
+        self.assertIn("HTTPS_PROXY", config.read_text())
+        self.assertNotIn(proxy, config.read_text())
         self.start()
         self.assertEqual(self.call("status")["you"]["name"], "codex@cloud")
         for action, fields in [("show_secret", {"secret": "admin_password"}), ("erase", {})]:
