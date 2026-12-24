@@ -12,4 +12,6 @@ Call `status` and `readiness`. Compare available memory and disk with the intend
 
 ## Verify and hand off
 
+On Linux, `kvm_device_accessible` checks device permissions for the app runner. A successful boot is stronger evidence. If `backup_on_server_disk` is true, check the backup mount before starting a backup. A different filesystem alone cannot prove that the physical disk is independent.
+
 Report measured capacity separately from estimates. If the engine is unavailable use the setup skill and ask the owner for `trine doctor` results. A simulated host does not establish hardware support.

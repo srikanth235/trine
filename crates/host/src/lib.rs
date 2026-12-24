@@ -100,6 +100,8 @@ pub fn users() -> Result {
         .iter()
         .try_for_each(|name| user(name).map(drop))
 }
+#[cfg(target_os = "linux")]
+pub use system::kvm_permissions;
 pub use system::{can_run, memory};
 /// The disk that `path` is on.
 #[allow(clippy::unnecessary_cast)] // The numbers are shorter on some systems.

@@ -31,6 +31,44 @@ pub fn memory() -> Result<Usage> {
         used_mib: total.saturating_sub(mib("MemAvailable:")?),
     })
 }
+/// The engine's systemd unit cannot open KVM. Only the app runners need that
+/// access, through SupplementaryGroups=kvm and their own DeviceAllow rule.
+pub fn kvm_permissions() -> io::Result<bool> {
+    use std::os::unix::fs::{FileTypeExt, MetadataExt};
+    let device = fs::metadata("/dev/kvm")?;
+    let groups = fs::read_to_string("/etc/group")?;
+    Ok(device.file_type().is_char_device() && runner_access(device.mode(), device.gid(), &groups))
+}
+
+fn runner_access(mode: u32, gid: u32, groups: &str) -> bool {
+    let kvm = groups.lines().find_map(|line| {
+        line.strip_prefix("kvm:")?
+            .split(':')
+            .nth(1)?
+            .parse::<u32>()
+            .ok()
+    });
+    // systemd must resolve SupplementaryGroups even on a world-writable device.
+    let Some(kvm) = kvm else { return false };
+    if kvm == gid {
+        mode & 0o060 == 0o060
+    } else {
+        mode & 0o006 == 0o006
+    }
+}
+
+#[test]
+fn test_the_runner_group_instead_of_the_engine_user() {
+    let groups = "video:x:44:\nkvm:x:108:alice\n";
+    assert!(runner_access(0o660, 108, groups));
+    assert!(runner_access(0o666, 100, groups));
+    assert!(!runner_access(0o660, 100, groups));
+    assert!(!runner_access(0o640, 108, groups));
+    assert!(!runner_access(0o606, 108, groups));
+    assert!(!runner_access(0o660, 108, ""));
+    assert!(!runner_access(0o666, 108, ""));
+}
+
 /// Whether apps can run here at all.
 pub fn can_run() -> Result {
     if Path::new("/dev/kvm").exists() {

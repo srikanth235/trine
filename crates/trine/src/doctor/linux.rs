@@ -2,7 +2,6 @@
 use super::{Check, bad, good, said, service, version, warn};
 use std::{
     fs,
-    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
 };
 use trine_core::paths::Paths;
@@ -71,23 +70,19 @@ fn no_kvm(cpuinfo: &str) -> &'static str {
     }
 }
 fn kvm() -> Check {
-    let Ok(device) = fs::metadata("/dev/kvm") else {
-        return bad("kvm", no_kvm(&read("/proc/cpuinfo")));
-    };
-    // Each app's user gets in by being in the group `kvm`.
-    let groups = read("/etc/group");
-    let kvm = groups.lines().find_map(|line| {
-        let mut parts = line.strip_prefix("kvm:")?.split(':');
-        parts.nth(1)?.parse::<u32>().ok()
-    });
-    let open = device.mode() & 0o006 == 0o006;
-    if open || (kvm == Some(device.gid()) && device.mode() & 0o060 == 0o060) {
-        good("kvm", "/dev/kvm is there.")
-    } else {
-        bad(
+    match trine_host::kvm_permissions() {
+        Ok(true) => good(
             "kvm",
-            "Apps can't open /dev/kvm: it should belong to the group kvm with mode 660. Run `sudo udevadm trigger /dev/kvm`, or restart the box.",
-        )
+            "App runners have read and write permissions on /dev/kvm.",
+        ),
+        Ok(false) => bad(
+            "kvm",
+            "Check that the kvm group exists and /dev/kvm belongs to it with mode 660. Run `sudo udevadm trigger /dev/kvm`, or restart the box.",
+        ),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            bad("kvm", no_kvm(&read("/proc/cpuinfo")))
+        }
+        Err(e) => bad("kvm", format!("Could not check KVM permissions. {e}")),
     }
 }
 fn kernel(release: &str) -> Check {

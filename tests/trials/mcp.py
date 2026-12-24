@@ -90,7 +90,10 @@ class Journey(unittest.TestCase):
             self.assertIn(topic, index)
             self.assertIn("# ", self.call("guide", topic=topic)["guide"])
         self.call("guide", topic="../secret", fails=True)
-        self.assertTrue(self.call("readiness")["simulated"])
+        readiness = self.call("readiness")
+        self.assertTrue(readiness["simulated"])
+        self.assertIsNone(readiness["kvm_device_accessible"])
+        self.assertIsNone(readiness["backup_on_server_disk"])
         self.assertIn("you", self.call("permissions"))
         self.install("actual")
         app = "actual"

@@ -102,6 +102,12 @@ agent policy. Restricting access cancels pending work from the place. Already ru
 can finish. Use `shut_out` to end access. Changing grants, scheduling, confirming a task,
 setting backup age alerts and testing a restore require the owner's private decision.
 
+**Checking the host.** On Linux, `readiness` checks whether the app runners have permission to
+use the KVM device. Boot an app to verify that virtualization works. For a local repository,
+`backup_on_server_disk` flags a destination on the system or app filesystem, including a
+missing backup mount that would put writes there. A separate filesystem can still share a
+physical disk. Both checks return `null` in simulation.
+
 **What a check proves.** `verify_app` checks the recorded services and configured HTTP health
 route. After the owner performs an app-specific test, `confirm_check` records their private
 confirmation for that revision. `recovery` inventories repository copies, including removed apps.

@@ -87,12 +87,27 @@ impl Engine {
                     .map(|a| u64::from(a.manifest.memory.mib))
                     .sum();
                 let disk: u64 = apps.values().map(|a| u64::from(a.manifest.disk.mib)).sum();
-                let kvm = (!self.simulated && cfg!(target_os = "linux")).then(|| {
-                    std::fs::OpenOptions::new()
-                        .read(true)
-                        .write(true)
-                        .open("/dev/kvm")
-                        .is_ok()
+                #[cfg(target_os = "linux")]
+                let kvm = if self.simulated {
+                    None
+                } else {
+                    match trine_host::kvm_permissions() {
+                        Ok(open) => Some(open),
+                        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(false),
+                        Err(_) => None,
+                    }
+                };
+                #[cfg(not(target_os = "linux"))]
+                let kvm: Option<bool> = None;
+                let local_backup = self.config.backup.as_ref().filter(|b| {
+                    !self.simulated && (b.to.starts_with('/') || b.to.starts_with("local:"))
+                });
+                let same_disk = local_backup.map(|b| {
+                    trine_host::backup::on_another_disk(
+                        &b.to,
+                        &[&self.paths.state, std::path::Path::new("/")],
+                    )
+                    .is_err()
                 });
                 json!({
                     "host": facts.name,
@@ -107,7 +122,12 @@ impl Engine {
                     "requested_memory_mib": memory,
                     "virtual_disk_limits_mib": disk,
                     "backup_configured": self.config.backup.is_some(),
-                    "next": "Check virtualization with trine doctor and allow space for test copies and images."
+                    "backup_on_server_disk": same_disk,
+                    "next": if same_disk == Some(true) {
+                        "The local backup destination is on the system or app disk. Check the mount before backing up."
+                    } else {
+                        "Check virtualization with trine doctor and allow space for test copies and images."
+                    }
                 })
             }
             Request::Permissions => {
