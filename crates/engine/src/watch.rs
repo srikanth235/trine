@@ -58,6 +58,9 @@ pub fn watch(engine: &Weak<Engine>) {
         if let Err(e) = engine.look_after_all() {
             eprintln!("{e}");
         }
+        if let Err(e) = guarded(|| engine.ops_tick()) {
+            eprintln!("Operations: {}", engine.cut(&e));
+        }
         if let Err(e) = guarded(|| engine.backup_if_due()) {
             eprintln!("The backup: {}", engine.cut(&e));
         }

@@ -225,7 +225,13 @@ fn mcp_speaks_with_old_and_new_clients() {
             continue;
         }
         assert!(actions.contains(&tool["name"]));
-        for (name, field) in takes.iter().filter(|(name, _)| *name != "why") {
+        for guard in ["request_id", "expected_revision"] {
+            assert!(takes.contains_key(guard));
+            assert!(fields.get(guard).is_none());
+        }
+        for (name, field) in takes.iter().filter(|(name, _)| {
+            !matches!(name.as_str(), "why" | "request_id" | "expected_revision")
+        }) {
             assert_eq!(fields[name]["type"], field["type"], "{name}");
         }
     }

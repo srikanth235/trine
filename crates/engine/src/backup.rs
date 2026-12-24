@@ -221,6 +221,24 @@ impl Engine {
 
     pub(crate) fn backup_problems(&self, apps: &BTreeMap<String, App>) -> Result<Vec<Problem>> {
         let mut out = vec![];
+        for (name, app) in apps {
+            let Some((hours, set_at)) = self.store.recovery_target(app)? else {
+                continue;
+            };
+            let last = self
+                .in_backup(app)
+                .map_err(|e| e.message)?
+                .first()
+                .map(|c| c.at);
+            let deadline = last.map(|at| at.saturating_add(i64::from(hours) * 3600));
+            if deadline.is_none_or(|due| due < now()) {
+                out.push(Problem{
+                    app:Some(name.clone()),
+                    text:format!("There is no backup of {name} within your {hours}-hour target. Check the destination and back up now."),
+                    since:deadline.unwrap_or(set_at).max(set_at),
+                });
+            }
+        }
         if self.config.backup.is_none() {
             return Ok(out);
         }

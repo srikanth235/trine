@@ -2,6 +2,7 @@
 mod backup;
 mod chat;
 mod crash;
+mod ops;
 mod places;
 mod policy;
 mod rules;

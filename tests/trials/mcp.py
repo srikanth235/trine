@@ -12,6 +12,7 @@ import json
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 sys.dont_write_bytecode = True
@@ -81,6 +82,107 @@ class Journey(unittest.TestCase):
         detail = self.call("app", app=name)
         self.assertEqual(detail["app"]["health"], "healthy", name)
         return detail
+
+    def test_guides_preflight_and_task_confirmation(self):
+        index = self.call("guide", topic="index")["guide"]
+        for topic in ("readiness", "coordination", "retirement", "app_immich", "app_uptime_kuma"):
+            self.assertIn(topic, index)
+            self.assertIn("# ", self.call("guide", topic=topic)["guide"])
+        self.call("guide", topic="../secret", fails=True)
+        self.assertTrue(self.call("readiness")["simulated"])
+        self.assertIn("you", self.call("permissions"))
+        self.install("actual")
+        app = "actual"
+        revision = self.app(app)["app"]["revision"]
+        self.assertIn(app, self.call("monitoring", app=app)["live"]["apps"])
+        self.assertEqual(self.call("monitoring", before=1)["history"], [])
+        target = self.propose("recovery_target", "Keep an eye on backups.", app=app, hours=24)
+        self.assertFalse(target.get("allows"))
+        self.home.api({"op": "approve", "id": target["id"]})
+        self.assertEqual(self.call("recovery", app=app)["target_hours"], 24)
+        self.assertTrue(any("24-hour" in p["text"] for p in self.call("notifications")["problems"]))
+        self.assertIn("dependents", self.call("dependencies", app=app))
+        self.assertIn("advisories", self.call("security_review", app=app))
+        self.assertTrue(self.call("update_plan", app=app)["catalog_match"])
+        self.assertEqual(self.call("update_plan")["apps"][0]["app"], app)
+        self.assertEqual(self.call("recovery")["apps"][0]["backup_count"], 0)
+        evidence = self.call("verify_app", app=app)
+        self.assertTrue(evidence["service_and_health_check_passed"])
+        self.assertEqual(evidence["owner_confirmed"], [])
+        change = self.propose("confirm_check", "Verify private login.", app=app,
+                              revision=revision, check="login")
+        self.assertFalse(change.get("allows"))
+        self.assertIn(change["id"], self.call("notifications")["waiting"])
+        self.home.api({"op": "approve", "id": change["id"]})
+        self.assertEqual(self.call("verify_app", app=app)["owner_confirmed"][0]["check"], "login")
+        self.done("stop", "Take it offline.", app=app)
+        self.assertEqual(self.call("verify_app", app=app)["owner_confirmed"], [])
+        self.call("confirm_check", app=app, check="login", revision=revision, why="Stale.", fails=True)
+
+    def test_retry_and_stale_writes(self):
+        self.install("actual")
+        revision = self.app("actual")["app"]["revision"]
+        args = dict(app="actual", why="Stop once.", request_id="once", expected_revision=revision)
+        first = self.call("stop", **args)
+        self.assertEqual(first["state"], "done")
+        self.assertEqual(first["id"], self.call("stop", **args)["id"])
+        self.call("start", fails=True, **args)
+        args["request_id"] = "twice"
+        self.call("start", fails=True, **args)
+        args["expected_revision"] = -1
+        self.call("stop", fails=True, **args)
+        self.assertEqual(first["id"], self.call("app", app="actual")["app"]["revision"])
+
+    def test_rehearse_and_schedule(self):
+        jobs.box("mealie")(self.home)
+        app = "mealie"
+        before = self.app(app)["app"]["revision"]
+        copy = self.call("recovery", app=app)["newest_first"][0]["copy"]
+        self.call("preview", do="restore_drill", app=app, copy="other", fails=True)
+        change = self.propose("restore_drill", "Test a copy.", app=app, copy=copy)
+        self.assertFalse(change.get("allows"))
+        self.home.api({"op": "approve", "id": change["id"]})
+        self.assertEqual(self.call("wait", id=change["id"])["state"], "done")
+        self.assertEqual(self.app(app)["app"]["revision"], before)
+        point = self.call("recovery", app=app)["newest_first"][0]
+        self.assertEqual(point["drill"]["change"], change["id"])
+        self.assertIn("<dd>6</dd>", self.home.page(app))
+        start = self.call("maintenance")["now"] + 3600
+        change = self.propose("schedule", "Wait until tonight.", task="restart", app=app,
+                              start=start, end=start+600)
+        self.assertFalse(change.get("allows"))
+        self.home.api({"op": "approve", "id": change["id"]})
+        self.assertEqual(self.call("maintenance")["windows"][0]["state"], "scheduled")
+        cancel = self.propose("schedule", "Cancel it.", task="cancel", window=change["id"])
+        self.home.api({"op": "approve", "id": cancel["id"]})
+        self.assertEqual(self.call("maintenance")["windows"][0]["state"], "cancelled")
+
+    def test_patch_window_preserves_database_and_settings(self):
+        jobs.patch_ready(self.home)
+        app = "miniflux"
+        before = self.app(app)["file"]
+        image = "docker.io/miniflux/miniflux:2.3.6"
+        plan = self.call("update_plan", app=app)
+        self.assertEqual(plan["migration_warnings"], [])
+        self.assertEqual(plan["image_differences"][0]["candidate"], image)
+        now = self.call("maintenance")["now"]
+        args = dict(task="update", app=app, start=now-1, end=now+300)
+        for bad in ("other/app:2.3.6", "docker.io/miniflux/miniflux:latest", "docker.io/library/postgres:19"):
+            self.call("preview", do="schedule", image=bad, fails=True, **args)
+        change = self.propose("schedule", "Patch the reader.", image=image, **args)
+        self.assertTrue(jobs.feed_patch(change))
+        self.assertFalse(self.call("maintenance")["windows"])
+        self.home.api({"op": "approve", "id": change["id"]})
+        deadline = time.monotonic() + 30
+        while True:
+            window = self.call("maintenance")["windows"][0]
+            if window["change"] or time.monotonic() >= deadline:
+                break
+            time.sleep(0.3)
+        self.assertTrue(window["change"], window)
+        self.assertEqual(self.call("wait", id=window["change"])["state"], "done")
+        self.assertEqual(self.app(app)["file"], before.replace("miniflux:2.3.5", "miniflux:2.3.6"))
+        self.assertEqual(self.call("maintenance")["windows"][0]["state"], "done")
 
     def test_catalog_login_and_removal(self):
         tools = {t["name"] for t in self.rpc("tools/list", {})["tools"]}

@@ -12,7 +12,8 @@ access to operate Trine.
 ## What works today
 
 After the owner [connects an agent](../README.md#connect-an-agent), start with `status`. Clients
-without skill support can call `guide` with topic `overview`, `app_files` or `fixing`.
+without skill support can call `guide` with topic `index` for all guides, `overview` for the main
+workflow, `app_files` for authoring and `fixing` for a repair.
 
 | What the owner asks | What the agent does over MCP | How to check the outcome |
 | --- | --- | --- |
@@ -20,7 +21,7 @@ without skill support can call `guide` with topic `overview`, `app_files` or `fi
 | “Send mail through my provider.” | Declare a typed secret, preview the reach and submit once. Give the owner the change link for private input. | Resume with `wait`. Check the secret's presence and configuration. Report delivery separately if unverified. |
 | “Fix the recipes page.” | Read `status`, `app`, `logs` and `changes`. Let an automatic restart finish. Preview only the repair the evidence supports. | Recheck health and recent logs. Report a rolled-back update as an unsuccessful update even if service returned. |
 | “Undo yesterday’s update.” | Find the app's latest eligible change. Read `change`, then call `preview` with `{"do":"undo","id":7}` for change 7. Explain which later writes would be lost. | Call `undo` if requested. Verify version, data and reach. For a specific saved copy use `restore` with its copy ID. |
-| “Could I recover after losing this disk?” | Inspect `status.backup`, skipped apps and each app's copies. Run `backup` if needed. Only record `kept_backup_password` on the owner's word. | Check the last good copy for each app. A recovery test uses `restore_box` on a fresh server and a password supplied privately by the owner. |
+| “Could I recover after losing this disk?” | Inspect `status.backup`, skipped apps and each app's copies. Run `backup` if needed. Only record `kept_backup_password` on the owner's word. | Check the last good copy for each app. Use `restore_drill` to test reading a copy in isolation. Use `restore_box` for the complete recovery rehearsal on a fresh server. |
 | “Let my laptop in. I lost the old one.” | Check `agents`, request `pair`, then use the single-use code with `join` on the new computer. Propose `shut_out` for the lost device. | Check the resulting list and the new client's identity. A revoked device must lose access on its next request. |
 | “Take this app down.” | Distinguish `stop`, `remove` with retained data and permanent `erase`. Ask which copies to keep when the intent is unclear. | Verify the retained or removed state and what remains in the backup. Never infer permission to erase backups from removal. |
 
@@ -54,24 +55,91 @@ against simulated servers and verify outcomes, including recovery through restic
 owner prompts and paired access. [App checks](../apps/checks) cover the actual images.
 Each answers a different question.
 
-## Proposed next steps
+## Owner requests and operating guides
 
-These are product proposals. They describe work beyond the current tools.
+Ask for the outcome in everyday language. An agent can use the [setup guide](../skill/trine-setup/SKILL.md)
+before it can reach the box. Once connected, `guide` with topic `index` lists each operator guide and
+each catalog app. Read `app_miniflux`, for example, when testing a feed reader. Each app guide names
+the exact catalog images, startup dependencies, storage and outbound destinations. Match those to
+the installed file before using the advice.
 
-1. **Make the first installation usable from the owner's device.** Have the agent check pairing,
-   effective permissions, disk space and whether the owner can open the returned address. Offer
-   an expiring private sign-in or secret-entry link that works from a paired device. Verify with a
-   phone and a server on different networks, keeping passwords out of chat and history.
-2. **Make retries safe across sessions.** Accept a client request ID and an expected app revision.
-   Return the original change on a retry. If another agent changed the app, show a fresh comparison
-   before applying. Test a lost reply during restore and two agents updating the same file.
-3. **Give owners narrower delegation.** Let an owner grant a particular agent read-only access,
-   or restart rights for one app until a deadline. Show the effective grant in `status` and enforce
-   it in the engine. Revocation must also cover queued work.
-4. **Prove recovery before a disk fails.** Guide backup destination setup and run a restore drill
-   in isolation. Report the newest verified data per app, any skipped apps and what would be lost.
-   A drill must leave the live app, its routing and its backup unchanged.
-5. **Close the maintenance loop.** Give an agent a reviewable list of available updates,
-   dependencies, data migrations and expected downtime. Let the owner choose a window and a
-   notification channel. Stop a batch after a failed health check and report exactly which
-   versions still run. Keep the engine able to supervise apps while the agent is offline.
+| What the owner wants | Guide topic | What a useful answer establishes |
+| --- | --- | --- |
+| “Will my old laptop work for this?” | `readiness` | Platform, virtualization, RAM, disk headroom, and whether sleep or power loss will interrupt service. |
+| “Connect my new computer.” | `connectivity` | The authenticated server and agent identity, a working call through the intended connection, and how to revoke it. |
+| “Let someone check on things while I'm away.” | `delegation` | What the device can read, the app it may restart, and when that permission ends. |
+| “Install an app and keep it private.” | `deployment` | Storage, network access, the private address, first sign-in and a way back. |
+| “The page loads. Will my phone actually sync?” | `verification` | Separate server health, device reachability, login and a real round trip of a disposable item. |
+| “Move my photos here.” | `migration` | Source versions, a supported export, a small rehearsal, counts and an agreed point to switch or go back. |
+| “Share recipes with my family.” | `networking` | The access path and app-level invitations. Keep family accounts separate from server administration. |
+| “I lost a device or password.” | `secrets` | Revoke lost access, use private recovery and rotate credentials at both ends of each integration. |
+| “Back it up and tell me if we miss a night.” | `backups` | A fresh repository copy per app, an age target, skipped apps and private custody of the recovery password. |
+| “I deleted something. Can I get it back?” | `recovery` | The right point in time, later writes at risk and whether to undo, restore an app or rebuild a server. |
+| “Is anything exposed?” | `security` | Device grants, network reach, image sources and which vendor advisories still need checking. |
+| “Why is it slow, and when will space run out?” | `monitoring` | Measured host and guest usage over time, gaps in observations and practical headroom. |
+| “My recipes disappeared.” | `incidents` | What failed, when it began, which repairs already ran and whether the original task works again. |
+| “Keep everything up to date.” | `updates` | Catalog differences, migration risks, backup coverage, an ordered change plan and a stop after any rollback. |
+| “Did the last agent finish that?” | `coordination` | The original request and change, current revision, pending approvals and what can be resumed safely. |
+| “Do that after everyone goes to bed.” | `maintenance` | Approved work, time zone, exact start window, whether the work ran, and the resulting change ID. |
+| “Uninstall it for now.” | `retirement` | Which apps depend on it, what data and copies remain, how to undo it and which deletions need separate consent. |
+
+## Operating through MCP
+
+**How to avoid duplicate work.** Read the app's `revision` before editing. A restart preserves the
+revision so the preceding change can still be undone. On a change tool, supply `expected_revision`
+for an app (zero for a new install) and a unique `request_id` of 1–96 letters, digits, dots, dashes
+or underscores. Omit both on preview. Retry the identical action, reason and revision with the same
+ID. Trine records the original change and retry key together. The same authenticated place can
+retrieve that change across clients. It cannot replay a one-time secret. A changed request or stale
+revision requires a new review. An approval also checks the revision.
+
+**Permission boundaries.** `permissions` reports the authenticated identity and grants. `delegate`
+uses a place from `agents`. All clients using that device key or OS account share its grant.
+`read_only` permits inspecting all apps, change records and redacted logs. `restart` adds one
+app until `expires` (UTC Unix seconds) then returns to read-only. `normal` restores the usual
+agent policy. Restricting access cancels pending work from the place. Already running work
+can finish. Use `shut_out` to end access. Changing grants, scheduling, confirming a task,
+setting backup age alerts and testing a restore require the owner's private decision.
+
+**What a check proves.** `verify_app` checks the recorded services and configured HTTP health
+route. After the owner performs an app-specific test, `confirm_check` records their private
+confirmation for that revision. `recovery` inventories repository copies, including removed apps.
+For a named app it shows the twelve newest points and their latest completed drills. A
+`restore_drill` fetches the selected copy to separate storage, compares the saved app record,
+checks that data was recovered and discards the test copy. It never boots the test data or
+changes live routing. A register of successful reads cannot prove that a family photo opens.
+
+**How unattended work runs.** `update_plan` compares installed images with the bundled catalog.
+It highlights repository changes, major versions and storage changes. Read upstream release
+notes and review changes against the local file. `dependencies` lists startup order and links.
+`security_review` reports recorded digests and reach. It cannot certify image provenance or
+tell whether a digest has a published vulnerability.
+
+`schedule` accepts `start` and `end` in UTC Unix seconds. Each approval permits one start within a
+window of at most 24 hours. The task may finish later. Overlapping windows are refused.
+
+| Task | Other arguments | What happens |
+| --- | --- | --- |
+| `restart` | `app` | Restarts one wanted app at its approved revision. |
+| `backup` | None | Copies the whole box, briefly stopping each app. The nightly backup continues. |
+| `update` | `app`, `image` | Requires a backup of this revision. Only an exact newer main catalog patch on the same major and minor release is eligible. The engine preserves settings and other services. |
+| `cancel` | `window` | Cancels one pending schedule by its change ID. Omit start and end. |
+
+The engine checks the grant, window and revision again and records the child change atomically
+with consuming the window. It skips stale or missed work. Check `maintenance` for the outcome.
+`monitoring` records health, disk and memory every five minutes (three seconds in simulation),
+keeps up to 2,016 samples for at most a week and returns 48 at a time. Use `before` to page back.
+`recovery_target` sets the maximum age of an app's backup in hours. Zero clears the alert.
+`notifications` returns problems, waiting approvals, failures among the last 100 changes and
+maintenance results when polled. Changing an alert never changes how often backups run.
+
+## Where an agent still needs help
+
+- The owner installs the host software, pairs devices and enters private credentials.
+- App-specific sign-in, imports, exports and data checks may require the app's own client.
+  Test a migration on a separate target before switching real users. A Compose file carries
+  service configuration alone.
+- A phone outside the home network needs a working route. Use an independent observer for
+  whole-host outages and an external notification channel for alerts while the box is offline.
+- A total loss calls for `restore_box` on a replacement host with the owner’s private backup
+  password. Re-establish account access, device grants and backup configuration separately.

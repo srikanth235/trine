@@ -12,6 +12,12 @@ use trine_core::api::{Action, Actor, Code, Failure, Reply, State, Told};
 impl Engine {
     pub(crate) fn plan_at_once(&self, action: &Action, by: &Actor) -> Result<Plan, Failure> {
         let (effect, need) = match action {
+            Action::Delegate { .. }
+            | Action::RecoveryTarget { .. }
+            | Action::ConfirmCheck { .. }
+            | Action::Schedule { .. } => {
+                return self.plan_operation(action, by);
+            }
             Action::ShowSecret { app, secret } => {
                 self.secret(app, secret, by)?;
                 (
@@ -72,6 +78,12 @@ impl Engine {
             })
         };
         let told = match action {
+            Action::Delegate { .. }
+            | Action::RecoveryTarget { .. }
+            | Action::ConfirmCheck { .. }
+            | Action::Schedule { .. } => {
+                return self.save_operation(id, action, by);
+            }
             Action::ShowSecret { app, secret } => self.secret(app, secret, by).map(plainly),
             Action::ShowBackupPassword => self.backup_password().map(plainly).map_err(internal),
             Action::KeptBackupPassword => self.password_saved().map(|()| None).map_err(internal),

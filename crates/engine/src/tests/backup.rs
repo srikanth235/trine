@@ -93,6 +93,31 @@ impl Home {
 }
 
 #[test]
+fn testing_an_unavailable_copy_leaves_the_working_app_and_undo_alone() {
+    let home = home();
+    let installed = home.agent_does(apply(NOTES));
+    home.visit("notes");
+    home.backed_up();
+    let copy = home.kept("notes", Kept::Backup).pop().unwrap();
+    let drill = home.agent_does(Action::RestoreDrill {
+        app: "notes".into(),
+        copy,
+    });
+    assert_eq!(drill.state, State::Waiting);
+    fs::rename(home.dir.join("backup"), home.dir.join("offline")).unwrap();
+    let failed = home.approve(drill.id, &[]);
+    assert_eq!(failed.state, State::Failed);
+    assert_eq!(home.app("notes").app.revision, installed.id);
+    assert_eq!(home.visit("notes"), 2);
+    assert!(
+        !home
+            .engine
+            .host
+            .has_copy("notes", &format!("f{}", failed.id))
+    );
+}
+
+#[test]
 fn a_backup_can_be_restored_and_the_restore_undone() {
     let home = home();
     home.agent_does(apply(NOTES));

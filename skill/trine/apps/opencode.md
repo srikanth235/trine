@@ -1,0 +1,25 @@
+# OpenCode
+
+Compare `catalog` for `opencode` with the installed `app` file before using these defaults. Follow the installed version when it differs.
+
+## Catalog defaults
+
+| Service | Image | Starts after | Persistent paths |
+| --- | --- | --- | --- |
+| app | `ghcr.io/anomalyco/opencode:2.6.7` | — | `/root` |
+
+The app may reach `https`.
+
+## First use
+
+Choose Use password with the value in Secrets. Keep access private. The owner connects a provider privately and sets spending limits. Never put model credentials into a chat or app file.
+
+## Prove the workflow
+
+Use a disposable project under `/root`. Create a harmless file and reopen it after an authorized restart. With consent make a minimal provider request, checking connectivity and quota. A response from `/` only proves the web UI answers.
+
+## Update and recovery
+
+Only `/root` persists. Protect backups as credentials. Review extensions and workspace instructions as untrusted before resuming a restored session. Keep the guest isolated from the host, management socket and other app data.
+
+Review `update_plan` and `recovery` first. Use `verify_app` after changes and distinguish the owner's test from the server probe. Clean up only the agreed test items.

@@ -93,6 +93,19 @@ another disk or place, and `[wake]`, which starts your agent when restarting doe
 Nothing is backed up until `[backup]` is set. The dashboard then shows the backup password: keep it
 somewhere other than the server. Without it a backup can't be read.
 
+## Ask your agent
+
+- “Set up my photos privately. How do I know they synced from my phone?”
+- “Back up everything and test that you can recover my recipes without replacing them.”
+- “Check all my apps for updates. Tell me which ones need a database migration.”
+- “Uninstall my feed reader but keep the data. Tell me how I can bring it back.”
+
+The [owner workflows](docs/agent-workflows.md#owner-requests-and-operating-guides) cover setup,
+daily care, outages and retirement. Your agent can read the [setup skill](skill/trine-setup/SKILL.md)
+before connecting. Once connected it can ask Trine for a guide to each job and each catalog app.
+You decide privately when to grant access or authorize scheduled work. You can limit an entire
+device to inspection or allow it to restart one app until a deadline.
+
 ## Connect an agent
 
 **On the server.** As the user your agents run as there:

@@ -253,6 +253,29 @@ impl Engine {
         }
         match request {
             Request::Status => self.status(you).map_err(internal),
+            Request::Readiness
+            | Request::Permissions
+            | Request::Monitoring { .. }
+            | Request::Notifications
+            | Request::Dependencies { .. }
+            | Request::SecurityReview { .. }
+            | Request::UpdatePlan { .. }
+            | Request::Recovery { .. }
+            | Request::VerifyApp { .. }
+            | Request::Maintenance => self.report(&you, &request),
+            Request::Submit {
+                action,
+                reason,
+                request_id,
+                expected_revision,
+            } => self.submit(
+                you,
+                &action,
+                &reason,
+                &Typed::new(),
+                request_id.as_deref(),
+                expected_revision,
+            ),
             Request::App { app } => self.app(&app),
             Request::Logs {
                 app,
@@ -320,6 +343,7 @@ impl Engine {
                 )
             }
             Request::Fault { app, fault } => {
+                self.authorize(&you, None)?;
                 if !self.simulated {
                     return fail(Code::Invalid, "Only `trine dev` can make things go wrong.");
                 }
@@ -395,7 +419,7 @@ impl Engine {
             ),
         }
     }
-    fn status(&self, you: Actor) -> Result<Reply, String> {
+    pub(crate) fn status(&self, you: Actor) -> Result<Reply, String> {
         let facts = self.host.facts()?;
         let apps = self.store.apps()?;
         let waiting = self.store.changes_in(State::Waiting)?;
@@ -415,7 +439,7 @@ impl Engine {
             backup: self.backup_state()?,
         }))
     }
-    fn summary(&self, app: &App) -> api::App {
+    pub(crate) fn summary(&self, app: &App) -> api::App {
         let manifest = &app.manifest;
         let change = lock(&self.busy)
             .get(&manifest.name)
@@ -429,6 +453,7 @@ impl Engine {
         };
         let vitals = seen.vitals.filter(|_| app.wanted);
         api::App {
+            revision: app.last,
             name: manifest.name.clone(),
             title: manifest.title.clone(),
             called: app.called().into(),
@@ -492,7 +517,7 @@ impl Engine {
         }))
     }
     /// What the backup has of this app, and not of one that had its name before.
-    fn in_backup(&self, app: &App) -> Result<Vec<Saved>, Failure> {
+    pub(crate) fn in_backup(&self, app: &App) -> Result<Vec<Saved>, Failure> {
         if self.config.backup.is_none() {
             return Ok(vec![]);
         }
@@ -597,8 +622,26 @@ impl Engine {
         by: &Actor,
         given: &Typed,
     ) -> Result<Plan, Failure> {
+        self.authorize(by, Some(action))?;
         let apps = self.store.apps().map_err(internal)?;
         let name = match action {
+            Action::RestoreDrill { app, copy } => {
+                free(busy, "")?;
+                free(busy, app)?;
+                let saved = self.drill_copy(app, copy)?;
+                let mut plan = policy::plain(
+                    action,
+                    Target::Nothing,
+                    by,
+                    &format!(
+                        "Reads backup {copy} of {app} into temporary storage, verifies it and deletes the test data. The live app stays in place."
+                    ),
+                    &["Uses disk space and reads the backup. This tests stored bytes only."],
+                );
+                plan.app = app.clone();
+                plan.fetch = saved.from;
+                return Ok(plan);
+            }
             Action::Apply { file } => trine_core::manifest::Manifest::parse(file)
                 .map(|m| m.name)
                 .unwrap_or_default(),
@@ -780,13 +823,146 @@ impl Engine {
         reason: &str,
         given: &Typed,
     ) -> Answer {
+        self.submit(you, action, reason, given, None, None)
+    }
+
+    pub(crate) fn submit(
+        self: &Arc<Self>,
+        you: Actor,
+        action: &Action,
+        reason: &str,
+        given: &Typed,
+        request_id: Option<&str>,
+        expected_revision: Option<u64>,
+    ) -> Answer {
         let mut busy = lock(&self.busy);
+        let receipt = if let Some(key) = request_id {
+            if !(1..=96).contains(&key.len())
+                || !key
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || b"-_.".contains(&c))
+            {
+                return fail(
+                    Code::Invalid,
+                    "Use 1 to 96 letters, digits, dashes, dots or underscores for request_id.",
+                );
+            }
+            let (key, intent) = Self::receipt(&you, key, action, reason, expected_revision);
+            if let Some((old, id)) = self.store.receipt(&key).map_err(internal)? {
+                if old != intent {
+                    return fail(
+                        Code::Invalid,
+                        "That request_id was used for a different request. Read the original change before trying again.",
+                    );
+                }
+                drop(busy);
+                return self.change(id);
+            }
+            Some((key, intent))
+        } else {
+            None
+        };
         let plan = self.plan(&busy, action, &you, given)?;
+        self.check_revision(&plan.app, expected_revision)?;
         let reason = Redactor::new(given.values().map(String::as_str)).cut(&clean(reason, 300));
-        let (id, ready) = self.record(&mut busy, &you, plan, &reason)?;
+        let (id, ready) = self.record(
+            &mut busy,
+            &you,
+            plan,
+            &reason,
+            (receipt, None),
+            expected_revision,
+        )?;
         drop(busy);
         self.begin(id, &you, ready)
     }
+    fn check_revision(&self, app: &str, expected: Option<u64>) -> Result<(), Failure> {
+        if let Some(expected) = expected {
+            if app.is_empty() {
+                return fail(Code::Invalid, "This action has no app revision.");
+            }
+            let current = self
+                .store
+                .app(app)
+                .map_err(internal)?
+                .map_or(0, |app| app.last);
+            if current != expected {
+                return fail(
+                    Code::Conflict,
+                    format!(
+                        "Expected revision {expected} of {app}, found {current}. Read the current app and preview again."
+                    ),
+                );
+            }
+        }
+        Ok(())
+    }
+    pub(crate) fn receipt(
+        you: &Actor,
+        key: &str,
+        action: &Action,
+        reason: &str,
+        revision: Option<u64>,
+    ) -> (String, String) {
+        // A place is authenticated. The client prefix of its name is arbitrary.
+        let identity = place(you).map_or_else(
+            || serde_json::json!(you),
+            |place| serde_json::json!({"place":place}),
+        );
+        (
+            auth::hash(&serde_json::json!([identity, key]).to_string()),
+            auth::hash(&serde_json::json!([action, reason, revision]).to_string()),
+        )
+    }
+
+    /// Starting the child and consuming its window are a single transaction.
+    pub(crate) fn run_window(
+        self: &Arc<Self>,
+        window: &Change,
+        action: &Action,
+        end: i64,
+    ) -> Result<(), Failure> {
+        let mut busy = lock(&self.busy);
+        if now() >= end {
+            return fail(Code::Invalid, "Missed the approved window.");
+        }
+        self.authorize(&window.by, Some(&window.action))?;
+        let revision = self
+            .store
+            .change(window.id)
+            .map_err(internal)?
+            .and_then(|(_, hidden)| hidden.expected_revision);
+        self.check_revision(window.app.as_deref().unwrap_or_default(), revision)?;
+        let plan = self.plan(&busy, action, &window.by, &Typed::new())?;
+        if !plan.preview.needs_approval.is_empty() || !plan.preview.asks.is_empty() {
+            return fail(
+                Code::Invalid,
+                "The work needs another review. Request a fresh change.",
+            );
+        }
+        if self
+            .store
+            .changes_in(State::Waiting)
+            .map_err(internal)?
+            .iter()
+            .any(|c| c.app == window.app || window.app.is_none())
+        {
+            return fail(Code::Busy, "A decision is pending.");
+        }
+        let reason = format!("Maintenance approved in change {}.", window.id);
+        let (id, ready) = self.record(
+            &mut busy,
+            &window.by,
+            plan,
+            &reason,
+            (None, Some(window.id)),
+            revision,
+        )?;
+        drop(busy);
+        self.begin(id, &window.by, ready)?;
+        Ok(())
+    }
+
     /// Puts a change on record. It is ready to begin unless the owner has to have a look.
     fn record(
         self: &Arc<Self>,
@@ -794,6 +970,8 @@ impl Engine {
         by: &Actor,
         plan: Plan,
         reason: &str,
+        origin: (Option<(String, String)>, Option<u64>),
+        expected_revision: Option<u64>,
     ) -> Result<(u64, Option<Ready>), Failure> {
         if !plan.action.at_once() {
             free(busy, &plan.app)?;
@@ -848,12 +1026,19 @@ impl Engine {
         } else {
             vec![]
         };
+        // Preserve the approved revision even if erasure scrubs the previous app record.
+        let revision = if matches!(change.action, Action::Schedule { .. }) {
+            current.as_ref().map(|a| a.last)
+        } else {
+            expected_revision
+        };
         let hidden = Hidden {
+            expected_revision: revision,
             before: current,
             ..Hidden::default()
         };
         self.store
-            .add_change(&mut change, &hidden)
+            .add_change(&mut change, &hidden, origin.0, origin.1)
             .map_err(internal)?;
         for old in replaced {
             self.turn_down(old, &format!("Change {} replaces it.", change.id))
@@ -985,6 +1170,12 @@ impl Engine {
         };
         let mut busy = lock(&self.busy);
         let (change, hidden) = self.waiting(id)?;
+        self.authorize(you, None)?;
+        self.authorize(&change.by, Some(&change.action))?;
+        self.check_revision(
+            change.app.as_deref().unwrap_or_default(),
+            hidden.expected_revision,
+        )?;
         if agent.is_some() {
             let right = self
                 .allows(&change)
@@ -1092,6 +1283,7 @@ impl Engine {
     }
     fn reject(&self, you: &Actor, id: u64, reason: &str) -> Answer {
         let busy = lock(&self.busy);
+        self.authorize(you, None)?;
         let (change, _) = self.waiting(id)?;
         let who = match you {
             Actor::Owner => "The owner",

@@ -55,6 +55,9 @@ python3 tests/trials/run.py --list
 python3 tests/trials/run.py --agent codex status-ok
 cargo build --locked -p trine-door --example relay
 python3 tests/trials/run.py --agent codex --paired install-catalog fix-oom
+python3 tests/trials/run.py --agent codex --paired plan-home check-updates check-access verify-login
+python3 tests/trials/run.py --agent codex --paired backup-now watch-backups test-recovery plan-maintenance patch-window
+python3 tests/trials/run.py --agent codex --paired --interactive keep-data
 python3 tests/trials/run.py --agent codex --paired --interactive fix-damaged
 python3 tests/trials/run.py --agent grok --paired status-ok fix-oom
 opencode models

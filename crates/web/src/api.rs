@@ -128,7 +128,7 @@ fn status(code: Code) -> StatusCode {
         Code::OwnerOnly => StatusCode::FORBIDDEN,
         Code::NotFound => StatusCode::NOT_FOUND,
         Code::Invalid => StatusCode::BAD_REQUEST,
-        Code::Busy => StatusCode::CONFLICT,
+        Code::Conflict | Code::Busy => StatusCode::CONFLICT,
         Code::Internal => StatusCode::INTERNAL_SERVER_ERROR,
     }
 }

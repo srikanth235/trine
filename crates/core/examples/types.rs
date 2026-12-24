@@ -34,6 +34,9 @@ fn add<T: JsonSchema>(settings: SchemaSettings, types: &mut BTreeMap<String, Str
     }
 }
 fn shape(schema: &Value) -> String {
+    if schema == &Value::Bool(true) {
+        return "unknown".into();
+    }
     let every = |list: &Value, between: &str| {
         let shapes: Vec<_> = list.as_array().into_iter().flatten().map(shape).collect();
         shapes.join(between)

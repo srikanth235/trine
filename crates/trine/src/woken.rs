@@ -18,6 +18,8 @@ use trine_core::{
 const SKILL: &str = concat!(
     include_str!("../../../skill/trine/SKILL.md"),
     "\n",
+    include_str!("../../../skill/trine/references/incidents.md"),
+    "\n",
     include_str!("../../../skill/trine/references/fixing.md")
 );
 /// A repair takes a few dozen calls. More means it is going round in circles.

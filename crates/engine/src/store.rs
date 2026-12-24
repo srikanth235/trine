@@ -19,6 +19,11 @@ use trine_core::{
 };
 
 const SCHEMA: &str = "
+create table if not exists maintenance (
+    id integer primary key, result text, child integer);
+create table if not exists receipt (
+    key text primary key, intent text not null, change_id integer not null);
+create table if not exists sample (at integer primary key, metrics text not null);
 create table if not exists setting (name text primary key, value text not null);
 -- The one that Trine wakes, and the one of `trine dev`.
 create table if not exists agent (name text primary key, token text not null);
@@ -56,6 +61,8 @@ pub struct Store {
 /// What the engine needs to carry a change out, put it back or undo it.
 #[derive(Serialize, Deserialize, Debug, Clone, Default)]
 pub struct Hidden {
+    #[serde(default)]
+    pub expected_revision: Option<u64>,
     /// The app before the change. Absent when it didn't exist.
     pub before: Option<App>,
     /// The app may have been stopped or altered.
@@ -64,6 +71,7 @@ pub struct Hidden {
     /// Undoing it takes the data back too.
     pub data_back: bool,
 }
+type Window = (Change, Option<String>, Option<u64>);
 type Result<T = ()> = std::result::Result<T, String>;
 
 fn fail(e: impl std::fmt::Display) -> String {
@@ -439,13 +447,113 @@ impl Store {
 
     // Changes.
 
+    pub fn windows(&self, pending: bool) -> Result<Vec<Window>> {
+        self.all(
+            "select c.id,c.shown,m.result,m.child from maintenance m join change c on m.id=c.id
+            where ?1=0 or (m.result is null and m.child is null) order by m.id desc",
+            [pending],
+            |r| {
+                Ok((
+                    Self::read_change(r)?,
+                    r.get(2)?,
+                    r.get::<_, Option<i64>>(3)?.map(|id| id as u64),
+                ))
+            },
+        )?
+        .into_iter()
+        .map(|(change, result, child)| Ok((Self::parse_change(change)?, result, child)))
+        .collect()
+    }
+    pub fn close_window(&self, id: u64, result: &str) -> Result {
+        self.run(
+            "update maintenance set result=?2 where id=?1 and child is null and result is null",
+            params![id as i64, result],
+        )
+        .map(drop)
+    }
+    pub fn checks(&self, app: &str, revision: u64) -> Result<Vec<Change>> {
+        self.all(
+            "select id, shown from change where app = ?1 and state = 'done'
+             and json_extract(shown, '$.action.do') = 'confirm_check'
+             and json_extract(shown, '$.action.revision') = ?2 order by id desc",
+            params![app, revision as i64],
+            Self::read_change,
+        )?
+        .into_iter()
+        .map(Self::parse_change)
+        .collect()
+    }
+    pub fn recovery_target(&self, app: &App) -> Result<Option<(u32, i64)>> {
+        let key = format!("recovery:{}", app.born);
+        self.get(&key)?.map(|v| parse(&v)).transpose()
+    }
+
+    pub fn last_drill(&self, app: &str, copy: &str) -> Result<Option<Change>> {
+        self.db()
+            .query_row(
+                "select id, shown from change where app = ?1 and state in ('done','failed')
+             and json_extract(shown, '$.action.do') = 'restore_drill'
+             and json_extract(shown, '$.action.copy') = ?2 order by id desc limit 1",
+                params![app, copy],
+                Self::read_change,
+            )
+            .optional()
+            .map_err(fail)?
+            .map(Self::parse_change)
+            .transpose()
+    }
+    pub fn receipt(&self, key: &str) -> Result<Option<(String, u64)>> {
+        self.db()
+            .query_row(
+                "select intent,change_id from receipt where key = ?1",
+                [key],
+                |r| Ok((r.get(0)?, r.get::<_, i64>(1)? as u64)),
+            )
+            .optional()
+            .map_err(fail)
+    }
+    pub fn last_sample(&self) -> Result<Option<i64>> {
+        self.db()
+            .query_row("select max(at) from sample", [], |r| r.get(0))
+            .map_err(fail)
+    }
+    pub fn sample(&self, at: i64, metrics: &serde_json::Value) -> Result {
+        self.run(
+            "insert or replace into sample values (?1,?2)",
+            params![at, json(metrics)?],
+        )?;
+        self.run(
+            "delete from sample where at < ?1 or at not in
+            (select at from sample order by at desc limit 2016)",
+            [at - 7 * 86400],
+        )
+        .map(drop)
+    }
+    pub fn samples(&self, before: Option<i64>) -> Result<Vec<serde_json::Value>> {
+        self.all(
+            "select metrics from sample where at < ?1 order by at desc limit 48",
+            [before.unwrap_or(i64::MAX)],
+            |r| r.get::<_, String>(0),
+        )?
+        .iter()
+        .map(|text| parse(text))
+        .collect()
+    }
+
     /// Gives the change its number.
-    pub fn add_change(&self, change: &mut Change, hidden: &Hidden) -> Result {
+    pub fn add_change(
+        &self,
+        change: &mut Change,
+        hidden: &Hidden,
+        receipt: Option<(String, String)>,
+        window: Option<u64>,
+    ) -> Result {
         let agent = match &change.by {
             Actor::Agent { name } => Some(name),
             _ => None,
         };
-        let db = self.db();
+        let mut connection = self.db();
+        let db = connection.transaction().map_err(fail)?;
         db.execute(
             "insert into change (app, agent, created, state, shown, hidden)
              values (?1, ?2, ?3, ?4, ?5, ?6)",
@@ -460,7 +568,22 @@ impl Store {
         )
         .map_err(fail)?;
         change.id = db.last_insert_rowid() as u64;
-        Ok(())
+        if let Some(window) = window
+            && db.execute(
+                "update maintenance set child = ?2 where id = ?1 and child is null and result is null",
+                params![window as i64,change.id as i64],
+            ).map_err(fail)? != 1
+        {
+            return Err("This window has already closed.".into());
+        }
+        if let Some((key, intent)) = receipt {
+            db.execute(
+                "insert into receipt values (?1,?2,?3)",
+                params![key, intent, change.id as i64],
+            )
+            .map_err(fail)?;
+        }
+        db.commit().map_err(fail)
     }
     fn read_change(r: &Row) -> rusqlite::Result<(u64, String)> {
         Ok((r.get::<_, i64>(0)? as u64, r.get(1)?))
@@ -570,6 +693,50 @@ impl Store {
             ],
         )
         .map_err(fail)?;
+        if change.state == State::Done {
+            use trine_core::api::Action;
+            match &change.action {
+                Action::RecoveryTarget { hours, .. } => {
+                    if let Some(app) = &hidden.before {
+                        let key = format!("recovery:{}", app.born);
+                        if *hours == 0 {
+                            tx.execute("delete from setting where name=?1", [key])
+                                .map_err(fail)?;
+                        } else {
+                            let value = json(&(*hours, change.finished.unwrap_or(change.created)))?;
+                            tx.execute(
+                                "insert or replace into setting values (?1,?2)",
+                                params![key, value],
+                            )
+                            .map_err(fail)?;
+                        }
+                    }
+                }
+                Action::Delegate { name, .. } => {
+                    tx.execute(
+                        "insert or replace into setting values (?1,?2)",
+                        params![format!("grant:{name}"), json(&change.action)?],
+                    )
+                    .map_err(fail)?;
+                }
+                Action::Schedule {
+                    window: Some(number),
+                    ..
+                } => {
+                    tx.execute(
+                        "update maintenance set result = 'cancelled'
+                        where id = ?1 and child is null and result is null",
+                        [*number as i64],
+                    )
+                    .map_err(fail)?;
+                }
+                Action::Schedule { .. } => {
+                    tx.execute("insert into maintenance(id) values (?1)", [id as i64])
+                        .map_err(fail)?;
+                }
+                _ => {}
+            }
+        }
         if let (State::Done, Some(undone)) = (change.state, change.undoes) {
             tx.execute(
                 "update change set shown = json_set(shown, '$.undone_by', ?2) where id = ?1",
@@ -607,6 +774,15 @@ impl Store {
             self.edit_change(id as u64, |_, hidden| {
                 hidden.before = None;
             })?;
+        }
+        // A grant to restart the old app must never follow its name to a new one.
+        self.run(
+            "update setting set value=json_set(value, '$.mode','read_only')
+                  where name glob 'grant:*' and json_extract(value,'$.app')=?1",
+            [name],
+        )?;
+        if let Some(app) = self.app(name)? {
+            self.set(&format!("recovery:{}", app.born), None)?;
         }
         self.run("delete from copy where app = ?1", [name])?;
         self.run("delete from secret where app = ?1", [name])?;

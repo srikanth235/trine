@@ -96,6 +96,21 @@ class PairedCodex(unittest.TestCase):
         self.box.revoke()
         self.assertEqual(self.call("status")["code"], "sign_in")
 
+    def test_scope_on_a_paired_device(self):
+        self.box.install("mealie")
+        self.box.pair()
+        self.register()
+        self.start()
+        self.assertEqual(self.call("permissions")["place"], "laptop")
+        change = self.call("delegate", name="laptop", mode="read_only", why="Inspection only.")
+        self.assertFalse(change.get("allows"))
+        self.assertEqual(change["state"], "waiting")
+        self.box.api({"op": "approve", "id": change["id"]})
+        self.assertEqual(self.call("permissions")["grants"][0]["mode"], "read_only")
+        self.assertEqual(self.call("restart", app="mealie", why="Try it.")["code"], "owner_only")
+        self.assertTrue(self.call("verify_app", app="mealie")["service_and_health_check_passed"])
+        self.box.revoke()
+
     def test_cloud_setup_before_the_key_and_owner_only_decisions(self):
         self.register()
         self.box.install("miniflux")

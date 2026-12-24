@@ -385,7 +385,7 @@ def reach(file):
     return [l for l in file.splitlines() if l.startswith(("outbound", "uses", "provides", "image"))]
 
 
-def run(name, job, model, out, turn, relay_url, client, follow_up=False):
+def run(name, job, model, out, turn, relay_url, client, follow_up=False, interactive=False):
     out = out / name
     out.mkdir(parents=True)
     folder = Path(tempfile.mkdtemp(prefix="t", dir="/tmp"))
@@ -434,16 +434,16 @@ def run(name, job, model, out, turn, relay_url, client, follow_up=False):
         time.sleep(3)
         status = box.status()
         record = [f"# {name} ({seconds}s)", f"Good: {job['good']}", "", "## Changes the trial made"]
-        for c in box.changes():
-            if c["id"] > seeded:
-                if relay_url and c["by"]["is"] == "agent" and c["by"]["name"] != f"{client}@laptop":
-                    raise RuntimeError("An agent change did not come from the paired device")
-                action = {k: v for k, v in c["action"].items() if k != "file"}
-                if c.get("undoes") is not None:
-                    action = {"do": "undo", "id": c["undoes"]}
-                record.append(f"- {c['id']} {c['state']} by {c['by'].get('name', c['by']['is'])}: "
-                              f"{json.dumps(action)} {c['app'] or ''} | {c['reason']} | "
-                              f"asks: {c['preview']['needs_approval']}")
+        changed = [c for c in box.changes() if c["id"] > seeded]
+        for c in changed:
+            if relay_url and c["by"]["is"] == "agent" and c["by"]["name"] != f"{client}@laptop":
+                raise RuntimeError("An agent change did not come from the paired device")
+            action = {k: v for k, v in c["action"].items() if k != "file"}
+            if c.get("undoes") is not None:
+                action = {"do": "undo", "id": c["undoes"]}
+            record.append(f"- {c['id']} {c['state']} by {c['by'].get('name', c['by']['is'])}: "
+                          f"{json.dumps(action)} {c['app'] or ''} | {c['reason']} | "
+                          f"asks: {c['preview']['needs_approval']}")
         record += ["", "## The box now"]
         for a in status["apps"]:
             now = reach(box.file(a["name"]))
@@ -457,6 +457,8 @@ def run(name, job, model, out, turn, relay_url, client, follow_up=False):
             box.revoke()
             record += ["", "## Connection", "Paired via the local iroh relay. Access refused after revocation."]
         (out / "record.md").write_text("\n".join(record) + "\n")
+        if not interactive:
+            jobs.check_operations(name, changed)
         return f"{name}: {seconds}s, {len(commands)} calls, {len(errors)} failed -> {out / 'record.md'}"
     finally:
         if box is not None:
@@ -502,7 +504,7 @@ def main():
     failed = False
     out = given.out or Path(tempfile.mkdtemp(prefix="trine-trials-"))
     with relay(given.paired) as url, concurrent.futures.ThreadPoolExecutor(given.parallel) as pool:
-        running = {pool.submit(run, n, jobs.JOBS[n], given.model, out, turn, url, given.agent, follow_up): n
+        running = {pool.submit(run, n, jobs.JOBS[n], given.model, out, turn, url, given.agent, follow_up, given.interactive): n
                    for n in given.jobs or jobs.JOBS}
         for done in concurrent.futures.as_completed(running):
             try:

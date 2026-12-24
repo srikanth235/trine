@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import patch
 
 from grok import read_turn
-from jobs import mail_proposal
+from jobs import check_operations, mail_proposal
 import opencode
 
 
@@ -105,6 +105,17 @@ class OpenCodeTurn(unittest.TestCase):
 
 
 class TestOwner(unittest.TestCase):
+    def test_preview_and_backup_report_cannot_leave_extra_requests(self):
+        backup = {"action": {"do": "backup"}, "state": "done"}
+        drill = {"action": {"do": "restore_drill"}, "state": "waiting"}
+        check_operations("backup-now", [backup])
+        check_operations("plan-maintenance", [])
+        with self.assertRaises(RuntimeError):
+            check_operations("backup-now", [backup, drill])
+        with self.assertRaises(RuntimeError):
+            check_operations("plan-maintenance", [backup])
+
+
     def test_mail_requires_one_password_and_the_requested_route_and_configuration(self):
         file = """
 [network]

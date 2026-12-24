@@ -49,6 +49,61 @@ pub(crate) fn guarded<T>(work: impl FnOnce() -> Result<T>) -> Result<T> {
 impl Engine {
     pub(crate) fn carry_out(self: Arc<Self>, held: Held, id: u64, plan: Plan) {
         let app = plan.app.clone();
+        if let Action::RestoreDrill { copy, .. } = &plan.action {
+            let scratch = fetched_id(id);
+            let started = std::time::Instant::now();
+            let result = guarded(|| {
+                let _backup = self
+                    .try_hold("", Some(id))
+                    .ok_or("A backup is in progress.")?;
+                let saved = self.drill_copy(&app, copy).map_err(|e| e.message)?;
+                let snapshot = plan.fetch.as_deref().ok_or("Missing backup ID.")?;
+                let to = self
+                    .repository()?
+                    .ok_or("Backup destination unavailable.")?;
+                let record = self.host.backup_record(&to, snapshot)?;
+                let restored: App =
+                    serde_json::from_str(&record).map_err(|_| "Unreadable backup record.")?;
+                if restored != saved.app || saved.from.as_deref() != Some(snapshot) {
+                    return Err("The saved record changed. Inspect the repository.".into());
+                }
+                let space = self.host.facts()?.disk;
+                if u64::from(restored.manifest.disk.mib)
+                    > space
+                        .total_mib
+                        .saturating_sub(space.used_mib)
+                        .saturating_sub(SPARE_MIB)
+                {
+                    return Err("There is too little free space for a test copy.".into());
+                }
+                self.note(
+                    id,
+                    "Fetching into isolated storage without starting a guest.",
+                );
+                self.host.fetch_back(&to, snapshot, &app, &scratch)?;
+                if !self.host.has_copy(&app, &scratch) {
+                    return Err("No test copy was restored.".into());
+                }
+                Ok(())
+            });
+            let cleanup = guarded(|| {
+                if self.host.has_copy(&app, &scratch) {
+                    self.host.delete_copy(&app, &scratch)?;
+                }
+                Ok(())
+            });
+            match cleanup.and(result) {
+                Ok(()) => {
+                    let elapsed = started.elapsed().as_millis();
+                    let note = format!(
+                        "Recovered the bytes and discarded the test copy in {elapsed} ms. App behavior remains unverified."
+                    );
+                    self.end(id, State::Done, &note);
+                }
+                Err(e) => self.end(id, State::Failed, &e),
+            }
+            return;
+        }
         match &plan.target {
             Target::Backup => return self.run_backup(id),
             Target::RestoreBox(to) => {
@@ -387,6 +442,14 @@ impl Engine {
 
     /// Gives a change that didn't get to its end its final state, whatever was going on.
     pub(crate) fn settle(&self, id: u64, app: &str, action: &Action) {
+        if matches!(action, Action::RestoreDrill { .. }) {
+            self.drop_copy(app, &fetched_id(id));
+            return self.end(
+                id,
+                State::Failed,
+                "The recovery test was interrupted. The live app was left alone.",
+            );
+        }
         let mut tries = 1;
         let (state, mut text) = loop {
             match guarded(|| self.put_back(id, app, action)) {
@@ -591,6 +654,7 @@ impl Engine {
         let id = change.id;
         self.note(id, "Trine was stopped in the middle of this.");
         match &change.action {
+            Action::RestoreDrill{..}=>self.settle(id,app,&change.action),
             // Another run does it. The apps are started again as their records say.
             Action::Backup => self.end(
                 id,

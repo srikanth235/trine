@@ -181,6 +181,7 @@ fn actor(actor: &Actor) -> String {
 pub fn reply(reply: &Reply) -> Option<String> {
     Some(match reply {
         Reply::Status(s) => status(s),
+        Reply::Report { data } => serde_json::to_string_pretty(data).ok()?,
         Reply::App(detail) => app(detail),
         Reply::Logs { lines } => logs(lines),
         Reply::Changes { changes } => self::changes(changes),
@@ -301,10 +302,11 @@ fn backup(out: &mut String, state: Option<&BackupState>) {
 pub fn app(d: &AppDetail) -> String {
     let a = &d.app;
     let mut out = format!(
-        "{} is {}. Version {}. {}\nMemory {}, disk {}\n",
+        "{} is {}. Version {}. Revision {}. {}\nMemory {}, disk {}\n",
         a.name,
         paint(health_colour(a.health), health(a.health).into()),
         a.version,
+        a.revision,
         a.url.as_deref().unwrap_or("It has no web page."),
         usage(&a.memory),
         usage(&a.disk),

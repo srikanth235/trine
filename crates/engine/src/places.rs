@@ -163,6 +163,7 @@ impl Engine {
         if !self.store.remove_place(name).map_err(internal)? {
             return fail(Code::NotFound, "It was gone already.");
         }
+        self.retire_grant(name).map_err(internal)?;
         let anyone = Actor::Agent {
             name: format!("agent@{name}"),
         };

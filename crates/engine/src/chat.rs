@@ -26,6 +26,14 @@ impl Engine {
     /// to look at it in the dashboard.
     pub(crate) fn allows(&self, change: &Change) -> Option<String> {
         let here = self.config.approve == Approve::Chat
+            && !matches!(
+                change.action,
+                Action::Delegate { .. }
+                    | Action::RecoveryTarget { .. }
+                    | Action::ConfirmCheck { .. }
+                    | Action::Schedule { .. }
+                    | Action::RestoreDrill { .. }
+            )
             && change.state == State::Waiting
             && matches!(change.by, Actor::Agent { .. })
             && !self.is_too_far(&change.by, &change.action)
