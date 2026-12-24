@@ -41,8 +41,9 @@ A rejected change ends that request.
   link. Only propose disclosure in chat at the owner's explicit request. The model provider
   would receive the value. Cloud agents cannot approve disclosure or erasure. Unattended agents
   cannot approve changes.
-- A localhost link works on the server or a computer running `trine connect`. Check where the
-  owner will open the link before saying they can reach it.
+- When sharing a localhost link, say where to open it. Use the server itself or run
+  `trine connect` on a computer paired with a code. A cloud key lets an agent reach the
+  server but cannot open a dashboard for the owner's browser.
 
 ### How we check this
 

@@ -215,6 +215,19 @@ fn an_agent_can_pair_its_computer_itself() {
     assert!(!error && data["you"]["name"] == "codex@laptop", "{text}");
     let (_, _, agents) = mcp.call("agents", json!({}));
     assert_eq!(agents["places"][0]["name"], "laptop");
+    let (error, text, request) = mcp.call(
+        "delegate",
+        json!({"name":"laptop", "mode":"read_only", "why":"Allow inspection only."}),
+    );
+    assert!(!error && request["state"] == "waiting", "{text}");
+    assert!(text.contains("trine connect"), "{text}");
+    let next = request["next"].as_str().unwrap();
+    assert!(
+        next.contains("trine connect") && next.contains("cloud key"),
+        "{next}"
+    );
+    let (error, _, _) = mcp.call("reject", json!({"id": request["id"], "why": "Later."}));
+    assert!(!error);
     allow("shut_out");
     let (error, text, _) = mcp.call("status", json!({}));
     assert!(

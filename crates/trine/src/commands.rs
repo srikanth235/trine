@@ -215,6 +215,9 @@ fn as_before(client: &Client, app: &str) -> String {
 /// Saves the caller from asking for the app right after.
 fn done(client: &Client, change: &Change) -> String {
     let mut out = String::from("Done.");
+    if matches!(change.action, Action::Remove { .. }) {
+        out.push_str(" Removal keeps the app's data and existing backups. Even a later erase keeps repository backups unless the owner explicitly includes them.");
+    }
     if let Some(told) = &change.told {
         out = match client.is_agent {
             true => "For the owner alone: tell it to them once, and don't use it or write it anywhere.\n".into(),

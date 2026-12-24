@@ -418,7 +418,19 @@ fn follow(client: &Client, change: Change) -> Result<(Value, String)> {
 }
 fn with_next(client: &Client, change: Change) -> (Value, String) {
     let asks = ASKS.load(Relaxed);
-    let next = next(client, &change, Way::Tools { asks });
+    let mut next = next(client, &change, Way::Tools { asks });
+    // Pairing the agent doesn't give the owner's browser a route to localhost.
+    if AWAY.load(Relaxed)
+        && matches!(change.state, State::Waiting | State::Done)
+        && let Ok(uri) = change.link.parse::<ureq::http::Uri>()
+        && uri
+            .host()
+            .is_some_and(|host| host.eq_ignore_ascii_case("localhost"))
+    {
+        next.push_str(
+            "\nWhen sharing a localhost link, tell the owner to open it on the server or run `trine connect` on a computer paired with a code and open it there. A cloud key alone cannot open the dashboard.",
+        );
+    }
     let text = format!("{}{next}\n", show::change(&change));
     let mut data = json!(Reply::Change(change));
     // Claude Code shows its model only the data.

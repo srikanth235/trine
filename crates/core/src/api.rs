@@ -263,7 +263,7 @@ pub enum Action {
     /// Takes an app away and keeps its data, so it can be undone.
     #[schemars(extend("destructive" = true))]
     Remove { app: String },
-    /// Deletes a removed app's data for good, with its copies.
+    /// Permanently deletes a removed app's data and local copies. Keeps repository backups unless backup is true.
     #[schemars(extend("destructive" = true))]
     Erase {
         app: String,

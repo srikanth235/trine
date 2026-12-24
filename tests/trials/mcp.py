@@ -201,6 +201,7 @@ class Journey(unittest.TestCase):
         self.done("start", "Resume budgeting.", app="actual")
         self.done("restart", "Restart the app.", app="actual")
         removed = self.done("remove", "Keep the data.", app="actual")
+        self.assertIn("keeps repository backups", removed["next"])
         self.done("undo", "Bring budgeting back.", id=removed["id"])
         self.assertIn("<dd>2</dd>", self.home.page("actual"))
         self.done("remove", "Remove budgeting.", app="actual")
