@@ -24,8 +24,10 @@ struct Agent {
     how: How,
 }
 enum How {
-    /// It asks its user before a tool that can do harm runs, so that they approve changes there.
+    /// The agent has its own command to register an MCP server.
     Command {
+        /// Whether the agent can ask the owner before calling Trine's approval tool.
+        asks: bool,
         /// Adds an MCP server for this user. The server's command follows `--`.
         add: &'static [&'static str],
         /// First, for one that doesn't replace a server that is there.
@@ -41,11 +43,12 @@ enum How {
         text: &'static str,
     },
 }
-const AGENTS: [Agent; 4] = [
+const AGENTS: [Agent; 5] = [
     Agent {
         id: "claude",
         name: "Claude Code",
         how: How::Command {
+            asks: true,
             add: &["mcp", "add", "--scope", "user", "trine"],
             remove: &["mcp", "remove", "--scope", "user", "trine"],
         },
@@ -54,7 +57,30 @@ const AGENTS: [Agent; 4] = [
         id: "codex",
         name: "Codex",
         how: How::Command {
+            asks: true,
             add: &["mcp", "add", "trine"],
+            remove: &[],
+        },
+    },
+    Agent {
+        id: "grok",
+        name: "Grok Build",
+        how: How::Command {
+            // Auto mode can allow a call without asking the owner. Leave consent to Trine.
+            asks: false,
+            // Live sessions only pass selected variables to MCP. Grok expands these at launch.
+            // The empty defaults also work before pairing, or when using the standard key file.
+            add: &[
+                "mcp",
+                "add",
+                "--scope",
+                "user",
+                "trine",
+                "-e",
+                "TRINE_KEY=${TRINE_KEY:-}",
+                "-e",
+                "XDG_CONFIG_HOME=${XDG_CONFIG_HOME:-}",
+            ],
             remove: &[],
         },
     },
@@ -104,7 +130,7 @@ pub fn connect(names: &[String], must: bool) -> Result {
         }
         if chosen.is_empty() {
             return Err(internal(
-                "Found none of Claude Code, Codex, OpenCode and Pi for this user. Install one, or add the command `trine mcp --as NAME` to an agent of yours that speaks MCP.".into(),
+                "Found none of Claude Code, Codex, Grok Build, OpenCode and Pi for this user. Install one, or add the command `trine mcp --as NAME` to an agent of yours that speaks MCP.".into(),
             )
             .into());
         }
@@ -190,13 +216,16 @@ fn add(
     server: &[OsString],
     local: bool,
 ) -> std::result::Result<(), String> {
-    let own = ["--as", agent.id, "--approve"].map(OsString::from);
-    let server = [server, &own].concat();
+    let mut server = server.to_vec();
+    server.extend(["--as", agent.id].map(OsString::from));
+    if !matches!(agent.how, How::Command { asks: false, .. }) {
+        server.push("--approve".into());
+    }
     if agent.id == "codex" && !local {
         return codex::remote(program, path, &server);
     }
     let (add, remove) = match &agent.how {
-        How::Command { add, remove } => (*add, *remove),
+        How::Command { add, remove, .. } => (*add, *remove),
         How::AddOn { folder, file, text } => {
             let set = |name| env::var_os(name).filter(|v| !v.is_empty());
             let dir = match set(folder.0) {

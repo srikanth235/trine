@@ -1,7 +1,7 @@
 # Trine
 
 Trine turns a Linux box, a Raspberry Pi or a Mac into a home server that your AI agent looks after. You
-ask the agent you already use, such as Claude Code, Codex, OpenCode or Pi, to install, update or fix an
+ask the agent you already use, such as Claude Code, Codex, Grok Build, OpenCode or Pi, to install, update or fix an
 app. Trine is what makes that safe, and it keeps the apps running when no agent is around.
 
 It is for people who want to self-host and would rather not be the system administrator.
@@ -101,10 +101,15 @@ somewhere other than the server. Without it a backup can't be read.
 trine connect-agents
 ```
 
-This finds Claude Code, Codex, OpenCode and Pi, asks your Trine password once, and adds Trine to each
+This finds Claude Code, Codex, Grok Build, OpenCode and Pi, asks your Trine password once, and adds Trine to each
 as an MCP server (OpenCode from 1.18.29 on, or 2). There is no token to keep: Trine knows agents on the box by
 the user they run as.
 Start the agent again, and ask it something.
+
+**Grok Build.** To connect just Grok, run `trine connect-agents grok`. Check the connection with
+`grok mcp doctor trine`. In a fresh chat, ask Grok to check your server. Grok's automatic mode
+can allow tools on its own, so Trine leaves approval with you in the dashboard. Follow the link
+Grok gives you, then ask it to check the result.
 
 **On another computer**, wherever it is. Get a code in the dashboard under Agents, or on the server:
 
@@ -118,7 +123,7 @@ the agents it finds there. An agent that has the tools already can do it too: gi
 
 **From your phone.** Two ways:
 
-- Codex CLI or Claude Code in a cloud environment. Under Agents, choose Cloud sessions. Trine gives
+- Codex CLI, Grok Build or Claude Code in a cloud environment. Under Agents, choose Cloud sessions. Trine gives
   you a key and the setup command. [Set up the cloud session](docs/access.md#cloud-sessions-such-as-claude-code-on-your-phone)
   and ask your agent to check its identity. A cloud agent cannot approve permanent erasure or password disclosure.
 - An agent that runs on the server or on your laptop, with its own way to reach it from the phone, such as

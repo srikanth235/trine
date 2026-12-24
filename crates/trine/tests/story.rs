@@ -247,6 +247,19 @@ fn the_same_over_mcp() {
     assert!(text.contains("is done"), "{text}");
     let (error, text, data) = mcp.call("preview", json!({"do":"undo", "id":"2"}));
     assert!(!error && data["reply"] == "preview", "{text}");
+    let (error, text, _) = mcp.call("preview", json!({"app":"notes"}));
+    assert!(
+        error && text.contains("`do`") && text.contains("`file`"),
+        "{text}"
+    );
+    let (error, text, _) = mcp.call(
+        "preview",
+        json!({"do":"restore", "app":"notes", "backup":true}),
+    );
+    assert!(
+        error && text.contains("copy") && text.contains("backup"),
+        "{text}"
+    );
     let (error, text, data) = mcp.call("preview", json!({"do":"erase", "app":"notes"}));
     assert!(
         !error && data["undoable"] == false && data["needs_approval"][0].is_string(),

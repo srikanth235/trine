@@ -15,13 +15,15 @@ Use Trine's MCP tools when connected. For a shell client, the equivalent command
 ## Working over MCP
 
 1. Start with `status`. If work is already waiting, use `change` with its `id` before proposing anything.
+   If the owner only asked how things are, report what you found and offer repairs without making changes.
 2. For a new app, call `catalog`, then `catalog` with its `name`. For an installed app, read `app` with
    its `app` name. Both give you the full `file` text. Use `guide` with topic `app_files` to write one.
 3. Pass that text to `preview` as `file`, then to `apply` with a short `why`. For other changes use
    `preview` with `do` and the action's inputs, for example `{"do":"undo","id":7}`. Preview only reads.
    Explain any data loss before calling the action itself.
 4. Follow `state` and `next`. If a call times out, find the change in `changes` and use `wait` with its
-   `id`. Don't submit the same change twice. A rollback means the requested change didn't take effect.
+   `id`. Don't submit the same change twice. After a rollback, verify recovery, report the failed change
+   and stop. Ask the owner before trying another version.
 5. Check the result against the owner's request. For an install, give them the app address and first
    sign-in steps. For a repair, check health and fresh logs. Read `guide` with topic `fixing` first.
 
@@ -52,7 +54,11 @@ version to the target before applying, even for a catalog tag. Tell the owner ab
 If you cannot verify the upgrade path, say what is missing and pause. Keep the existing database and settings
 unless the release notes require a change.
 
-**Fix.** Read [references/fixing.md](references/fixing.md).
+**Fix.** Read [references/fixing.md](references/fixing.md). If the app is healthy after Trine restarted it,
+confirm that with fresh logs and stop. Another restart would interrupt the owner again.
+
+**Mail.** Configure the provider, a password the owner types in Trine and the outbound rule together.
+Opening a port alone leaves setup unfinished. See [references/app-files.md](references/app-files.md).
 
 **Go back.** You remember no earlier work, but Trine does: `trine changes` says who changed what, and when.
 `trine undo ID --why "…"` takes back an app's newest change. When that change altered a service (image, env,

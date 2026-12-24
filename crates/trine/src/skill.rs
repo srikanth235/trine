@@ -64,6 +64,10 @@ fn skills(agent: &str, set: impl Fn(&str) -> Option<PathBuf>) -> Result<PathBuf,
             Some(dir) => dir,
             None => home()?.join(".claude"),
         },
+        "grok" => match set("GROK_HOME") {
+            Some(dir) => dir,
+            None => home()?.join(".grok"),
+        },
         "opencode" => match set("XDG_CONFIG_HOME") {
             Some(dir) => dir,
             None => home()?.join(".config"),
@@ -72,7 +76,7 @@ fn skills(agent: &str, set: impl Fn(&str) -> Option<PathBuf>) -> Result<PathBuf,
         "pi" => home()?.join(".pi/agent"),
         _ => {
             return Err(format!(
-                "There is no agent \"{agent}\" here. Say claude, opencode or pi. For another one, copy {} to where it reads skills.",
+                "There is no agent \"{agent}\" here. Say claude, grok, opencode or pi. For another one, copy {} to where it reads skills.",
                 Paths::default().apps.with_file_name("skill/trine").display()
             ));
         }
@@ -105,6 +109,7 @@ mod tests {
         let home = |name: &str| (name == "HOME").then(|| PathBuf::from("/home/a"));
         for (agent, dir) in [
             ("claude", "/home/a/.claude/skills"),
+            ("grok", "/home/a/.grok/skills"),
             ("opencode", "/home/a/.config/opencode/skills"),
             ("pi", "/home/a/.pi/agent/skills"),
         ] {

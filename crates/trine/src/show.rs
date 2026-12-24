@@ -295,7 +295,7 @@ fn backup(out: &mut String, state: Option<&BackupState>) {
         let _ = writeln!(out, "Not in the last backup: {app}. {}", clean(why));
     }
     if !b.password_saved {
-        out.push_str("The owner hasn't kept the backup password elsewhere yet. Without it a new server can't restore. Offer to show it to them, so that they can.\n");
+        out.push_str("The owner hasn't kept the backup password elsewhere yet. Without it a new server can't restore. The owner can save it privately under “Keep your backup password” on the dashboard home page.\n");
     }
 }
 pub fn app(d: &AppDetail) -> String {

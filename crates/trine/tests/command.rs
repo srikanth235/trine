@@ -390,6 +390,7 @@ fn connecting_agents_asks_once_and_uses_their_own_commands() {
     let note = format!("echo \"$(basename $0) $*\" >> {}", log.display());
     program("claude", &note);
     program("codex", &note);
+    program("grok", &note);
     let connect = |args: &[&str]| {
         let mut command = trine(&socket, "");
         command.arg("connect-agents").args(args);
@@ -402,7 +403,10 @@ fn connecting_agents_asks_once_and_uses_their_own_commands() {
     assert!(!log.exists());
     let (exit, screen) = in_terminal(connect(&[]), &[("[Y/n] ", ""), ("password: ", "x")]);
     assert_eq!(exit, 0, "{screen}");
-    assert!(screen.contains("Found Claude Code, Codex."), "{screen}");
+    assert!(
+        screen.contains("Found Claude Code, Codex, Grok Build."),
+        "{screen}"
+    );
     let server = format!(
         "-- env TRINE_SOCKET={} {} mcp --as",
         socket.display(),
@@ -411,7 +415,7 @@ fn connecting_agents_asks_once_and_uses_their_own_commands() {
     assert_eq!(
         fs::read_to_string(&log).unwrap(),
         format!(
-            "claude mcp remove --scope user trine\nclaude mcp add --scope user trine {server} claude --approve\ncodex mcp add trine {server} codex --approve\n"
+            "claude mcp remove --scope user trine\nclaude mcp add --scope user trine {server} claude --approve\ncodex mcp add trine {server} codex --approve\ngrok mcp add --scope user trine -e TRINE_KEY=${{TRINE_KEY:-}} -e XDG_CONFIG_HOME=${{XDG_CONFIG_HOME:-}} {server} grok\n"
         )
     );
     // These run any tool without a question, so a file of Trine's has them ask.

@@ -147,6 +147,7 @@ class Journey(unittest.TestCase):
         self.home.fault("mealie", "bad_update")
         change = self.propose("apply", "Update recipes.", file=file.replace("v3.4.0", "v3.5.0"))
         self.assertEqual(change["state"], "rolled_back")
+        self.assertIn("Ask the owner before trying another change", change["next"])
         self.assertEqual(self.app("mealie")["file"], file)
         self.assertIn("<dd>3</dd>", self.home.page("mealie"))
         self.done("backup", "Keep today's recipes.")

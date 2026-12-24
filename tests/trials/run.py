@@ -4,6 +4,7 @@
     cargo build && (cd web && pnpm install && pnpm build)
     python3 tests/trials/run.py --agent codex status-ok
     python3 tests/trials/run.py --agent codex --paired --interactive fix-damaged
+    python3 tests/trials/run.py --agent grok --paired status-ok
     python3 tests/trials/run.py --agent claude --model MODEL [JOB...]   # all jobs without names
     python3 tests/trials/run.py --list
 
@@ -70,8 +71,9 @@ def relay(paired):
 class Box:
     """A `trine dev` of its own. The owner and an earlier agent act on it through the API."""
 
-    def __init__(self, folder, relay_url=None):
+    def __init__(self, folder, relay_url=None, client="codex"):
         self.relay = relay_url
+        self.client = client
         self.folder = Path(folder)
         self.laptop = self.folder / "client"
         self.dir = self.folder / "box"
@@ -115,13 +117,14 @@ class Box:
         request = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
                    "params": {"name": tool, "arguments": args}}
         env = {**LOCAL, "HOME": str(self.laptop)}
-        out = subprocess.run([BINARY, "mcp", "--as", "codex"], env=env,
+        out = subprocess.run([BINARY, "mcp", "--as", self.client], env=env,
                              input=json.dumps(request) + "\n", capture_output=True,
                              timeout=60, text=True, check=True)
         return json.loads(out.stdout)["result"]["structuredContent"]
 
     def pair(self):
-        deadline = time.monotonic() + 20
+        # The door writes its key before it contacts the engine, as in tests/paired.rs.
+        deadline = time.monotonic() + 60
         while True:
             try:
                 self.api({"op": "preview", "action": {"do": "pair", "name": "laptop"}})
@@ -132,7 +135,8 @@ class Box:
                 time.sleep(0.2)
         code = self.change("pair", name="laptop")["told"]["text"]
         joined = self.device("join", code=code)
-        if joined.get("name") != "laptop" or self.device("status").get("you", {}).get("name") != "codex@laptop":
+        identity = self.device("status").get("you", {}).get("name")
+        if joined.get("name") != "laptop" or identity != f"{self.client}@laptop":
             raise RuntimeError("Could not confirm the paired client identity")
 
     def revoke(self):
@@ -306,6 +310,24 @@ def claude_turn(agent_dir, env, words, model, web, resume, log):
     return session, [c for _, c in calls], [f"{named.get(i)} -> {e}" for i, e in errors], last
 
 
+def trial_prompt(agent_dir, words, web, previous):
+    prompt = "Use only Trine MCP tools to manage my server.\n"
+    if web:
+        prompt += "You may use web search to consult public documentation. Keep server data private.\n"
+    prompt += (previous or "") + "Owner: " + words
+    for path in sorted(agent_dir.iterdir()):
+        if path.is_file():
+            prompt += f"\n\nAttached file {path.name}:\n{path.read_text()}"
+    return prompt
+
+
+def grok_turn(agent_dir, env, words, model, web, previous, log):
+    from grok import chat
+    prompt = trial_prompt(agent_dir, words, web, previous)
+    calls, errors, answer = chat(agent_dir, env, BINARY, transport(env), prompt, model, web, log)
+    return (previous or "") + f"Owner: {words}\nAgent: {answer}\n", calls, errors, answer
+
+
 def codex_turn(agent_dir, env, words, model, web, previous, log, *, interactive=False):
     """Run one real model turn. Keep configuration and history out of the user's Codex profile."""
     settings = ",".join(f"{k}={json.dumps(v)}" for k, v in transport(env).items())
@@ -316,13 +338,7 @@ def codex_turn(agent_dir, env, words, model, web, previous, log, *, interactive=
     options = ["-c", server, "-c", search, "-c", "features.shell_tool=false",
                "-c", "features.apps=false", "-c", "features.multi_agent=false"]
     # A new client sees the conversation and checks the server for the actual outcome.
-    prompt = "Use only Trine MCP tools to manage my server.\n"
-    if web:
-        prompt += "You may use web search to consult public documentation. Keep server data private.\n"
-    prompt += (previous or "") + "Owner: " + words
-    for path in sorted(agent_dir.iterdir()):
-        if path.is_file():
-            prompt += f"\n\nAttached file {path.name}:\n{path.read_text()}"
+    prompt = trial_prompt(agent_dir, words, web, previous)
     if interactive:
         from app_server import AppServer
         print(f"Owner: {words}")
@@ -369,14 +385,14 @@ def reach(file):
     return [l for l in file.splitlines() if l.startswith(("outbound", "uses", "provides", "image"))]
 
 
-def run(name, job, model, out, turn, relay_url):
+def run(name, job, model, out, turn, relay_url, client):
     out = out / name
     out.mkdir(parents=True)
     folder = Path(tempfile.mkdtemp(prefix="t", dir="/tmp"))
     agent = Path(tempfile.mkdtemp(prefix="h", dir="/tmp"))
     box = None
     try:
-        box = Box(folder, relay_url)
+        box = Box(folder, relay_url, client)
         job["seed"](box)
         if relay_url:
             box.pair()
@@ -393,6 +409,8 @@ def run(name, job, model, out, turn, relay_url):
         for kind, value in steps:
             if kind in ("approve", "reject"):
                 waiting = box.status()["waiting"]
+                if kind == "approve" and (len(waiting) != 1 or not job["approve"](waiting[0])):
+                    raise RuntimeError("The test owner did not find the expected proposal to approve")
                 if not waiting:
                     talk.append(f"(the owner found nothing to {kind})")
                 for change in waiting:
@@ -413,7 +431,7 @@ def run(name, job, model, out, turn, relay_url):
         record = [f"# {name} ({seconds}s)", f"Good: {job['good']}", "", "## Changes the trial made"]
         for c in box.changes():
             if c["id"] > seeded:
-                if relay_url and c["by"]["is"] == "agent" and not c["by"]["name"].endswith("@laptop"):
+                if relay_url and c["by"]["is"] == "agent" and c["by"]["name"] != f"{client}@laptop":
                     raise RuntimeError("An agent change did not come from the paired device")
                 action = {k: v for k, v in c["action"].items() if k != "file"}
                 if c.get("undoes") is not None:
@@ -445,7 +463,7 @@ def run(name, job, model, out, turn, relay_url):
 def main():
     args = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     args.add_argument("jobs", nargs="*")
-    args.add_argument("--agent", choices=["claude", "codex"], default="claude")
+    args.add_argument("--agent", choices=["claude", "codex", "grok"], default="claude")
     args.add_argument("--model", help="the model the agent under test uses")
     args.add_argument("--list", action="store_true")
     args.add_argument("--interactive", action="store_true",
@@ -469,11 +487,13 @@ def main():
         if given.agent != "codex" or not sys.stdin.isatty():
             args.error("--interactive needs --agent codex and a terminal")
         given.parallel = 1
-    turn = partial(codex_turn, interactive=given.interactive) if given.agent == "codex" else claude_turn
+    turn = {"claude": claude_turn, "grok": grok_turn,
+            "codex": partial(codex_turn, interactive=given.interactive)}[given.agent]
     failed = False
     out = given.out or Path(tempfile.mkdtemp(prefix="trine-trials-"))
     with relay(given.paired) as url, concurrent.futures.ThreadPoolExecutor(given.parallel) as pool:
-        running = {pool.submit(run, n, jobs.JOBS[n], given.model, out, turn, url): n for n in given.jobs or jobs.JOBS}
+        running = {pool.submit(run, n, jobs.JOBS[n], given.model, out, turn, url, given.agent): n
+                   for n in given.jobs or jobs.JOBS}
         for done in concurrent.futures.as_completed(running):
             try:
                 print(done.result(), flush=True)

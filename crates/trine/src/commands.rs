@@ -188,7 +188,7 @@ pub fn next(client: &Client, change: &Change, way: Way) -> String {
         }
         State::Running => format!("Still going. Follow it with {wait}."),
         State::RolledBack => format!(
-            "It didn't work. {} The steps say why, and {logs} may say more. Know the reason before you try again.",
+            "It didn't work. {} Check the steps and {logs}, verify recovery with {status} and report the rollback. Stop here. Ask the owner before trying another change.",
             as_before(client, app)
         ),
         State::Failed if change.app.is_none() => {

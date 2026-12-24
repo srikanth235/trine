@@ -37,8 +37,10 @@ const FOLLOW: Duration = Duration::from_secs(45);
 
 const INSTRUCTIONS: &str = "Trine runs apps on the owner's home server. Look before you change: status, then app and logs. \
 Read `guide` with topic overview for the workflow, app_files before writing a file, and fixing before a repair. \
+For a health check, report problems and suggest repairs. Wait for a request to make changes. \
+If the app already recovered and fresh logs confirm it, report that and stop. Do not restart a healthy app to test it. \
 Before updating, check upstream release notes for required migrations and intermediate versions, even for a catalog tag. \
-Make the smallest change, preview it, and check the app after. A change that doesn't work is put back by itself. \
+Make the smallest change, preview it, and check the app after. After an automatic rollback, verify recovery, report it and stop. \
 When a change waits for the owner, do what the answer says and nothing else: don't look for a way around it. \
 Never ask for a password or key in the chat: the owner types secrets in the dashboard. \
 An address with localhost opens on the server itself, and on a computer where the owner runs `trine connect`: say so with it. \
@@ -231,7 +233,7 @@ fn preview_tool() -> Tool {
     );
     Tool {
         name: "preview".into(),
-        about: "Read only. Shows effects, approval and whether undo is possible. Pass file for an app.toml, or do with the action's fields except why, e.g. do=undo and id=7.".into(),
+        about: "Read only. Shows effects, approval and whether undo is possible. Send only the fields of the chosen action, without why. For an app.toml send file alone. Examples: do=restart with app, do=undo with id, do=restore with app and copy. The backup flag is only for erase.".into(),
         destructive: None,
         takes: fields,
         needs: vec![],
@@ -320,12 +322,34 @@ fn guide(topic: Option<&str>) -> Result<(Value, String)> {
 }
 fn preview(client: &Client, mut given: Map<String, Value>) -> Result<(Value, String)> {
     let name = given.remove("do");
+    if name.is_none() && !given.contains_key("file") {
+        return Err(invalid(
+            "Choose an action with `do`, or supply `file` to preview an apply. To check health use `app` or `status`.".into(),
+        ));
+    }
     let name = name.as_ref().and_then(Value::as_str).unwrap_or("apply");
     let tool = Tool::find(name)
         .filter(|t| t.is_action)
         .ok_or_else(|| invalid(format!("There is no action `{name}` to preview.")))?;
     given.insert("why".into(), "Preview only.".into());
-    let Request::Propose { action, .. } = tool.request(given)? else {
+    let request = tool.request(given).map_err(|mut failure| {
+        let fields = tool
+            .takes
+            .keys()
+            .filter(|k| *k != "why")
+            .cloned()
+            .collect::<Vec<_>>();
+        let fields = if fields.is_empty() {
+            "none".into()
+        } else {
+            fields.join(", ")
+        };
+        failure
+            .message
+            .push_str(&format!(" Fields for a `{name}` preview: {fields}."));
+        failure
+    })?;
+    let Request::Propose { action, .. } = request else {
         return Err(unexpected());
     };
     let advice = match &action {

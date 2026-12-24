@@ -56,6 +56,7 @@ python3 tests/trials/run.py --agent codex status-ok
 cargo build --locked -p trine-door --example relay
 python3 tests/trials/run.py --agent codex --paired install-catalog fix-oom
 python3 tests/trials/run.py --agent codex --paired --interactive fix-damaged
+python3 tests/trials/run.py --agent grok --paired status-ok fix-oom
 ```
 
 The default client uses the simulated engine's socket. `--paired` starts a loopback relay, pairs
@@ -65,7 +66,17 @@ Both sides run on this computer. See [how pairing works](docs/access.md#from-a-p
 
 Unattended `codex exec` can refuse destructive tools before Trine sees a request. With
 `--interactive` the operator answers Codex's one-time tool prompts and can follow up in the
-same conversation. The model never gets Trine's `approve` tool in these trials. The test owner
+same conversation.
+
+Grok Build trials use a new temporary project with just Trine registered. For paired trials
+the runner registers Trine with `trine connect-agents grok` in a disposable home directory.
+It trusts only the generated project. Use a profile without other MCP servers. Grok
+can retain sessions in its own history even with cross-session memory disabled. The trial
+checks the tool results because a Grok turn can finish without connecting to Trine. Run
+`python3 -B tests/trials/test_trials.py` to check the event parser and the test owner's mail
+approval without a login. The approval check reads the proposed app file using Python 3.11 or newer.
+
+The model never gets Trine's `approve` tool in these trials. The test owner
 handles Trine decisions separately. Review `record.md` against the [job](tests/trials/jobs.py)
 and [agent workflows](docs/agent-workflows.md). A completed CLI turn alone cannot establish success.
 

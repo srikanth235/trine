@@ -38,11 +38,12 @@ Ask a connected agent to pair a laptop, use Agents in the dashboard, or run
 `trine pair laptop --owner` on the server. Approve the new device and run the command Trine
 gives you on the laptop. With Trine already installed, that command is `trine join CODE`. A
 code works once for ten minutes. The command offers to register Trine with the agents it finds.
-To connect just Codex later, run `trine connect-agents codex` on that laptop. An agent with
-Trine's `join` tool can also redeem the code.
+To connect one agent later, run `trine connect-agents codex` or `trine connect-agents grok`
+on that laptop. An agent with Trine's `join` tool can also redeem the code.
 
 **For Codex and other agents**, start a fresh conversation and ask which Trine server and
-identity they see in `status`. A paired Codex client should see `codex@laptop`. Codex starts
+identity they see in `status`. A paired Codex client should see `codex@laptop` and Grok Build
+should see `grok@laptop`. Codex starts
 `trine mcp --as codex` locally and speaks MCP over standard input and output. Trine reads the
 device key, connects through iroh to `trine door` on the server and sends requests to the
 engine. The engine checks the device on every request. For the client on the server itself,
@@ -101,6 +102,13 @@ Re-run `trine connect-agents codex` after upgrading an older registration. A cur
 CLI with `app-server` support is needed. The registration lists `TRINE_KEY` and
 `XDG_CONFIG_HOME` under `env_vars`. Never paste the key into chat, command arguments or
 Codex settings.
+
+**For Grok Build**, run `trine connect-agents grok` in setup. Set `TRINE_KEY` in the cloud
+environment before starting Grok. The registration uses variable names so Grok can pass the
+key and `XDG_CONFIG_HOME` to Trine at launch. Keep the key out of chat and configuration files.
+Use `grok mcp doctor trine` to check tool discovery, then ask Grok for Trine's `status` in a
+fresh chat. Check for `grok@phone`. A successful tool listing alone cannot confirm pairing.
+When a change needs approval, Grok gives you a link to decide in Trine.
 
 **Dangers.** Everyone who can see the settings of that environment has the key, and so has everything
 that runs in its sessions. So make an environment of its own for this if you share yours. With the key an

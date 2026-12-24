@@ -87,10 +87,10 @@ fn own() -> impl Iterator<Item = Command> {
         command(
             Part::Connect,
             "connect-agents",
-            "[claude|codex|opencode|pi]…",
+            "[claude|codex|grok|opencode|pi]…",
             "Gives your agents on this computer Trine's tools.",
-            "Run it as the user your agents run as, without sudo. It finds Claude Code, Codex, OpenCode and Pi
-and adds Trine to each as an MCP server. They ask you before they approve a change.
+            "Run it as the user your agents run as, without sudo. It finds Claude Code, Codex, Grok Build,
+OpenCode and Pi and adds Trine to each as an MCP server. With Grok, approve changes in the dashboard.
 
 On the server, this asks for your Trine password the first time, to let in what runs as this user.
 No agent gets a password. Another computer is paired instead: see `trine join --help`.",
@@ -129,9 +129,9 @@ output, give it this command.
         command(
             Part::Connect,
             "install-skill",
-            "claude|opencode|pi",
+            "claude|grok|opencode|pi",
             "Teaches an agent to use the `trine` command, instead of MCP.",
-            "Puts the skill in the folder where Claude Code, OpenCode or Pi reads skills, for the user who
+            "Puts the skill in the folder where Claude Code, Grok Build, OpenCode or Pi reads skills, for the user who
 runs this. An older copy is replaced. Start the agent again afterwards.",
         ),
         command(

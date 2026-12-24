@@ -84,7 +84,7 @@ function Here({ first }: { first: boolean }) {
     <section className="connect" aria-label="Connect the agents on this server">
       <h2>{first ? "Connect the agents on this server" : "Connect more agents on this server"}</h2>
       <p className="mute">
-        Claude Code, Codex, OpenCode and Pi. Any other agent that speaks MCP can run <code>trine mcp</code>.
+        Claude Code, Codex, Grok Build, OpenCode and Pi. Any other agent that speaks MCP can run <code>trine mcp</code>.
       </p>
       <ol>
         <li>
@@ -98,8 +98,8 @@ function Here({ first }: { first: boolean }) {
         <li>
           <h3>Say hello</h3>
           <p className="mute">
-            Start your agent again, and ask it something. This works from its phone app too. When something needs your OK, it asks you there. Only passwords
-            that you type stay in this dashboard.
+            Start your agent again and ask it something. When a change needs you, Grok Build gives you a link to decide here. Other agents can ask in
+            chat. Always enter passwords in this dashboard.
           </p>
           <Tell>How is my Trine server doing?</Tell>
         </li>

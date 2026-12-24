@@ -6,6 +6,10 @@ the ones after it often follow from it. In an app with several services, begin w
 Healthy means: every service runs, every `ready` port accepts, and `web.health` answers below 400.
 After a start it has 3 minutes for that.
 
+If Trine already restarted the app and fresh logs and health checks show it working again,
+report what happened and stop. Only preview a change when the app still needs a repair.
+For a restore preview use `do=restore`, `app` and the exact `copy` ID from the app's saved copies.
+
 | You see | Cause | Do |
 |---|---|---|
 | Down again and again. Exit 137, "Out of memory", "Killed" | `memory` is too small | Raise `memory` by half, or double it when it is small. Not more than the box has free |

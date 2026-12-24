@@ -73,6 +73,12 @@ Unknown fields are errors. `trine check FILE` finds mistakes without asking the 
 - To use another app's port: that app has `provides = { smtp = 587 }`, this one `uses = ["smtp"]` and connects to
   `smtp.trine.internal:587`.
 - Anything outside needs the owner's approval once. Say what it is for in `--why`.
+- For authenticated mail, use the app's documented settings for the server, port, encryption and account.
+  Check the installed version. For example, Immich 2.4.1 reads `notifications.smtp` from the file named
+  by `IMMICH_CONFIG_FILE`. It does not translate arbitrary configuration fields into environment variables.
+  Reference `{{secret.mail}}` and declare `mail` with only `about`. Include that configuration and the
+  single outbound destination in one proposal. Preserve existing settings and explain if a configuration
+  file will disable editing them in the app. A healthy app alone doesn't confirm mail delivery.
 - Memory: take the project's figure. Without one, 256M for a small Go or Rust app, 512M with Postgres, 1G or more for
   Java, Ruby or machine learning.
 
@@ -120,4 +126,5 @@ away. Never write a default password in the file without telling the owner to ch
    of another major version: changing 16 to 17 won't start and is put back. It needs a dump and a load, which Trine
    doesn't do, so stay on the major version unless the app requires more, and tell the owner.
    MariaDB and MySQL upgrade their data themselves, one major version at a time, and can't go back except by `undo`.
-5. If it was put back: the new version's reason is in `trine logs NAME`. Look for it in the release notes.
+5. If Trine put the old version back, check its health and read `trine logs NAME` for the reason.
+   Report what happened and stop. Ask the owner before trying another version.

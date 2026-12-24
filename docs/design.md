@@ -1,7 +1,7 @@
 # How Trine works
 
 Trine turns a Linux box or a Mac into a home server that an AI agent looks after. You chat with the
-agent you already use: Claude Code, Codex, OpenCode, Pi or another. It installs, updates, checks and
+agent you already use: Claude Code, Codex, Grok Build, OpenCode, Pi or another. It installs, updates, checks and
 repairs. Trine is what makes that safe, and what keeps apps running when no agent is around.
 
 Trine has no chat and no agent of its own.
@@ -126,10 +126,11 @@ says that the program asks.
 - An agent that Trine woke can't use it: nobody is there to ask.
 - The record says `claude@ana says the owner approved it in the chat`, because that is all Trine knows.
 
-| Agent | Why it asks |
+| Agent | How the owner decides |
 |---|---|
 | Claude Code | It asks before any MCP tool that the user hasn't allowed |
 | Codex | It asks before a tool that is marked as destructive. It shows only the first words of `allows`, so those are what needs the owner |
+| Grok Build | Auto mode can allow calls on its own. Trine registers `trine mcp --as grok` without `--approve`. The owner decides in the dashboard. |
 | OpenCode | It runs every tool. `~/.config/opencode/plugin/trine.js` adds Trine's tools, and has it ask before `trine_approve`. The one file works in OpenCode 1 (1.18.29 or newer) and 2 |
 | Pi | It has no such question. `~/.pi/agent/extensions/trine.js` adds Trine's tools and asks |
 
