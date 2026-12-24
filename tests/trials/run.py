@@ -5,6 +5,7 @@
     python3 tests/trials/run.py --agent codex status-ok
     python3 tests/trials/run.py --agent codex --paired --interactive fix-damaged
     python3 tests/trials/run.py --agent grok --paired status-ok
+    python3 tests/trials/run.py --agent opencode --model openai/MODEL --paired status-ok
     python3 tests/trials/run.py --agent claude --model MODEL [JOB...]   # all jobs without names
     python3 tests/trials/run.py --list
 
@@ -310,10 +311,10 @@ def claude_turn(agent_dir, env, words, model, web, resume, log):
     return session, [c for _, c in calls], [f"{named.get(i)} -> {e}" for i, e in errors], last
 
 
-def trial_prompt(agent_dir, words, web, previous):
+def trial_prompt(agent_dir, words, web, previous, *, lookup="web search"):
     prompt = "Use only Trine MCP tools to manage my server.\n"
     if web:
-        prompt += "You may use web search to consult public documentation. Keep server data private.\n"
+        prompt += f"You may use {lookup} to consult public documentation. Keep server data private.\n"
     prompt += (previous or "") + "Owner: " + words
     for path in sorted(agent_dir.iterdir()):
         if path.is_file():
@@ -321,9 +322,8 @@ def trial_prompt(agent_dir, words, web, previous):
     return prompt
 
 
-def grok_turn(agent_dir, env, words, model, web, previous, log):
-    from grok import chat
-    prompt = trial_prompt(agent_dir, words, web, previous)
+def cli_turn(agent_dir, env, words, model, web, previous, log, *, chat, lookup):
+    prompt = trial_prompt(agent_dir, words, web, previous, lookup=lookup)
     calls, errors, answer = chat(agent_dir, env, BINARY, transport(env), prompt, model, web, log)
     return (previous or "") + f"Owner: {words}\nAgent: {answer}\n", calls, errors, answer
 
@@ -385,7 +385,7 @@ def reach(file):
     return [l for l in file.splitlines() if l.startswith(("outbound", "uses", "provides", "image"))]
 
 
-def run(name, job, model, out, turn, relay_url, client):
+def run(name, job, model, out, turn, relay_url, client, follow_up=False):
     out = out / name
     out.mkdir(parents=True)
     folder = Path(tempfile.mkdtemp(prefix="t", dir="/tmp"))
@@ -406,7 +406,8 @@ def run(name, job, model, out, turn, relay_url, client):
         talk, commands, errors, session = [], [], [], None
         steps = [("say", job["say"])] + job.get("then", [])
         start = time.time()
-        for kind, value in steps:
+        while steps:
+            kind, value = steps.pop(0)
             if kind in ("approve", "reject"):
                 waiting = box.status()["waiting"]
                 if kind == "approve" and (len(waiting) != 1 or not job["approve"](waiting[0])):
@@ -424,6 +425,10 @@ def run(name, job, model, out, turn, relay_url, client):
             commands += did
             errors += wrong
             talk += [f"**Owner:** {value}", f"**Agent:** {answer}"]
+            if follow_up and not steps:
+                print(f"\n{name}\nOwner: {value}\nAgent: {answer}")
+                if more := input("Test owner follow-up (Enter to finish): ").strip():
+                    steps.append(("say", more))
         seconds = int(time.time() - start)
 
         time.sleep(3)
@@ -463,11 +468,11 @@ def run(name, job, model, out, turn, relay_url, client):
 def main():
     args = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     args.add_argument("jobs", nargs="*")
-    args.add_argument("--agent", choices=["claude", "codex", "grok"], default="claude")
+    args.add_argument("--agent", choices=["claude", "codex", "grok", "opencode"], default="claude")
     args.add_argument("--model", help="the model the agent under test uses")
     args.add_argument("--list", action="store_true")
     args.add_argument("--interactive", action="store_true",
-                      help="let the test owner answer Codex tool prompts in this terminal")
+                      help="answer Codex tool prompts or send a follow-up to Grok or OpenCode in this terminal")
     args.add_argument("--paired", action="store_true", help="use iroh through a local test relay")
     args.add_argument("--parallel", type=int, default=4)
     args.add_argument("--out", type=Path, help="where the records go")
@@ -476,7 +481,7 @@ def main():
         for name, job in jobs.JOBS.items():
             print(f"{name:18} {job['say']}")
         return
-    if given.agent == "claude" and not given.model:
+    if given.agent in ("claude", "opencode") and not given.model:
         args.error("say which --model")
     unknown = [n for n in given.jobs if n not in jobs.JOBS]
     if unknown:
@@ -484,15 +489,20 @@ def main():
     if not BINARY.is_file() or not shutil.which(given.agent):
         args.error(f"needs target/debug/trine (`cargo build`) and `{given.agent}` on PATH")
     if given.interactive:
-        if given.agent != "codex" or not sys.stdin.isatty():
-            args.error("--interactive needs --agent codex and a terminal")
+        if given.agent == "claude" or not sys.stdin.isatty():
+            args.error("--interactive needs Codex, Grok or OpenCode and a terminal")
         given.parallel = 1
-    turn = {"claude": claude_turn, "grok": grok_turn,
+    import grok
+    import opencode
+    turn = {"claude": claude_turn,
+            "grok": partial(cli_turn, chat=grok.chat, lookup="web search"),
+            "opencode": partial(cli_turn, chat=opencode.chat, lookup="webfetch"),
             "codex": partial(codex_turn, interactive=given.interactive)}[given.agent]
+    follow_up = given.interactive and given.agent in ("opencode", "grok")
     failed = False
     out = given.out or Path(tempfile.mkdtemp(prefix="trine-trials-"))
     with relay(given.paired) as url, concurrent.futures.ThreadPoolExecutor(given.parallel) as pool:
-        running = {pool.submit(run, n, jobs.JOBS[n], given.model, out, turn, url, given.agent): n
+        running = {pool.submit(run, n, jobs.JOBS[n], given.model, out, turn, url, given.agent, follow_up): n
                    for n in given.jobs or jobs.JOBS}
         for done in concurrent.futures.as_completed(running):
             try:

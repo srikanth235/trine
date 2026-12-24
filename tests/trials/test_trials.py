@@ -3,9 +3,11 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from grok import read_turn
 from jobs import mail_proposal
+import opencode
 
 
 def call(name, *, server="trine", error=False):
@@ -48,6 +50,58 @@ class GrokTurn(unittest.TestCase):
     def test_incomplete_turn_even_after_a_successful_call(self):
         with self.assertRaisesRegex(RuntimeError, "did not finish"):
             self.turn(call("status"), stop="max_turns")
+
+
+class OpenCodeTurn(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.log = Path(folder.name) / "transcript.jsonl"
+
+    def turn(self, *tools):
+        events = [{"type": "reasoning", "part": {"text": "omit this"}}]
+        for name, state in tools:
+            events.append({"type": "tool_use", "part": {"tool": name, "state": state}})
+        events.extend([{"type": "text", "part": {"text": "Done."}},
+                       {"type": "step_finish", "part": {"reason": "stop"}}])
+        return "\n".join(map(json.dumps, events))
+
+    def test_checks_the_actual_mcp_result(self):
+        ok = {"status": "completed", "output": "ok"}
+        for tool in (("webfetch", ok), ("trine_guide", ok), ("trine_status", {"status": "error"}),
+                     ("trine_status", {**ok, "metadata": {"isError": True}})):
+            with self.subTest(tool=tool), self.assertRaisesRegex(RuntimeError, "No successful Trine"):
+                opencode.read_turn(self.turn(tool), self.log)
+        events = self.turn(("trine_catalog", {"status": "error"}), ("trine_status", ok))
+        calls, errors, answer = opencode.read_turn(events, self.log)
+        self.assertEqual(calls, ["trine.catalog", "trine.status"])
+        self.assertEqual(errors, ["trine.catalog"])
+        self.assertEqual(answer, "Done.")
+        self.assertNotIn("omit this", self.log.read_text())
+
+    def test_a_cancelled_request_after_a_tool_call_is_a_failed_turn(self):
+        events = self.turn(("trine_status", {"status": "completed", "output": "ok"}))
+        error = json.dumps({"type": "error", "error": {"type": "cancelled"}})
+        with self.assertRaisesRegex(RuntimeError, "cancelled"):
+            opencode.read_turn(events + "\n" + error, self.log, 1)
+        self.assertIn("cancelled", self.log.read_text())
+
+    @patch("opencode.subprocess.run")
+    def test_standalone_profile_never_enables_approval_or_general_tools(self, run):
+        run.return_value.returncode = 0
+        run.return_value.stdout = self.turn(("trine_status", {"status": "completed", "output": "ok"}))
+        folder = self.log.parent
+        env = {"OPENCODE_CONFIG_CONTENT": "external"}
+        for web in (False, True):
+            opencode.chat(folder, env, "/bin/trine", {}, "Status?", "openai/model", web, self.log)
+            self.assertIn("--standalone", run.call_args.args[0])
+            self.assertNotIn("--auto", run.call_args.args[0])
+            self.assertNotIn("OPENCODE_CONFIG_CONTENT", run.call_args.kwargs["env"])
+            config = json.loads((folder / ".config/opencode/opencode.json").read_text())
+            self.assertEqual(config["mcp"]["trine"]["command"], ["/bin/trine", "mcp", "--as", "opencode"])
+            self.assertFalse(config["websearch"])
+            self.assertEqual(config["permission"]["*"], "deny")
+            self.assertEqual("webfetch" in config["permission"], web)
 
 
 class TestOwner(unittest.TestCase):

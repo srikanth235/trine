@@ -43,7 +43,8 @@ on that laptop. An agent with Trine's `join` tool can also redeem the code.
 
 **For Codex and other agents**, start a fresh conversation and ask which Trine server and
 identity they see in `status`. A paired Codex client should see `codex@laptop` and Grok Build
-should see `grok@laptop`. Codex starts
+should see `grok@laptop`. For OpenCode, run `trine connect-agents opencode` and check for
+`opencode@laptop` in a fresh session. Codex starts
 `trine mcp --as codex` locally and speaks MCP over standard input and output. Trine reads the
 device key, connects through iroh to `trine door` on the server and sends requests to the
 engine. The engine checks the device on every request. For the client on the server itself,
@@ -73,6 +74,10 @@ relay = "https://relay.example.org"
 ```
 
 Things that you paired before then need pairing again, because their keys say where to look.
+
+For a relay on the same computer, list its exact loopback host in `NO_PROXY` or `no_proxy`
+if your environment uses an HTTP proxy. For example, a test relay on `127.0.0.1` needs
+`127.0.0.1` in that list. Trine keeps using the proxy for remote relays.
 
 **Dangers.** Whatever runs as you on the laptop can use its key, `~/.config/trine/key`, and do what your
 agents may. It still needs your password for the dashboard. If you lose the laptop, shut it out: in the
@@ -109,6 +114,10 @@ key and `XDG_CONFIG_HOME` to Trine at launch. Keep the key out of chat and confi
 Use `grok mcp doctor trine` to check tool discovery, then ask Grok for Trine's `status` in a
 fresh chat. Check for `grok@phone`. A successful tool listing alone cannot confirm pairing.
 When a change needs approval, Grok gives you a link to decide in Trine.
+
+**For OpenCode**, run `trine connect-agents opencode` in setup. Set `TRINE_KEY` in the cloud
+environment before starting OpenCode. Ask it to call `trine_status` and check for
+`opencode@phone`. Keep the key out of chat and the plugin file.
 
 **Dangers.** Everyone who can see the settings of that environment has the key, and so has everything
 that runs in its sessions. So make an environment of its own for this if you share yours. With the key an

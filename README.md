@@ -111,6 +111,11 @@ Start the agent again, and ask it something.
 can allow tools on its own, so Trine leaves approval with you in the dashboard. Follow the link
 Grok gives you, then ask it to check the result.
 
+**OpenCode.** Run `trine connect-agents opencode`, start a new session and ask OpenCode to call
+`trine_status`. Check the server name and agent identity. OpenCode 2.6.7 can report no servers
+in `opencode mcp list` even when the plugin works. Leave automatic approval off so OpenCode
+can ask you before it relays an approval to Trine.
+
 **On another computer**, wherever it is. Get a code in the dashboard under Agents, or on the server:
 
 ```sh
