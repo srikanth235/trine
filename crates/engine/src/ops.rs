@@ -13,8 +13,8 @@ use std::sync::Arc;
 use trine_core::api::{Action, Actor, Code, Failure, State};
 use trine_core::manifest::{Image, Manifest};
 
-fn release(tag: &str) -> Option<(u64, u64, u64)> {
-    let mut parts = tag.trim_start_matches('v').split('.');
+pub(crate) fn release(tag: &str) -> Option<(u64, u64, u64)> {
+    let mut parts = tag.strip_prefix('v').unwrap_or(tag).split('.');
     let version = (
         parts.next()?.parse().ok()?,
         parts.next()?.parse().ok()?,
@@ -25,7 +25,11 @@ fn release(tag: &str) -> Option<(u64, u64, u64)> {
 
 // Only replace one exact reference. Reparse the result and compare everything else,
 // including credentials, storage and network policy, with the installed manifest.
-fn patch(current: &crate::record::App, catalog: &Manifest, image: &str) -> Option<String> {
+pub(crate) fn patch(
+    current: &crate::record::App,
+    catalog: &Manifest,
+    image: &str,
+) -> Option<String> {
     let old = current.manifest.main()?;
     let next = Image::parse(image)?;
     let from = release(&old.tag)?;
@@ -77,7 +81,11 @@ impl Engine {
         }
         if matches!(by, Actor::Agent { .. }) {
             let mode = self.agent_mode()?;
-            if (mode == "frozen" && !matches!(action, Some(Action::AgentGuard { .. })))
+            if (mode == "frozen"
+                && !matches!(
+                    action,
+                    Some(Action::AgentGuard { .. } | Action::Emergency { .. })
+                ))
                 || (mode == "review" && action.is_none())
             {
                 return fail(
@@ -111,6 +119,7 @@ impl Engine {
     }
 
     fn cancel_work(&self, name: &str) -> Result<(), String> {
+        self.stop_recurring(Some(name))?;
         for (change, _, _) in self.store.windows(true)? {
             if place(&change.by) == Some(name) {
                 self.store.close_window(change.id, "Access changed.")?;
@@ -142,8 +151,16 @@ impl Engine {
                 "Only a newer patch tag from the same catalog image and release line can be scheduled. Preview other migrations separately.",
             );
         };
+        self.backed_patch(&current, file)
+    }
+
+    pub(crate) fn backed_patch(
+        &self,
+        current: &crate::record::App,
+        file: String,
+    ) -> Result<Action, Failure> {
         if !self
-            .in_backup(&current)?
+            .in_backup(current)?
             .iter()
             .any(|copy| copy.app.last == current.last)
         {
@@ -157,6 +174,10 @@ impl Engine {
 
     pub(crate) fn plan_operation(&self, action: &Action, by: &Actor) -> Result<Plan, Failure> {
         let effect = match action {
+            Action::Emergency { .. } => self.emergency_effect(action)?,
+            Action::Alerts { .. } => self.alert_effect(action)?,
+            Action::Recurring { .. } => self.recurring_effect(action)?,
+            Action::Objective { .. } => self.objective_effect(action)?,
             Action::WebPolicy { .. } | Action::BlockIp { .. } | Action::Https { .. } => {
                 self.gateway_effect(action)?
             }
@@ -278,6 +299,7 @@ impl Engine {
                             "Choose an open or future window of up to 24 hours.",
                         );
                     }
+                    self.check_recurring_overlap(*start, *end)?;
                     let overlaps = |c: &trine_core::api::Change| matches!(&c.action, Action::Schedule{start:Some(a),end:Some(b),..} if a<end && b>start);
                     if active.iter().any(|(c, _, _)| overlaps(c)) {
                         return fail(
@@ -401,6 +423,10 @@ impl Engine {
     }
 
     pub(crate) fn ops_tick(self: &Arc<Self>) -> Result<(), String> {
+        if let Err(error) = self.alerts_tick() {
+            eprintln!("Alert delivery failed. {}", self.cut(&error));
+        }
+        self.recurring_tick(now())?;
         for (change, _, _) in self.store.windows(true)? {
             let Action::Schedule {
                 task,

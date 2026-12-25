@@ -1,11 +1,15 @@
 //! Tests of the whole engine on the simulated machine.
+mod alerts;
 mod backup;
 mod chat;
 mod crash;
+mod emergency;
 mod gateway;
+mod objectives;
 mod ops;
 mod places;
 mod policy;
+mod recurring;
 mod rules;
 mod wake;
 

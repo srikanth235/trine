@@ -244,6 +244,9 @@ impl Engine {
                     .map_err(|_| internal("Unreadable block version.".into()))?,
             );
         }
+        if let Some((version, _)) = self.objective(app.born)? {
+            g.versions.insert("objective".into(), version);
+        }
         for section in SECTIONS {
             let key = format!("gateway:{}:{section}", app.born);
             if let Some(raw) = self.store.get(&key).map_err(internal)? {

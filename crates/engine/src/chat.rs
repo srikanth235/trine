@@ -34,7 +34,14 @@ impl Engine {
                 .any(|n| n == crate::protection::REVIEW_IMAGE)
             && !matches!(
                 change.action,
-                Action::AgentGuard { .. }
+                Action::Recurring { .. }
+                    | Action::Objective { .. }
+                    | Action::RestoreIsolated { .. }
+                    | Action::Reconnect { .. }
+                    | Action::ExportKit
+                    | Action::Alerts { .. }
+                    | Action::Emergency { .. }
+                    | Action::AgentGuard { .. }
                     | Action::Quarantine { .. }
                     | Action::WebAccess { .. }
                     | Action::WebPolicy { .. }

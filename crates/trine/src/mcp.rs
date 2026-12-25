@@ -40,6 +40,7 @@ The catalog is optional. For a GitHub link or an unlisted app read guide project
 Read `guide` with topic index for operator and app guides, overview for the workflow, app_files before writing a file, and fixing before a repair. \
 Use guide(topic=protection) for traffic, containment and image checks. Read protection() to verify policies. A traffic alert alone cannot confirm a DDoS. \
 Read guide(topic=gateway) and inspect gateway(app) for WAF, login and IP limits, API rules, bot checks, MFA, reputation, countries, automatic mitigation, HTTPS and caching. \
+Read guide(topic=operations) before setting objectives, scheduling recurring work, verifying a recovery kit, restoring in isolation, configuring alerts or handling lost devices. \
 Check backup inclusion with recovery. Only propose restore_drill when the owner asks to read back the data. \
 For a health check, report problems and suggest repairs. Wait for a request to make changes. \
 If the app already recovered and fresh logs confirm it, report that and stop. Do not restart a healthy app to test it. \
@@ -190,8 +191,24 @@ fn answer(id: Value, message: &Value) -> Value {
 }
 
 /// Those that aren't in the API.
-static MORE: LazyLock<[Tool; 7]> = LazyLock::new(|| {
+static MORE: LazyLock<[Tool; 9]> = LazyLock::new(|| {
     [
+        Tool {
+            name: "observer_status".into(),
+            about: "Read local paired observer status without contacting any target.".into(),
+            destructive: None,
+            takes: Map::new(),
+            needs: vec![],
+            is_action: false,
+        },
+        Tool {
+            name: "observer_check".into(),
+            about: "Check this device's authorized paired observer once. May deliver an approved outage or recovery notification.".into(),
+            destructive: Some(false),
+            takes: Map::new(),
+            needs: vec![],
+            is_action: false,
+        },
         Tool::extra(
             "guide",
             "Use index for available topics, projects for GitHub links and unlisted apps, app_files before writing an app.toml and fixing for repairs. Use app_<name> only if listed.",
@@ -259,7 +276,7 @@ fn preview_tool() -> Tool {
     );
     Tool {
         name: "preview".into(),
-        about: "Read only. Shows effects, approval and whether undo is possible. Send only the fields of the chosen action, without why, expected_revision or request_id. Only confirm_check takes revision. For an app.toml send file alone. Examples: do=restart with app, do=undo with id, do=restore or do=restore_drill with only app and copy. The backup flag is only for erase.".into(),
+        about: "Read only. Shows effects, approval and whether undo is possible. Send only the fields of the chosen action, without why, expected_revision or request_id. Use revision for confirm_check and reconnect. For an app.toml send file alone. Examples: do=restart with app, do=undo with id, do=restore or do=restore_drill with only app and copy. The backup flag is only for erase.".into(),
         destructive: None,
         takes: fields,
         needs: vec![],
@@ -325,6 +342,10 @@ fn call(tool: &Tool, mut given: Map<String, Value>) -> Result<(Value, String)> {
     }
     let given = tool.check(given)?;
     match tool.name.as_str() {
+        "observer_status" | "observer_check" => {
+            let data = crate::observer::report(tool.name == "observer_check")?;
+            return Ok((data.clone(), data.to_string()));
+        }
         "guide" => return guide(given["topic"].as_str()),
         "github_project" => {
             return project::inspect(

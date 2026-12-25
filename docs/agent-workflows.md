@@ -150,7 +150,22 @@ with consuming the window. It skips stale or missed work. Check `maintenance` fo
 keeps up to 2,016 samples for at most a week and returns 48 at a time. Use `before` to page back.
 `recovery_target` sets the maximum age of an app's backup in hours. Zero clears the alert.
 `notifications` returns problems, waiting approvals, failures among the last 100 changes and
-maintenance results when polled. Changing an alert never changes how often backups run.
+maintenance results. For automatic delivery, see [alerts](alerts.md). A backup age alert
+never changes the backup schedule.
+
+## Standing instructions and recovery
+
+Read `guide` with topic [operations](../skill/trine/references/operations.md). These actions
+use the ordinary preview and private owner decision path. Verify outcomes using a new agent
+session whenever possible.
+
+| Owner request | MCP workflow | What to verify |
+| --- | --- | --- |
+| “Who can use my photos? Are they safe?” | `objectives`, `gateway`, `objective` | Check the installed revision, named users, fresh enforcement, maximum backup age and last successful drill. |
+| “Recover on a new server.” | `recovery_kit`, `export_kit`, `restore_isolated`, `confirm_check`, `reconnect` | Have the owner open a known original before reconnecting that revision. See [replacement recovery](operations.md). |
+| “Maintain this app for a month.” | `maintenance`, `recurring`, `change` | Check actual child results and the next opening or stop reason. A permitted task still needs a [bounded plan](recurring.md). |
+| “Tell me when it breaks.” | `notifications`, `alerts`, `observer_status`, `observer_check` | Verify local receipt, acknowledgment and recovery. The observer tools run on the paired second computer. |
+| “I lost my phone.” | `agents`, `emergency_status`, `emergency` | Check the exact device, revoked access, cancelled decisions and remaining work. Keep [owner recovery](emergency.md) private. |
 
 ## Protection through MCP
 
@@ -237,5 +252,6 @@ signer or failed check is inconclusive. No image is started by this tool.
   service configuration alone.
 - A phone outside the home network needs a working route. Use an independent observer for
   whole-host outages and an external notification channel for alerts while the box is offline.
-- A total loss calls for `restore_box` on a replacement host with the owner’s private backup
-  password. Re-establish account access, device grants and backup configuration separately.
+- For a total loss use `restore_isolated` with private owner input. The original `restore_box`
+  path may resume external jobs immediately. Re-establish account access, device grants and
+  backup configuration separately.

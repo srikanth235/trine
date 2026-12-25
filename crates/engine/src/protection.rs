@@ -62,7 +62,7 @@ impl Engine {
     fn firewall(&self, app: &App) -> Result<String> {
         self.setting(&format!("firewall:{}", app.born), "manifest")
     }
-    fn image_policy(&self) -> Result<String> {
+    pub(crate) fn image_policy(&self) -> Result<String> {
         self.setting("image_policy", "standard")
     }
     fn lock_until(&self) -> Result<i64> {
@@ -87,6 +87,7 @@ impl Engine {
                     .close_window(window.id, "The owner changed server-wide agent access.")?;
             }
         }
+        self.stop_recurring(None)?;
         Ok(())
     }
 

@@ -58,7 +58,7 @@ cp -R web/dist "$share/web"
 mkdir "$share/skill"
 cp -R skill/trine skill/trine-setup "$share/skill/"
 cp apps/*.toml "$share/apps/"
-cp docs/{access,gateway,https,identity,request-filter}.md LICENSE "$out/tools/tools-licenses" "$share/doc/"
+cp docs/{access,operations,alerts,recurring,emergency,gateway,https,identity,request-filter}.md LICENSE "$out/tools/tools-licenses" "$share/doc/"
 packaging/licenses.sh "$programs/restic" >"$share/doc/restic-licenses"
 # The kernel is Linux, which is GPL. These say how it was built from its published source.
 cp kernel/build.sh kernel/config kernel/config-aarch64 "$share/doc/kernel/"

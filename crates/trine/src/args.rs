@@ -54,7 +54,12 @@ fn own() -> impl Iterator<Item = Command> {
             more: more.into(),
             words: (
                 required,
-                required.max(if usage.contains('…') { 4 } else { 0 }),
+                required.max(match name {
+                    "observe" => 2,
+                    "recover-owner" => 1,
+                    _ if usage.contains('…') => 4,
+                    _ => 0,
+                }),
             ),
             switches: switches.into_iter().map(name_of).collect(),
             values: values.into_iter().map(name_of).collect(),
@@ -134,6 +139,8 @@ output, give it this command.
             "Puts the skill in the folder where Claude Code, Grok Build, OpenCode or Pi reads skills, for the user who
 runs this. An older copy is replaced. Start the agent again afterwards.",
         ),
+        command(Part::Here,"recover-owner","[drill]","Use the emergency recovery key privately on this server.","Run as root. A drill verifies the key without resetting access."),
+        command(Part::Connect,"observe","[once|test|status|disable|acknowledge ID]","Watch a paired server from this computer.","A private 'trine observe test' arms this paired device and local receiver. Run independently of the server. Read guide operations first."),
         command(Part::Here,"enroll","NAME","Set a gateway user's password and authenticator on this server.","Run as root at a private terminal. Re-enrolling replaces that user's credentials. Never share the seed with an agent."),
         command(Part::Here,"unenroll","NAME","Remove a gateway user's credentials on this server.","Run as root at a private terminal. This affects every app using that identity."),
         command(

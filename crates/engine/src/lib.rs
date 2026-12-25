@@ -22,20 +22,25 @@ use std::{
 };
 use trine_core::{config::Config, host::Host, paths::Paths};
 
+pub mod alerts;
 mod at_once;
 mod auth;
 mod backup;
 mod catalog;
 mod chat;
+mod emergency;
 mod engine;
 mod gateway;
 mod news;
+mod objectives;
 mod ops;
 mod outside;
 mod places;
 mod policy;
 mod protection;
 mod record;
+mod recovery_kit;
+mod recurring;
 mod reports;
 mod server;
 pub mod simulated;

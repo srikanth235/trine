@@ -78,6 +78,13 @@ impl Api {
         };
         // Never with a name: this process would then be let in as the box's user that it runs as,
         // and with it everyone who reaches it.
+        if matches!(request, Ask::RecoverOwner { .. }) {
+            return refuse(
+                StatusCode::FORBIDDEN,
+                Code::OwnerOnly,
+                "Use a private terminal on the server.",
+            );
+        }
         if matches!(request, Ask::WebSample { .. }) {
             return refuse(
                 StatusCode::FORBIDDEN,

@@ -12,7 +12,15 @@ use trine_core::api::{Action, Actor, Code, Failure, Reply, State, Told};
 impl Engine {
     pub(crate) fn plan_at_once(&self, action: &Action, by: &Actor) -> Result<Plan, Failure> {
         let (effect, need) = match action {
-            Action::AgentGuard { .. }
+            Action::ExportKit => (
+                "Give the owner a private recovery kit for this server.".into(),
+                "Keep this document off the server. Store credentials separately.",
+            ),
+            Action::Emergency { .. } => return self.plan_operation(action, by),
+            Action::Alerts { .. }
+            | Action::Objective { .. }
+            | Action::Recurring { .. }
+            | Action::AgentGuard { .. }
             | Action::LockBackups { .. }
             | Action::WebPolicy { .. }
             | Action::BlockIp { .. }
@@ -88,7 +96,12 @@ impl Engine {
             })
         };
         let told = match action {
-            Action::AgentGuard { .. }
+            Action::Emergency { .. } => return self.do_emergency(id, action, by),
+            Action::ExportKit => self.private_kit().map(plainly),
+            Action::Alerts { .. }
+            | Action::Objective { .. }
+            | Action::Recurring { .. }
+            | Action::AgentGuard { .. }
             | Action::LockBackups { .. }
             | Action::WebPolicy { .. }
             | Action::BlockIp { .. }

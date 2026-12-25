@@ -13,6 +13,11 @@ you can't lose.
 
 - Each app runs in a small virtual machine of its own, described by one file, `app.toml`.
 - An app has no network card. It reaches only what its file lists.
+- Ask your agent to [check the rules you set for each app](docs/operations.md). For example,
+  “Keep a backup less than a day old, test a copy every week and ask before updating.”
+- [Schedule maintenance](docs/recurring.md), [monitor from a second computer](docs/alerts.md)
+  and [prepare for a lost phone](docs/emergency.md). A replacement server can boot recovered
+  apps with external connections disabled while you check your data.
 - Ask your agent to [protect a web app](docs/gateway.md) with HTTPS, two-factor sign-in,
   request filtering or automatic temporary limits. Check what the web service is enforcing
   and whether your latest backup has passed a restore drill.

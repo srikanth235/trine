@@ -120,6 +120,9 @@ fn compare(data: &mut Value, record: &App, items: &[(trine_core::manifest::Manif
 impl Engine {
     pub(crate) fn report(&self, you: &Actor, request: &Request) -> Answer {
         let data = match request {
+            Request::EmergencyStatus => self.emergency_status()?,
+            Request::Objectives { app } => self.objectives(app.as_deref())?,
+            Request::RecoveryKit => self.recovery_kit()?,
             Request::Gateway { app } => self.gateway_report(app.as_deref())?,
             Request::Traffic { app } => self.traffic_report(app.as_deref())?,
             Request::Protection { app } => self.protection(app.as_deref())?,
@@ -239,6 +242,7 @@ impl Engine {
             Request::Maintenance => {
                 json!({
                     "now": now(),
+                    "plans": self.recurring_report().map_err(internal)?,
                     "windows": self.maintenance().map_err(internal)?
                 })
             }
@@ -255,9 +259,11 @@ impl Engine {
                     .filter(|c| matches!(c.state, State::Failed | State::RolledBack))
                     .map(|c| json!({"change":c.id,"app":c.app,"state":c.state,"at":c.finished}))
                     .collect::<Vec<_>>();
+                let alerts = self.alert_report().map_err(internal)?;
                 json!({
                     "as_of": now(),
-                    "delivery": "poll",
+                    "delivery": if alerts["enabled"]==true {"local_webhook"} else {"poll"},
+                    "alerts":alerts,
                     "problems": status.problems,
                     "waiting": waiting,
                     "failed_in_last_100_changes": failed,

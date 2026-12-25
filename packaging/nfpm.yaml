@@ -36,6 +36,10 @@ contents:
   - { src: skill/trine, dst: /usr/share/trine/skill/trine, type: tree }
   - { src: "@OUT@/stage/apps", dst: /usr/share/trine/apps, type: tree }
   - { src: docs/access.md, dst: /usr/share/doc/trine/access.md }
+  - { src: docs/operations.md, dst: /usr/share/doc/trine/operations.md }
+  - { src: docs/alerts.md, dst: /usr/share/doc/trine/alerts.md }
+  - { src: docs/recurring.md, dst: /usr/share/doc/trine/recurring.md }
+  - { src: docs/emergency.md, dst: /usr/share/doc/trine/emergency.md }
   - { src: docs/gateway.md, dst: /usr/share/doc/trine/gateway.md }
   - { src: docs/https.md, dst: /usr/share/doc/trine/https.md }
   - { src: docs/identity.md, dst: /usr/share/doc/trine/identity.md }

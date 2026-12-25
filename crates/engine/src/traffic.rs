@@ -86,6 +86,7 @@ impl Engine {
                 }
             }
         }
+        rule.closed |= self.objective_closed(born)? || self.recovery_closed(born)?;
         Ok(rule)
     }
     pub(crate) fn web_sample(&self, sample: WebSample, from: u32) -> Answer {

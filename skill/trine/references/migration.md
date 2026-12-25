@@ -8,7 +8,7 @@ Inventory the source release, schema, media, accounts, integrations and writes i
 
 ## Act within the request
 
-Use the source app’s supported export with the owner. Rehearse the import on a separate target with outbound jobs disabled. For a Trine backup use `restore_box` on an empty target with private owner input. Never point a trial at the live database.
+Use the source app’s supported export with the owner. Rehearse the import on a separate target with outbound jobs disabled. Read `guide` topic `operations`. For a Trine backup use `restore_isolated` on an empty target with private owner input. Never point a trial at the live database.
 
 ## Verify and hand off
 

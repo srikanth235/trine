@@ -23,6 +23,58 @@ from run import BINARY, Box, HERE
 
 
 class Journey(unittest.TestCase):
+    def test_emergency_key_stays_private_and_restores_the_owner_without_an_agent(self):
+        import socket
+
+        tools = {t["name"] for t in self.rpc("tools/list", {})["tools"]}
+        self.assertTrue({"emergency", "emergency_status"} <= tools)
+        self.assertNotIn("recover_owner", tools)
+        self.assertFalse(self.call("emergency_status")["key_ready"])
+        proposal = self.propose("emergency", "Prepare offline recovery.", mode="prepare")
+        self.assertEqual(proposal["state"], "waiting")
+        self.assertFalse(proposal.get("allows") or proposal.get("told"))
+        self.call("approve", prompt=True, id=proposal["id"], allows="Prepare it.", fails=True)
+        owner = self.home.api({"op": "approve", "id": proposal["id"]})
+        key = owner["told"]["text"]
+        self.assertTrue(key)
+        self.private("emergency", mode="drill")
+        evidence = self.call("emergency_status")
+        self.assertTrue(evidence["key_ready"] and evidence["last_drill"]["rolled_back"])
+        self.assertIsNone(evidence["key_checked_at"])
+        for data in [evidence, self.call("change", id=proposal["id"]), self.call("changes")]:
+            self.assertTrue(key not in json.dumps(data))
+        with self.assertRaisesRegex(RuntimeError, "private terminal"):
+            self.home.api({"op": "recover_owner", "code": "dummy", "password": "", "drill": True})
+
+        # Only the independent console on this disposable server receives the key.
+        password = "synthetic owner recovery password"
+
+        def console(drill):
+            request = {"op": "recover_owner", "code": key, "password": "" if drill else password,
+                       "drill": drill}
+            with socket.socket(socket.AF_UNIX) as client:
+                client.settimeout(10)
+                client.connect(str(self.home.dir / "run/engine.sock"))
+                client.sendall((json.dumps({"request": request}) + "\n").encode())
+                with client.makefile() as stream:
+                    return json.loads(stream.readline())
+
+        self.assertEqual(console(True)["reply"], "done")
+        self.assertTrue(self.call("emergency_status")["key_checked_at"])
+        pending = self.propose("emergency", "Contain the lost device.", mode="lockdown")
+        self.assertIn(pending["id"], self.call("emergency_status")["waiting"])
+        self.assertEqual(console(False)["reply"], "done")
+        self.assertEqual(console(False)["code"], "sign_in")
+        self.assertEqual(self.call("status", fails=True)["code"], "sign_in")
+        with self.assertRaises(RuntimeError):
+            self.home.status()
+        self.home.owner = self.home.api({"op": "sign_in", "password": password}, "")["token"]
+        state = self.home.api({"op": "emergency_status"})["data"]
+        self.assertFalse(state["key_ready"])
+        self.assertEqual(state["agent_guard"], "frozen")
+        self.assertIn(pending["id"], state["last_lockdown"]["requests"])
+        self.assertEqual(self.home.api({"op": "change", "id": pending["id"]})["state"], "rejected")
+
     def setUp(self):
         self.home = self.server()
 
@@ -309,7 +361,7 @@ class Journey(unittest.TestCase):
         resource, = self.rpc("resources/read", {"uri": gateway})["contents"]
         self.assertIn("web_policy", resource["text"])
         index = self.call("guide", topic="index")["guide"]
-        for topic in ("protection", "gateway", "readiness", "coordination", "retirement",
+        for topic in ("protection", "gateway", "operations", "readiness", "coordination", "retirement",
                       "app_immich", "app_uptime_kuma"):
             self.assertIn(topic, index)
             self.assertIn("# ", self.call("guide", topic=topic)["guide"])
@@ -549,6 +601,70 @@ class Journey(unittest.TestCase):
         for data in [self.app("immich"), self.call("change", id=second["id"]),
                      self.call("logs", app="immich"), self.call("changes")]:
             self.assertTrue(password not in json.dumps(data))
+
+    def test_verified_replacement_with_no_outbound_network(self):
+        app = "miniflux"
+        self.install(app)
+        self.home.visit(app, 3)
+        self.done("backup", "Keep my feeds.")
+        backup = self.call("status")["backup"]
+        password = self.done("show_backup_password", "I will save it offline.")["told"]["text"]
+        self.done("kept_backup_password", "I saved it.")
+        self.assertTrue(self.call("recovery_kit")["password_retention_confirmed"])
+        request = self.propose("export_kit", "Save our recovery instructions privately.")
+        self.assertEqual(request["state"], "waiting")
+        self.assertFalse(request.get("allows"))
+        text = self.home.api({"op": "approve", "id": request["id"]})["told"]["text"]
+        self.assertIn(app, text)
+        self.assertIn(backup["to"], text)
+        self.assertNotIn(password, text)
+        self.assertNotIn("told", self.call("change", id=request["id"]))
+        self.home.stop()
+        self.home = self.server()
+        restore = self.propose("restore_isolated", "Recover on a clean host.", to=backup["to"])
+        self.assertFalse(restore.get("allows"))
+        key, = restore["preview"]["asks"]
+        self.home.api({"op": "approve", "id": restore["id"], "secrets": {key: password}})
+        self.assertEqual(self.call("wait", id=restore["id"])["state"], "done")
+        kit = self.call("recovery_kit")["apps"][app]
+        self.assertTrue(kit["isolated"])
+        self.assertFalse(kit["restored_data_confirmed"])
+        self.assertNotIn("outbound", self.app(app)["file"])
+        self.call("preview", do="backup", fails=True)
+        self.call("preview", do="apply", file=self.call("catalog", name=app)["file"], fails=True)
+        fields = dict(app=app, revision=kit["revision"])
+        self.call("preview", do="reconnect", **fields, fails=True)
+        self.assertIn("<dd>4</dd>", self.home.page(app))
+        self.private("confirm_check", check="restored_data", **fields)
+        self.assertTrue(self.call("recovery_kit")["apps"][app]["restored_data_confirmed"])
+        self.call("preview", do="reconnect", app=app, revision=fields["revision"] + 1, fails=True)
+        self.private("reconnect", **fields)
+        self.assertFalse(self.call("recovery_kit")["apps"][app]["isolated"])
+        self.assertIn("outbound", self.app(app)["file"])
+        self.assertIn("<dd>5</dd>", self.home.page(app))
+
+    def test_goals_bound_scheduled_repairs_and_missing_evidence(self):
+        app = "actual"
+        self.install(app)
+        self.assertEqual(self.call("objectives", app=app)["apps"][app]["state"], "unset")
+        self.private("objective", app=app, access="configured", backup_hours=24,
+                     drill_days=7, repairs="drill")
+        rule = self.call("objectives")["apps"][app]
+        self.assertEqual(rule["state"], "attention")
+        self.assertEqual(len(rule["issues"]), 2)
+        self.assertTrue(any("drill" in x["text"] for x in self.call("notifications")["problems"]))
+        start = self.call("maintenance")["now"] + 600
+        when = dict(start=start, minutes=10, every_hours=24, until=start + 172800, max_runs=2)
+        self.call("preview", do="recurring", task="restart", app=app, fails=True, **when)
+        self.done("backup", "Back up the data now.")
+        self.private("recurring", task="drill", app=app, **when)
+        plan, = self.call("maintenance")["plans"]
+        self.private("recurring", task="cancel", plan=plan["plan"])
+        self.call("preview", do="objective", app=app, access="clear", version=0, fails=True)
+        self.private("objective", app=app, access="clear", version=rule["version"])
+        self.assertEqual(self.call("objectives")["apps"][app]["state"], "unset")
+        self.assertFalse(self.call("notifications")["alerts"]["configured"])
+        self.call("preview", do="alerts", mode="enable", fails=True)
 
     def test_recover_on_a_new_box(self):
         self.install("actual")

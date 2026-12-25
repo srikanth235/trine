@@ -7,8 +7,10 @@ mod commands;
 mod connect;
 mod dev;
 mod doctor;
+mod emergency;
 mod join;
 mod mcp;
+mod observer;
 mod owner;
 mod pretend;
 mod project;
@@ -98,6 +100,14 @@ fn run(command: &'static Command, rest: &[String]) -> ExitCode {
                     connect::run()?;
                     Ok(ExitCode::SUCCESS)
                 }
+                "observe" => observer::run(&args.words),
+                "recover-owner" => match args.words.as_slice() {
+                    [] => emergency::recover(false),
+                    [v] if v == "drill" => emergency::recover(true),
+                    _ => Err(Problem::Usage(
+                        "Use recover-owner or recover-owner drill.".into(),
+                    )),
+                },
                 "enroll" | "unenroll" => owner::identity(&args.words, command.name == "enroll"),
                 "set-up" => owner::set_up(json),
                 "setup-code" => owner::setup_code(),

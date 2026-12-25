@@ -571,10 +571,13 @@ impl Engine {
         let highest = ordered.iter().map(|(_, _, app)| app.born.max(app.last));
         self.store.reserve_changes(highest.max().unwrap_or(0))?;
 
+        let isolated = self.store.change(id)?.is_some_and(|(c, _)| {
+            matches!(c.action, trine_core::api::Action::RestoreIsolated { .. })
+        });
         let mut unwell = vec![];
         let mut brought = 0;
         for (name, snapshot, app) in ordered {
-            match guarded(|| self.restore_app(id, to, &name, &snapshot, app)) {
+            match guarded(|| self.restore_app(id, to, &name, &snapshot, app, isolated)) {
                 Ok(healthy) => {
                     brought += 1;
                     ledger.owed.remove(&name);
@@ -593,10 +596,12 @@ impl Engine {
             text.push_str(&format!(" Not healthy yet: {}.", unwell.join("; ")));
         }
         if !lost.is_empty() {
-            text.push_str(&format!(
-                " Not brought back: {}. For these, run `trine restore-box PLACE --owner` again.",
-                lost.join("; ")
-            ));
+            let retry = if isolated {
+                "Retry restore_isolated to recover the missing apps without reconnecting them."
+            } else {
+                "For these, run `trine restore-box PLACE --owner` again."
+            };
+            text.push_str(&format!(" Not brought back: {}. {retry}", lost.join("; ")));
         }
         Ok((unwell.is_empty() && lost.is_empty(), text))
     }
@@ -631,6 +636,7 @@ impl Engine {
         name: &str,
         snapshot: &Snapshot,
         mut app: App,
+        isolated: bool,
     ) -> Result<Result> {
         let _held = self.lock_for(name, id)?;
         app.images = self.images_of(id, &app)?;
@@ -644,7 +650,13 @@ impl Engine {
         brought?;
         app.last = id;
         self.store.remember_secrets(name, &app)?;
-        self.store.put_app(name, &app)?;
+        // Removed apps retain their data without running. They cannot be
+        // checked or reconnected, so never block a replacement's backups on them.
+        if isolated && !app.removed {
+            self.stage_recovery(name, &mut app)?;
+        } else {
+            self.store.put_app(name, &app)?;
+        }
         if !app.wanted || app.removed {
             return Ok(Ok(()));
         }

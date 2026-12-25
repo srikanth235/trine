@@ -696,6 +696,11 @@ impl Engine {
                 State::Failed,
                 "Trine was stopped in between. Ask for it again.",
             ),
+            Action::RestoreIsolated { .. } => self.end(
+                id,
+                State::Failed,
+                "Isolated recovery was interrupted. Inspect recovery_kit and retry restore_isolated for missing apps.",
+            ),
             Action::RestoreBox { .. } => self.end(
                 id,
                 State::Failed,

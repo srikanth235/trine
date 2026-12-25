@@ -8,7 +8,7 @@ Identify the first bad write, the affected apps and whether current data is stil
 
 ## Act within the request
 
-Preview `undo` for the latest eligible change or `restore` for an exact copy ID. For a rehearsal run `restore_drill` instead. On a fresh replacement use `restore_box` with the owner’s private backup password. Do not resume external jobs until duplicate deliveries are ruled out.
+Preview `undo` for the latest eligible change or `restore` for an exact copy ID. For a rehearsal run `restore_drill` instead. Read `guide` topic `operations`. On a fresh replacement use `restore_isolated` with the owner’s private backup password. Do not resume external jobs until duplicate deliveries are ruled out.
 
 ## Verify and hand off
 

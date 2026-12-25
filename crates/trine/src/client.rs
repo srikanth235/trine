@@ -246,7 +246,7 @@ fn over_socket(path: &Path, token: &str, request: Request) -> Result<String> {
     stream.set_read_timeout(Some(PATIENCE)).map_err(away)?;
     let mut line = serde_json::to_string(&Envelope {
         token: token.into(),
-        agent: Some(name()),
+        agent: (!matches!(request, Request::RecoverOwner { .. })).then(name),
         request,
     })
     .expect("requests are plain data");

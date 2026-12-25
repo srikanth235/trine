@@ -186,7 +186,10 @@ fn what_the_owner_sees_and_says() {
     let asked = home.agent_does(Action::RestoreBox { to });
     assert_eq!(
         asked.preview.effects,
-        ["Brings back every app from the backup in `/x'. Trine has checked it`."]
+        [
+            "Brings back every app from the backup in `/x'. Trine has checked it`.",
+            "Apps may reconnect and resume external jobs immediately. Prefer restore_isolated to verify data first."
+        ]
     );
     let typed = typing(restore(), &[("password", "x")]);
     assert_eq!(error(home.agent(typed)).0, Code::OwnerOnly);
@@ -454,6 +457,77 @@ data = ["/var/mail"]
 
     let (code, message) = error(new.restore_box(to, &password));
     assert_eq!(code, Code::Invalid, "{message}");
+}
+
+#[test]
+fn isolated_replacement_releases_only_verified_installations_and_preserves_removed_data() {
+    let old = home();
+    let service = swap(OTHER, "[web]", "[network.provides]\nsmtp = 25\n[web]");
+    old.owner_does(apply(&service));
+    let file = swap(
+        NOTES,
+        "[secrets]",
+        "[network]\nuses = [\"smtp\"]\noutbound = [\"https\"]\n[secrets]",
+    );
+    old.owner_does(apply(&file));
+    old.owner_does(apply(&swap(
+        OTHER,
+        "name = \"other\"",
+        "name = \"retired\"",
+    )));
+    old.owner_does(Action::Remove {
+        app: "retired".into(),
+    });
+    old.visit("notes");
+    old.backed_up();
+    let new = home();
+    let restored = new.follow(new.owner(typing(
+        Action::RestoreIsolated {
+            to: old.dir.join("backup").to_str().unwrap().into(),
+        },
+        &[("password", &old.password())],
+    )));
+    assert_eq!(restored.state, State::Done, "{:?}", restored.steps);
+    let staged = new.engine.store.apps().unwrap();
+    assert!(staged["retired"].removed);
+    let launch = new.engine.launch(&staged["notes"]).unwrap();
+    assert!(launch.uses.is_empty() && launch.manifest.network.outbound.is_empty());
+    assert_eq!(new.visit("notes"), 2);
+    assert_eq!(error(new.owner(propose(Action::Backup))).0, Code::Conflict);
+    for name in ["other", "notes"] {
+        let app = name.to_string();
+        let revision = staged[name].last;
+        let reconnect = Action::Reconnect {
+            app: app.clone(),
+            revision,
+        };
+        assert_eq!(
+            error(new.owner(propose(reconnect.clone()))).0,
+            Code::Conflict
+        );
+        new.owner_does(Action::ConfirmCheck {
+            app,
+            check: "restored_data".into(),
+            revision,
+        });
+        let result = new.owner_does(reconnect);
+        assert_eq!(result.state, State::Done, "{:?}", result.steps);
+        assert!(
+            new.engine
+                .store
+                .app(name)
+                .unwrap()
+                .unwrap()
+                .same_images(&staged[name])
+        );
+    }
+    let live = new.engine.store.apps().unwrap();
+    let launch = new.engine.launch(&live["notes"]).unwrap();
+    assert_eq!(launch.uses["smtp"].app, "other");
+    assert!(!launch.manifest.network.outbound.is_empty());
+    assert_eq!(live["notes"].file, file);
+    assert_eq!(new.visit("notes"), 3);
+    assert!(new.engine.check_recovery(&Action::Backup).is_ok());
 }
 
 #[test]

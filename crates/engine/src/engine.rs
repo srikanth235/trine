@@ -107,7 +107,10 @@ pub(crate) struct Engine {
     pub(crate) timing: Timing,
     pub(crate) door: Mutex<Option<At>>,
     pub(crate) traffic: Mutex<crate::traffic::Traffic>,
-    attempts: Attempts,
+    pub(crate) attempts: Attempts,
+    // Keep authorization and immediate writes on one side of an emergency
+    // cutover. Background workers and read-only requests don't take this lock.
+    access_changes: Mutex<()>,
     /// The lock of each app that is being worked on.
     busy: Mutex<BTreeMap<String, Work>>,
     pub(crate) seen: Mutex<BTreeMap<String, Seen>>,
@@ -173,6 +176,8 @@ fn no_change<T>(id: u64) -> Result<T, Failure> {
     fail(Code::NotFound, format!("There is no change {id}."))
 }
 
+pub(crate) const DRILL_WARNING: &str =
+    "Uses disk space and reads the backup. This tests stored bytes only.";
 impl Engine {
     pub(crate) fn new(
         store: Store,
@@ -196,6 +201,7 @@ impl Engine {
             door: Mutex::default(),
             traffic: Mutex::default(),
             attempts: Attempts::default(),
+            access_changes: Mutex::default(),
             busy: Mutex::default(),
             seen: Mutex::default(),
             images: RwLock::default(),
@@ -216,9 +222,26 @@ impl Engine {
             agent,
             request,
         } = envelope;
+        let _access = matches!(
+            &request,
+            Request::RecoverOwner { .. }
+                | Request::Propose { .. }
+                | Request::Submit { .. }
+                | Request::Approve { .. }
+                | Request::Reject { .. }
+                | Request::LetIn
+                | Request::Join { .. }
+                | Request::SignOut
+        )
+        .then(|| lock(&self.access_changes));
         // Whoever has a token is known. So nothing here can come from a paired device.
         if token.is_empty() {
             match request {
+                Request::RecoverOwner {
+                    code,
+                    password,
+                    drill,
+                } if agent.is_none() => return self.recover_owner(code, password, drill, from),
                 Request::SignIn { password } => return self.sign_in(&password, from),
                 Request::SetUp { code, password } => return self.set_up(&code, &password, from),
                 Request::Join { code } => return self.join(&code),
@@ -260,6 +283,9 @@ impl Engine {
             Request::Status => self.status(you).map_err(internal),
             Request::Readiness
             | Request::Permissions
+            | Request::Objectives { .. }
+            | Request::RecoveryKit
+            | Request::EmergencyStatus
             | Request::Gateway { .. }
             | Request::Traffic { .. }
             | Request::Protection { .. }
@@ -362,7 +388,8 @@ impl Engine {
                     .or_else(|e| fail(Code::Invalid, e))?;
                 Ok(Reply::Done)
             }
-            Request::SignIn { .. }
+            Request::RecoverOwner { .. }
+            | Request::SignIn { .. }
             | Request::SetUp { .. }
             | Request::Join { .. }
             | Request::WebSample { .. }
@@ -379,14 +406,20 @@ impl Engine {
                 "No password is set yet. Set one with the code the installer printed.",
             );
         }
+        let mut token = String::new();
         let right = self
             .attempts
-            .attempt(from, || auth::is_password(&self.store, password))
+            .attempt(from, || {
+                let valid = auth::is_password(&self.store, password)?;
+                if valid {
+                    token = auth::new_session(&self.store)?;
+                }
+                Ok(valid)
+            })
             .or_else(|e| fail(Code::SignIn, e))?;
         if !right {
             return fail(Code::SignIn, "That isn't the password.");
         }
-        let token = auth::new_session(&self.store).map_err(internal)?;
         Ok(Reply::Token { token })
     }
     fn set_up(&self, code: &str, password: &str, from: u32) -> Answer {
@@ -396,6 +429,7 @@ impl Engine {
                 "Choose a password of at least 10 characters.",
             );
         }
+        let mut token = String::new();
         let right = self
             .attempts
             .attempt(from, || {
@@ -404,6 +438,7 @@ impl Engine {
                 if right {
                     auth::end_setup_code(&self.store)?;
                     auth::set_password(&self.store, password)?;
+                    token = auth::new_session(&self.store)?;
                 }
                 Ok(right)
             })
@@ -414,7 +449,6 @@ impl Engine {
                 "That isn't the code, or it was used already. Run `sudo trine setup-code` on the box for a new one.",
             );
         }
-        let token = auth::new_session(&self.store).map_err(internal)?;
         Ok(Reply::Token { token })
     }
 
@@ -437,6 +471,7 @@ impl Engine {
         problems.extend(self.backup_problems(&apps)?);
         problems.extend(self.traffic_alerts());
         problems.extend(self.gateway_problems(&apps)?);
+        problems.extend(self.objective_problems(&apps)?);
         Ok(Reply::Status(Status {
             runs: self.runs()?,
             host: facts.name,
@@ -635,8 +670,15 @@ impl Engine {
         given: &Typed,
     ) -> Result<Plan, Failure> {
         self.authorize(by, Some(action))?;
+        if let Action::Schedule { task, app, .. } = action
+            && task != "cancel"
+        {
+            self.objective_permits(task, app.as_deref())?;
+        }
+        self.check_recovery(action)?;
         let mut plan = self.unchecked_plan(busy, action, by, given)?;
         self.enforce(&mut plan, by)?;
+        self.check_staging(&plan)?;
         Ok(plan)
     }
     fn unchecked_plan(
@@ -659,7 +701,7 @@ impl Engine {
                     &format!(
                         "Reads backup {copy} of {app} into temporary storage, verifies it and deletes the test data. The live app stays in place."
                     ),
-                    &["Uses disk space and reads the backup. This tests stored bytes only."],
+                    &[DRILL_WARNING],
                 );
                 plan.app = app.clone();
                 plan.fetch = saved.from;
@@ -669,7 +711,9 @@ impl Engine {
                 .map(|m| m.name)
                 .unwrap_or_default(),
             Action::Backup => return self.plan_backup(by),
-            Action::RestoreBox { to } => return self.plan_restore_box(action, to, by, given),
+            Action::RestoreBox { to } | Action::RestoreIsolated { to } => {
+                return self.plan_restore_box(action, to, by, given);
+            }
             Action::Undo { id } => return self.plan_undo(busy, *id, by),
             _ if action.at_once() => return self.plan_at_once(action, by),
             _ => action.app().unwrap_or_default().to_owned(),
@@ -695,6 +739,9 @@ impl Engine {
                 && !self.store.remote(&name).map_err(internal)?.is_empty(),
             recent: self.recent(&name)?,
         };
+        if let Action::Reconnect { app, revision } = action {
+            return self.plan_reconnect(&world, app, *revision, by, given);
+        }
         let plan = policy::plan(&world, action, by, given)?;
         // A running backup may just be sending it there.
         if matches!(action, Action::Erase { backup: true, .. }) {
@@ -762,6 +809,11 @@ impl Engine {
             ),
             &["Whoever wrote that backup chose what the apps run."],
         );
+        if matches!(action, Action::RestoreIsolated { .. }) {
+            plan.preview.effects.push("Boot on this private replacement without outbound network or shared services. Leave backups paused. Verify the data before approving reconnection for each app.".into());
+        } else {
+            plan.preview.effects.push("Apps may reconnect and resume external jobs immediately. Prefer restore_isolated to verify data first.".into());
+        }
         if !given.contains_key(BACKUP_PASSWORD) {
             let about = "The backup password, which the old server's dashboard showed.";
             plan.preview.asks = [(BACKUP_PASSWORD.into(), about.into())].into();
@@ -950,13 +1002,18 @@ impl Engine {
             return fail(Code::Invalid, "Missed the approved window.");
         }
         self.authorize(&window.by, Some(&window.action))?;
-        let revision = self
-            .store
-            .change(window.id)
-            .map_err(internal)?
-            .and_then(|(_, hidden)| hidden.expected_revision);
+        if let Action::Schedule { task, app, .. } = &window.action {
+            self.objective_permits(task, app.as_deref())?;
+        }
+        let revision = self.window_revision(window, action)?;
         self.check_revision(window.app.as_deref().unwrap_or_default(), revision)?;
-        let plan = self.plan(&busy, action, &window.by, &Typed::new())?;
+        let mut plan = self.plan(&busy, action, &window.by, &Typed::new())?;
+        let approved_drill = matches!(&window.action,Action::Recurring{task,..} if task=="drill")
+            && matches!(action, Action::RestoreDrill { .. })
+            && plan.preview.needs_approval.as_slice() == [DRILL_WARNING];
+        if approved_drill {
+            plan.preview.needs_approval.clear();
+        }
         if !plan.preview.needs_approval.is_empty() || !plan.preview.asks.is_empty() {
             return fail(
                 Code::Invalid,
@@ -1050,7 +1107,10 @@ impl Engine {
             vec![]
         };
         // Preserve the approved revision even if erasure scrubs the previous app record.
-        let revision = if matches!(change.action, Action::Schedule { .. }) {
+        let revision = if matches!(
+            change.action,
+            Action::Schedule { .. } | Action::Recurring { .. }
+        ) {
             current.as_ref().map(|a| a.last)
         } else {
             expected_revision

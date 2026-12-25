@@ -57,6 +57,15 @@ pub enum Request {
     Readiness,
     /// Current identity, rights and expiry. Restrictions apply to the whole device or local account.
     Permissions,
+    /// Show owner objectives, evidence, last check, drift and permitted automated repairs for this installation. Omit app for all.
+    Objectives {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        app: Option<String>,
+    },
+    /// Review the replacement inventory, staged apps, recovery evidence and missing steps. No passwords. Use export_kit for the private owner copy.
+    RecoveryKit,
+    /// Check private emergency key readiness, access restrictions and the last drill. Never asks for the key.
+    EmergencyStatus,
     /// Show effective web controls and evidence for one app or all apps. Includes HTTPS, IP blocks, WAF, login defenses, bots, API validation, geo, MFA, caching and authorized incident response. Read guide gateway before changing them.
     Gateway {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -195,6 +204,12 @@ pub enum Request {
     /// Sets the owner's password. Works once, with the code the installer prints.
     #[schemars(extend("private" = "a password never goes through a chat"))]
     SetUp { code: String, password: String },
+    #[schemars(extend("private"="Offline owner recovery only. Never give this key to an agent."))]
+    RecoverOwner {
+        code: String,
+        password: String,
+        drill: bool,
+    },
     /// Uses up the code from [`Action::Pair`]. Replies [`Reply::Joined`].
     #[schemars(extend("private" = "the tool `join` does this, where the agent runs"))]
     Join { code: String },
@@ -231,6 +246,74 @@ fn few() -> u32 {
 #[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(tag = "do", rename_all = "snake_case")]
 pub enum Action {
+    /// Set one installation's standing objectives. Preview and get private approval. Read objectives and guide operations first.
+    #[schemars(extend("destructive"=true))]
+    Objective {
+        app: String,
+        /// configured, closed, mfa or clear. mfa requires an existing matching identity policy.
+        access: String,
+        /// Exact comma-separated gateway user names for mfa only.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        users: Option<String>,
+        /// Maximum age in hours of an independent repository copy. 0 skips this goal.
+        #[serde(default, skip_serializing_if = "zero_hours_or_days")]
+        backup_hours: u32,
+        /// Maximum age of a successful storage drill in days. 0 skips this goal.
+        #[serde(default, skip_serializing_if = "zero_hours_or_days")]
+        drill_days: u32,
+        /// Comma-separated permitted scheduled app tasks, drawn from restart, update and drill. Omit to prohibit all.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        repairs: Option<String>,
+        /// Current objective version for replacement or removal.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        version: Option<u64>,
+    },
+    /// Request a private recovery kit for the owner. It includes the inventory and recovery steps. Store the backup password separately.
+    ExportKit,
+    /// Recover onto a blank replacement. Boots recovered apps with no outbound or inter-app network. Use recovery_kit and privately verify data before reconnect.
+    #[schemars(extend("destructive"=true))]
+    RestoreIsolated { to: String },
+    /// Restore the original network and app links of an isolated replacement after private verification of restored data. Owner approves.
+    #[schemars(extend("destructive"=true))]
+    Reconnect { app: String, revision: u64 },
+    /// Set a recurring plan with bounded windows, expiry and runs. Use maintenance first. Private owner approval.
+    #[schemars(extend("destructive"=true))]
+    Recurring {
+        /// restart, update or drill with app, backup for the whole box, cancel with plan only.
+        task: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        app: Option<String>,
+        /// Window start in Unix seconds.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        start: Option<i64>,
+        /// Start window length, 1 to 60 minutes.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        minutes: Option<u32>,
+        /// 1 to 720 hours between attempts.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        every_hours: Option<u32>,
+        /// Unix expiry within 366 days.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        until: Option<i64>,
+        /// At most 366 windows.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        max_runs: Option<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        plan: Option<u64>,
+    },
+    /// Request a test, enable, disable or acknowledge delivery to the owner's private local alert destination. See notifications.
+    Alerts {
+        mode: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        incident: Option<u64>,
+    },
+    /// Emergency access. prepare a private offline key, drill or lockdown a lost device or all agents. Private owner approval.
+    #[schemars(extend("destructive"=true))]
+    Emergency {
+        mode: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        device: Option<String>,
+    },
     /// Replace one app web policy section. Read gateway and guide gateway first. Private owner approval. Use {} to reset this section only.
     #[schemars(extend("destructive" = true))]
     WebPolicy {
@@ -414,11 +497,17 @@ pub enum Action {
         name: String,
     },
 }
+fn zero_hours_or_days(n: &u32) -> bool {
+    *n == 0
+}
+
 impl Action {
     /// The app it names. An `apply` has it in its file.
     pub fn app(&self) -> Option<&str> {
         match self {
-            Self::BlockIp { app, .. }
+            Self::Objective { app, .. }
+            | Self::Reconnect { app, .. }
+            | Self::BlockIp { app, .. }
             | Self::WebPolicy { app, .. }
             | Self::TrafficWatch { app, .. }
             | Self::WebAccess { app, .. }
@@ -436,8 +525,14 @@ impl Action {
             | Self::Remove { app }
             | Self::Erase { app, .. }
             | Self::ShowSecret { app, .. } => Some(app),
-            Self::Schedule { app, .. } | Self::Delegate { app, .. } => app.as_deref(),
-            Self::Https { .. }
+            Self::Recurring { app, .. }
+            | Self::Schedule { app, .. }
+            | Self::Delegate { app, .. } => app.as_deref(),
+            Self::Emergency { .. }
+            | Self::Alerts { .. }
+            | Self::ExportKit
+            | Self::RestoreIsolated { .. }
+            | Self::Https { .. }
             | Self::AgentGuard { .. }
             | Self::LockBackups { .. }
             | Self::ImagePolicy { .. }
@@ -455,7 +550,12 @@ impl Action {
     pub fn at_once(&self) -> bool {
         matches!(
             self,
-            Self::Schedule { .. }
+            Self::Emergency { .. }
+                | Self::Alerts { .. }
+                | Self::Recurring { .. }
+                | Self::ExportKit
+                | Self::Objective { .. }
+                | Self::Schedule { .. }
                 | Self::AgentGuard { .. }
                 | Self::LockBackups { .. }
                 | Self::ImagePolicy { .. }
@@ -480,8 +580,11 @@ impl Action {
     pub fn tells(&self) -> bool {
         matches!(
             self,
-            Self::ShowSecret { .. } | Self::ShowBackupPassword | Self::Pair { .. }
-        )
+            Self::ExportKit
+                | Self::ShowSecret { .. }
+                | Self::ShowBackupPassword
+                | Self::Pair { .. }
+        ) || matches!(self,Self::Emergency{mode,..} if mode=="prepare")
     }
     /// What it does to what: to ask for it, while it happens, and once it is done.
     /// `app` is what to call the app it names.
@@ -489,6 +592,31 @@ impl Action {
         let every = || "every app".into();
         let app = || app.to_owned();
         match self {
+            Self::Objective { .. } => (
+                ["Set", "Setting", "Set"],
+                format!("objectives for {}", app()),
+            ),
+            Self::ExportKit => (
+                ["Prepare", "Preparing", "Prepared"],
+                "a private recovery kit".into(),
+            ),
+            Self::RestoreIsolated { .. } => (
+                ["Recover", "Recovering", "Recovered"],
+                "apps in isolation".into(),
+            ),
+            Self::Reconnect { .. } => (["Reconnect", "Reconnecting", "Reconnected"], app()),
+            Self::Recurring { task, .. } => (
+                ["Set", "Setting", "Set"],
+                format!("recurring maintenance ({task})"),
+            ),
+            Self::Emergency { mode, .. } => (
+                ["Review", "Reviewing", "Reviewed"],
+                format!("emergency access ({mode})"),
+            ),
+            Self::Alerts { mode, .. } => (
+                ["Review", "Reviewing", "Reviewed"],
+                format!("alert delivery ({mode})"),
+            ),
             Self::AgentGuard { .. } => {
                 (["Set", "Setting", "Set"], "server-wide agent access".into())
             }

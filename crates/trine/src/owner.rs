@@ -197,7 +197,7 @@ impl Terminal {
         }
         Ok(line.trim_end_matches(['\n', '\r']).into())
     }
-    fn ask_hidden(&mut self, question: &str) -> Result<String> {
+    pub(crate) fn ask_hidden(&mut self, question: &str) -> Result<String> {
         let fd = self.write.as_raw_fd();
         // SAFETY: `termios` is plain numbers, and `fd` is open for as long as `self`.
         let before = unsafe {

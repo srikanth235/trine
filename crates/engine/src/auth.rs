@@ -114,10 +114,14 @@ fn stretch(password: &str, salt: &str) -> Result<String, String> {
         .map_err(|e| format!("The password can't be hashed: {e}"))?;
     Ok(hex(&out))
 }
-pub fn set_password(store: &Store, password: &str) -> Result<(), String> {
+/// Build the same verifier for setup and for the atomic recovery transaction.
+pub(crate) fn password_record(password: &str) -> Result<String, String> {
     let salt = hex(&random::<16>()?);
     let hash = stretch(password, &salt)?;
-    store.set(PASSWORD, Some(&format!("{salt} {hash}")))?;
+    Ok(format!("{salt} {hash}"))
+}
+pub fn set_password(store: &Store, password: &str) -> Result<(), String> {
+    store.set(PASSWORD, Some(&password_record(password)?))?;
     store.end_sessions()
 }
 pub fn is_password(store: &Store, password: &str) -> Result<bool, String> {
@@ -157,6 +161,10 @@ pub struct Attempts(Mutex<HashMap<u32, (u32, Instant)>>);
 const FREE_TRIES: u32 = 5;
 const LONGEST_WAIT: u64 = 60;
 impl Attempts {
+    /// Serialize emergency revocation with password checks and session creation.
+    pub(crate) fn hold(&self) -> impl Drop + '_ {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
     /// Runs `check` for the user `from`. Only one runs at a time, because hashing takes memory.
     pub fn attempt(
         &self,

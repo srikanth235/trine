@@ -19,6 +19,7 @@ use trine_core::{
 };
 
 const SCHEMA: &str = "
+create table if not exists recurring (id integer primary key, child integer, stopped text, progress text not null);
 create table if not exists maintenance (
     id integer primary key, result text, child integer);
 create table if not exists receipt (
@@ -159,7 +160,7 @@ impl Store {
             news,
         })
     }
-    fn db(&self) -> MutexGuard<'_, Connection> {
+    pub(crate) fn db(&self) -> MutexGuard<'_, Connection> {
         self.db.lock().unwrap_or_else(|e| e.into_inner())
     }
     fn run(&self, sql: &str, params: impl rusqlite::Params) -> Result<usize> {
@@ -517,6 +518,28 @@ impl Store {
         self.get(&key)?.map(|v| parse(&v)).transpose()
     }
 
+    /// One history query per installation, even on a long-lived repository.
+    /// A later failure invalidates the earlier evidence for that copy.
+    pub fn last_good_drill(&self, app: &str, copies: &[Saved]) -> Result<Option<i64>> {
+        if copies.is_empty() {
+            return Ok(None);
+        }
+        let ids = copies.iter().map(|copy| &copy.id).collect::<Vec<_>>();
+        self.db()
+            .query_row(
+                "select max(json_extract(shown, '$.finished')) from change
+             where state='done' and id in (
+                select max(id) from change
+                where app=?1 and state in ('done','failed')
+                and json_extract(shown, '$.action.do')='restore_drill'
+                and json_extract(shown, '$.action.copy') in (select value from json_each(?2))
+                group by json_extract(shown, '$.action.copy'))",
+                params![app, json(&ids)?],
+                |row| row.get(0),
+            )
+            .map_err(fail)
+    }
+
     pub fn last_drill(&self, app: &str, copy: &str) -> Result<Option<Change>> {
         self.db()
             .query_row(
@@ -602,6 +625,7 @@ impl Store {
                 "update maintenance set child = ?2 where id = ?1 and child is null and result is null",
                 params![window as i64,change.id as i64],
             ).map_err(fail)? != 1
+            && !crate::recurring::claim(&db,window,change.id)?
         {
             return Err("This window has already closed.".into());
         }
@@ -734,6 +758,38 @@ impl Store {
                 .map_err(fail)
             };
             match &change.action {
+                Action::Reconnect { .. } => {
+                    if let Some(app) = &hidden.before {
+                        tx.execute(
+                            "delete from setting where name=?1",
+                            [format!("isolated:{}", app.born)],
+                        )
+                        .map_err(fail)?;
+                    }
+                }
+                Action::Recurring { .. } => {
+                    crate::recurring::save(&tx, &change, hidden.before.as_ref())?
+                }
+                Action::Alerts { .. } => {
+                    let previous: Option<String> = tx
+                        .query_row("select value from setting where name='alerts'", [], |row| {
+                            row.get(0)
+                        })
+                        .optional()
+                        .map_err(fail)?;
+                    setting(
+                        "alerts",
+                        &crate::alerts::apply(previous.as_deref(), id, &change.action)?,
+                    )?;
+                }
+                Action::Objective { .. } => {
+                    if let Some(app) = &hidden.before {
+                        setting(
+                            &format!("objective:{}", app.born),
+                            &json(&(id, &change.action))?,
+                        )?;
+                    }
+                }
                 Action::AgentGuard { mode } => {
                     if mode == "revoke" {
                         tx.execute_batch("delete from code; delete from place; delete from agent; delete from setting where name glob 'grant:*';").map_err(fail)?;
@@ -840,6 +896,7 @@ impl Store {
                 _ => {}
             }
         }
+        crate::recurring::settle(&tx, &change)?;
         if let (State::Done, Some(undone)) = (change.state, change.undoes) {
             tx.execute(
                 "update change set shown = json_set(shown, '$.undone_by', ?2) where id = ?1",
