@@ -55,6 +55,10 @@ fi
 
 mkdir -p -m 700 /var/db/trine
 chmod 700 /var/db/trine
+# Only the web service reads TLS keys and records used authenticator codes.
+mkdir -p -m 700 /var/db/trine-web
+chown _trineweb:_trineweb /var/db/trine-web
+chmod 700 /var/db/trine-web
 # What makes this Mac this server to paired devices. Only the door reads it.
 mkdir -p -m 700 /var/db/trine-door
 chown _trinedoor:_trinedoor /var/db/trine-door

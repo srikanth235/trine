@@ -2,6 +2,7 @@
 use crate::{
     auth,
     engine::{Answer, Engine, fail, internal, lock},
+    gateway::Activation,
     now,
 };
 use serde_json::{Value, json};
@@ -13,8 +14,19 @@ pub(crate) const PRESSURE_WINDOWS: usize = 3;
 #[derive(Default)]
 pub(crate) struct Traffic {
     last: Option<(i64, WebSample)>,
+    observations: Value,
+    // Version, last sample end, number of successive pressured windows.
+    streaks: BTreeMap<u64, (u64, i64, u32)>,
     windows: VecDeque<(i64, WebSample)>,
     alerts: BTreeMap<String, Problem>,
+}
+impl Traffic {
+    pub(crate) fn runtime(&self) -> (Option<i64>, Value) {
+        (
+            self.last.as_ref().map(|(at, _)| *at),
+            self.observations.clone(),
+        )
+    }
 }
 fn suspected(c: &WebCounts) -> bool {
     c.requests >= 1000
@@ -76,7 +88,10 @@ impl Engine {
         }
         Ok(rule)
     }
-    pub(crate) fn web_sample(&self, mut sample: WebSample, from: u32) -> Answer {
+    pub(crate) fn web_sample(&self, sample: WebSample, from: u32) -> Answer {
+        self.web_sample_at(sample, from, now())
+    }
+    pub(crate) fn web_sample_at(&self, mut sample: WebSample, from: u32, at: i64) -> Answer {
         // SAFETY: geteuid takes no arguments and cannot fail.
         if !(self.simulated && from == unsafe { libc::geteuid() })
             && auth::user_name(from).as_deref() != Some(trine_host::WEB_USER)
@@ -88,17 +103,66 @@ impl Engine {
         }
         let apps = self.store.apps().map_err(internal)?;
         let mut rules = BTreeMap::new();
+        let mut gateways = BTreeMap::new();
         for (name, app) in &apps {
             let rule = self.web_rule(app.born)?;
             // Preserve a closed gate throughout removal and undo, including
             // the interval before the next exchange after reactivation.
             if (!app.removed && app.manifest.web.is_some()) || rule != WebRule::default() {
-                rules.insert(name, rule);
+                rules.insert(name.clone(), rule);
+                gateways.insert(name.clone(), self.gateway(app)?);
             }
         }
         sample.apps.retain(|name, _| rules.contains_key(name));
+        let (https, hosts) = self.listener(&apps)?;
         let mut data = lock(&self.traffic);
-        let at = now();
+        data.observations = std::mem::take(&mut sample.gateway);
+        data.streaks.retain(|_, (_, last, _)| at - *last <= 15);
+        for (name, g) in &gateways {
+            if let Some(&version) = g.versions.get("mitigation")
+                && g.running
+                && g.mitigation.per_second > 0
+                && (10..=15).contains(&sample.seconds)
+            {
+                let entry = data.streaks.entry(g.born).or_default();
+                let pressured = sample.apps.get(name).is_some_and(suspected);
+                if entry.0 != version || !pressured || !(8..=15).contains(&(at - entry.1)) {
+                    entry.2 = 0;
+                }
+                *entry = (version, at, entry.2.saturating_add(u32::from(pressured)));
+                if entry.2 >= PRESSURE_WINDOWS as u32 {
+                    let mut history = self.activations(g.born)?;
+                    if history
+                        .first()
+                        .is_none_or(|e| e.policy != version || e.cooldown_until <= at)
+                    {
+                        let until = at + i64::from(g.mitigation.duration_seconds);
+                        history.insert(
+                            0,
+                            Activation {
+                                policy: version,
+                                started: at,
+                                until,
+                                cooldown_until: until + i64::from(g.mitigation.cooldown_seconds),
+                                per_second: g.mitigation.per_second,
+                                last_window_requests: sample.apps[name].requests,
+                            },
+                        );
+                        history.truncate(20);
+                        self.store
+                            .set(
+                                &format!("responses:{}", g.born),
+                                Some(&json!(history).to_string()),
+                            )
+                            .map_err(internal)?;
+                        entry.2 = 0;
+                    }
+                }
+            }
+            if let Some(rule) = rules.get_mut(name) {
+                self.combine_limits(g, rule)?;
+            }
+        }
         data.alerts
             .retain(|name, p| at - p.since < 300 && (name.is_empty() || rules.contains_key(name)));
         let mut alert = |name: &str, c: &WebCounts| {
@@ -125,7 +189,15 @@ impl Engine {
             data.windows.truncate(30);
         }
         data.last = Some((at, sample));
-        Ok(Reply::Report { data: json!(rules) })
+        Ok(Reply::Report {
+            data: json!(trine_core::gateway::Dispatch {
+                url: self.config.url.clone(),
+                rules,
+                gateways,
+                https,
+                hosts
+            }),
+        })
     }
     pub(crate) fn traffic_alerts(&self) -> Vec<Problem> {
         lock(&self.traffic)
@@ -142,7 +214,9 @@ impl Engine {
         }
         for (name, record) in self.store.apps().map_err(internal)? {
             if app.is_none_or(|a| a == name) && !record.removed && record.manifest.web.is_some() {
-                rules.insert(name, self.web_rule(record.born)?);
+                let mut rule = self.web_rule(record.born)?;
+                self.combine_limits(&self.gateway(&record)?, &mut rule)?;
+                rules.insert(name, rule);
             }
         }
         let (mut latest, windows) = {

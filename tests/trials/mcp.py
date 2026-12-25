@@ -8,13 +8,13 @@ The agent uses the trial runner's MCP command. The owner, visits and simulated f
 separate channels. These checks exercise the tools and the effects a person would see. Only
 a trial in run.py can tell whether a particular model chooses the right tools.
 """
+import http.client
 import json
 import subprocess
 import sys
 import tempfile
 import time
 import unittest
-import urllib.error
 
 sys.dont_write_bytecode = True
 import jobs
@@ -92,40 +92,67 @@ class Journey(unittest.TestCase):
         change = self.home.settle(self.home.api({"op": "approve", "id": request["id"]}))
         self.assertEqual(change["state"], "done", change)
 
+    def web(self, app, path="/", *, data=None, headers=None):
+        # Bypass any proxy configured for the host and never follow a redirect off the box.
+        client = http.client.HTTPConnection("127.0.0.1", self.home.port, timeout=7)
+        try:
+            fields = {"Host": f"{app}.localhost:{self.home.port}", "User-Agent": "Trine trial"}
+            if data is not None:
+                fields["Content-Type"] = "application/json"
+            fields.update(headers or {})
+            client.request("GET" if data is None else "POST", path, body=data, headers=fields)
+            with client.getresponse() as reply:
+                return reply.status, reply.read()
+        finally:
+            client.close()
+
+    def wait_web(self, app, status, path="/"):
+        deadline = time.monotonic() + 7
+        while (actual := self.web(app, path)[0]) != status and time.monotonic() < deadline:
+            time.sleep(.25)
+        self.assertEqual(actual, status, (app, path))
+
+    def policy(self, app, section, setting):
+        version = self.call("gateway", app=app)["apps"][app]["versions"].get(section, 0)
+        self.private("web_policy", app=app, section=section, version=version, policy=json.dumps(setting))
+        # The next exchange sends the new rules. A later one confirms what the web service saw.
+        deadline = time.monotonic() + 8
+        while True:
+            report = self.call("gateway", app=app)
+            state = report["apps"][app]
+            observed = state["observed"] or {}
+            confirmed = all(observed.get(key) == state[key] for key in ("born", "versions"))
+            if not report["stale"] and confirmed:
+                break
+            if time.monotonic() >= deadline:
+                self.fail(f"The web service did not confirm {section} for {app}: {state}")
+            time.sleep(.25)
+        self.assertGreater(state["versions"][section], version)
+        for field, value in setting.items():
+            self.assertEqual(state[section][field], value, (app, section, field))
+        return state
+
     def test_web_limits_and_private_controls(self):
         tools = {t["name"] for t in self.rpc("tools/list", {})["tools"]}
         self.assertNotIn("web_sample", tools)
         self.assertTrue({"protection", "traffic", "traffic_watch", "inspect_image", "agent_guard", "firewall",
-                         "rate_limit", "web_access", "quarantine", "lock_backups", "image_policy"} <= tools)
+                         "rate_limit", "web_access", "quarantine", "lock_backups", "image_policy",
+                         "gateway", "web_policy", "block_ip", "https"} <= tools)
         self.install("actual")
         self.install("mealie")
         app = "actual"
 
-        def response():
-            try:
-                self.home.page(app)
-                return 200
-            except urllib.error.HTTPError as error:
-                error.close()
-                return error.code
-
-        def wait_for(status):
-            deadline = time.monotonic() + 7
-            while (actual := response()) != status and time.monotonic() < deadline:
-                time.sleep(.25)
-            self.assertEqual(actual, status)
-
         self.private("web_access", app=app, mode="closed")
-        wait_for(403)
+        self.wait_web(app, 403)
         self.home.page("mealie")
         self.assertTrue(self.call("traffic", app=app)["rules"][app]["closed"])
         self.private("web_access", app=app, mode="configured")
-        wait_for(200)
+        self.wait_web(app, 200)
         self.private("rate_limit", app=app, per_second=1, until=int(time.time()) + 60)
-        wait_for(429)
+        self.wait_web(app, 429)
         self.home.page("mealie")
         self.private("rate_limit", app=app, per_second=0, until=0)
-        wait_for(200)
+        self.wait_web(app, 200)
         self.private("firewall", app=app, mode="locked")
         self.assertEqual(self.call("protection", app=app)["apps"][0]["firewall"], "locked")
         self.private("agent_guard", mode="review")
@@ -135,9 +162,155 @@ class Journey(unittest.TestCase):
         self.assertEqual(self.call("protection")["agent_guard"], "frozen")
         self.app("mealie")
 
+    def test_gateway_filters_and_versions(self):
+        app = "actual"
+        self.install(app)
+        self.install("mealie")
+        self.assertEqual(set(self.call("gateway", app=app)["apps"]), {app})
+        self.assertEqual(set(self.call("gateway")["apps"]), {app, "mealie"})
+        policy = {
+            "waf": True, "bots": "block", "per_ip": 50,
+            "login": {"path": "/login", "failures": 5, "window_seconds": 60, "ban_seconds": 300},
+            "endpoints": [{"path": "/reports", "per_second": 10, "per_ip": 1}],
+            "api": [{"path": "/api/items", "methods": ["POST"], "max_bytes": 32,
+                     "schema": {"type": "object", "required": ["count"], "additionalProperties": False,
+                                "properties": {"count": {"type": "integer"}}}}],
+        }
+        state = self.policy(app, "filter", policy)
+        stale = self.call("web_policy", app=app, section="filter", version=0, policy="{}",
+                          why="This change should conflict.", fails=True)
+        self.assertEqual(stale["code"], "conflict")
+        self.assertEqual(self.web(app)[0], 200)
+        bot = {"User-Agent": "TrialBot"}
+        self.assertEqual(self.web(app, headers=bot)[0], 403)
+        self.assertEqual(self.web("mealie", headers=bot)[0], 200)
+        self.assertEqual(self.web(app, headers={"X-HTTP-Method-Override": "GET"})[0], 403)
+        for data, code in [(None, 405), (b'{"count":true}', 422), (b" " * 33, 413), (b'{"count":1}', 200)]:
+            with self.subTest(code=code):
+                self.assertEqual(self.web(app, "/api/items", data=data)[0], code)
+        self.wait_web(app, 429, "/reports")
+        self.assertEqual(self.web(app, "/reports-other")[0], 200)
+        updated = self.policy(app, "filter", {"bots": "challenge"})
+        self.assertGreater(updated["versions"]["filter"], state["versions"]["filter"])
+        code, body = self.web(app)
+        self.assertEqual(code, 403)
+        self.assertIn(b"Browser check", body)
+        self.policy(app, "filter", {})
+        self.assertEqual(self.web(app, headers=bot)[0], 200)
+
+    def test_gateway_peer_rules_survive_restart_and_missing_datasets_close_access(self):
+        app = "actual"
+        self.install(app)
+        self.install("mealie")
+        peer = "127.0.0.1"
+        now = self.call("gateway")["now"]
+        self.call("preview", do="block_ip", app=app, address=peer, until=now - 1, fails=True)
+        self.private("block_ip", app=app, address=peer, until=now + 3600)
+        self.wait_web(app, 403)
+        self.assertEqual(self.web("mealie")[0], 200)
+        self.home.rewrite()
+        self.wait_web(app, 403)
+        self.assertEqual(self.call("gateway", app=app)["apps"][app]["blocks"], {peer: now + 3600})
+        self.private("block_ip", app=app, address=peer, until=0)
+        self.wait_web(app, 200)
+        self.assertFalse(self.call("gateway", app=app)["apps"][app]["blocks"])
+        self.policy(app, "sources", {"deny": ["127.0.0.0/8"]})
+        self.assertEqual(self.web(app)[0], 403)
+        for missing in [{"reputation": True}, {"deny_countries": ["GB"]}]:
+            with self.subTest(missing=missing):
+                state = self.policy(app, "sources", missing)
+                self.assertEqual(state["check"]["state"], "attention")
+                check = self.call("protection", app=app)["apps"][0]["gateway_check"]
+                self.assertEqual(check["state"], "attention")
+                problems = self.call("notifications")["problems"]
+                self.assertTrue(any(p["app"] == app and p["text"] in check["issues"] for p in problems))
+                self.assertEqual(self.web(app)[0], 503)
+                self.assertEqual(self.web("mealie")[0], 200)
+        files = self.call("gateway")["datasets"]
+        for key in ("reputation", "countries", "mmdb"):
+            self.assertFalse(files[key]["ready"])
+        # Supply the owner's local data on the disposable box and reload on restart.
+        for name, line in [("reputation.txt", peer), ("countries.txt", "127.0.0.0/8,GB")]:
+            path = self.home.dir / name
+            path.write_text(line + "\n", encoding="utf-8")
+            path.chmod(0o600)
+        self.home.rewrite()
+        self.wait_web(app, 403)
+        ready = self.policy(app, "sources", {"allow_countries": ["GB"]})
+        self.assertEqual(ready["check"]["state"], "observed")
+        self.assertEqual(self.web(app)[0], 200)
+        self.policy(app, "sources", {"reputation": True})
+        self.assertEqual(self.web(app)[0], 403)
+        files = self.call("gateway")["datasets"]
+        for key in ("reputation", "countries"):
+            self.assertTrue(files[key]["ready"])
+            self.assertEqual(files[key]["entries"], 1)
+        self.policy(app, "sources", {})
+        self.assertEqual(self.web(app)[0], 200)
+
+    def test_gateway_cache_and_standby_mitigation(self):
+        app = "actual"
+        self.install(app)
+        self.call("preview", do="web_policy", app=app, section="cache",
+                  policy=json.dumps({"paths": ["/"], "seconds": 300}), fails=True)
+        cache = self.policy(app, "cache", {"paths": ["/assets/"], "seconds": 300})
+        # The simulator serves a changing page without a public Cache-Control header.
+        # Selecting the directory alone must never cause it to be shared.
+        first = self.web(app, "/assets/page.js")[1]
+        self.assertIn(b"Entries", first)
+        self.home.page(app)
+        second = self.web(app, "/assets/page.js")[1]
+        self.assertIn(b"Entries", second)
+        self.assertNotEqual(first, second)
+        policy = {"per_second": 5, "duration_seconds": 300, "cooldown_seconds": 900}
+        state = self.policy(app, "mitigation", policy)
+        self.assertEqual(state["cache"], cache["cache"])
+        counters = state["observed"]["cache"]
+        self.assertEqual(counters["misses"], 2)
+        self.assertEqual(counters["stores"], 0)
+        self.assertFalse(state["activations"])
+        self.assertEqual(state["web_rule"]["per_second"], 0)
+        self.private("rate_limit", app=app, per_second=1, until=self.call("gateway")["now"] + 120)
+        disarmed = self.policy(app, "mitigation", {})
+        self.assertEqual(disarmed["mitigation"]["per_second"], 0)
+        self.assertEqual(disarmed["web_rule"]["per_second"], 1)
+        self.wait_web(app, 429)
+
+    def test_gateway_https_requires_an_owner_configured_address(self):
+        app = "actual"
+        self.install(app)
+        report = self.call("gateway")
+        self.assertTrue(report["simulated"])
+        https = report["https"]
+        self.assertEqual(https["url"], self.home.url)
+        host = f"{app}:{report['apps'][app]['born']}"
+        self.assertEqual(https["eligible_hosts"], [host])
+        self.assertEqual(https["effective"]["mode"], "disabled")
+        # The disposable server has an HTTP URL. No public certificate order is attempted.
+        result = self.call("preview", do="https", mode="local", port=8443, url=https["url"],
+                           hosts=host, fails=True)
+        self.assertIn("HTTPS", result["message"])
+        self.call("https", mode="local", port=8443, url="https://home.test:8443",
+                  hosts=host, why="An agent cannot pick the owner's domain.", fails=True)
+        rejected = self.call("preview", do="web_policy", app=app, section="identity",
+                             policy=json.dumps({"users": ["alex"], "session_minutes": 60}), fails=True)
+        self.assertIn("HTTPS", rejected["message"])
+        self.assertFalse(self.call("status")["waiting"])
+        self.private("https", mode="disabled", port=8443)
+        self.policy(app, "identity", {})
+        after = self.call("gateway")["https"]
+        self.assertEqual(after["setting"]["mode"], "disabled")
+        self.assertFalse(after["observed"]["listening"])
+        self.assertEqual(self.web(app)[0], 200)
+
     def test_guides_preflight_and_task_confirmation(self):
+        gateway = "skill://trine/references/gateway.md"
+        self.assertIn(gateway, {r["uri"] for r in self.rpc("resources/list", {})["resources"]})
+        resource, = self.rpc("resources/read", {"uri": gateway})["contents"]
+        self.assertIn("web_policy", resource["text"])
         index = self.call("guide", topic="index")["guide"]
-        for topic in ("protection", "readiness", "coordination", "retirement", "app_immich", "app_uptime_kuma"):
+        for topic in ("protection", "gateway", "readiness", "coordination", "retirement",
+                      "app_immich", "app_uptime_kuma"):
             self.assertIn(topic, index)
             self.assertIn("# ", self.call("guide", topic=topic)["guide"])
         self.call("guide", topic="../secret", fails=True)
@@ -155,6 +328,9 @@ class Journey(unittest.TestCase):
         self.assertFalse(target.get("allows"))
         self.home.api({"op": "approve", "id": target["id"]})
         self.assertEqual(self.call("recovery", app=app)["target_hours"], 24)
+        proof = self.call("protection", app=app)["apps"][0]["recovery_check"]
+        self.assertFalse(proof["within_target"])
+        self.assertIsNone(proof["latest_copy_drill"])
         self.assertTrue(any("24-hour" in p["text"] for p in self.call("notifications")["problems"]))
         self.assertIn("dependents", self.call("dependencies", app=app))
         self.assertIn("advisories", self.call("security_review", app=app))

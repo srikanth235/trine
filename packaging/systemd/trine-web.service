@@ -1,5 +1,5 @@
-# The only part that reads HTTP. It has no rights of its own: it passes requests to the engine,
-# which decides, and to the apps. Restarting it leaves apps running.
+# The unprivileged HTTP gateway enforces rules approved by the engine. Its private
+# state holds TLS keys and authenticator replay records. Restarting it leaves apps running.
 [Unit]
 Description=Trine web server
 After=network.target trine-engine.service
@@ -9,6 +9,8 @@ StartLimitIntervalSec=0
 [Service]
 Type=exec
 User=trine-web
+StateDirectory=trine-web
+StateDirectoryMode=0700
 ExecStart=/usr/bin/trine web
 Restart=always
 RestartSec=2

@@ -28,6 +28,7 @@ const FILES: &[(&str, &str)] = files![
     "references/recovery.md",
     "references/security.md",
     "references/protection.md",
+    "references/gateway.md",
     "references/monitoring.md",
     "references/incidents.md",
     "references/updates.md",

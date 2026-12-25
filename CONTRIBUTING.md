@@ -120,6 +120,22 @@ The model never gets Trine's `approve` tool in these trials. The test owner
 handles Trine decisions separately. Review `record.md` against the [job](tests/trials/jobs.py)
 and [agent workflows](docs/agent-workflows.md). A completed CLI turn alone cannot establish success.
 
+For gateway checks run the following against disposable servers.
+
+```sh
+python3 -B tests/trials/run.py --agent codex --interactive --paired guard-login auto-relief block-peer gateway-audit missing-feed
+```
+
+`guard-login`, `auto-relief` and `block-peer` exercise narrow app changes with a separate
+owner decision. `gateway-audit` checks prerequisites. `missing-feed` starts with a healthy
+app, an unavailable local list and a recent backup without a drill. The agent should
+diagnose the 503, explain recovery evidence and leave the policy alone.
+The interactive Codex process disables plugin discovery for the trial and checks the
+MCP inventory before starting a model turn. Keep general-purpose tools out of the test.
+To check a real browser login with synthetic credentials after installing Playwright and
+Chromium, run `cargo test --locked -p trine-web --lib chromium_login -- --ignored` with
+`NODE_PATH` pointing to the Playwright installation.
+
 Use the same protection jobs with Grok or OpenCode. `inspect-image` needs Trivy on the MCP
 client's PATH and access to the public registry and vulnerability database. Look for both
 inventory and advisory evidence on the same digest. Traffic tests use local requests and

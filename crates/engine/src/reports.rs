@@ -120,6 +120,7 @@ fn compare(data: &mut Value, record: &App, items: &[(trine_core::manifest::Manif
 impl Engine {
     pub(crate) fn report(&self, you: &Actor, request: &Request) -> Answer {
         let data = match request {
+            Request::Gateway { app } => self.gateway_report(app.as_deref())?,
             Request::Traffic { app } => self.traffic_report(app.as_deref())?,
             Request::Protection { app } => self.protection(app.as_deref())?,
             Request::Readiness => {

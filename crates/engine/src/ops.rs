@@ -157,6 +157,9 @@ impl Engine {
 
     pub(crate) fn plan_operation(&self, action: &Action, by: &Actor) -> Result<Plan, Failure> {
         let effect = match action {
+            Action::WebPolicy { .. } | Action::BlockIp { .. } | Action::Https { .. } => {
+                self.gateway_effect(action)?
+            }
             Action::AgentGuard { .. }
             | Action::WebAccess { .. }
             | Action::TrafficWatch { .. }

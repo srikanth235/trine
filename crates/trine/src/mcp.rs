@@ -38,7 +38,8 @@ const FOLLOW: Duration = Duration::from_secs(45);
 const INSTRUCTIONS: &str = "Trine runs apps on the owner's home server. Look before you change: status, then app and logs. \
 The catalog is optional. For a GitHub link or an unlisted app read guide projects. Use github_project to inspect public deployment files and check_image to verify image availability for this server. \
 Read `guide` with topic index for operator and app guides, overview for the workflow, app_files before writing a file, and fixing before a repair. \
-Read guide protection for traffic, containment and image checks. Use protection to verify policies. A traffic alert alone cannot confirm a DDoS. \
+Use guide(topic=protection) for traffic, containment and image checks. Read protection() to verify policies. A traffic alert alone cannot confirm a DDoS. \
+Read guide(topic=gateway) and inspect gateway(app) for WAF, login and IP limits, API rules, bot checks, MFA, reputation, countries, automatic mitigation, HTTPS and caching. \
 Check backup inclusion with recovery. Only propose restore_drill when the owner asks to read back the data. \
 For a health check, report problems and suggest repairs. Wait for a request to make changes. \
 If the app already recovered and fresh logs confirm it, report that and stop. Do not restart a healthy app to test it. \

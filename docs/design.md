@@ -28,7 +28,7 @@ Trine has no chat and no agent of its own.
 | `crates/engine` | Changes, rules, history, supervision. The only thing that decides | root |
 | `crates/host` | The real `Host`: images, disks, starting apps, the outbound proxy | root, proxy unprivileged |
 | `crates/door` | Lets paired devices in from anywhere, over iroh, and is their way to the box | unprivileged |
-| `crates/web` | HTTP: serves the dashboard, passes `/api` to the engine, passes `<app>.localhost` to apps | unprivileged |
+| `crates/web` | Serves the dashboard and app requests, enforces gateway policies and passes `/api` to the engine | unprivileged, with private web state |
 | `crates/trine` | The `trine` program: every subcommand, the MCP server, `trine dev` | whoever runs it |
 | `crates/runner` | One app's microVM, with libkrun | a throwaway user per app |
 | `crates/guest` | The first program in each VM: mounts, names, services | root in the VM |
@@ -87,6 +87,20 @@ user, so there only a session or a key counts. Root can't be let in as an agent.
 
 A user who can read the owner's browser or password is as good as the owner. So is one with `sudo`.
 Agents are best run as a user without either.
+
+## Web gateway
+
+The [gateway](gateway.md) runs as the web service user. Only this service submits
+traffic samples to the engine over the local socket. The engine sends back the approved
+rules and recent temporary limits, scoped to app installations. The web service checks
+new requests locally. Aggregate observations contain enforcement counts, status and
+policy versions. A manually blocked address is part of the owner's configuration.
+
+The gateway can read TLS keys, password verifiers, authenticator seeds and replay records.
+It cannot approve changes or read the engine database. Dashboard accounts, paired agents
+and app gateway users are separate identities. Keep access to the gateway's private state
+as narrow as access to the server itself. Back up web credentials and recovery information
+separately from app data.
 
 ## What an agent may do
 

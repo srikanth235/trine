@@ -6,7 +6,6 @@ use crate::{
 use http_body_util::BodyExt;
 use hyper::{
     Method, Request, Response, StatusCode, Uri, Version,
-    body::Incoming,
     client::conn::http1,
     header::{
         CONNECTION, EXPECT, HeaderMap, HeaderName, HeaderValue, ORIGIN, REFERRER_POLICY, UPGRADE,
@@ -36,21 +35,17 @@ impl Proxy {
             slots: Mutex::default(),
         }
     }
+    pub(crate) fn installed(&self, app: &str) -> bool {
+        self.folder.join(format!("{app}.sock")).exists()
+    }
     pub async fn pass(
         &self,
-        mut request: Request<Incoming>,
-        site: &Site,
+        mut request: Request<Body>,
         app: &str,
         scheme: &'static str,
         dashboard: &str,
         peer: SocketAddr,
     ) -> Response<Body> {
-        if from_another_app(&request, site, app) {
-            return plain(
-                StatusCode::FORBIDDEN,
-                "Another app's page asked for this. Apps can't use each other.\n",
-            );
-        }
         // Connecting comes first, so names without an app are never remembered.
         let Ok(stream) = connect(&self.folder.join(format!("{app}.sock"))).await else {
             return pages::absent(app, dashboard);
@@ -110,12 +105,19 @@ impl Proxy {
         Some(Slot(Arc::new(slot)))
     }
 }
+pub(crate) fn cross_origin() -> Response<Body> {
+    plain(
+        StatusCode::FORBIDDEN,
+        "Another app's page asked for this. Apps can't use each other.\n",
+    )
+}
+
 /// Below a real domain, a browser counts all apps as one site and sends an app's cookies along
 /// when another app's page makes a request. Opening a link is fine. Anything else isn't.
 ///
 /// `Sec-Fetch-Site` tells most, but it comes over HTTPS only, and never with a WebSocket. `Origin`
 /// comes with each of those and with everything that writes.
-fn from_another_app(request: &Request<Incoming>, site: &Site, app: &str) -> bool {
+pub(crate) fn from_another_app(request: &Request<Body>, site: &Site, app: &str) -> bool {
     let headers = request.headers();
     let says = |name: &str, value: &str| headers.get(name).is_some_and(|v| v == value);
     let origin = headers.get(ORIGIN).and_then(|v| v.to_str().ok());
@@ -142,7 +144,7 @@ fn let_forms_say_their_origin(headers: &mut HeaderMap) {
     }
 }
 /// Makes the request ours to send. Says whether it asks for another protocol, such as WebSocket.
-fn prepare(request: &mut Request<Incoming>, scheme: &'static str, peer: SocketAddr) -> bool {
+fn prepare(request: &mut Request<Body>, scheme: &'static str, peer: SocketAddr) -> bool {
     let path = request.uri().path_and_query().map_or("/", |p| p.as_str());
     if let Ok(uri) = path.parse::<Uri>() {
         *request.uri_mut() = uri;

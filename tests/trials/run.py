@@ -300,7 +300,9 @@ def codex_turn(agent_dir, env, words, model, web, previous, log, *, interactive=
               'env={' + settings + '}}')
     search = 'web_search="cached"' if web else 'web_search="disabled"'
     options = ["-c", server, "-c", search, "-c", "features.shell_tool=false",
-               "-c", "features.apps=false", "-c", "features.multi_agent=false"]
+               "-c", "features.apps=false", "-c", "features.multi_agent=false",
+               # Keep profile plugins from registering additional MCP servers after discovery.
+               "-c", "features.plugins=false", "-c", "features.remote_plugin=false"]
     # A new client sees the conversation and checks the server for the actual outcome.
     prompt = trial_prompt(agent_dir, words, web, previous)
     if interactive:

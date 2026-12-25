@@ -62,6 +62,8 @@ jobs:
           python3 -B tests/trials/test_trials.py -v
           python3 tests/trials/mcp.py -v
       - run: npm install --no-save --prefix /tmp/pw playwright && /tmp/pw/node_modules/.bin/playwright install --with-deps chromium
+      - name: Verify the private MFA login and logout across HTTPS origins
+        run: NODE_PATH=/tmp/pw/node_modules cargo test --locked -p trine-web --lib chromium_login -- --ignored
       - run: NODE_PATH=/tmp/pw/node_modules node flows.mjs
         working-directory: web
   vm:

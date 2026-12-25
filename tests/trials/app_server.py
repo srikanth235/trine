@@ -87,9 +87,18 @@ class AppServer:
         if "approve" in self.tools:
             raise RuntimeError("Model trials must leave Trine approval to the separate owner")
         # Unlike codex exec, app-server can inherit other servers from the user's profile.
-        inventory = self.ask("mcpServerStatus/list", {"threadId": self.thread})
-        if inventory.get("nextCursor") or [s["name"] for s in inventory["data"]] != ["trine"]:
-            raise RuntimeError("Use a Codex profile with no other MCP servers for an interactive trial")
+        # The full inventory can lag the server-specific discovery during startup.
+        # Never start a turn with an unknown or additional MCP server.
+        for _ in range(25):
+            inventory = self.ask("mcpServerStatus/list", {"threadId": self.thread})
+            names = [s["name"] for s in inventory["data"]]
+            if inventory.get("nextCursor") or (names and names != ["trine"]):
+                raise RuntimeError("Use a Codex profile with no other MCP servers for an interactive trial")
+            if names:
+                break
+            time.sleep(0.2)
+        else:
+            raise RuntimeError("Codex did not publish the Trine MCP inventory")
         calls, errors, answers = [], [], []
         with open(log, "a") as transcript:
             while prompt:
@@ -109,6 +118,8 @@ class AppServer:
                         continue
                     item = event["params"]["item"]
                     if item["type"] == "mcpToolCall":
+                        if item["server"] != "trine":
+                            raise RuntimeError("Unexpected MCP server during Trine trial")
                         tool = f"{item['server']}.{item['tool']}"
                         calls.append(tool)
                         if item["status"] == "failed":

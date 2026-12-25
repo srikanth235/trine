@@ -28,6 +28,7 @@ mod backup;
 mod catalog;
 mod chat;
 mod engine;
+mod gateway;
 mod news;
 mod ops;
 mod outside;

@@ -36,6 +36,10 @@ contents:
   - { src: skill/trine, dst: /usr/share/trine/skill/trine, type: tree }
   - { src: "@OUT@/stage/apps", dst: /usr/share/trine/apps, type: tree }
   - { src: docs/access.md, dst: /usr/share/doc/trine/access.md }
+  - { src: docs/gateway.md, dst: /usr/share/doc/trine/gateway.md }
+  - { src: docs/https.md, dst: /usr/share/doc/trine/https.md }
+  - { src: docs/identity.md, dst: /usr/share/doc/trine/identity.md }
+  - { src: docs/request-filter.md, dst: /usr/share/doc/trine/request-filter.md }
   - { src: LICENSE, dst: /usr/share/doc/trine/LICENSE, file_info: { mode: 0644 } }
   # The kernel is Linux, which is GPL. These say how it was built from its published source.
   - { src: kernel/build.sh, dst: /usr/share/doc/trine/kernel/build.sh }

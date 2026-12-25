@@ -11,6 +11,7 @@ elsewhere need only that one.
 | Paired computer | a laptop or desktop, anywhere | yes | only the computers you paired |
 | Home network | every device at home | **no** | everyone on your network |
 | VPN | your devices, anywhere | yes | everyone on your VPN |
+| [Built-in HTTPS](https.md) | browsers with DNS access to selected names | yes | everyone who can reach the HTTPS listener |
 | Reverse proxy | any browser | yes | everyone who can reach the proxy |
 
 The settings are in `/etc/trine/config.toml`. After a change:
@@ -26,8 +27,8 @@ On a Mac, the first is
 Two things hold for every way:
 
 - `url` is the only address Trine answers to, besides `localhost`. Anything else is refused.
-- Each app needs its own name below `url`, so `url` has to be a name, not an IP address, and every
-  name below it has to lead to the box too (a "wildcard").
+- Each app needs its own name below `url`. Use a DNS name for the box and point each app name
+  you want to use at it. A wildcard DNS record can cover all the app names.
 
 Trine refuses what one app's page tries to write to another app. Over plain HTTP your browser says
 less, so a page can still make it open another app's pages, though not see them.
@@ -135,7 +136,7 @@ The owner can approve an agent's `web_access` proposal to close an app or tempor
 its existing route to everyone who can reach it. A `rate_limit` proposal sets one expiring
 HTTP budget across all clients of that app. These apply to new web requests and leave the
 dashboard available. Keep app sign-in and network controls in place.
-See [traffic and access controls](agent-workflows.md#protection-through-mcp).
+See [gateway controls](gateway.md) and [request filtering](request-filter.md).
 
 ```toml
 listen = "0.0.0.0:7474"
@@ -177,9 +178,24 @@ Use `sslip.io` as above, or a domain of yours with a `*` record pointing at the 
 **Dangers.** Everyone and everything on your VPN can reach the sign-in page. The VPN encrypts the
 way; the browser still calls it "not secure", and some apps refuse features without HTTPS.
 
+## Built-in HTTPS
+
+Trine can serve the dashboard and selected apps on a separate HTTPS port. Keep the original
+HTTP listener on loopback. Ask your agent to read `gateway`, review the names with you and
+preview an `https` proposal. You decide privately. Keep a paired computer connected so you can
+still administer the server if the public address fails.
+
+For automatic certificates, you need public DNS and a route from TCP 443 to Trine's HTTPS
+port. Both staging and production can make the dashboard and selected apps reachable from
+the internet. First check each app's sign-in and consider requiring [two-factor
+authentication](identity.md). For local testing, you can supply your own certificate and
+keep both listeners on loopback. Follow the [HTTPS guide](https.md) for setup and shutdown.
+
 ## Reverse proxy with your own domain and HTTPS
 
-Trine stays on `127.0.0.1`, and a web server on the box does HTTPS in front of it.
+If you already run a reverse proxy, leave Trine's extra HTTPS listener disabled. Keep Trine
+on `127.0.0.1` and have the proxy on the box handle HTTPS. The proxy determines which app
+names are reachable through this route. Review its rules separately.
 
 ```toml
 url = "https://home.example.org"

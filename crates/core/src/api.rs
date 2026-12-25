@@ -21,6 +21,9 @@ pub struct WebSample {
     pub connections: u32,
     pub peak_connections: u32,
     pub total: WebCounts,
+    /// Aggregate web enforcement counters and certificate status only.
+    #[serde(default)]
+    pub gateway: serde_json::Value,
     pub apps: BTreeMap<String, WebCounts>,
 }
 #[derive(Serialize, Deserialize, Debug, Default, Clone, PartialEq)]
@@ -54,6 +57,11 @@ pub enum Request {
     Readiness,
     /// Current identity, rights and expiry. Restrictions apply to the whole device or local account.
     Permissions,
+    /// Show effective web controls and evidence for one app or all apps. Includes HTTPS, IP blocks, WAF, login defenses, bots, API validation, geo, MFA, caching and authorized incident response. Read guide gateway before changing them.
+    Gateway {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        app: Option<String>,
+    },
     /// Inspect inbound request bursts, errors, connection pressure and suspected floods. Omit app for all apps. Counters contain no IP addresses.
     Traffic {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -61,7 +69,7 @@ pub enum Request {
     },
     #[schemars(extend("private" = "only the local web service reports traffic"))]
     WebSample { sample: WebSample },
-    /// Report effective agent controls, protected backups, network access and pinned images. Omit app for the whole server.
+    /// Report agent controls, gateway checks, backup targets, restore evidence, network access and pinned images. Omit app for the whole server.
     Protection {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         app: Option<String>,
@@ -223,6 +231,39 @@ fn few() -> u32 {
 #[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(tag = "do", rename_all = "snake_case")]
 pub enum Action {
+    /// Replace one app web policy section. Read gateway and guide gateway first. Private owner approval. Use {} to reset this section only.
+    #[schemars(extend("destructive" = true))]
+    WebPolicy {
+        app: String,
+        /// filter (WAF, bots, login, per-IP, endpoint and API rules), sources (IP reputation and countries), identity (MFA), cache or mitigation
+        section: String,
+        /// A JSON object encoded as a string. No credentials or private keys. Read guide gateway for examples.
+        policy: String,
+        /// Current section version from gateway. Required to replace previously set rules.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        version: Option<u64>,
+    },
+    /// Temporarily block one source IP or CIDR for an app. Use an absolute UTC Unix expiry within 30 days or zero to remove this block. Private owner approval.
+    #[schemars(extend("destructive" = true))]
+    BlockIp {
+        app: String,
+        address: String,
+        until: i64,
+    },
+    /// Manage HTTPS for the configured domain and selected apps. Use local for installed certificates or staging or production for automatic ACME. Private owner approval. Disabled closes the extra listener.
+    #[schemars(extend("destructive" = true))]
+    Https {
+        /// disabled, local, staging or production
+        mode: String,
+        /// Local listening port 1024 through 65535. Public HTTPS requires external TCP 443.
+        port: u16,
+        /// For enabling, pass the exact HTTPS url from gateway.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        url: Option<String>,
+        /// Optional comma-separated app:birth entries from gateway. Omit for dashboard only.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        hosts: Option<String>,
+    },
     /// Set normal, review (every agent change needs private approval), frozen (stop agent writes) or revoke (also disconnect all agents and cancel pairing codes). Owner decides privately.
     #[schemars(extend("destructive" = true))]
     AgentGuard { mode: String },
@@ -377,7 +418,9 @@ impl Action {
     /// The app it names. An `apply` has it in its file.
     pub fn app(&self) -> Option<&str> {
         match self {
-            Self::TrafficWatch { app, .. }
+            Self::BlockIp { app, .. }
+            | Self::WebPolicy { app, .. }
+            | Self::TrafficWatch { app, .. }
             | Self::WebAccess { app, .. }
             | Self::RateLimit { app, .. }
             | Self::Firewall { app, .. }
@@ -394,7 +437,8 @@ impl Action {
             | Self::Erase { app, .. }
             | Self::ShowSecret { app, .. } => Some(app),
             Self::Schedule { app, .. } | Self::Delegate { app, .. } => app.as_deref(),
-            Self::AgentGuard { .. }
+            Self::Https { .. }
+            | Self::AgentGuard { .. }
             | Self::LockBackups { .. }
             | Self::ImagePolicy { .. }
             | Self::Apply { .. }
@@ -416,6 +460,9 @@ impl Action {
                 | Self::LockBackups { .. }
                 | Self::ImagePolicy { .. }
                 | Self::WebAccess { .. }
+                | Self::WebPolicy { .. }
+                | Self::BlockIp { .. }
+                | Self::Https { .. }
                 | Self::TrafficWatch { .. }
                 | Self::RateLimit { .. }
                 | Self::Firewall { .. }
@@ -445,6 +492,15 @@ impl Action {
             Self::AgentGuard { .. } => {
                 (["Set", "Setting", "Set"], "server-wide agent access".into())
             }
+            Self::Https { .. } => (["Set", "Setting", "Set"], "HTTPS for this server".into()),
+            Self::BlockIp { .. } => (
+                ["Set", "Setting", "Set"],
+                format!("IP restriction for {}", app()),
+            ),
+            Self::WebPolicy { .. } => (
+                ["Set", "Setting", "Set"],
+                format!("web policy for {}", app()),
+            ),
             Self::TrafficWatch { .. } => (
                 ["Set", "Setting", "Set"],
                 format!("traffic monitoring for {}", app()),

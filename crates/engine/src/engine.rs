@@ -260,6 +260,7 @@ impl Engine {
             Request::Status => self.status(you).map_err(internal),
             Request::Readiness
             | Request::Permissions
+            | Request::Gateway { .. }
             | Request::Traffic { .. }
             | Request::Protection { .. }
             | Request::Monitoring { .. }
@@ -435,6 +436,7 @@ impl Engine {
         let mut problems = self.problems(&apps, facts.disk);
         problems.extend(self.backup_problems(&apps)?);
         problems.extend(self.traffic_alerts());
+        problems.extend(self.gateway_problems(&apps)?);
         Ok(Reply::Status(Status {
             runs: self.runs()?,
             host: facts.name,

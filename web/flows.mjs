@@ -630,6 +630,27 @@ async function borders() {
     if (pictures) await site.screenshot({ path: join(pictures, "absent.png") });
     await site.close();
   });
+  await step("only the owner can approve the exact gateway policy", async () => {
+    const app = "miniflux";
+    const policy = JSON.stringify({ waf: true, per_ip: 8 });
+    const action = { do: "web_policy", app, section: "filter", policy };
+    const pending = await asAgent({ op: "propose", action, reason: "Protect my reader." });
+    assert.equal(pending.state, "waiting");
+    assert(!pending.allows);
+    const { id } = pending;
+    assert.equal((await asAgent({ op: "approve", id, allows: "Yes" })).reply, "error");
+    await open("/changes/" + id);
+    const effects = page.locator(".effects");
+    await effects.getByText(/Limit each IP address to 8 requests per second/).waitFor();
+    assert.match(await effects.innerText(), /miniflux/);
+    assert.match(await effects.innerText(), /web application firewall/);
+    await button("Approve").click();
+    await button("Approve").waitFor({ state: "hidden" });
+    const current = await asAgent({ op: "gateway", app });
+    assert.equal(current.data.apps[app].versions.filter, id);
+    assert.equal(current.data.apps[app].filter.per_ip, 8);
+    assert(current.data.apps[app].filter.waf);
+  });
 }
 
 async function pages() {

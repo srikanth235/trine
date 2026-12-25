@@ -2,6 +2,11 @@
 
 **When** — An owner asks for a security review, reports traffic spikes or wants to contain an incident.
 
+For request filtering, IP blocks, named MFA, HTTPS, auto mitigation or a healthy app
+returning 503, read `guide` topic `gateway`. Check `gateway_check` and `recovery_check` in
+`protection`. Compare observed policy versions and required files with the owner's rules.
+A recent repository copy alone does not demonstrate recovery.
+
 ## Inspect
 
 Read `status`, `permissions`, `protection`, `notifications` and recent `changes`. Identify the app,

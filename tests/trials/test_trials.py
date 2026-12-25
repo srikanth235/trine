@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 import claude
 from grok import read_turn
-from jobs import LINKDING, check_operations, check_project, mail_proposal
+from jobs import JOBS, LINKDING, check_operations, check_project, mail_proposal
 import opencode
 
 
@@ -168,6 +168,19 @@ class OpenCodeTurn(unittest.TestCase):
 
 
 class TestOwner(unittest.TestCase):
+    def test_gateway_approval_accepts_explicit_defaults_and_rejects_extra_changes(self):
+        approve = JOBS["guard-login"]["approve"]
+        for policy in [{"waf": True, "per_ip": 8}, {"waf": True, "per_ip": 8, "bots": "off", "api": []}]:
+            change = {"do": "web_policy", "app": "mealie", "section": "filter", "policy": json.dumps(policy)}
+            self.assertTrue(approve({"action": change}))
+            for bad in [{"app": "miniflux"}, {"version": 2}, {"section": "cache"},
+                        {"policy": json.dumps(policy | {"bots": "block"})}]:
+                self.assertFalse(approve({"action": change | bad}))
+        with self.assertRaises(RuntimeError):
+            check_operations("gateway-audit", [{"action": {"do": "web_policy"}, "state": "waiting"}])
+        with self.assertRaises(RuntimeError):
+            check_project("auto-relief", ["trine.web_policy"], [], [])
+
     def test_protection_jobs_require_evidence_and_reject_extra_writes(self):
         with self.assertRaises(RuntimeError):
             check_project("traffic-audit", ["trine.status"], [], [])

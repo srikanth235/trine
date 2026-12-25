@@ -179,6 +179,14 @@ impl Store {
 
     // Settings, and who is let in.
 
+    pub fn blocked_ips(&self, born: u64) -> Result<BTreeMap<String, i64>> {
+        let prefix = format!("ip:{born}:");
+        let rows=self.all("select name,cast(value as integer) from setting where name glob ?1 and cast(value as integer)>?2",params![format!("{prefix}*"),crate::now()],|r|Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?)))?;
+        Ok(rows
+            .into_iter()
+            .map(|(key, expiry)| (key[prefix.len()..].to_owned(), expiry))
+            .collect())
+    }
     pub fn get(&self, name: &str) -> Result<Option<String>> {
         self.db()
             .query_row("select value from setting where name = ?1", [name], |r| {
@@ -739,6 +747,29 @@ impl Store {
                 }
                 Action::LockBackups { until } => {
                     setting("backup_lock", &until.to_string())?;
+                }
+                Action::Https { .. } => {
+                    setting("https", &json(&(id, &change.action))?)?;
+                }
+                Action::WebPolicy {
+                    section, policy, ..
+                } => {
+                    if let Some(app) = &hidden.before {
+                        setting(
+                            &format!("gateway:{}:{section}", app.born),
+                            &json(&(id, policy))?,
+                        )?;
+                    }
+                }
+                Action::BlockIp { address, until, .. } => {
+                    if let Some(app) = &hidden.before {
+                        setting(&format!("block_version:{}", app.born), &id.to_string())?;
+                        let key = format!("ip:{}:{address}", app.born);
+                        tx.execute("delete from setting where (name glob 'ip:*' and cast(value as integer)<=?1) or name=?2", params![crate::now(),key]).map_err(fail)?;
+                        if *until > 0 {
+                            setting(&key, &until.to_string())?;
+                        }
+                    }
                 }
                 Action::TrafficWatch { enabled, .. } => {
                     if let Some(app) = &hidden.before {

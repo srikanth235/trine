@@ -45,6 +45,8 @@ impl Bucket {
         None
     }
     fn result(&mut self, status: StatusCode, elapsed: Duration) {
+        self.stats.denied += u64::from(status == StatusCode::FORBIDDEN);
+        self.stats.limited += u64::from(status == StatusCode::TOO_MANY_REQUESTS);
         self.stats.errors += u64::from(status.is_server_error());
         self.stats.slow += u64::from(elapsed >= Duration::from_secs(2));
     }
@@ -57,6 +59,8 @@ impl Bucket {
 struct State {
     start: Option<Instant>,
     ready: bool,
+    gateways: BTreeMap<String, Arc<trine_core::gateway::Gateway>>,
+    refreshed: Option<Instant>,
     total: Bucket,
     peak: u32,
     apps: BTreeMap<String, (WebRule, Bucket)>,
@@ -65,11 +69,34 @@ struct State {
 #[derive(Default)]
 pub(crate) struct Traffic(Mutex<State>);
 impl Traffic {
+    pub fn gateway(&self, name: &str) -> Option<Arc<trine_core::gateway::Gateway>> {
+        let state = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        state.gateways.get(name).cloned()
+    }
+    async fn stats(&self, server: &Server) -> serde_json::Value {
+        let apps = self
+            .0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .gateways
+            .clone();
+        let mut stats = serde_json::Map::new();
+        for (name, g) in apps {
+            let key = format!("{name}:{}", g.born);
+            stats.insert(name.clone(),serde_json::json!({"born":g.born,"versions":g.versions,
+                "filter":server.filter.counts(&key),"cache":server.cache.counts(&key),"identity":server.identity.status(&name,&g.identity).await}));
+        }
+        serde_json::json!({"apps":stats,"https":server.https.status(),"datasets":server.sources.status()})
+    }
     pub fn gate(&self, app: Option<&str>, peer: IpAddr) -> Option<Response<Body>> {
         let mut state = self.0.lock().unwrap_or_else(|e| e.into_inner());
         state.total.count(peer);
         let name = app?;
-        if !state.ready {
+        if !state.ready
+            || state
+                .refreshed
+                .is_some_and(|t| t.elapsed() > Duration::from_secs(15))
+        {
             return Some(pages::text(
                 StatusCode::SERVICE_UNAVAILABLE,
                 "Waiting for the server's access rules.",
@@ -110,6 +137,7 @@ impl Traffic {
         let mut s = self.0.lock().unwrap_or_else(|e| e.into_inner());
         let elapsed = s.start.get_or_insert_with(Instant::now).elapsed().as_secs();
         let sample = WebSample {
+            gateway: serde_json::Value::Null,
             seconds: elapsed.min(u64::from(u32::MAX)) as u32,
             connections: open,
             peak_connections: s.peak.max(open),
@@ -130,9 +158,18 @@ impl Traffic {
         }
         sample
     }
-    fn update(&self, rules: BTreeMap<String, WebRule>) {
+    fn update(
+        &self,
+        rules: BTreeMap<String, WebRule>,
+        policies: BTreeMap<String, trine_core::gateway::Gateway>,
+    ) {
         let mut state = self.0.lock().unwrap_or_else(|e| e.into_inner());
         state.ready = true;
+        state.refreshed = Some(Instant::now());
+        state.gateways = policies
+            .into_iter()
+            .map(|(k, v)| (k, Arc::new(v)))
+            .collect();
         state.apps.retain(|app, _| rules.contains_key(app));
         for (name, rule) in rules {
             let (previous, bucket) = state.apps.entry(name).or_default();
@@ -144,8 +181,10 @@ impl Traffic {
     }
 }
 pub async fn exchange(server: &Server, slots: &Semaphore) {
+    let _exchange = server.exchange.lock().await;
     let open = (super::CONNECTIONS - slots.available_permits()) as u32;
-    let sample = server.traffic.sample(open);
+    let mut sample = server.traffic.sample(open);
+    sample.gateway = server.traffic.stats(server).await;
     let request = Envelope {
         token: String::new(),
         agent: None,
@@ -154,9 +193,14 @@ pub async fn exchange(server: &Server, slots: &Semaphore) {
     if let Ok(Ok((_, line))) =
         tokio::time::timeout(Duration::from_secs(2), server.api.ask(&request)).await
         && let Ok(Reply::Report { data }) = serde_json::from_slice(&line)
-        && let Ok(rules) = serde_json::from_value(data)
+        && let Ok(rules) = serde_json::from_value::<trine_core::gateway::Dispatch>(data)
     {
-        server.traffic.update(rules);
+        if rules.url == server.site.url {
+            server.https.update(rules.https, rules.hosts);
+        } else {
+            server.https.update(Default::default(), Vec::new());
+        }
+        server.traffic.update(rules.rules, rules.gateways);
     }
 }
 
@@ -199,6 +243,7 @@ mod tests {
                 },
             )]
             .into(),
+            BTreeMap::new(),
         );
         assert!(t.gate(None, ip).is_none());
         assert!(t.gate(Some("unknown"), ip).is_none());

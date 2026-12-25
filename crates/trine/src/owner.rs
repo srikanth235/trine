@@ -132,6 +132,37 @@ pub fn set_up(json: bool) -> Result {
     Ok(ExitCode::SUCCESS)
 }
 
+pub fn identity(words: &[String], enroll: bool) -> Result<ExitCode> {
+    let [name] = words else {
+        return Err(Problem::Usage("Give one gateway user name.".into()));
+    };
+    if !trine_core::manifest::is_name(name) {
+        return Err(Problem::Usage(
+            "Use a lowercase user name like alex.".into(),
+        ));
+    }
+    let mut terminal = Terminal::open()?;
+    let paths = Paths::default();
+    if enroll {
+        let password = terminal.ask_hidden("New gateway password (at least 12 characters): ")?;
+        if password != terminal.ask_hidden("The same again: ")? {
+            return Err(internal("The passwords differ. Nothing was changed.".into()).into());
+        }
+        let secret = trine_web::identity::enroll(&paths, name, &password).map_err(internal)?;
+        terminal.say(&format!("Add {name} to your authenticator with this private TOTP seed. Keep it out of chat and logs.\n{secret}\n"));
+    } else {
+        if terminal.ask(&format!(
+            "Type {name} to remove their gateway credentials from every app: "
+        ))? != *name
+        {
+            return Err(internal("No credentials were removed.".into()).into());
+        }
+        trine_web::identity::remove(&paths, name).map_err(internal)?;
+        terminal.say("Gateway credentials removed.\n");
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
 pub struct Terminal {
     read: BufReader<File>,
     write: File,

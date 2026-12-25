@@ -34,7 +34,13 @@ fn add<T: JsonSchema>(settings: SchemaSettings, types: &mut BTreeMap<String, Str
     }
 }
 fn shape(schema: &Value) -> String {
-    if schema == &Value::Bool(true) {
+    // An unconstrained JSON value can still carry a description or a default.
+    if schema == &Value::Bool(true)
+        || schema.as_object().is_some_and(|o| {
+            o.keys()
+                .all(|k| matches!(k.as_str(), "description" | "default"))
+        })
+    {
         return "unknown".into();
     }
     let every = |list: &Value, between: &str| {

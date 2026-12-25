@@ -8,5 +8,5 @@ if [ "$1" = 0 ] && command -v semanage >/dev/null; then
     semanage fcontext -d '/usr/lib/trine/(trine-runner|prepare-app)' 2>/dev/null || :
 fi
 if [ "$1" = purge ]; then
-    rm -rf /var/lib/trine /var/lib/trine-door /run/trine
+    rm -rf /var/lib/trine /var/lib/trine-door /var/lib/trine-web /run/trine
 fi

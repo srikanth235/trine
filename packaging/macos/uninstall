@@ -28,7 +28,7 @@ rm -f /Library/LaunchDaemons/trine.engine.plist /Library/LaunchDaemons/trine.web
 rm -rf /usr/local/bin/trine /usr/local/lib/trine /usr/local/share/trine /var/run/trine
 if [ "${1:-}" = --all ]; then
     tmutil removeexclusion -p /var/db/trine 2>/dev/null || :
-    rm -rf /var/db/trine /var/db/trine-door /var/log/trine /etc/trine
+    rm -rf /var/db/trine /var/db/trine-door /var/db/trine-web /var/log/trine /etc/trine
     for user in _trineweb _trineproxy _trinedoor; do
         dscl . -delete "/Users/$user" 2>/dev/null || :
         dscl . -delete "/Groups/$user" 2>/dev/null || :

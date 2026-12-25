@@ -37,6 +37,9 @@ impl Engine {
                 Action::AgentGuard { .. }
                     | Action::Quarantine { .. }
                     | Action::WebAccess { .. }
+                    | Action::WebPolicy { .. }
+                    | Action::BlockIp { .. }
+                    | Action::Https { .. }
                     | Action::TrafficWatch { .. }
                     | Action::RateLimit { .. }
                     | Action::Firewall { .. }

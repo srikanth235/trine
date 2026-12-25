@@ -78,6 +78,7 @@ the installed file before using the advice.
 | “Back it up and tell me if we miss a night.” | `backups` | A fresh repository copy per app, an age target, skipped apps and private custody of the recovery password. |
 | “I deleted something. Can I get it back?” | `recovery` | The right point in time, later writes at risk and whether to undo, restore an app or rebuild a server. |
 | “Is anything exposed?” | `security` | Device grants, network reach, image sources and which vendor advisories still need checking. |
+| “Keep my recipe app private. Is it still protected?” | `gateway` | Confirm access rules, login controls, observed versions and a working private route. |
 | “Is this a flood? Keep my other apps working.” | `protection` | Recent pressure, possible causes, a targeted response, its effect on other users and when it ends. |
 | “Why is it slow, and when will space run out?” | `monitoring` | Measured host and guest usage over time, gaps in observations and practical headroom. |
 | “My recipes disappeared.” | `incidents` | What failed, when it began, which repairs already ran and whether the original task works again. |
@@ -166,6 +167,23 @@ private owner approval. Recheck the recorded change and the effective rule after
 | “Close access for tonight.” | `web_access` with `closed` blocks new requests until a separate change. `configured` restores the existing route. `temporary` opens that route until `until`, then closes it. Existing streams continue. There is no new login, invitation, router rule or public link. |
 | “Can anyone delete my backup?” | Read `protection.backups` and `recovery`. Preview `lock_backups` with an absolute expiry. A lock covers every repository snapshot, including new ones. Check space and read-back results. The owner cannot shorten a lock through Trine. Direct access to the repository remains a separate risk. |
 | “Keep tags from moving under me.” | `image_policy` with `pinned` requires a digest for new or changed images, including fetching a tag again. `review` also requires private owner approval of image changes. Existing images keep running. `standard` restores ordinary approval rules. |
+
+### Web gateway
+
+For a request such as “Put my family photos behind a second login and limit sign-in attempts,”
+read `guide` with topic [gateway](../skill/trine/references/gateway.md), then `gateway`.
+Use `web_policy` to propose one section, `block_ip` for temporary source blocks and `https`
+for the additional listener. Check the owner's route and client needs before proposing any
+restriction. The owner approves each change privately. Check both `gateway` and `protection`
+afterwards. [Gateway operations](gateway.md) covers evidence, prerequisites, automatic
+limits and diagnostics. The [request filter](request-filter.md), [HTTPS](https.md) and
+[identity](identity.md) guides explain the controls in detail.
+
+A healthy guest can still be inaccessible. If an owner reports HTTP 503, compare the
+gateway's observed versions and required files with the approved policy. Report missing
+data and help restore it. Get a fresh decision before weakening a rule to reopen access.
+Use `protection` for the backup target and the last drill on the latest copy. Check
+`recovery` for more detail. Rehearsing the owner's actual task is a separate step.
 
 ### Recognizing overload
 

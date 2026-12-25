@@ -134,6 +134,8 @@ output, give it this command.
             "Puts the skill in the folder where Claude Code, Grok Build, OpenCode or Pi reads skills, for the user who
 runs this. An older copy is replaced. Start the agent again afterwards.",
         ),
+        command(Part::Here,"enroll","NAME","Set a gateway user's password and authenticator on this server.","Run as root at a private terminal. Re-enrolling replaces that user's credentials. Never share the seed with an agent."),
+        command(Part::Here,"unenroll","NAME","Remove a gateway user's credentials on this server.","Run as root at a private terminal. This affects every app using that identity."),
         command(
             Part::Connect,
             "test-wake",

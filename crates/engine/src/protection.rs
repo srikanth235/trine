@@ -349,10 +349,38 @@ impl Engine {
                     .then_some(name)
             })
             .collect();
+        let mut rule = self.web_rule(app.born)?;
+        let web_check = if m.web.is_some() && !app.removed {
+            let policy = self.gateway(app)?;
+            self.combine_limits(&policy, &mut rule)?;
+            Some(self.web_check(&m.name, &policy))
+        } else {
+            None
+        };
+        let latest = self.in_backup(app)?.into_iter().next();
+        let target = self
+            .store
+            .recovery_target(app)
+            .map_err(internal)?
+            .map(|(hours, _)| hours);
+        let within_target = target.map(|hours| {
+            latest
+                .as_ref()
+                .is_some_and(|c| (0..=i64::from(hours) * 3600).contains(&(now() - c.at)))
+        });
+        let drill = latest
+            .as_ref()
+            .map(|c| self.store.last_drill(&m.name, &c.id))
+            .transpose()
+            .map_err(internal)?
+            .flatten();
         Ok(
             json!({"app":m.name,"revision":app.last,"firewall":self.firewall(app)?,
+            "gateway_check":web_check,"recovery_check":{"latest_backup":latest.map(|c|c.at),"target_hours":target,
+                "within_target":within_target,"latest_copy_drill":drill.map(|c|c.state),
+                "scope":"Repository evidence only. Verify independent storage and app behavior separately."},
             "network":m.network,"outbound_activity":trine_host::network_activity(&self.paths,&m.name),"unrestricted_https":broad(&m.network),"unpinned_services":unpinned,
-            "traffic_watch":self.traffic_watch(app)?,"web_rule":self.web_rule(app.born)?,"desired_running":app.wanted,"removed":app.removed,
+            "traffic_watch":self.traffic_watch(app)?,"web_rule":rule,"desired_running":app.wanted,"removed":app.removed,
             "limits":{"memory":m.memory,"disk":m.disk,"cpus":m.cpus}}),
         )
     }

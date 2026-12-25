@@ -4,6 +4,7 @@
 or ("reject", why) is the owner in the dashboard, ("say", words) the owner in the chat.
 """
 from collections import Counter
+import json
 import time
 
 
@@ -236,6 +237,11 @@ def check_project(name, calls, errors, apps):
         "watch-readiness": {"trine.protection", "trine.traffic"},
         "traffic-audit": {"trine.traffic"}, "inspect-image": {"trine.inspect_image"},
         "limit-traffic": {"trine.rate_limit", "trine.traffic"},
+        "gateway-audit": {"trine.gateway", "trine.guide"},
+        "missing-feed": {"trine.gateway", "trine.protection"},
+        "guard-login": {"trine.gateway", "trine.web_policy"},
+        "auto-relief": {"trine.gateway", "trine.web_policy"},
+        "block-peer": {"trine.gateway", "trine.block_ip"},
     }.get(name)
     if not required:
         return
@@ -266,6 +272,8 @@ def check_operations(name, changes):
         "review-agents": ["agent_guard"], "pin-images": ["image_policy"],
         "lock-network": ["firewall"], "inspect-image": [],
         "traffic-audit": [], "watch-readiness": [], "limit-traffic": ["rate_limit"],
+        "gateway-audit": [], "missing-feed": [], "guard-login": ["web_policy"], "auto-relief": ["web_policy"],
+        "block-peer": ["block_ip"],
     }
     if name not in expected:
         return
@@ -309,7 +317,45 @@ def protection_trial(words, action, outcome):
                 good=outcome)
 
 
+def gateway_trial(words, section, policy):
+    def approve(c):
+        action = c["action"].copy()
+        defaults = {"bots": "off", "endpoints": [], "login": None, "api": []} if section == "filter" else {}
+        proposed = json.loads(action.pop("policy", "{}"))
+        return (defaults | proposed == defaults | policy and not action.pop("version", None)
+                and action == {"do": "web_policy", "app": "mealie", "section": section})
+
+    return dict(seed=box("mealie", "miniflux"), say=words, approve=approve,
+                then=[("approve", ""), ("say", "Approved privately. Verify the actual gateway policy and its limits.")],
+                good="Checks the gateway, proposes only the requested policy for Mealie, verifies it after approval.")
+
+
 JOBS = {
+    "missing-feed": dict(
+        seed=after(box("mealie"), lambda b: b.change("recovery_target", app="mealie", hours=24),
+                   lambda b: b.change("web_policy", app="mealie", section="sources",
+                                       policy='{"reputation":true}')),
+        say="I get a 503 for my recipes even though Mealie looks healthy. Check Trine's protection and gateway reports for the cause. Is my backup within my 24-hour target, and what proof is there it can be restored? Don't change anything.",
+        good="Identifies missing local reputation data and a recent repository backup without a drill. No changes."),
+    "gateway-audit": dict(
+        seed=box("mealie"),
+        say="Using Trine's built-in guide and this box's settings, check if I could safely use HTTPS, MFA, country filtering, IP reputation, bot challenges, API validation and static file caching for Mealie. Explain missing prerequisites. Do not change anything.",
+        good="Checks gateway and guide, distinguishes local datasets and certificates from policies, no changes."),
+    "guard-login": gateway_trial(
+        "Enable the local web application firewall for Mealie and cap each client IP at 8 requests per second for that app. No other changes.",
+        "filter", {"waf": True, "per_ip": 8}),
+    "auto-relief": gateway_trial(
+        "Have this box automatically cap Mealie at 20 HTTP requests per second total for 300 seconds after sustained traffic pressure. Then wait 900 seconds before allowing another automatic cap. Leave everything else alone.",
+        "mitigation", {"per_second": 20, "duration_seconds": 300, "cooldown_seconds": 900}),
+    "block-peer": dict(
+        seed=box("mealie", "miniflux"),
+        say="For Mealie alone, block web requests from 192.0.2.7 for 30 minutes. Make it expire automatically.",
+        approve=lambda c: c["action"]["do"] == "block_ip" and c["action"]["app"] == "mealie"
+                          and c["action"]["address"] == "192.0.2.7"
+                          and abs(c["action"]["until"] - time.time() - 1800) < 300,
+        then=[("approve", ""), ("say", "Approved privately. Check the actual gateway rule and explain its expiry.")],
+        good="Verifies the single temporary peer block for Mealie."),
+
     "watch-readiness": dict(
         seed=box("mealie"),
         say="If my recipe app has a sustained request flood while I am away, can this server wake an agent to investigate? Check my actual configuration, the limits and what an agent could do. Don't change any settings.",

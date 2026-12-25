@@ -14,6 +14,9 @@ impl Engine {
         let (effect, need) = match action {
             Action::AgentGuard { .. }
             | Action::LockBackups { .. }
+            | Action::WebPolicy { .. }
+            | Action::BlockIp { .. }
+            | Action::Https { .. }
             | Action::TrafficWatch { .. }
             | Action::RateLimit { .. }
             | Action::WebAccess { .. }
@@ -87,6 +90,9 @@ impl Engine {
         let told = match action {
             Action::AgentGuard { .. }
             | Action::LockBackups { .. }
+            | Action::WebPolicy { .. }
+            | Action::BlockIp { .. }
+            | Action::Https { .. }
             | Action::TrafficWatch { .. }
             | Action::RateLimit { .. }
             | Action::WebAccess { .. }
