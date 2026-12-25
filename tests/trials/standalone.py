@@ -122,7 +122,12 @@ def apps():
     # Model an upgrade from the original unbounded kept-folder layout.
     marker = Path(os.environ["TRINE_DATA_DIR"]) / "apps/miniflux/data/db/var/lib/postgresql/.legacy"
     marker.parent.mkdir(parents=True, mode=0o700)
+    # The old root-entrypoint mount was traversable by PostgreSQL after
+    # dropping privileges. A root-only 0700 mount would never have worked.
+    marker.parent.chmod(0o755)
     marker.write_text("older data")
+    marker.chmod(0o640)
+    os.chown(marker, 999, 999)
     file = install()
     try:
         assert marker.read_text() == "older data"
@@ -148,6 +153,8 @@ def apps():
             titles = {c["title"] for c in categories()}
             assert "Family records" in titles and "After copy" not in titles
         assert marker.read_text() == "older data"
+        st = marker.stat()
+        assert (st.st_uid, st.st_gid, st.st_mode & 0o777) == (999, 999, 0o640)
         print("Verified legacy data and PostgreSQL records through upgrade and restart.", flush=True)
     finally:
         change("stop", app=name)
