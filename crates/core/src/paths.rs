@@ -27,17 +27,36 @@ pub fn systemd() -> bool {
         && Path::new("/run/systemd/system").is_dir()
         && std::env::var_os("TRINE_STANDALONE").is_none_or(|value| value.is_empty())
 }
+/// Where a Linux package puts Trine. A standalone install uses `/usr/local`.
+fn linux_prefix() -> PathBuf {
+    let packaged = Path::new("/usr/lib/trine").exists() || Path::new("/usr/share/trine").exists();
+    let local =
+        Path::new("/usr/local/lib/trine").exists() || Path::new("/usr/local/share/trine").exists();
+    if packaged || !local {
+        "/usr".into()
+    } else {
+        "/usr/local".into()
+    }
+}
 impl Default for Paths {
     fn default() -> Self {
         let (state, run, installed) = if cfg!(target_os = "macos") {
-            ("/var/db/trine", "/var/run/trine", "/usr/local")
+            (
+                PathBuf::from("/var/db/trine"),
+                PathBuf::from("/var/run/trine"),
+                PathBuf::from("/usr/local"),
+            )
         } else {
-            ("/var/lib/trine", "/run/trine", "/usr")
+            (
+                PathBuf::from("/var/lib/trine"),
+                PathBuf::from("/run/trine"),
+                linux_prefix(),
+            )
         };
-        let installed = Path::new(installed);
+        let installed = installed.as_path();
         let mut paths = Self {
-            state: state.into(),
-            run: run.into(),
+            state,
+            run,
             config: "/etc/trine/config.toml".into(),
             apps: installed.join("share/trine/apps"),
             pages: installed.join("share/trine/web"),
@@ -108,6 +127,10 @@ impl Paths {
     pub fn pid(&self) -> PathBuf {
         self.run.join("trine.pid")
     }
+    /// True when sockets or the config live in the data folder, so other users must walk it.
+    pub fn walkable(&self) -> bool {
+        self.run.starts_with(&self.state) || self.config.starts_with(&self.state)
+    }
 }
 
 /// The box's user that `trine door` runs as.
@@ -147,5 +170,27 @@ mod tests {
             assert_eq!(paths.run, PathBuf::from("/run/trine"));
         }
         assert_eq!(paths.door().file_name().unwrap(), "trine-door");
+    }
+    #[test]
+    fn a_data_folder_that_holds_sockets_must_be_walkable() {
+        let dir = PathBuf::from("/workspace/trine");
+        let paths = Paths {
+            state: dir.clone(),
+            run: dir.join("run"),
+            config: dir.join("config.toml"),
+            apps: dir.join("apps"),
+            pages: dir.join("web"),
+            programs: dir.join("lib"),
+        };
+        assert!(paths.walkable());
+        let installed = Paths {
+            state: "/var/lib/trine".into(),
+            run: "/run/trine".into(),
+            config: "/etc/trine/config.toml".into(),
+            apps: "/usr/share/trine/apps".into(),
+            pages: "/usr/share/trine/web".into(),
+            programs: "/usr/lib/trine".into(),
+        };
+        assert!(!installed.walkable());
     }
 }
