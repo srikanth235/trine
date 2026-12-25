@@ -645,7 +645,9 @@ async function borders() {
     assert.match(await effects.innerText(), /miniflux/);
     assert.match(await effects.innerText(), /web application firewall/);
     await button("Approve").click();
-    await button("Approve").waitFor({ state: "hidden" });
+    // The button says “Approving…” as soon as the request starts.
+    // Wait for Trine's completed change before reading the policy.
+    await page.locator(".hero .state.done").waitFor();
     const current = await asAgent({ op: "gateway", app });
     assert.equal(current.data.apps[app].versions.filter, id);
     assert.equal(current.data.apps[app].filter.per_ip, 8);
