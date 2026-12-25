@@ -241,15 +241,17 @@ mod tests {
             .map(|i| (i % 251) as u8)
             .collect::<Vec<_>>();
         let sent = data.clone();
+        // Keep allocation and the 40 MB comparison outside the relay's idle
+        // window. On a busy machine either can outlast the test timeout.
+        let mut got = vec![0; data.len()];
         let (mut client, mut server, relay) = relayed();
         let upload = thread::spawn(move || {
             client.write_all(&sent).unwrap();
             client
         });
-        let mut got = vec![0; data.len()];
         server.read_exact(&mut got).unwrap();
-        assert!(got == data);
         drop((upload.join().unwrap(), server));
         relay.join().unwrap().unwrap();
+        assert!(got == data);
     }
 }
