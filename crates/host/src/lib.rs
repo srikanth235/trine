@@ -16,6 +16,11 @@ mod keeper;
 mod layers;
 mod machine;
 mod outbound;
+mod portable;
+#[cfg(target_os = "linux")]
+mod quota;
+#[cfg(target_os = "linux")]
+pub use quota::ready as quota_ready;
 mod registry;
 mod run;
 #[cfg(target_os = "linux")]
@@ -50,7 +55,7 @@ use std::{
 use trine_core::{
     api::{LogLine, Usage},
     host::{Facts, Fetched, Host, Launch, Repository, Result, Running, Snapshot},
-    manifest::{Image, is_name},
+    manifest::{Image, Manifest, is_name},
     paths::Paths,
     relay,
     vm::{Ask, CONTROL_SOCKET, Vitals, WEB_SOCKET},
@@ -281,7 +286,10 @@ impl Machines {
             Isolation::Kvm => (self.volumes.data(app), "a container runtime"),
             Isolation::Container(_) => (self.disks.disk(app), "a VM host"),
         };
-        if other.try_exists().map_err(failed(&other))? {
+        let quota = self.paths.state.join("apps").join(app).join("volume.ext4");
+        if other.try_exists().map_err(failed(&other))?
+            || self.isolation == Isolation::Kvm && quota.try_exists().map_err(failed(&quota))?
+        {
             return Err(format!(
                 "{app} has existing data that requires {required}. Use its original isolation mode."
             ));
@@ -293,7 +301,7 @@ impl Machines {
         let state = unit::state(app)?;
         if state.waits {
             // It is about to be started again. Whoever asks wants something else.
-            return unit::stop(app);
+            return self.stop(app);
         }
         if state.active {
             return Err(format!("{app} is running. Stop it first."));
@@ -329,7 +337,15 @@ impl Host for Machines {
         self.compatible(app)?;
         system::can_run()?;
         if let Isolation::Container(runtime) = self.isolation {
-            return self.start_container(launch, runtime);
+            let result = self.start_container(launch, runtime);
+            if let Err(error) = result {
+                // A partially started service may still hold a bind mount. Stop it
+                // and verify removal before releasing the filesystem.
+                self.stop(app)
+                    .map_err(|cleanup| format!("{error} Cleanup failed: {cleanup}"))?;
+                return Err(error);
+            }
+            return Ok(());
         }
         let dial = outbound::socket(&self.paths, app);
         let (mut machine, list) = machine::plan(
@@ -368,6 +384,9 @@ impl Host for Machines {
     fn stop(&self, app: &str) -> Result {
         named(app)?;
         unit::stop(app)?;
+        if matches!(self.isolation, Isolation::Container(_)) {
+            self.volumes.release(app)?;
+        }
         outbound::close(&self.paths, app)?;
         for file in [self.machine_file(app), self.web_link(app)] {
             let _ = fs::remove_file(file);
@@ -414,13 +433,14 @@ impl Host for Machines {
             Isolation::Container(_) => self.volumes.copy(app, id),
         }
     }
-    fn restore(&self, app: &str, id: &str) -> Result {
+    fn restore(&self, manifest: &Manifest, id: &str) -> Result {
+        let app = manifest.name.as_str();
         numbered(id)?;
         self.stopped(app)?;
         self.compatible(app)?;
         match self.isolation {
             Isolation::Kvm => self.disks.restore(app, id),
-            Isolation::Container(_) => self.volumes.restore(app, id),
+            Isolation::Container(_) => self.volumes.restore(app, id, manifest.disk),
         }
     }
     fn has_copy(&self, app: &str, id: &str) -> bool {
@@ -440,6 +460,8 @@ impl Host for Machines {
         }
     }
     fn erase(&self, app: &str) -> Result {
+        named(app)?;
+        self.compatible(app)?;
         self.stop(app)?;
         unit::forget(app);
         match self.isolation {
@@ -479,7 +501,14 @@ impl Host for Machines {
     fn backup_record(&self, to: &Repository, id: &str) -> Result<String> {
         self.restic(to).record(id)
     }
-    fn fetch_back(&self, to: &Repository, id: &str, app: &str, copy: &str) -> Result {
+    fn fetch_back(
+        &self,
+        to: &Repository,
+        id: &str,
+        manifest: &Manifest,
+        copy: &str,
+    ) -> Result<bool> {
+        let app = manifest.name.as_str();
         named(app)?;
         numbered(copy)?;
         let dest = match self.isolation {
@@ -487,10 +516,7 @@ impl Host for Machines {
             Isolation::Container(_) => self.volumes.new_copy(app, copy)?,
         };
         self.restic(to).fetch(id, &dest)?;
-        let result = match self.isolation {
-            Isolation::Kvm => disks::check(&dest),
-            Isolation::Container(_) => volumes::check(&dest),
-        };
+        let result = portable::normalize(&dest, manifest, self.isolation);
         if result.is_err() {
             let _ = fs::remove_file(dest);
         }

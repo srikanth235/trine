@@ -2,7 +2,7 @@
 //! still stores one file per app, as it does for a VM's disk.
 use crate::disks::{failed, private};
 use std::{
-    ffi::CString,
+    collections::HashMap,
     fs::{self, File},
     io::{self, Read, Seek},
     os::unix::fs::{DirBuilderExt, OpenOptionsExt},
@@ -17,7 +17,12 @@ pub struct Volumes {
 }
 fn whole(to: &Path, make: impl FnOnce(&Path) -> Result) -> Result {
     let part = to.with_extension("part");
+    match fs::remove_file(&part) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(failed(&part)(e)),
+        _ => {}
+    }
     let made = make(&part).and_then(|_| {
+        check(&part)?;
         File::open(&part)
             .and_then(|f| f.sync_all())
             .and_then(|_| fs::rename(&part, to))
@@ -28,11 +33,10 @@ fn whole(to: &Path, make: impl FnOnce(&Path) -> Result) -> Result {
     }
     made
 }
-fn pack(from: &Path, to: &Path) -> Result {
+pub(crate) fn pack(from: &Path, to: &Path) -> Result {
     let file = File::options()
         .write(true)
-        .create(true)
-        .truncate(true)
+        .create_new(true)
         .mode(0o600)
         .custom_flags(libc::O_NOFOLLOW)
         .open(to)
@@ -45,17 +49,52 @@ fn pack(from: &Path, to: &Path) -> Result {
 }
 // A VM disk starts with zeroes, which an ordinary tar reader accepts as an empty archive.
 // Trine always writes a root directory and two terminating blocks, even for an empty app.
-fn checked(file: File) -> io::Result<File> {
-    let invalid =
-        || io::Error::other("Expected a complete container volume copy. A VM needs a VM host.");
+fn checked(file: File, mut bytes: u64) -> io::Result<File> {
+    let invalid = || io::Error::other("Expected a complete, valid container volume archive.");
     let mut archive = Archive::new(file);
     let mut entries = archive.entries_with_seek()?;
     let root = entries.next().ok_or_else(invalid)??;
-    if !root.header().entry_type().is_dir() || root.path()?.as_ref() != Path::new(".") {
+    if !root.header().entry_type().is_dir()
+        || root.size() != 0
+        || root.path()?.as_ref() != Path::new(".")
+    {
         return Err(invalid());
     }
+    // Check every path before unpacking anything. Reject aliases between
+    // directories and files (including symlinks), in either archive order.
+    let mut seen = HashMap::<PathBuf, bool>::new();
     for entry in entries {
-        entry?;
+        let entry = entry?;
+        let kind = entry.header().entry_type();
+        if !(kind.is_dir() || kind.is_file() || kind.is_gnu_sparse() || kind.is_symlink())
+            || ((kind.is_dir() || kind.is_symlink()) && entry.size() != 0)
+            || (kind.is_symlink() && entry.link_name()?.is_none())
+        {
+            return Err(invalid());
+        }
+        let mut path = PathBuf::new();
+        for part in entry.path()?.components() {
+            match part {
+                Component::Normal(name) => path.push(name),
+                Component::CurDir => (),
+                _ => return Err(invalid()),
+            }
+        }
+        if path.as_os_str().is_empty() || seen.insert(path, kind.is_dir()).is_some() {
+            return Err(invalid());
+        }
+        bytes = bytes.checked_sub(entry.size()).ok_or_else(|| {
+            io::Error::other("The container copy exceeds the requested disk size.")
+        })?;
+    }
+    for path in seen.keys() {
+        if path
+            .ancestors()
+            .skip(1)
+            .any(|parent| seen.get(parent) == Some(&false))
+        {
+            return Err(invalid());
+        }
     }
     let mut file = archive.into_inner();
     // The reader stops after the first zero block. There must be exactly one more.
@@ -69,55 +108,41 @@ fn checked(file: File) -> io::Result<File> {
 }
 
 pub fn check(path: &Path) -> Result {
-    File::open(path)
-        .and_then(checked)
+    File::options()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(path)
+        .and_then(|file| checked(file, u64::MAX))
         .map(drop)
         .map_err(failed(path))
 }
 
-fn replace(stage: &Path, live: &Path) -> io::Result<()> {
-    if !live.try_exists()? {
-        return fs::rename(stage, live);
+/// Extract only into a fresh destination. The caller commits the finished
+/// tree or drops it. No supplied filesystem image is mounted by the host.
+pub(crate) fn unpack_bounded(from: &Path, to: &Path, bytes: u64) -> Result {
+    let file = File::options()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(from)
+        .and_then(|f| checked(f, bytes))
+        .map_err(failed(from))?;
+    if !to.symlink_metadata().map_err(failed(to))?.is_dir()
+        || fs::read_dir(to).map_err(failed(to))?.next().is_some()
+    {
+        return Err("Volume extraction requires an empty directory.".into());
     }
-    if !live.symlink_metadata()?.is_dir() {
-        return Err(io::Error::other("Expected a directory for live app data."));
-    }
-    let a = CString::new(stage.as_os_str().as_encoded_bytes())?;
-    let b = CString::new(live.as_os_str().as_encoded_bytes())?;
-    // The two directories have the same parent. An interruption leaves a complete
-    // directory at the live path. Refuse a filesystem without atomic exchange.
-    #[cfg(target_os = "linux")]
-    let result = unsafe {
-        libc::renameat2(
-            libc::AT_FDCWD,
-            a.as_ptr(),
-            libc::AT_FDCWD,
-            b.as_ptr(),
-            libc::RENAME_EXCHANGE,
-        )
-    };
-    #[cfg(target_os = "macos")]
-    let result = unsafe { libc::renamex_np(a.as_ptr(), b.as_ptr(), libc::RENAME_SWAP) };
-    if result != 0 {
-        return Err(io::Error::last_os_error());
-    }
-    Ok(())
+    let mut archive = Archive::new(file);
+    // Preserve numeric owners for databases but never restore setuid bits.
+    archive.set_preserve_permissions(false);
+    // SAFETY: geteuid has no preconditions.
+    archive.set_preserve_ownerships(unsafe { libc::geteuid() } == 0);
+    archive.unpack(to).map_err(failed(to))
 }
 
-fn unpack(from: &Path, to: &Path) -> Result {
-    let file = File::open(from).and_then(checked).map_err(failed(from))?;
-    let mut archive = Archive::new(file);
-    // Databases such as PostgreSQL refuse data owned by the wrong service uid.
-    archive.set_preserve_ownerships(unsafe { libc::geteuid() } == 0);
-    let stage = to.with_extension("restoring");
-    if stage.try_exists().map_err(failed(&stage))? {
-        fs::remove_dir_all(&stage).map_err(failed(&stage))?;
-    }
-    private(&stage)?;
-    let result = archive.unpack(&stage).and_then(|_| replace(&stage, to));
-    // This is either an incomplete extraction or the previous data after a successful swap.
-    let _ = fs::remove_dir_all(&stage);
-    result.map_err(failed(to))
+// macOS imports always specify the target VM's size.
+#[cfg(any(target_os = "linux", test))]
+pub(crate) fn unpack(from: &Path, to: &Path) -> Result {
+    unpack_bounded(from, to, u64::MAX)
 }
 
 fn directory(dir: &Path) -> Result {
@@ -157,23 +182,57 @@ impl Volumes {
         private(&self.copies.join(app))?;
         Ok(self.copy_of(app, id))
     }
-    pub fn ensure(&self, app: &str, _size: Size) -> Result {
-        directory(&self.apps.join(app))?;
-        directory(&self.data(app))
+    #[cfg(test)]
+    pub(crate) fn fixture(&self, app: &str) -> Result {
+        let base = self.apps.join(app);
+        directory(&base)?;
+        directory(&self.data(app))?;
+        fs::write(base.join(".test"), b"").map_err(failed(&base))
+    }
+    pub fn ensure(&self, app: &str, size: Size) -> Result {
+        crate::named(app)?;
+        let base = self.apps.join(app);
+        directory(&base)?;
+        #[cfg(target_os = "linux")]
+        return crate::quota::ensure(&base, size);
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = size;
+            Err("Container disks require Linux.".into())
+        }
+    }
+    pub fn release(&self, app: &str) -> Result {
+        crate::named(app)?;
+        #[cfg(target_os = "linux")]
+        crate::quota::release(&self.apps.join(app))?;
+        Ok(())
     }
     pub fn copy(&self, app: &str, id: &str) -> Result {
-        let data = self.data(app);
-        if !data.symlink_metadata().is_ok_and(|m| m.is_dir()) {
-            return Err(format!("{app} has no data to copy."));
-        }
+        crate::named(app)?;
         let to = self.new_copy(app, id)?;
-        whole(&to, |part| pack(&data, part))
+        whole(&to, |part| {
+            #[cfg(target_os = "linux")]
+            return crate::quota::copy(&self.apps.join(app), part);
+            #[cfg(not(target_os = "linux"))]
+            pack(&self.data(app), part)
+        })
     }
-    pub fn restore(&self, app: &str, id: &str) -> Result {
+    pub fn restore(&self, app: &str, id: &str, size: Size) -> Result {
+        crate::named(app)?;
         if !self.has_copy(app, id) {
             return Err(format!("{app} has no copy {id}."));
         }
-        unpack(&self.copy_of(app, id), &self.data(app))
+        let base = self.apps.join(app);
+        directory(&base)?;
+        let from = self.copy_of(app, id);
+        check(&from)?;
+        #[cfg(target_os = "linux")]
+        return crate::quota::restore(&base, &from, size);
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = size;
+            Err("Container disks require Linux.".into())
+        }
     }
     pub fn has_copy(&self, app: &str, id: &str) -> bool {
         self.copy_of(app, id).is_file()
@@ -186,6 +245,7 @@ impl Volumes {
         }
     }
     pub fn erase(&self, app: &str) -> Result {
+        self.release(app)?;
         for dir in [self.apps.join(app), self.copies.join(app)] {
             match fs::remove_dir_all(&dir) {
                 Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(failed(&dir)(e)),
@@ -202,7 +262,19 @@ impl Volumes {
         paths: &[String],
     ) -> Result<Vec<(PathBuf, String)>> {
         let mut mounts = vec![];
+        crate::named(app)?;
         crate::named(service)?;
+        #[cfg(target_os = "linux")]
+        {
+            let base = self.apps.join(app);
+            #[cfg(test)]
+            let check = base.join("volume.ext4").exists() || !base.join(".test").exists();
+            #[cfg(not(test))]
+            let check = true;
+            if check {
+                crate::quota::mounted(&base)?;
+            }
+        }
         for path in paths {
             let mut host = self.data(app).join(service);
             directory(&host)?;
@@ -224,12 +296,48 @@ impl Volumes {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tar::{EntryType, Header};
+
+    #[test]
+    fn conflicting_entries_fail_before_extraction() {
+        let dir = std::env::temp_dir().join(format!("trine-archive-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let target = dir.join("target");
+        fs::create_dir(&target).unwrap();
+        let file = dir.join("input.tar");
+        for entries in [
+            vec![("db", EntryType::Directory), ("db", EntryType::Regular)],
+            vec![("db", EntryType::Symlink), ("db/data", EntryType::Regular)],
+            vec![("db/data", EntryType::Regular), ("db", EntryType::Symlink)],
+            vec![("db", EntryType::Link)],
+            vec![("db", EntryType::Fifo)],
+        ] {
+            let mut archive = Builder::new(File::create(&file).unwrap());
+            archive.append_dir(".", &target).unwrap();
+            for (name, kind) in entries {
+                let mut entry = Header::new_gnu();
+                entry.set_entry_type(kind);
+                entry.set_mode(0o644);
+                entry.set_size(0);
+                if kind.is_symlink() || kind.is_hard_link() {
+                    entry.set_link_name("data").unwrap();
+                }
+                entry.set_cksum();
+                archive.append_data(&mut entry, name, io::empty()).unwrap();
+            }
+            archive.finish().unwrap();
+            assert!(check(&file).is_err());
+            assert!(unpack(&file, &target).is_err());
+            assert!(fs::read_dir(&target).unwrap().next().is_none());
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn a_copy_is_complete_or_absent() {
         let dir = std::env::temp_dir().join(format!("trine-volumes-{}", std::process::id()));
         let volumes = Volumes::new(&dir).unwrap();
-        volumes.ensure("app", Size { mib: 16 }).unwrap();
+        volumes.fixture("app").unwrap();
         let kept = volumes.mount("app", "db", "/var/lib/db");
         fs::create_dir_all(&kept).unwrap();
         fs::write(kept.join("note"), "one").unwrap();
@@ -247,12 +355,17 @@ mod tests {
             b"invalid",
         ] {
             fs::write(volumes.copy_of("app", "2"), bad).unwrap();
-            assert!(volumes.restore("app", "2").is_err());
+            assert!(volumes.restore("app", "2", Size { mib: 16 }).is_err());
             assert_eq!(fs::read_to_string(kept.join("note")).unwrap(), "two");
         }
-        private(&volumes.data("app").with_extension("restoring")).unwrap();
-        volumes.restore("app", "1").unwrap();
-        assert_eq!(fs::read_link(kept.join("link")).unwrap(), external);
+        let staged = volumes.data("app").with_extension("restoring");
+        private(&staged).unwrap();
+        assert!(unpack_bounded(&copy, &staged, 2).is_err());
+        assert!(unpack(&copy, &volumes.data("app")).is_err());
+        unpack(&copy, &staged).unwrap();
+        let restored = staged.join("db/var/lib/db");
+        assert_eq!(fs::read_link(restored.join("link")).unwrap(), external);
+        assert_eq!(fs::read_to_string(restored.join("note")).unwrap(), "one");
         std::os::unix::fs::symlink(&dir, kept.join("new")).unwrap();
         assert!(
             volumes
@@ -262,7 +375,7 @@ mod tests {
         assert!(!dir.join("nested").exists());
         assert_eq!(
             fs::read_to_string(volumes.mount("app", "db", "/var/lib/db").join("note")).unwrap(),
-            "one"
+            "two"
         );
         assert!(volumes.has_copy("app", "1"));
         volumes.erase("app").unwrap();

@@ -78,7 +78,15 @@ impl Engine {
                 id,
                 &format!("Reading {app} back into isolated storage without starting a guest."),
             );
-            self.host.fetch_back(to, snapshot, app, &scratch)?;
+            if self
+                .host
+                .fetch_back(to, snapshot, &restored.manifest, &scratch)?
+            {
+                self.note(
+                    id,
+                    "Verified conversion of the saved folders to this server's storage format.",
+                );
+            }
             if !self.host.has_copy(app, &scratch) {
                 return Err("No test copy was restored.".into());
             }
@@ -207,7 +215,12 @@ impl Engine {
                 self.note(id, "Fetching the older data from the backup.");
                 let to = self.repository()?.ok_or("Backups aren't set up.")?;
                 let here = fetched_id(id);
-                self.host.fetch_back(&to, snapshot, name, &here)?;
+                if self
+                    .host
+                    .fetch_back(&to, snapshot, &target.manifest, &here)?
+                {
+                    self.note(id, "Converted the saved folders to this server's storage format. The repository is unchanged.");
+                }
                 older = Some(here);
             }
             self.forget_seen(name);
@@ -229,7 +242,7 @@ impl Engine {
             }
             if let Some(from) = &older {
                 self.note(id, "Putting the older data back.");
-                self.host.restore(name, from)?;
+                self.host.restore(&target.manifest, from)?;
             }
             if target.wanted {
                 if !(starting && before.up) {
@@ -553,7 +566,7 @@ impl Engine {
         };
         if self.host.has_copy(name, &copy) {
             self.host
-                .restore(name, &copy)
+                .restore(&current.manifest, &copy)
                 .map_err(|e| format!("Its data can't be put back: {e}"))?;
             self.note(id, "Its data is back.");
         }

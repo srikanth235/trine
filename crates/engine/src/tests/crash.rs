@@ -94,8 +94,8 @@ impl Host for Mortal {
     fn copy(&self, app: &str, id: &str) -> Result {
         self.act(|| self.machine.copy(app, id))
     }
-    fn restore(&self, app: &str, id: &str) -> Result {
-        self.act(|| self.machine.restore(app, id))
+    fn restore(&self, manifest: &trine_core::manifest::Manifest, id: &str) -> Result {
+        self.act(|| self.machine.restore(manifest, id))
     }
     fn has_copy(&self, app: &str, id: &str) -> bool {
         self.die_if_dead();
@@ -127,8 +127,14 @@ impl Host for Mortal {
         self.die_if_dead();
         self.machine.backup_record(to, id)
     }
-    fn fetch_back(&self, to: &Repository, id: &str, app: &str, copy: &str) -> Result {
-        self.act(|| self.machine.fetch_back(to, id, app, copy))
+    fn fetch_back(
+        &self,
+        to: &Repository,
+        id: &str,
+        manifest: &trine_core::manifest::Manifest,
+        copy: &str,
+    ) -> Result<bool> {
+        self.act(|| self.machine.fetch_back(to, id, manifest, copy))
     }
     fn prune_backups(&self, to: &Repository, apps: &[Option<String>]) -> Result {
         self.act(|| self.machine.prune_backups(to, apps))

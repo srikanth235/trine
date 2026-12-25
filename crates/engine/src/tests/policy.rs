@@ -6,7 +6,7 @@ use crate::{
 };
 use std::collections::BTreeMap;
 use trine_core::{
-    api::{Action, Actor, Failure},
+    api::{Action, Actor, Code, Failure},
     host::Fetched,
 };
 
@@ -425,7 +425,9 @@ fn data_that_is_left_behind_is_told() {
         "`app` no longer sees the data in `/data`.",
     );
     home.agent_does(&apply(&swap(NOTES, "1G", "2G")));
-    says(&home.agent(&apply(NOTES)), "Disks only grow.");
+    let failure = home.plan(&apply(NOTES), &agent()).err().unwrap();
+    assert_eq!(failure.code, Code::Invalid);
+    assert!(failure.message.contains("Disks only grow."));
 }
 const STORE: &str = r#"
 name = "store"

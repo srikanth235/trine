@@ -204,28 +204,46 @@ impl Engine {
             let staged = self.staged(app.born)?.is_some();
             let confirmed = self.restored_check(&app)?;
             let next = if staged && !confirmed {
-                "Verify a real record privately, then confirm_check with restored_data."
+                "Have the owner verify a known record privately before confirm_check with restored_data and this revision."
             } else if staged {
-                "Check the old server is offline and review reconnect."
+                "Ensure the old server is offline. Preview reconnect for this revision, providers first, and wait for private approval."
             } else if copies.is_empty() {
                 "Create a repository backup."
             } else if last.is_none() {
-                "Consider a restore_drill for the latest copy."
+                "Only when requested, preview restore_drill with this app and an exact repository copy ID."
             } else {
                 "Test the replacement procedure on a separate host."
             };
             inventory.insert(
                 name,
-                json!({"revision":app.last,"born":app.born,"version":app.version(),
-                "latest_repository_copy":copies.first().map(|c|c.at),"last_successful_drill":last,
-                "isolated":staged,"restored_data_confirmed":confirmed,"next":next}),
+                self.with_storage(&app, json!({
+                    "revision": app.last, "born": app.born, "version": app.version(),
+                    "latest_repository_copy": copies.first().map(|c|c.at),
+                    "latest_repository_copy_id": copies.first().map(|c|&c.id),
+                    "latest_copy_requested_disk_mib": copies.first().map(|c|c.app.manifest.disk.mib),
+                    "last_successful_drill": last,
+                    "isolated": staged, "restored_data_confirmed": confirmed, "next": next
+                })),
             );
         }
-        Ok(
-            json!({"apps":inventory,"as_of":now(),"backup_configured":self.config.backup.is_some(),
-            "password_retention_confirmed":self.backup_state().map_err(internal)?.is_some_and(|b|b.password_saved),
-            "scope":"A drill verifies stored bytes. Credentials, gateway policies, agent grants and previous confirmations must be set up separately. Keep an independent offline kit."}),
-        )
+        Ok(json!({
+            "apps": inventory, "as_of": now(), "simulated": self.simulated,
+            "backup_configured": self.config.backup.is_some(),
+            "password_retention_confirmed": self.backup_state().map_err(internal)?.is_some_and(|b|b.password_saved),
+            "restore_formats": (!self.simulated).then_some(crate::reports::RESTORE_FORMATS),
+            "portable_recovery": {
+                "preflight": "Check readiness at the destination. Verify architecture, storage tools and space for temporary copies. Discuss shared host kernel access with the owner before moving a VM workload to containers.",
+                "fetch": "On real hosts Trine converts repository copies when needed. Preserve the original if conversion fails. Never discard unrecognized data.",
+                "check": "Inspect recovery for the exact copy. Only on request, preview restore_drill to test a scratch read without booting the app.",
+                "replace": "For a clean replacement preview restore_isolated. Keep it private. The owner supplies repository credentials outside chat.",
+                "reconnect": "After private record verification, obtain confirm_check for restored_data and reconnect approval for each current revision. Disconnect the old host first."
+            },
+            "scope": if self.simulated {
+                "Simulated inventory. Real disk limits, format conversion and recovery on the replacement remain unverified."
+            } else {
+                "A drill checks one retained copy on its test host. Rebuild credentials, gateway policies, grants and confirmations separately. Keep an offline kit."
+            }
+        }))
     }
     pub(crate) fn private_kit(&self) -> Result<String> {
         let info = self.recovery_kit()?;
@@ -249,12 +267,17 @@ impl Engine {
             at.as_i64()
                 .map_or_else(|| "unverified".into(), |t| t.to_string())
         };
-        text.push_str("App inventory (times in Unix seconds)\n");
+        if self.simulated {
+            text.push_str("Simulation only. Verify storage and recovery on a real host.\n\n");
+        }
+        text.push_str("App inventory (times in Unix seconds, sizes in MiB)\n");
         for (name, app) in info["apps"].as_object().into_iter().flatten() {
             text.push_str(&format!(
-                "{name} version {}, revision {}, last repository copy {}, last successful storage drill {}.\n",
+                "{name} version {}, revision {}, disk quota {}, observed usage {}, last repository copy {}, last successful storage drill {}.\n",
                 app["version"].as_str().unwrap_or("unknown"),
                 app["revision"],
+                app["requested_disk_mib"],
+                evidence(&app["disk"]["used_mib"]),
                 evidence(&app["latest_repository_copy"]),
                 evidence(&app["last_successful_drill"])
             ));
@@ -262,9 +285,11 @@ impl Engine {
         text.push_str(
             "\n1. Disconnect the old server. Install Trine from the official release on a clean \
              compatible host. Run trine set-up privately. Keep the replacement on loopback without \
-             public forwarding.\n\
+             public forwarding. Check readiness for compatible images, available space and quota support. \
+             Containers share the host kernel. Review this boundary before moving VM apps.\n\
              2. Mount an independent copy of the repository, install storage credentials privately \
-             and configure the backup destination. Pair one trusted recovery device.\n\
+             and configure the backup destination. Pair one trusted recovery device. Allow staging \
+             space for automatic conversion between ext4 VM copies and volume_tar archives.\n\
              3. Preview restore_isolated for the repository. Type the backup password only into the \
              owner's private prompt. Review recovery_kit, app health and original data in the \
              isolated apps.\n\

@@ -31,7 +31,7 @@ fn text(path: &Path) -> &str {
     path.to_str().expect("our own paths are plain text")
 }
 /// Reads the size from ext4's own description of itself.
-fn filesystem_size(disk: &Path) -> io::Result<u64> {
+pub(crate) fn filesystem_size(disk: &Path) -> io::Result<u64> {
     let mut file = File::open(disk)?;
     let mut block = [0; 0x154];
     file.seek(SeekFrom::Start(1024))?;
@@ -57,7 +57,7 @@ pub fn check(path: &Path) -> Result {
     Ok(())
 }
 /// Finishes what a VM that ended suddenly was doing. A disk that needs decisions is damaged.
-fn repair(disk: &Path) -> Result {
+pub(crate) fn repair(disk: &Path) -> Result {
     match run_any("e2fsck", &["-fp", text(disk)])? {
         (Some(0 | 1), ..) => Ok(()),
         (_, said, _) => Err(format!("The disk is damaged: {}", said.trim())),

@@ -333,7 +333,8 @@ impl Host for Simulated {
             Ok(())
         })
     }
-    fn restore(&self, app: &str, id: &str) -> Result {
+    fn restore(&self, manifest: &Manifest, id: &str) -> Result {
+        let app = manifest.name.as_str();
         self.wait(500);
         self.with(app, |machine| {
             if machine.up {
@@ -410,7 +411,14 @@ impl Host for Simulated {
     fn backup_record(&self, to: &Repository, id: &str) -> Result<String> {
         self.restic(to).record(id)
     }
-    fn fetch_back(&self, to: &Repository, id: &str, app: &str, copy: &str) -> Result {
+    fn fetch_back(
+        &self,
+        to: &Repository,
+        id: &str,
+        manifest: &Manifest,
+        copy: &str,
+    ) -> Result<bool> {
+        let app = manifest.name.as_str();
         let file = self.disk_file()?;
         self.restic(to).fetch(id, &file)?;
         let data = fs::read(&file)
@@ -420,7 +428,8 @@ impl Host for Simulated {
         let mut world = guard(&self.inner.world);
         let machine = world.apps.entry(app.into()).or_default();
         machine.copies.insert(copy.into(), data?);
-        self.inner.save(&world)
+        self.inner.save(&world)?;
+        Ok(false)
     }
     fn prune_backups(&self, to: &Repository, apps: &[Option<String>]) -> Result {
         self.restic(to).prune(apps)

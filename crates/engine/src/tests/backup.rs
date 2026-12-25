@@ -633,8 +633,8 @@ impl Host for Picky {
     fn logs(&self, app: &str, lines: u32) -> Result<Vec<trine_core::api::LogLine>> {
         self.machine.logs(app, lines)
     }
-    fn restore(&self, app: &str, id: &str) -> Result {
-        self.machine.restore(app, id)
+    fn restore(&self, manifest: &trine_core::manifest::Manifest, id: &str) -> Result {
+        self.machine.restore(manifest, id)
     }
     fn has_copy(&self, app: &str, id: &str) -> bool {
         self.machine.has_copy(app, id)
@@ -670,8 +670,14 @@ impl Host for Picky {
     fn backup_record(&self, to: &Repository, id: &str) -> Result<String> {
         self.machine.backup_record(to, id)
     }
-    fn fetch_back(&self, to: &Repository, id: &str, app: &str, copy: &str) -> Result {
-        self.machine.fetch_back(to, id, app, copy)
+    fn fetch_back(
+        &self,
+        to: &Repository,
+        id: &str,
+        manifest: &trine_core::manifest::Manifest,
+        copy: &str,
+    ) -> Result<bool> {
+        self.machine.fetch_back(to, id, manifest, copy)
     }
     fn forget_backups(&self, to: &Repository, app: &str) -> Result {
         self.machine.forget_backups(to, app)

@@ -15,6 +15,36 @@ fn free(u: Usage) -> u64 {
     u.total_mib.saturating_sub(u.used_mib)
 }
 
+pub(crate) const RESTORE_FORMATS: [&str; 2] = ["ext4", "volume_tar"];
+
+/// The runtime determines the format written to the repository. A fetched
+/// snapshot may have been written elsewhere, so never label it by this host.
+fn storage_policy(shared_kernel: Option<bool>, quota_error: Option<&str>) -> Value {
+    let containers = shared_kernel == Some(true);
+    let ready = containers.then_some(quota_error.is_none());
+    json!({
+        "disk_limit_enforced": shared_kernel.filter(|_| quota_error.is_none()).map(|_| true),
+        "disk_limit_scope": shared_kernel.map(|shared| if shared { "kept_folders" } else { "app_disk" }),
+        "quota_ready": ready,
+        "quota_error": quota_error,
+        "quota_policy": match shared_kernel {
+            Some(true) => "Containers share the host kernel. Kept folders share one sparse ext4 filesystem per app. The app cannot start without its mount. Allow extra host space for images, logs, copies and conversion.",
+            Some(false) => "Each VM has its own ext4 app disk. Allow extra host space for images, logs, copies and conversion.",
+            None => "Simulation only. Usage samples are synthetic. Host limits, mounts and format conversion are untested.",
+        },
+        "quota_change": "Read app. Increase only disk in the complete installed file. Use preview with file alone, then apply with file, why and expected_revision. No shrinking. Check the change, health and monitoring. Filesystem capacity may be smaller than requested.",
+        "copy_format": shared_kernel.map(|shared| if shared { "volume_tar" } else { "ext4" }),
+        "restore_formats": shared_kernel.map(|_| RESTORE_FORMATS),
+        "portable_recovery": if containers {
+            "Fetching a repository copy converts it when necessary. Verify loop support and staging space. Review the shared kernel with the owner before moving a VM workload. Read guide recovery."
+        } else if shared_kernel.is_some() {
+            "Fetching a repository copy converts it when necessary. Verify ext4 tooling, architecture and staging space. Read guide recovery."
+        } else {
+            "Check readiness on the real destination before planning a move."
+        }
+    })
+}
+
 /// Estimate only over a recent interval on a disk of the same size.
 /// A revision boundary can replace the app or restore older data.
 fn disk_trend(live: &Value, history: &[Value], app: Option<&str>) -> Option<Value> {
@@ -118,6 +148,16 @@ fn compare(data: &mut Value, record: &App, items: &[(trine_core::manifest::Manif
 }
 
 impl Engine {
+    /// Keep the configured ceiling separate from the latest observed free
+    /// space. Stopped apps retain their quota but have no live measurement.
+    pub(crate) fn with_storage(&self, record: &App, mut row: Value) -> Value {
+        let disk = self.summary(record).disk;
+        row["requested_disk_mib"] = json!(record.manifest.disk.mib);
+        row["disk"] = json!(disk);
+        row["free_disk_mib"] = json!(disk.map(free));
+        row
+    }
+
     pub(crate) fn report(&self, you: &Actor, request: &Request) -> Answer {
         let data = match request {
             Request::EmergencyStatus => self.emergency_status()?,
@@ -154,6 +194,22 @@ impl Engine {
                 };
                 let shared_kernel =
                     isolation.map(|i| matches!(i, trine_host::IsolationKind::Container(_)));
+                #[cfg(target_os = "linux")]
+                let quota_error = if shared_kernel == Some(true) {
+                    trine_host::quota_ready().err().map(|why| self.cut(&why))
+                } else {
+                    None
+                };
+                #[cfg(not(target_os = "linux"))]
+                let quota_error: Option<String> = None;
+                let inventory = apps
+                    .iter()
+                    .map(|(name, app)| {
+                        (name.clone(), self.with_storage(app, json!({
+                        "revision": app.last, "removed": app.removed, "wanted": app.wanted
+                    })))
+                    })
+                    .collect::<serde_json::Map<_, _>>();
                 let local_backup = self.config.backup.as_ref().filter(|b| {
                     !self.simulated && (b.to.starts_with('/') || b.to.starts_with("local:"))
                 });
@@ -164,7 +220,7 @@ impl Engine {
                     )
                     .is_err()
                 });
-                json!({
+                let mut data = json!({
                     "host": facts.name,
                     "simulated": self.simulated,
                     "os": std::env::consts::OS,
@@ -173,24 +229,31 @@ impl Engine {
                     "runtime": if self.simulated { "simulated" } else if cfg!(target_os = "macos") { "hypervisor.framework" } else { isolation.map_or("unknown", |i| i.name()) },
                     "systemd": !self.simulated && trine_core::paths::systemd(),
                     "shared_host_kernel": shared_kernel,
-                    "disk_limit_enforced": shared_kernel.map(|shared| !shared),
-                    "copy_format": shared_kernel.map(|shared| if shared { "volume_tar" } else { "ext4" }),
+                    "apps":inventory,
                     "memory": facts.memory,
                     "disk": facts.disk,
                     "free_memory_mib": free(facts.memory),
                     "free_disk_mib": free(facts.disk),
                     "requested_memory_mib": memory,
+                    "requested_disk_mib": disk,
                     "virtual_disk_limits_mib": disk,
                     "backup_configured": self.config.backup.is_some(),
                     "backup_on_server_disk": same_disk,
-                    "next": if same_disk == Some(true) {
+                    "next": if self.simulated {
+                        "Repeat readiness on the real server before deployment or migration."
+                    } else if quota_error.is_some() {
+                        "Resolve quota_error before starting apps. Check Linux loop devices, mount privileges, util-linux and e2fsprogs with trine doctor."
+                    } else if same_disk == Some(true) {
                         "The local backup destination is on the system or app disk. Check the mount before backing up."
-                    } else if shared_kernel == Some(true) {
-                        "Containers share the host kernel and kept folders have no VM disk ceiling. Check free space and use a container host for recovery."
                     } else {
-                        "Check virtualization with trine doctor and allow space for test copies and images."
+                        "Compare free host space with requested growth and staging needs. Check each running app's usable capacity in monitoring."
                     }
-                })
+                });
+                if let Value::Object(fields) = storage_policy(shared_kernel, quota_error.as_deref())
+                {
+                    data.as_object_mut().unwrap().extend(fields);
+                }
+                data
             }
             Request::Permissions => {
                 let mut grants = Vec::new();
@@ -248,6 +311,7 @@ impl Engine {
                     }
                 }
                 json!({
+                    "simulated": self.simulated,
                     "live": live,
                     "history": history,
                     "interval_seconds": self.interval()
@@ -298,13 +362,18 @@ impl Engine {
                     if let Some(items) = &catalog {
                         compare(&mut row, &record, items);
                     }
-                    rows.push(row);
+                    rows.push(self.with_storage(&record, row));
                 }
                 json!({
                     "apps": rows,
+                    "simulated":self.simulated,
                     "now": now(),
                     "backup": self.backup_state().map_err(internal)?,
-                    "next": "Check individual apps for details. Catalog differences can include downgrades. Verify release notes and backup coverage before changing anything."
+                    "next": if update {
+                        "Catalog differences can include downgrades. Verify releases and backup coverage before changing anything."
+                    } else {
+                        "Use recovery with app for repository copy IDs and readback evidence. For a replacement, inspect readiness and recovery_kit."
+                    }
                 })
             }
             Request::Recovery { app: Some(app) } => self.coverage(&self.present(app)?)?,
@@ -368,7 +437,8 @@ impl Engine {
                         "Expect a brief outage for changed services. Verify the owner task after restart. Stop after rollback."
                     ]);
                 }
-                data
+                data["simulated"] = json!(self.simulated);
+                self.with_storage(&record, data)
             }
             _ => unreachable!(),
         };
@@ -391,7 +461,7 @@ impl Engine {
                 Some(json!({"check":check,"change":c.id,"at":c.finished}))
             })
             .collect::<Vec<_>>();
-        Ok(json!({
+        Ok(self.with_storage(record, json!({
             "app": m.name,
             "revision": record.last,
             "simulated": self.simulated,
@@ -401,7 +471,7 @@ impl Engine {
             "problem": probe.err().map(|s|self.cut(&s)),
             "owner_confirmed": confirmed,
             "scope": "The server checks services and the configured HTTP path. Only the listed tasks were confirmed privately."
-        }))
+        })))
     }
 
     fn coverage(&self, record: &App) -> Result<Value, Failure> {
@@ -427,12 +497,14 @@ impl Engine {
                 "at": saved.at,
                 "age_seconds": now().saturating_sub(saved.at),
                 "version": saved.app.version(),
+                "requested_disk_mib": saved.app.manifest.disk.mib,
                 "verified_at": self.store.get(&format!("readback:{}",saved.from.as_deref().unwrap_or_default())).map_err(internal)?.and_then(|at|at.parse::<i64>().ok()),
                 "drill": drill
             }));
         }
-        Ok(json!({
+        Ok(self.with_storage(record, json!({
             "app": app,
+            "simulated": self.simulated,
             "revision": record.last,
             "configured": state.is_some(),
             "backup_count": copies.len(),
@@ -442,8 +514,8 @@ impl Engine {
             "password_saved": state.as_ref().is_some_and(|s|s.password_saved),
             "skipped": state.as_ref().and_then(|s|s.skipped.get(app)),
             "last_error": state.as_ref().and_then(|s|s.failed.as_ref()),
-            "scope": "Repository copies only. Check physical separation. A drill verifies bytes, not application behavior."
-        }))
+            "scope": "Repository copies only. Check physical separation. A drill exercises storage on this host without booting the app. Check readiness on the destination before moving."
+        })))
     }
 
     fn metrics(&self) -> Result<Value, String> {
@@ -457,6 +529,8 @@ impl Engine {
                     "health": a.health,
                     "memory": a.memory,
                     "disk": a.disk,
+                    "free_disk_mib": a.disk.map(free),
+                    "requested_disk_mib": a.requested_disk_mib,
                     "revision": a.revision
                 }),
             );
@@ -482,6 +556,36 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn format_support_does_not_imply_a_successful_mount_or_restore() {
+        let vm = storage_policy(Some(false), None);
+        let container = storage_policy(Some(true), None);
+        assert_eq!(vm["copy_format"], "ext4");
+        assert_eq!(vm["disk_limit_scope"], "app_disk");
+        assert!(vm["quota_ready"].is_null());
+        assert_eq!(container["copy_format"], "volume_tar");
+        assert_eq!(container["disk_limit_scope"], "kept_folders");
+        assert_eq!(container["quota_ready"], true);
+        for hardware in [vm, container] {
+            assert_eq!(hardware["disk_limit_enforced"], true);
+            assert_eq!(hardware["restore_formats"], json!(["ext4", "volume_tar"]));
+        }
+        let blocked = storage_policy(Some(true), Some("No loop device."));
+        assert_eq!(blocked["quota_ready"], false);
+        assert_eq!(blocked["quota_error"], "No loop device.");
+        assert!(blocked["disk_limit_enforced"].is_null());
+        let simulated = storage_policy(None, None);
+        for field in [
+            "disk_limit_enforced",
+            "disk_limit_scope",
+            "quota_ready",
+            "copy_format",
+            "restore_formats",
+        ] {
+            assert_eq!(simulated.get(field), Some(&Value::Null));
+        }
+    }
 
     #[test]
     fn growth_needs_enough_history_and_the_same_app() {

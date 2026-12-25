@@ -355,6 +355,57 @@ class Journey(unittest.TestCase):
         self.assertFalse(after["observed"]["listening"])
         self.assertEqual(self.web(app)[0], 200)
 
+    def test_agent_discovers_quota_grows_without_shrinking_and_checks_usage(self):
+        tools = {t["name"]: t["description"] for t in self.rpc("tools/list", {})["tools"]}
+        self.assertIn("quota", tools["readiness"])
+        self.assertIn("disk", tools["apply"])
+        self.assertIn("portable", tools["recovery_kit"])
+        for topic in ("readiness", "operations", "recovery", "backups"):
+            guide = self.call("guide", topic=topic)["guide"]
+            self.assertIn("requested_disk_mib", guide)
+            self.assertIn("volume_tar", guide)
+
+        app = "actual"
+        self.install(app)
+        current = self.app(app)
+        revision = current["app"]["revision"]
+        requested = current["app"]["requested_disk_mib"]
+        self.assertEqual(requested, 2048)
+        file = current["file"].replace('disk = "2G"', 'disk = "4G"', 1)
+        self.assertNotEqual(file, current["file"])
+        preview = self.call("preview", file=file)
+        self.assertEqual(self.app(app)["app"]["revision"], revision)
+        args = dict(file=file, why="Give my budgets more space.", request_id="grow-disk",
+                    expected_revision=revision)
+        change = self.call("apply", **args)
+        self.assertEqual(change["preview"]["effects"], preview["effects"])
+        if change["state"] == "waiting":
+            change = self.home.settle(self.home.api({"op": "approve", "id": change["id"]}))
+        self.assertEqual(change["state"], "done")
+        self.assertEqual(self.call("apply", **args)["id"], change["id"])
+        grown = self.app(app)
+        self.assertEqual(grown["file"], file)
+        self.assertEqual(grown["app"]["requested_disk_mib"], 4096)
+        self.call("preview", file=current["file"], fails=True)
+        self.call("apply", file=current["file"], why="Refuse a smaller disk.", fails=True)
+        self.assertEqual(self.app(app)["app"]["revision"], change["id"])
+
+        host = self.call("readiness")
+        self.assertTrue(host["simulated"])
+        self.assertEqual(host["requested_disk_mib"], 4096)
+        for field in ("quota_ready", "disk_limit_enforced", "disk_limit_scope", "restore_formats"):
+            self.assertIsNone(host[field])
+        for row in (host["apps"][app], self.call("monitoring", app=app)["live"]["apps"][app],
+                    self.call("recovery", app=app), self.call("objectives")["apps"][app],
+                    self.call("update_plan")["apps"][0], self.call("recovery_kit")["apps"][app]):
+            self.assertEqual(row["requested_disk_mib"], 4096)
+            self.assertEqual(row["free_disk_mib"], row["disk"]["total_mib"] - row["disk"]["used_mib"])
+        self.done("stop", "Stop the test app.", app=app)
+        stopped = self.call("readiness")["apps"][app]
+        self.assertEqual(stopped["requested_disk_mib"], 4096)
+        self.assertIsNone(stopped["disk"])
+        self.assertIsNone(stopped["free_disk_mib"])
+
     def test_guides_preflight_and_task_confirmation(self):
         gateway = "skill://trine/references/gateway.md"
         self.assertIn(gateway, {r["uri"] for r in self.rpc("resources/list", {})["resources"]})
@@ -456,7 +507,12 @@ class Journey(unittest.TestCase):
         jobs.box("mealie")(self.home)
         app = "mealie"
         before = self.app(app)["app"]["revision"]
-        copy = self.call("recovery", app=app)["newest_first"][0]["copy"]
+        saved = self.call("recovery", app=app)["newest_first"][0]
+        copy = saved["copy"]
+        kit = self.call("recovery_kit")
+        self.assertEqual(kit["apps"][app]["latest_repository_copy_id"], copy)
+        self.assertEqual(kit["apps"][app]["latest_copy_requested_disk_mib"], saved["requested_disk_mib"])
+        self.assertIsNone(kit["apps"][app]["last_successful_drill"])
         self.call("preview", do="restore_drill", app=app, copy="other", fails=True)
         change = self.propose("restore_drill", "Test a copy.", app=app, copy=copy)
         self.assertFalse(change.get("allows"))
@@ -614,13 +670,23 @@ class Journey(unittest.TestCase):
         backup = self.call("status")["backup"]
         password = self.done("show_backup_password", "I will save it offline.")["told"]["text"]
         self.done("kept_backup_password", "I saved it.")
-        self.assertTrue(self.call("recovery_kit")["password_retention_confirmed"])
+        inventory = self.call("recovery_kit")
+        self.assertTrue(inventory["password_retention_confirmed"])
+        self.assertTrue(inventory["simulated"])
+        self.assertIsNone(inventory["restore_formats"])
+        self.assertIn("restore_isolated", inventory["portable_recovery"]["replace"])
+        self.assertIn("confirm_check", inventory["portable_recovery"]["reconnect"])
+        self.assertNotIn(password, json.dumps(inventory))
         request = self.propose("export_kit", "Save our recovery instructions privately.")
         self.assertEqual(request["state"], "waiting")
         self.assertFalse(request.get("allows"))
         text = self.home.api({"op": "approve", "id": request["id"]})["told"]["text"]
         self.assertIn(app, text)
         self.assertIn(backup["to"], text)
+        self.assertIn("ext4", text)
+        self.assertIn("volume_tar", text)
+        self.assertIn("disk quota", text)
+        self.assertIn("Simulation only", text)
         self.assertNotIn(password, text)
         self.assertNotIn("told", self.call("change", id=request["id"]))
         self.home.stop()
@@ -632,6 +698,7 @@ class Journey(unittest.TestCase):
         self.assertEqual(self.call("wait", id=restore["id"])["state"], "done")
         kit = self.call("recovery_kit")["apps"][app]
         self.assertTrue(kit["isolated"])
+        self.assertEqual(kit["requested_disk_mib"], inventory["apps"][app]["requested_disk_mib"])
         self.assertFalse(kit["restored_data_confirmed"])
         self.assertNotIn("outbound", self.app(app)["file"])
         self.call("preview", do="backup", fails=True)

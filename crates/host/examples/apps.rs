@@ -549,7 +549,7 @@ fn miniflux() -> Result {
     add("after");
     check(has("after"), "it changes")?;
     on.host.stop("miniflux")?;
-    on.host.restore("miniflux", "one")?;
+    on.host.restore(&launch.manifest, "one")?;
     on.start(&launch)?;
     on.healthy(&launch).inspect_err(|_| on.show("miniflux"))?;
     check(

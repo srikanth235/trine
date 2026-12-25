@@ -1,0 +1,60 @@
+"""Restore between two fresh, disposable Trine instances via paired MCP.
+
+The packaged KVM server listens on 7485. The standalone container server
+listens on 7486, with its data directory passed as TRINE_DATA_DIR. Only
+the source has backup.to configured. Both can read that test repository.
+"""
+import argparse
+import os
+
+import standalone as trial
+
+
+def select(runtime, data):
+    trial.port = 7485 if runtime == "kvm" else 7486
+    if runtime == "kvm":
+        for key in ("TRINE_DATA_DIR", "TRINE_ISOLATION", "TRINE_STANDALONE"):
+            os.environ.pop(key, None)
+    else:
+        os.environ.update(TRINE_DATA_DIR=data, TRINE_ISOLATION=runtime, TRINE_STANDALONE="1")
+    state = trial.set_up()
+    print("Using", state["runtime"], state["copy_format"], flush=True)
+    assert state["runtime"] == runtime and not state["simulated"]
+    assert state["disk_limit_enforced"]
+    assert set(state["restore_formats"]) == {"ext4", "volume_tar"}
+
+
+def exercise(source, destination):
+    assert (source == "kvm") != (destination == "kvm")
+    data = os.environ["TRINE_DATA_DIR"]
+    app = "miniflux"
+    marker = f"Restored from {source} to {destination}"
+    select(source, data)
+    trial.install()
+    try:
+        trial.categories(marker)
+        if source != "kvm":
+            trial.disk_probe(512)
+        trial.change("backup")
+        repo = trial.mcp("status")["backup"]["to"]
+        password = trial.change("show_backup_password")["told"]["text"]
+    finally:
+        trial.change("stop", app=app)
+
+    select(destination, data)
+    result = trial.change("restore_isolated", to=repo, backup_password=password)
+    assert any("Converted" in step["text"] for step in result["steps"])
+    kit = trial.mcp("recovery_kit")["apps"][app]
+    assert kit["isolated"] and not kit["restored_data_confirmed"]
+    if destination != "kvm":
+        trial.disk_probe(512)
+    assert marker in {c["title"] for c in trial.categories()}
+    print(f"Verified {source} -> {destination} with Miniflux and PostgreSQL in isolation.", flush=True)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    for label in ("source", "destination"):
+        parser.add_argument(label, choices=("kvm", "docker", "podman"))
+    args = parser.parse_args()
+    exercise(args.source, args.destination)

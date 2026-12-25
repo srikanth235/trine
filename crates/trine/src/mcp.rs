@@ -41,6 +41,7 @@ Read `guide` with topic index for operator and app guides, overview for the work
 Use guide(topic=protection) for traffic, containment and image checks. Read protection() to verify policies. A traffic alert alone cannot confirm a DDoS. \
 Read guide(topic=gateway) and inspect gateway(app) for WAF, login and IP limits, API rules, bot checks, MFA, reputation, countries, automatic mitigation, HTTPS and caching. \
 Read guide(topic=operations) before setting objectives, scheduling recurring work, verifying a recovery kit, restoring in isolation, configuring alerts or handling lost devices. \
+Use readiness for disk quotas and portable restore support. To grow a quota, edit only disk in the installed file, preview the full file and use apply. Never shrink. \
 Check backup inclusion with recovery. Only propose restore_drill when the owner asks to read back the data. \
 For a health check, report problems and suggest repairs. Wait for a request to make changes. \
 If the app already recovered and fresh logs confirm it, report that and stop. Do not restart a healthy app to test it. \

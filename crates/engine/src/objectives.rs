@@ -285,7 +285,7 @@ impl Engine {
         let mut result = serde_json::Map::new();
         for (name, app) in self.store.apps().map_err(internal)? {
             if !app.removed && selected.is_none_or(|s| s == name) {
-                result.insert(name, self.evidence(&app)?.0);
+                result.insert(name, self.with_storage(&app, self.evidence(&app)?.0));
             }
         }
         Ok(

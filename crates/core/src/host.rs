@@ -36,7 +36,7 @@ pub trait Host: Send + Sync + 'static {
     fn copy(&self, app: &str, id: &str) -> Result;
     /// Replaces the disk of a stopped app by a copy. The copy stays. Makes the disk if there is
     /// none.
-    fn restore(&self, app: &str, id: &str) -> Result;
+    fn restore(&self, manifest: &Manifest, id: &str) -> Result;
     /// Whether this copy is still here.
     fn has_copy(&self, app: &str, id: &str) -> bool;
     fn delete_copy(&self, app: &str, id: &str) -> Result;
@@ -59,8 +59,15 @@ pub trait Host: Send + Sync + 'static {
     fn backups(&self, to: &Repository) -> Result<Vec<Snapshot>>;
     /// The record that was stored with a backup.
     fn backup_record(&self, to: &Repository, id: &str) -> Result<String>;
-    /// Makes the disk in a backup into the app's copy `copy`. The app needn't have a disk yet.
-    fn fetch_back(&self, to: &Repository, id: &str, app: &str, copy: &str) -> Result;
+    /// Fetches into an isolated copy, converting kept folders to the host format if needed.
+    /// Returns true when a format conversion took place. Never modifies the repository.
+    fn fetch_back(
+        &self,
+        to: &Repository,
+        id: &str,
+        manifest: &Manifest,
+        copy: &str,
+    ) -> Result<bool>;
     /// Keeps 7 daily, 4 weekly and 6 monthly backups of each of these apps, and `None` the box's own
     /// record. Those of other apps stay as they are.
     fn prune_backups(&self, to: &Repository, apps: &[Option<String>]) -> Result;

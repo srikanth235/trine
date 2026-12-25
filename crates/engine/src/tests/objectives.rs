@@ -278,3 +278,102 @@ fn a_missing_old_or_removed_repository_copy_cannot_satisfy_a_recovery_goal() {
     assert!(missing["last_successful_drill"].is_null());
     assert_eq!(missing["issues"].as_array().unwrap().len(), 2);
 }
+
+#[test]
+fn quota_and_live_use_are_distinct_even_without_an_objective() {
+    let h = configured(false);
+    let report = |request| {
+        let Reply::Report { data } = h.agent(request) else {
+            panic!("Expected a report")
+        };
+        data
+    };
+    let summary = h.app("notes").app;
+    let usage = summary.disk.expect("simulation has a sample");
+    assert_eq!(summary.requested_disk_mib, Some(1024));
+    let mut legacy = json!(summary);
+    legacy.as_object_mut().unwrap().remove("requested_disk_mib");
+    assert!(
+        serde_json::from_value::<trine_core::api::App>(legacy)
+            .unwrap()
+            .requested_disk_mib
+            .is_none()
+    );
+    let ready = report(Request::Readiness);
+    assert_eq!(ready["simulated"], true);
+    assert_eq!(ready["requested_disk_mib"], 1024);
+    assert_eq!(
+        ready["virtual_disk_limits_mib"],
+        ready["requested_disk_mib"]
+    );
+    assert!(ready["disk_limit_enforced"].is_null());
+    assert!(ready["restore_formats"].is_null());
+    assert_eq!(observed(&h)["state"], "unset");
+    let details = [
+        ready["apps"]["notes"].clone(),
+        observed(&h),
+        report(Request::Monitoring {
+            app: Some("notes".into()),
+            before: None,
+        })["live"]["apps"]["notes"]
+            .clone(),
+        report(Request::Recovery { app: None })["apps"][0].clone(),
+        report(Request::UpdatePlan { app: None })["apps"][0].clone(),
+        report(Request::VerifyApp {
+            app: "notes".into(),
+        }),
+        report(Request::SecurityReview {
+            app: "notes".into(),
+        }),
+    ];
+    for row in details {
+        assert_eq!(row["disk"], json!(usage));
+        assert_eq!(row["requested_disk_mib"], 1024);
+        assert_eq!(row["free_disk_mib"], usage.total_mib - usage.used_mib);
+    }
+    h.owner_does(Action::Stop {
+        app: "notes".into(),
+    });
+    for row in [
+        observed(&h),
+        report(Request::RecoveryKit)["apps"]["notes"].clone(),
+    ] {
+        assert_eq!(row["requested_disk_mib"], 1024);
+        assert_eq!(row.get("disk"), Some(&Value::Null));
+        assert_eq!(row.get("free_disk_mib"), Some(&Value::Null));
+    }
+}
+
+#[test]
+fn a_saved_disk_size_is_independent_of_later_growth_and_the_drill_needs_consent() {
+    let h = configured(true);
+    assert_eq!(h.owner_does(Action::Backup).state, State::Done);
+    let growth = h.owner_does(apply(&NOTES.replace("1G", "2G")));
+    assert_eq!(growth.state, State::Done);
+    let kit = h.engine.recovery_kit().unwrap();
+    assert_eq!(kit["simulated"], true);
+    assert!(kit["restore_formats"].is_null());
+    let entry = &kit["apps"]["notes"];
+    assert_eq!(entry["requested_disk_mib"], 2048);
+    assert_eq!(entry["latest_copy_requested_disk_mib"], 1024);
+    assert!(entry["last_successful_drill"].is_null());
+    assert_eq!(observed(&h)["requested_disk_mib"], 2048);
+    let Reply::Report { data } = h.agent(Request::Recovery {
+        app: Some("notes".into()),
+    }) else {
+        panic!()
+    };
+    let saved = &data["newest_first"][0];
+    assert_eq!(saved["requested_disk_mib"], 1024);
+    assert_eq!(saved["copy"], entry["latest_repository_copy_id"]);
+    let drill = h.agent_does(Action::RestoreDrill {
+        app: "notes".into(),
+        copy: saved["copy"].as_str().unwrap().into(),
+    });
+    assert_eq!(drill.state, State::Waiting);
+    assert!(drill.allows.is_none());
+    assert_eq!(h.approve(drill.id, &[]).state, State::Done);
+    assert_eq!(h.app("notes").app.revision, growth.id);
+    assert!(h.engine.recovery_kit().unwrap()["apps"]["notes"]["last_successful_drill"].is_number());
+    assert_eq!(h.app("notes").app.requested_disk_mib, Some(2048));
+}

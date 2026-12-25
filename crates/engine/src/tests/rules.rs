@@ -72,6 +72,24 @@ fn an_app_that_doesnt_fit_stops_nothing() {
     assert_eq!(started(&home), 1);
 }
 #[test]
+fn shrinking_is_rejected_and_undo_preserves_capacity() {
+    let home = Home::new();
+    home.owner_does(apply(NOTES));
+    let changed = swap(&swap(NOTES, "1G", "2G"), ":1.0", ":1.1");
+    let growth = home.agent_does(apply(&changed));
+    assert_eq!(growth.state, State::Done);
+    let (code, why) = error(home.agent(Request::Preview {
+        action: apply(NOTES),
+    }));
+    assert_eq!(code, Code::Invalid);
+    assert!(why.contains("only grow"));
+    assert_eq!(home.agent_undoes(growth.id).state, State::Done);
+    let now = home.app("notes");
+    assert_eq!(now.app.version, "1.0");
+    assert_eq!(now.manifest.disk.mib, 2048);
+    assert!(now.file.contains("2G"));
+}
+#[test]
 fn an_approval_is_for_what_the_owner_saw() {
     let home = Home::new();
     home.agent_does(apply(NOTES));
@@ -464,8 +482,12 @@ impl Host for Buggy {
     fn copy(&self, app: &str, id: &str) -> trine_core::host::Result {
         self.0.copy(app, id)
     }
-    fn restore(&self, app: &str, id: &str) -> trine_core::host::Result {
-        self.0.restore(app, id)
+    fn restore(
+        &self,
+        manifest: &trine_core::manifest::Manifest,
+        id: &str,
+    ) -> trine_core::host::Result {
+        self.0.restore(manifest, id)
     }
     fn has_copy(&self, app: &str, id: &str) -> bool {
         self.0.has_copy(app, id)
@@ -498,10 +520,10 @@ impl Host for Buggy {
         &self,
         to: &Repository,
         id: &str,
-        app: &str,
+        manifest: &trine_core::manifest::Manifest,
         copy: &str,
-    ) -> trine_core::host::Result {
-        self.0.fetch_back(to, id, app, copy)
+    ) -> trine_core::host::Result<bool> {
+        self.0.fetch_back(to, id, manifest, copy)
     }
     fn prune_backups(&self, to: &Repository, apps: &[Option<String>]) -> trine_core::host::Result {
         self.0.prune_backups(to, apps)

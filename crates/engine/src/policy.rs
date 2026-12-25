@@ -103,7 +103,17 @@ pub fn plan(
     }
     let mut data = None;
     let mut target = match (action, manifest) {
-        (Action::Apply { file }, Some(manifest)) => applied(world, current, manifest, file.clone()),
+        (Action::Apply { file }, Some(manifest)) => {
+            if let Some(previous) = current
+                && manifest.disk < previous.manifest.disk
+            {
+                return invalid(format!(
+                    "Disks only grow. Keep disk at {} or larger to protect existing data.",
+                    previous.manifest.disk
+                ));
+            }
+            applied(world, current, manifest, file.clone())
+        }
         _ => {
             let Some(current) = current else {
                 return no_app(&name);
@@ -198,7 +208,7 @@ pub fn plan_undo(world: &World, past: &Past, by: &Actor) -> Result<Plan> {
     let Some(current) = world.apps.get(&past.app) else {
         return invalid("The app was erased, so this can't be undone.");
     };
-    let target = match &past.before {
+    let mut target = match &past.before {
         Some(before) => before.clone(),
         // The app didn't exist. Its data is kept, so that this can be undone too.
         None => App {
@@ -207,6 +217,12 @@ pub fn plan_undo(world: &World, past: &Past, by: &Actor) -> Result<Plan> {
             ..current.clone()
         },
     };
+    // Undo can roll back the app or its data. Keep capacity that the app
+    // may already have used since its disk was enlarged.
+    if target.manifest.disk < current.manifest.disk {
+        target.manifest.disk = current.manifest.disk;
+        target.file = target.manifest.to_toml();
+    }
     names_are_free(world, &past.app, &target)?;
     let app = past.app.clone();
     let data = past.data_back.then(|| copy_id(past.id));
@@ -850,8 +866,6 @@ fn effects(world: &World, action: &Action, current: Option<&App>, target: &App) 
     }
     if new.disk > old.disk {
         out.push(format!("Grows its disk from {} to {}.", old.disk, new.disk));
-    } else if new.disk < old.disk {
-        out.push("Its disk stays as big as it is. Disks only grow.".into());
     }
     out.extend(reach_changes(world, Some(current), target));
     for (secret, held) in &current.secrets {

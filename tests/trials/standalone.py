@@ -2,6 +2,8 @@
 
 import argparse
 import base64
+import errno
+import hashlib
 import http.client
 import json
 import os
@@ -51,16 +53,20 @@ def mcp(tool, **args):
     return reply["structuredContent"]
 
 
-def change(action, **args):
+def change(action, *, backup_password=None, **args):
     reason = "Standalone integration test."
-    if action in ("pair", "show_secret"):
+    if action in ("pair", "show_secret", "show_backup_password"):
         x = api("propose", action=dict(do=action, **args), reason=reason)
     else:
         mcp("preview", do=action, **args)
         x = mcp(action, why=reason, **args)
         assert x["by"]["is"] == "agent"
     if x["state"] == "waiting":
-        x = api("approve", id=x["id"], secrets={})
+        answers = {}
+        if backup_password is not None:
+            key, = x["preview"]["asks"]
+            answers[key] = backup_password
+        x = api("approve", id=x["id"], secrets=answers)
     deadline = time.monotonic() + 360
     while x["state"] == "running" and time.monotonic() < deadline:
         time.sleep(1)
@@ -73,18 +79,63 @@ def change(action, **args):
     return x
 
 
+def categories(add=None):
+    password = change("show_secret", app="miniflux", secret="admin")["told"]["text"]
+    auth = "Basic " + base64.b64encode(("admin:" + password).encode()).decode()
+    return request("/v1/categories", "POST" if add else "GET",
+                   {"title": add} if add else None, auth, "miniflux.")
+
+
+def disk_probe(mib):
+    data = Path(os.environ["TRINE_DATA_DIR"]) / "apps/miniflux/data"
+    assert data.is_mount(), "Expected a dedicated mounted filesystem"
+    info = os.statvfs(data)
+    assert (mib * 0.8) < (info.f_blocks * info.f_frsize / 2**20) <= mib
+    # Ask the filesystem for more than the entire quota without writing zeros
+    # or allowing any partial file to survive the test.
+    with tempfile.TemporaryFile(dir=data) as probe:
+        try:
+            os.posix_fallocate(probe.fileno(), 0, (mib + 1) << 20)
+        except OSError as exc:
+            assert exc.errno == errno.ENOSPC
+        else:
+            raise AssertionError("The filesystem allowed a write beyond the disk limit")
+    state = mcp("readiness")
+    assert state["apps"]["miniflux"]["requested_disk_mib"] == mib
+    # Check the actual service sees the same block count as the host mount.
+    fingerprint = hashlib.sha256(os.fsencode(os.environ["TRINE_DATA_DIR"])).hexdigest()[:16]
+    db = f"trine-{fingerprint}.miniflux.db"
+    rows = subprocess.check_output([state["runtime"], "exec", db, "df", "-Pk", "/var/lib/postgresql"],
+                                   text=True, timeout=15)
+    assert int(rows.splitlines()[-1].split()[1]) == info.f_blocks * info.f_frsize // 1024
+    print(f"Verified {mib} MiB limit inside PostgreSQL and ENOSPC on its filesystem.", flush=True)
+
+
+def install():
+    file = mcp("catalog", name="miniflux")["file"].replace('disk = "4G"', 'disk = "512M"')
+    change("apply", file=file)
+    return file
+
+
 def apps():
     name = "miniflux"
-    change("apply", file=mcp("catalog", name=name)["file"])
+    # Model an upgrade from the original unbounded kept-folder layout.
+    marker = Path(os.environ["TRINE_DATA_DIR"]) / "apps/miniflux/data/db/var/lib/postgresql/.legacy"
+    marker.parent.mkdir(parents=True, mode=0o700)
+    marker.write_text("older data")
+    file = install()
     try:
-        password = change("show_secret", app=name, secret="admin")["told"]["text"]
-        auth = "Basic " + base64.b64encode(("admin:" + password).encode()).decode()
-
-        def categories(add=None):
-            return request("/v1/categories", "POST" if add else "GET",
-                           {"title": add} if add else None, auth, "miniflux.")
-
+        assert marker.read_text() == "older data"
         categories("Family records")
+        disk_probe(512)
+        change("apply", file=file.replace('disk = "512M"', 'disk = "768M"'))
+        disk_probe(768)
+        try:
+            mcp("preview", do="apply", file=file)
+        except RuntimeError as error:
+            assert "only grow" in str(error)
+        else:
+            raise AssertionError("Preview accepted shrinking a live disk")
         change("restart", app=name)
         assert "Family records" in {c["title"] for c in categories()}
         if backup:
@@ -96,15 +147,19 @@ def apps():
             change("restore", app=name, copy=copy)
             titles = {c["title"] for c in categories()}
             assert "Family records" in titles and "After copy" not in titles
-        print("Verified PostgreSQL data through the Miniflux API.", flush=True)
+        assert marker.read_text() == "older data"
+        print("Verified legacy data and PostgreSQL records through upgrade and restart.", flush=True)
     finally:
         change("stop", app=name)
+    assert not (Path(os.environ["TRINE_DATA_DIR"]) / "apps/miniflux/data").is_mount()
 
 
-def verify(child, data, with_apps):
+def set_up(child=None):
     global session, agent_key
+    # A replacement host must never receive the previous owner or device token.
+    session = agent_key = ""
     for _ in range(100):
-        if child.poll() is not None:
+        if child is not None and child.poll() is not None:
             raise RuntimeError("Supervisor exited")
         try:
             code = subprocess.check_output([trine, "setup-code"], text=True,
@@ -133,10 +188,16 @@ def verify(child, data, with_apps):
             if attempt == 2:
                 raise
             time.sleep(3)
+    return ready
+
+
+def verify(child, data, with_apps):
+    ready = set_up(child)
     assert not ready["simulated"] and not ready["systemd"]
     print("MCP reports", ready["runtime"], ready["copy_format"], flush=True)
     if with_apps:
-        assert ready["shared_host_kernel"] and not ready["disk_limit_enforced"]
+        assert ready["shared_host_kernel"] and ready["disk_limit_enforced"] and ready["quota_ready"]
+        assert set(ready["restore_formats"]) == {"ext4", "volume_tar"}
         if os.environ["TRINE_ISOLATION"] != "auto":
             assert ready["runtime"] == os.environ["TRINE_ISOLATION"]
         apps()

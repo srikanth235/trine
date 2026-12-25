@@ -563,6 +563,8 @@ fn what_goes_wrong_is_put_right() {
 
     home.fault("notes", Fault::OutOfMemory);
     home.wait_for("notes", Health::Down);
-    let more = home.agent_does(apply(&swap(NOTES, "256M", "512M")));
+    let installed = home.app("notes");
+    assert_eq!(installed.manifest.disk.mib, 2048);
+    let more = home.agent_does(apply(&swap(&installed.file, "256M", "512M")));
     assert_eq!(more.state, State::Done, "{more:#?}");
 }

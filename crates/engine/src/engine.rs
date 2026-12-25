@@ -516,10 +516,14 @@ impl Engine {
                 total_mib: v.memory_total_kib / 1024,
                 used_mib: v.memory_total_kib.saturating_sub(v.memory_available_kib) / 1024,
             }),
-            disk: vitals.as_ref().map(|v| api::Usage {
-                total_mib: v.disk_total_mib,
-                used_mib: v.disk_total_mib.saturating_sub(v.disk_free_mib),
-            }),
+            requested_disk_mib: Some(manifest.disk.mib),
+            disk: vitals
+                .as_ref()
+                .filter(|v| v.disk_total_mib > 0)
+                .map(|v| api::Usage {
+                    total_mib: v.disk_total_mib,
+                    used_mib: v.disk_total_mib.saturating_sub(v.disk_free_mib),
+                }),
             change,
         }
     }

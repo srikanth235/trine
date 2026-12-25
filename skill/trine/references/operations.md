@@ -8,12 +8,17 @@ Read `objectives` for the installed `app`. Use `objective` with that `app` and c
 
 Set `backup_hours` (1–8760) and `drill_days` (1–365) to require recent repository evidence. Zero or omission disables that check. `repairs` is a comma-separated subset of `restart,update,drill`. Omission permits no scheduled app work. Listing a task never grants or schedules it. Investigate `attention` and missing evidence before promising safety.
 
+## Manage app storage
+
+Read `readiness` and `monitoring`. Compare `requested_disk_mib` with measured `disk.used_mib`, `disk.total_mib` and host free space. A stopped app still has a configured quota. For requested growth follow `guide` topic `readiness`. Increase only `disk` in the complete installed file. Preview with `file` alone, then use `apply` with the same text and current `expected_revision`. Shrinking is unsupported. Verify the change and observed capacity.
+
 ## Restore to a replacement
 
 1. Inspect `recovery` and `recovery_kit`. Propose `export_kit` for the owner to save privately offline. Keep an independent encrypted repository and its password separately. A successful `restore_drill` checks stored bytes only.
-2. Disconnect the old host. Install Trine on a clean replacement with loopback HTTP, no public forwarding and access to a copy of the repository. Pair a trusted device. Request `restore_isolated` with `to` set to the repository. The owner supplies the password privately. Avoid `restore_box` when isolation is needed.
-3. Inspect `recovery_kit`, `app` and logs. Apps have no outbound network or links to other apps. Rebuild gateway rules, identities, objectives and grants. Ask the owner to open a known original record privately. Never confirm success from health alone.
-4. Only after that check, propose `confirm_check` with `app`, current `revision` and `check="restored_data"`. Confirm the old worker cannot send mail or repeat jobs. Review `reconnect` with that app and revision, providers first. Confirm the intended network, user access, data and a fresh backup.
+2. Read `guide` topic `recovery`. Check `readiness` on the destination for architecture, storage capacity, quota support and `restore_formats`. Trine converts ext4 VM copies and volume_tar container archives on repository fetch. Obtain the owner's agreement before moving to a shared host kernel.
+3. Disconnect the old host. Install Trine on a clean replacement with loopback HTTP, no public forwarding and access to a copy of the repository. Pair a trusted device. Request `restore_isolated` with `to` set to the repository. The owner supplies the password privately. Avoid `restore_box` when isolation is needed.
+4. Inspect `recovery_kit`, `app` and logs. Apps have no outbound network or links to other apps. Rebuild gateway rules, identities, objectives and grants. Ask the owner to open a known original record privately. Never confirm success from health alone.
+5. Only after that check, propose `confirm_check` with `app`, current `revision` and `check="restored_data"`. Confirm the old worker cannot send mail or repeat jobs. Review `reconnect` with that app and revision, providers first. Confirm the intended network, user access, data and a fresh backup.
 
 ## Work while agents are offline
 

@@ -48,6 +48,16 @@ pub fn before(paths: &Paths) -> (Vec<Check>, bool) {
             checks.push(isolation(kind));
             checks.push(tools(kind, find));
             if let IsolationKind::Container(runtime) = kind {
+                checks.push(match trine_host::quota_ready() {
+                    Ok(()) => good(
+                        "storage",
+                        "Per-app ext4 storage tools and loop device access are available.",
+                    ),
+                    Err(e) if unsafe { libc::geteuid() } != 0 => {
+                        warn("storage", format!("{e} Check with sudo trine doctor."))
+                    }
+                    Err(e) => bad("storage", e),
+                });
                 if !find("ip") {
                     checks.push(warn(
                         "tools",

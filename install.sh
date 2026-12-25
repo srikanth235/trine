@@ -164,7 +164,7 @@ Raspberry Pi OS (64-bit)."
     if [ -f /etc/trine/standalone-runtime ] && [ "$runtime" != "$(cat /etc/trine/standalone-runtime)" ]; then
         die "Keep the installed runtime. A different daemon cannot stop the existing app processes."
     fi
-    echo "Apps will use $runtime and share the host kernel. Kept folders use free space on the host."
+    echo "Apps will use $runtime and share the host kernel. Each app gets a disk limit for its kept folders."
     if [ "$runtime" = podman ] && ! command -v podman >/dev/null; then
         if command -v apt-get >/dev/null; then
             apt-get update -q || :
@@ -174,7 +174,14 @@ Raspberry Pi OS (64-bit)."
         fi
     fi
     "$runtime" info >/dev/null || die "Start a working local $runtime runtime for root before installing Trine."
-    command -v nsenter >/dev/null || die "Install util-linux for nsenter."
+    for tool in nsenter losetup mount umount mkfs.ext4 resize2fs e2fsck; do
+        command -v "$tool" >/dev/null || die "Missing $tool. Install util-linux, mount and e2fsprogs for container disk limits."
+    done
+    if [ ! -c /dev/loop-control ] && command -v modprobe >/dev/null; then
+        modprobe loop || :
+    fi
+    losetup --find >/dev/null || die "Trine needs a free Linux loop device to enforce app disk limits. Check /dev/loop-control."
+
 }
 case $(uname -s) in
     Darwin) check_mac ;;

@@ -14,5 +14,7 @@ libc.workspace = true
 ureq = { workspace = true, features = ["platform-verifier"] }
 sha2 = "0.11"
 tar = { version = "0.4.45", default-features = false }
+tempfile = "3"
+ext4-view = { version = "1", features = ["std"] }
 flate2 = "1.1"
 zstd = { version = "0.14", default-features = false }

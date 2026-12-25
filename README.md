@@ -72,7 +72,9 @@ You need one of these:
   newer, or a current Fedora. Many rented servers have no virtualisation.
 - **A Linux box with Podman or Docker**, including a cloud VM without nested virtualisation.
   The [standalone server](docs/containers.md) runs with or without systemd. Containers share
-  the host kernel and disk space. Linux microVMs require the packaged systemd services.
+  the host kernel. Each app gets one hard limit for its persistent folders. Trine can restore
+  encrypted backups between VM and container hosts. Linux microVMs require the packaged
+  systemd services.
 - **A Raspberry Pi 4 or newer** with a 64-bit system: Raspberry Pi OS (64-bit), Debian or Ubuntu. Give it
   4 GB of memory or more for the bigger apps, and an SSD: apps write all the time, which wears SD cards
   out. So far this has only been tried on emulated ones.

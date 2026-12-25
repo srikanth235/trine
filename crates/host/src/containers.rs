@@ -278,8 +278,8 @@ pub fn plan(launch: &Launch, volumes: &Volumes, runtime: Runtime) -> Result<Plan
     Ok(plan)
 }
 
-// The runtime's -v syntax uses colons to delimit the destination and
-// options. Also check saved plans before forming any host-side file path.
+// File mounts use colon-delimited -v and kept folders use comma-delimited
+// --mount. Check saved plans before forming any host-side file path.
 fn validate_mounts(plan: &Plan) -> Result {
     let valid = |name: &str| {
         name.strip_prefix('/').is_some_and(|relative| {
@@ -293,7 +293,11 @@ fn validate_mounts(plan: &Plan) -> Result {
     };
     for service in &plan.services {
         crate::named(&service.name)?;
-        if !service.data.iter().all(|path| valid(path)) {
+        if !service
+            .data
+            .iter()
+            .all(|path| valid(path) && !path.contains(','))
+        {
             return Err(format!(
                 "Invalid container data mount for {}.",
                 service.name
@@ -521,7 +525,15 @@ fn service_args(
     }
     for path in &service.data {
         let host = volumes.mount(&plan.app, &service.name, path);
-        args.extend(["-v".into(), format!("{}:{path}", host.display())]);
+        // A missing source in the daemon's mount namespace must fail, never
+        // create a new unbounded directory on the daemon's root filesystem.
+        if host.as_os_str().as_encoded_bytes().contains(&b',') {
+            return Err("A container storage path cannot contain a comma.".into());
+        }
+        args.extend([
+            "--mount".into(),
+            format!("type=bind,source={},target={path}", host.display()),
+        ]);
     }
     for written in plan
         .files
@@ -681,30 +693,8 @@ fn memory_used_kib(runtime: Runtime, names: &[String]) -> Option<u64> {
         .map(|bytes| bytes / 1024)
         .reduce(u64::saturating_add)
 }
-fn dir_bytes(path: &Path) -> u64 {
-    let mut total = 0u64;
-    let mut pending = vec![path.to_owned()];
-    while let Some(path) = pending.pop() {
-        let Ok(entries) = fs::read_dir(path) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            // Data may contain symlinks back to parents or outside the app.
-            let Ok(meta) = entry.metadata() else {
-                continue;
-            };
-            if meta.is_dir() {
-                pending.push(entry.path());
-            }
-            if meta.is_file() {
-                total = total.saturating_add(meta.len());
-            }
-        }
-    }
-    total
-}
-// Keep the control socket responsive even when a service is starting,
-// the runtime is busy, or walking the data volume takes a long time.
+// Ask the kernel about the actual volume, including filesystem overhead and
+// space still held by open files after an unlink. Never walk an app's data.
 fn report(paths: &Paths, plan: &Plan) -> Result<Arc<Mutex<Vitals>>> {
     let memory_total_kib = u64::from(plan.memory_mib) * 1024;
     let disk_total_mib = u64::from(plan.disk_mib);
@@ -725,16 +715,24 @@ fn report(paths: &Paths, plan: &Plan) -> Result<Arc<Mutex<Vitals>>> {
         disk_total_mib,
         disk_free_mib: disk_total_mib,
     }));
+    let data = Volumes::new(&paths.state)?.data(&plan.app);
     let observer = Arc::downgrade(&status);
     container_net::control(paths, &plan.app, move || {
-        observer
+        let mut vitals = observer
             .upgrade()
             .and_then(|s| s.lock().ok().map(|v| v.clone()))
-            .unwrap_or_default()
+            .unwrap_or_default();
+        if let Ok(usage) = crate::room(&data) {
+            vitals.disk_total_mib = usage.total_mib;
+            vitals.disk_free_mib = usage.total_mib.saturating_sub(usage.used_mib);
+        } else {
+            vitals.disk_free_mib = 0;
+        }
+        vitals
     })?;
     Ok(status)
 }
-fn sample_usage(scope: &Scope, plan: &Plan, data: PathBuf, status: &Arc<Mutex<Vitals>>) -> Result {
+fn sample_usage(scope: &Scope, plan: &Plan, status: &Arc<Mutex<Vitals>>) -> Result {
     let runtime = scope.runtime;
     let names = plan
         .services
@@ -747,15 +745,11 @@ fn sample_usage(scope: &Scope, plan: &Plan, data: PathBuf, status: &Arc<Mutex<Vi
         .spawn(move || {
             while observer.strong_count() > 0 {
                 let memory = memory_used_kib(runtime, &names);
-                let disk = dir_bytes(&data) >> 20;
                 if let Some(status) = observer.upgrade()
                     && let Ok(mut current) = status.lock()
+                    && let Some(used) = memory
                 {
-                    if let Some(used) = memory {
-                        current.memory_available_kib =
-                            current.memory_total_kib.saturating_sub(used);
-                    }
-                    current.disk_free_mib = current.disk_total_mib.saturating_sub(disk);
+                    current.memory_available_kib = current.memory_total_kib.saturating_sub(used);
                 }
                 thread::sleep(Duration::from_secs(15));
             }
@@ -927,7 +921,7 @@ fn serve(paths: &Paths, scope: &Scope, plan: Plan) -> Result {
             check(scope, service)?;
         }
         if !started {
-            sample_usage(scope, &plan, volumes.data(app), &status)?;
+            sample_usage(scope, &plan, &status)?;
             for service in &mut status
                 .lock()
                 .map_err(|_| "Cannot report app status.")?
@@ -972,7 +966,6 @@ pub fn keep(app: &str) -> Result {
 mod tests {
     use super::*;
     use std::os::unix::fs::MetadataExt;
-    use trine_core::manifest::Size;
 
     struct Place(Paths);
     impl Place {
@@ -982,7 +975,7 @@ mod tests {
             let paths = Paths::inside(&base);
             Volumes::new(&paths.state)
                 .unwrap()
-                .ensure("notes", Size { mib: 256 })
+                .fixture("notes")
                 .unwrap();
             Self(paths)
         }
@@ -1097,6 +1090,28 @@ mod tests {
     }
 
     #[test]
+    fn kept_directories_require_an_existing_source_in_the_runtime() {
+        let place = Place::new("bind");
+        let paths = &place.0;
+        let volumes = Volumes::new(&paths.state).unwrap();
+        for runtime in [Runtime::Docker, Runtime::Podman] {
+            let mut plan = sample(runtime);
+            plan.services[0].data = vec!["/var/lib/db".into()];
+            let scope = Scope::new(paths, "notes", runtime);
+            let files = settings(paths, "notes");
+            let args = service_args(&scope, &volumes, &plan, &plan.services[0], &files).unwrap();
+            let host = volumes.mount("notes", "db", "/var/lib/db");
+            let spec = format!("type=bind,source={},target=/var/lib/db", host.display());
+            assert!(
+                args.windows(2)
+                    .any(|pair| pair == ["--mount", spec.as_str()])
+            );
+            plan.services[0].data[0] = "/var/lib/db,ro".into();
+            assert!(validate_mounts(&plan).is_err());
+        }
+    }
+
+    #[test]
     fn invalid_saved_mounts_fail_before_any_file_is_written() {
         let place = Place::new("paths");
         let mut plan = sample(Runtime::Docker);
@@ -1137,7 +1152,7 @@ mod tests {
         std::os::unix::fs::symlink(&mount, mount.join("cycle")).unwrap();
         prepare_data(&volumes, "notes", "db", &data, "1002:1002").unwrap();
         assert_eq!(mount.metadata().unwrap().uid(), before);
-        assert_eq!(dir_bytes(&mount), 3);
+        assert!(mount.join("cycle").is_symlink());
     }
     #[cfg(target_os = "linux")]
     fn stop_during_stats() {

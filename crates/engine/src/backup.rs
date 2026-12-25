@@ -646,8 +646,13 @@ impl Engine {
         self.drop_copy(name, COPY);
         let brought = self
             .host
-            .fetch_back(to, &snapshot.id, name, COPY)
-            .and_then(|()| self.host.restore(name, COPY));
+            .fetch_back(to, &snapshot.id, &app.manifest, COPY)
+            .and_then(|converted| {
+                if converted {
+                    self.note(id, &format!("Converted {name}'s kept folders to the local storage format. The repository is unchanged."));
+                }
+                self.host.restore(&app.manifest, COPY)
+            });
         self.drop_copy(name, COPY);
         brought?;
         app.last = id;
