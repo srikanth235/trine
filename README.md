@@ -11,8 +11,9 @@ you can't lose.
 
 ## What it does
 
-- Each app runs in a small virtual machine of its own, described by one file, `app.toml`.
-- An app has no network card. It reaches only what its file lists.
+- Each app runs in a small virtual machine of its own, or as a container when the box can't make
+  virtual machines. One file, `app.toml`, describes it.
+- An app has no network of its own. It reaches only what its file lists.
 - Ask your agent to [protect a web app](docs/gateway.md) with HTTPS, two-factor sign-in,
   request filtering or automatic temporary limits. Check what the web service is enforcing
   and whether your latest backup has passed a restore drill.
@@ -64,6 +65,9 @@ You need one of these:
 
 - **An x86-64 machine with virtualisation** (`/dev/kvm`), running Debian 12 or newer, Ubuntu 22.04 or
   newer, or a current Fedora. Many rented servers have no virtualisation.
+- **A Linux box without `/dev/kvm`**, such as a cloud VM without nested virtualisation. Apps then
+  run as Podman or Docker containers. See [docs/containers.md](docs/containers.md). systemd is
+  optional: without it, `trine serve` keeps the server running.
 - **A Raspberry Pi 4 or newer** with a 64-bit system: Raspberry Pi OS (64-bit), Debian or Ubuntu. Give it
   4 GB of memory or more for the bigger apps, and an SSD: apps write all the time, which wears SD cards
   out. So far this has only been tried on emulated ones.

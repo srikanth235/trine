@@ -169,6 +169,32 @@ impl Images {
             .map_err(failed(&self.dir))?;
         Ok(stored.fetched)
     }
+    /// The image's settings, without packing its layers. Containers pull the layers themselves.
+    pub fn describe(&self, image: &Image, progress: &dyn Fn(&str)) -> Result<Fetched> {
+        let wanted = image.digest.as_ref().map(|d| d.to_ascii_lowercase());
+        if let Some(wanted) = &wanted {
+            let leads = fs::read_to_string(self.index(wanted)?);
+            let leads = leads.ok().filter(|l| registry::hex(l).is_ok());
+            if let Some(stored) = self.stored(leads.as_ref().unwrap_or(wanted))? {
+                return Ok(stored.fetched);
+            }
+        }
+        let mut source = Source::new(image);
+        let (digest, contents) = source.manifest(wanted.as_ref().unwrap_or(&image.tag))?;
+        if let Some(wanted) = wanted.filter(|w| *w != digest) {
+            let index = self.index(&wanted)?;
+            fs::write(&index, &digest).map_err(failed(&index))?;
+        }
+        if let Some(stored) = self.stored(&digest)? {
+            return Ok(stored.fetched);
+        }
+        progress(&format!("Reading {}:{}", image.source(), image.tag));
+        let stored = read(digest.clone(), &source.settings(&contents.config)?);
+        let path = self.file(&digest)?.with_extension("json");
+        let text = serde_json::to_vec(&stored).expect("plain data is always valid JSON");
+        fs::write(&path, text).map_err(failed(&path))?;
+        Ok(stored.fetched)
+    }
     pub fn keep(&self, digests: &[String]) -> Result {
         let keep: Vec<&str> = digests
             .iter()

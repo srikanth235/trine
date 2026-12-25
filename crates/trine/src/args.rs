@@ -171,6 +171,13 @@ It asks for your Trine password.",
             "Makes a new code for `set-up`, as root. Also for a forgotten password.",
             "",
         ),
+        command(
+            Part::Here,
+            "serve",
+            "[--data-dir FOLDER] [--run-dir FOLDER] [--stop]",
+            "Runs Trine without systemd, in the foreground.",
+            "Use this on a box that systemd doesn't run. `--data-dir` is where the database and apps are kept, `/var/lib/trine` unless said. `--stop` ends a daemon that is already running.",
+        ),
     ]
     .into_iter()
 }

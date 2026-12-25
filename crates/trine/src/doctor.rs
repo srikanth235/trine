@@ -191,12 +191,26 @@ fn disk(state: &Path) -> Check {
     }
 }
 fn files(paths: &Paths) -> Check {
-    let ours = ["trine-runner", "vmlinux", "initramfs", "restic"].iter();
+    let ours: &[&str] = if matches!(
+        trine_host::isolation(),
+        Ok(trine_host::IsolationKind::Container(_))
+    ) {
+        &["restic"]
+    } else {
+        &["trine-runner", "vmlinux", "initramfs", "restic"]
+    };
+    let ours = ours.iter();
     let missing: Vec<_> = ours
         .chain(system::BROUGHT)
         .map(|file| paths.programs.join(file))
         .chain([paths.pages.join("index.html")])
-        .filter(|file| !file.is_file())
+        .filter(|file| {
+            !file.is_file()
+                && !(file.file_name().is_some_and(|n| n == "restic")
+                    && std::env::var_os("PATH").is_some_and(|path| {
+                        std::env::split_paths(&path).any(|dir| dir.join("restic").is_file())
+                    }))
+        })
         .map(|file| file.display().to_string())
         .collect();
     if missing.is_empty() {

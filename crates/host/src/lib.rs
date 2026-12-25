@@ -1,13 +1,17 @@
-//! Runs apps as microVMs.
+//! Runs apps as microVMs, or as containers when the box has no virtualisation.
 //!
-//! What differs between systems is in `linux.rs` and `mac.rs`, and in `unit`, which keeps an app's VM
-//! running: with systemd (`unit.rs`), or with launchd and a keeper of our own (`launchd.rs`,
-//! `keeper.rs`). Both know the same places as [`Paths::default`], so apps only start on an installed
-//! box.
+//! What differs between systems is in `linux.rs` and `mac.rs`, and in `unit`, which keeps an app
+//! running: with systemd, with launchd and a keeper (`launchd.rs`, `keeper.rs`), or with a keeper
+//! alone on Linux without systemd. Both know the same places as [`Paths::default`].
 pub mod backup;
+mod container_net;
+mod containers;
 mod disks;
 mod images;
-#[cfg(any(target_os = "macos", test))]
+mod isolation;
+#[cfg(target_os = "linux")]
+mod keep_linux;
+#[cfg(any(target_os = "macos", target_os = "linux", test))]
 mod keeper;
 mod layers;
 mod machine;
@@ -25,10 +29,12 @@ mod system;
 mod unit;
 #[cfg(target_os = "linux")]
 mod unit;
+mod volumes;
 
 use backup::Restic;
 use disks::{Disks, failed, private};
 use images::Images;
+use isolation::Isolation;
 use std::{
     ffi::CString,
     fs,
@@ -48,7 +54,15 @@ use trine_core::{
     relay,
     vm::{Ask, CONTROL_SOCKET, Vitals, WEB_SOCKET},
 };
+use volumes::Volumes;
 
+pub use container_net::serve as container_net;
+pub use containers::keep as container;
+pub use isolation::{
+    Isolation as IsolationKind, Runtime, can_run as isolation_ready, choose as isolation,
+};
+#[cfg(target_os = "linux")]
+pub use keep_linux::keep;
 pub use outbound::{network_activity, proxy, proxy_with, public};
 pub use registry::{check_image, inspect_image};
 #[cfg(target_os = "macos")]
@@ -62,6 +76,8 @@ pub struct Machines {
     paths: Paths,
     images: Images,
     disks: Disks,
+    volumes: Volumes,
+    isolation: Isolation,
     /// Where restic keeps what it needs. On the disk of the copies, so that it can link them.
     backup: PathBuf,
 }
@@ -180,7 +196,11 @@ fn line(stream: &UnixStream) -> Option<String> {
 }
 impl Machines {
     pub fn new(paths: &Paths) -> Result<Self> {
-        private(&paths.state)?;
+        if std::env::var_os("TRINE_STANDALONE").is_some_and(|v| !v.is_empty()) {
+            fs::create_dir_all(&paths.state).map_err(failed(&paths.state))?;
+        } else {
+            private(&paths.state)?;
+        }
         for dir in ["web", "proxy"] {
             let dir = paths.run.join(dir);
             fs::create_dir_all(&dir).map_err(failed(&dir))?;
@@ -189,6 +209,12 @@ impl Machines {
         Ok(Self {
             images: Images::new(paths.state.join("images"))?,
             disks: Disks::new(&paths.state)?,
+            volumes: Volumes::new(&paths.state)?,
+            isolation: if cfg!(target_os = "macos") {
+                Isolation::Kvm
+            } else {
+                isolation::choose().unwrap_or(Isolation::Kvm)
+            },
             backup: paths.state.join("backup"),
             paths: paths.clone(),
         })
@@ -237,7 +263,14 @@ impl Host for Machines {
         })
     }
     fn fetch(&self, image: &Image, progress: &dyn Fn(&str)) -> Result<Fetched> {
-        self.images.fetch(image, progress)
+        match self.isolation {
+            Isolation::Kvm => self.images.fetch(image, progress),
+            Isolation::Container(runtime) => {
+                let fetched = self.images.describe(image, progress)?;
+                containers::pull(runtime, &image.source(), &fetched.digest, progress)?;
+                Ok(fetched)
+            }
+        }
     }
     fn keep_images(&self, keep: &[String]) -> Result {
         self.images.keep(keep)
@@ -247,6 +280,9 @@ impl Host for Machines {
         let app = launch.manifest.name.as_str();
         self.stopped(app)?;
         system::can_run()?;
+        if let Isolation::Container(runtime) = self.isolation {
+            return self.start_container(launch, runtime);
+        }
         let dial = outbound::socket(&self.paths, app);
         let (mut machine, list) = machine::plan(
             launch,
@@ -324,25 +360,42 @@ impl Host for Machines {
     fn copy(&self, app: &str, id: &str) -> Result {
         numbered(id)?;
         self.stopped(app)?;
-        self.disks.copy(app, id)
+        match self.isolation {
+            Isolation::Kvm => self.disks.copy(app, id),
+            Isolation::Container(_) => self.volumes.copy(app, id),
+        }
     }
     fn restore(&self, app: &str, id: &str) -> Result {
         numbered(id)?;
         self.stopped(app)?;
-        self.disks.restore(app, id)
+        match self.isolation {
+            Isolation::Kvm => self.disks.restore(app, id),
+            Isolation::Container(_) => self.volumes.restore(app, id),
+        }
     }
     fn has_copy(&self, app: &str, id: &str) -> bool {
-        named(app).is_ok() && numbered(id).is_ok() && self.disks.has_copy(app, id)
+        named(app).is_ok()
+            && numbered(id).is_ok()
+            && match self.isolation {
+                Isolation::Kvm => self.disks.has_copy(app, id),
+                Isolation::Container(_) => self.volumes.has_copy(app, id),
+            }
     }
     fn delete_copy(&self, app: &str, id: &str) -> Result {
         named(app)?;
         numbered(id)?;
-        self.disks.delete_copy(app, id)
+        match self.isolation {
+            Isolation::Kvm => self.disks.delete_copy(app, id),
+            Isolation::Container(_) => self.volumes.delete_copy(app, id),
+        }
     }
     fn erase(&self, app: &str) -> Result {
         self.stop(app)?;
         unit::forget(app);
-        self.disks.erase(app)
+        match self.isolation {
+            Isolation::Kvm => self.disks.erase(app),
+            Isolation::Container(_) => self.volumes.erase(app),
+        }
     }
 
     fn open_backup(&self, to: &Repository) -> Result {
@@ -359,7 +412,10 @@ impl Host for Machines {
             Some((app, id)) => {
                 named(app)?;
                 numbered(id)?;
-                Some(self.disks.copy_of(app, id))
+                Some(match self.isolation {
+                    Isolation::Kvm => self.disks.copy_of(app, id),
+                    Isolation::Container(_) => self.volumes.copy_of(app, id),
+                })
             }
             None => None,
         };
@@ -376,7 +432,11 @@ impl Host for Machines {
     fn fetch_back(&self, to: &Repository, id: &str, app: &str, copy: &str) -> Result {
         named(app)?;
         numbered(copy)?;
-        self.restic(to).fetch(id, &self.disks.new_copy(app, copy)?)
+        let dest = match self.isolation {
+            Isolation::Kvm => self.disks.new_copy(app, copy)?,
+            Isolation::Container(_) => self.volumes.new_copy(app, copy)?,
+        };
+        self.restic(to).fetch(id, &dest)
     }
     fn prune_backups(&self, to: &Repository, apps: &[Option<String>]) -> Result {
         self.restic(to).prune(apps)
@@ -394,6 +454,45 @@ impl Machines {
     }
     fn web_link(&self, app: &str) -> PathBuf {
         self.paths.web().join(format!("{app}.sock"))
+    }
+    fn start_container(&self, launch: &Launch, runtime: isolation::Runtime) -> Result {
+        let app = launch.manifest.name.as_str();
+        let dial = outbound::socket(&self.paths, app);
+        let mut plan = containers::plan(launch, &self.volumes, runtime)?;
+        self.volumes.ensure(app, launch.manifest.disk)?;
+        if plan.reach.is_empty() {
+            outbound::close(&self.paths, app)?;
+        } else {
+            let list = outbound::List {
+                reach: plan.reach.clone(),
+                uses: launch
+                    .uses
+                    .iter()
+                    .map(|(service, provided)| {
+                        (
+                            service.clone(),
+                            outbound::Place {
+                                app: provided.app.clone(),
+                                port: provided.port,
+                            },
+                        )
+                    })
+                    .collect(),
+            };
+            let proxy = user(system::PROXY).unwrap_or((0, 0));
+            outbound::open(&self.paths, app, &list, proxy)?;
+            plan.dial = Some(dial.display().to_string());
+        }
+        containers::save(&self.paths, &plan)?;
+        let link = self.web_link(app);
+        let _ = fs::remove_file(&link);
+        if launch.manifest.web.is_some() {
+            fs::create_dir_all(self.sockets(app).join("web"))
+                .map_err(failed(&self.sockets(app)))?;
+            symlink(self.sockets(app).join(trine_core::vm::WEB_SOCKET), &link)
+                .map_err(failed(&link))?;
+        }
+        unit::start(app, launch.manifest.memory.mib + OVERHEAD_MIB)
     }
 }
 #[cfg(test)]

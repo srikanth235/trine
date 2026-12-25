@@ -124,12 +124,19 @@ impl Store {
     pub fn open(paths: &Paths) -> Result<Self> {
         let state = &paths.state;
         let at = |e| format!("{}: {e}", state.display());
+        // A standalone daemon keeps the config in this folder, so the web user must walk it.
+        // The database itself stays 0600. Tests and systemd installs keep the folder private.
+        let mode = if std::env::var_os("TRINE_STANDALONE").is_some_and(|v| !v.is_empty()) {
+            0o755
+        } else {
+            0o700
+        };
         DirBuilder::new()
             .recursive(true)
-            .mode(0o700)
+            .mode(mode)
             .create(state)
             .map_err(at)?;
-        fs::set_permissions(state, Permissions::from_mode(0o700)).map_err(at)?;
+        fs::set_permissions(state, Permissions::from_mode(mode)).map_err(at)?;
         let file = state.join("trine.db");
         // SQLite gives its other files the same mode.
         OpenOptions::new()

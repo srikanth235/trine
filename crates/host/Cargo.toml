@@ -1,6 +1,6 @@
 [package]
 name = "trine-host"
-description = "Runs apps as microVMs under systemd"
+description = "Runs apps as microVMs or containers"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

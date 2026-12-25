@@ -109,37 +109,43 @@ put Raspberry Pi OS (64-bit) on it." ;;
     [ "$(getconf LONG_BIT)" = 64 ] ||
         die "This is a 32-bit system on a 64-bit machine. Trine needs the 64-bit one, such as
 Raspberry Pi OS (64-bit)."
-    [ -d /run/systemd/system ] ||
-        die "Trine needs a Linux system run by systemd. Containers, and WSL without systemd, won't do."
+    standalone=
+    if [ ! -d /run/systemd/system ]; then
+        standalone=yes
+    fi
     if command -v apt-get >/dev/null; then
         file=trine-$arch.deb
     elif command -v dnf >/dev/null; then
         file=trine-$machine.rpm
+    elif [ -n "$standalone" ]; then
+        file=trine-linux-$machine
     else
         die "Trine has packages for Debian 12+, Ubuntu 22.04+ and Fedora. This system has neither apt nor dnf."
     fi
-    systemd=$(systemctl --version | sed -n '1s/^systemd \([0-9]*\).*/\1/p')
-    [ "$systemd" -ge 249 ] ||
-        die "This system is too old. Trine needs Debian 12+, Ubuntu 22.04+ or a current Fedora."
+    if [ -z "$standalone" ]; then
+        systemd=$(systemctl --version | sed -n '1s/^systemd \([0-9]*\).*/\1/p')
+        [ "$systemd" -ge 249 ] ||
+            die "This system is too old. Trine needs Debian 12+, Ubuntu 22.04+ or a current Fedora."
+    fi
 
-    # Apps run in virtual machines, so the processor has to be able to make them.
+    # Apps run in virtual machines when the processor can. Otherwise they run as containers.
     if [ ! -e /dev/kvm ]; then
         modprobe kvm_intel 2>/dev/null || modprobe kvm_amd 2>/dev/null || :
     fi
     if [ ! -e /dev/kvm ]; then
-        if [ "$machine" = aarch64 ]; then
-            die "This system has no /dev/kvm, so no apps could run. Raspberry Pi OS (64-bit) has it on a Pi 4 or
-newer. Rented ARM servers mostly don't, unless they are bare metal."
-        elif grep -qwE 'vmx|svm' /proc/cpuinfo; then
-            die "The processor can virtualise, but /dev/kvm is missing. See 'sudo dmesg | grep -i kvm'.
-If it says disabled by BIOS, turn on Intel VT-x or AMD SVM in the BIOS settings."
-        elif grep -qw hypervisor /proc/cpuinfo; then
-            die "This is a virtual machine without nested virtualisation, so no apps could run.
-On your own hypervisor, turn on nested virtualisation for this VM. Many rented servers (VPS)
-don't offer it: use one that does, or real hardware."
-        else
-            die "Turn on Intel VT-x or AMD SVM in the BIOS settings. Without it no apps can run."
+        if ! command -v podman >/dev/null && ! command -v docker >/dev/null; then
+            if command -v apt-get >/dev/null; then
+                apt-get update -q || :
+                apt-get install -y podman || die "This box has no /dev/kvm. Install Podman so that apps can run as containers:
+  sudo apt-get install podman"
+            elif command -v dnf >/dev/null; then
+                dnf install -y podman || die "This box has no /dev/kvm. Install Podman so that apps can run as containers:
+  sudo dnf install podman"
+            else
+                die "This box has no /dev/kvm. Install Podman or Docker so that apps can run as containers."
+            fi
         fi
+        echo "This box has no /dev/kvm. Apps will run as containers, which share the host kernel."
     fi
 }
 case $(uname -s) in
@@ -156,13 +162,60 @@ if [ $# -gt 0 ]; then
 else
     download
     package=$work/$file
+    if [ ! -d /run/systemd/system ] && [ ! -f "$package" ]; then
+        file=trine-standalone-linux-$(uname -m).tar.gz
+        download || :
+        package=$work/$file
+    fi
 fi
 
+data=${TRINE_DATA_DIR:-/var/lib/trine}
 before=
-if [ -f /var/lib/trine/trine.db ] || [ -f /var/db/trine/trine.db ]; then before=yes; fi
+if [ -f "$data/trine.db" ] || [ -f /var/lib/trine/trine.db ] || [ -f /var/db/trine/trine.db ]; then before=yes; fi
 if [ "$(uname -s)" = Darwin ]; then
     tar -xzf "$package" -C "$work"
     "$work/trine/install"
+elif [ ! -d /run/systemd/system ]; then
+    # No systemd: put the program in place and start it in the foreground's supervisor.
+    install -d -m755 /usr/local/bin /usr/local/lib/trine /usr/local/share/trine/web /usr/local/share/trine/apps
+    if [ "${package##*.}" = deb ] && command -v dpkg-deb >/dev/null; then
+        dpkg-deb -x "$package" "$work/root"
+        install -m755 "$work/root/usr/bin/trine" /usr/local/bin/trine
+        [ -d "$work/root/usr/lib/trine" ] && cp -a "$work/root/usr/lib/trine/." /usr/local/lib/trine/
+        [ -d "$work/root/usr/share/trine" ] && cp -a "$work/root/usr/share/trine/." /usr/local/share/trine/
+    elif [ -f "$package" ]; then
+        case $package in
+            *.tar.gz) tar -xzf "$package" -C "$work"
+                if [ -x "$work/trine/trine" ]; then
+                    install -m755 "$work/trine/trine" /usr/local/bin/trine
+                    [ -d "$work/trine/lib" ] && cp -a "$work/trine/lib/." /usr/local/lib/trine/
+                    [ -d "$work/trine/web" ] && cp -a "$work/trine/web/." /usr/local/share/trine/web/
+                    [ -d "$work/trine/apps" ] && cp -a "$work/trine/apps/." /usr/local/share/trine/apps/
+                else
+                    install -m755 "$package" /usr/local/bin/trine
+                fi
+                ;;
+            *) install -m755 "$package" /usr/local/bin/trine ;;
+        esac
+    fi
+    for user in trine-web trine-proxy trine-door; do
+        id "$user" >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin "$user"
+    done
+    install -d -m700 "$data"
+    export TRINE_DATA_DIR=$data
+    export TRINE_PROGRAMS=/usr/local/lib/trine
+    export TRINE_PAGES=/usr/local/share/trine/web
+    export TRINE_APPS=/usr/local/share/trine/apps
+    export TRINE_STANDALONE=1
+    if [ ! -x /usr/local/lib/trine/restic ] && command -v restic >/dev/null; then
+        install -m755 "$(command -v restic)" /usr/local/lib/trine/restic
+    fi
+    if ! pgrep -f '/usr/local/bin/trine serve' >/dev/null; then
+        nohup env TRINE_DATA_DIR="$data" TRINE_PROGRAMS=/usr/local/lib/trine \
+            TRINE_PAGES=/usr/local/share/trine/web TRINE_APPS=/usr/local/share/trine/apps \
+            TRINE_STANDALONE=1 /usr/local/bin/trine serve --data-dir "$data" \
+            >/var/log/trine-serve.log 2>&1 &
+    fi
 elif command -v apt-get >/dev/null; then
     apt-get update -q || echo "Couldn't refresh the package lists. Trying with the ones there are." >&2
     apt-get install -y "$package"

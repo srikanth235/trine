@@ -12,6 +12,7 @@ mod mcp;
 mod owner;
 mod pretend;
 mod project;
+mod serve;
 mod show;
 mod skill;
 mod supply;
@@ -36,8 +37,17 @@ fn main() -> ExitCode {
         "web" => Some(web()),
         "proxy" => Some(proxy()),
         "door" => Some(door()),
-        #[cfg(target_os = "macos")]
+        "serve" => Some(serve::run(rest)),
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         "keep" => Some(trine_host::keep(rest.first().map_or("", String::as_str))),
+        #[cfg(target_os = "linux")]
+        "container" => Some(trine_host::container(
+            rest.first().map_or("", String::as_str),
+        )),
+        #[cfg(target_os = "linux")]
+        "container-net" => Some(trine_host::container_net(
+            rest.first().map_or("", String::as_str),
+        )),
         "woken" => Some(woken::run(rest)),
         "pretend-agent" => Some(pretend::run(rest)),
         _ => None,
