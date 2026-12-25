@@ -1,5 +1,9 @@
 # Fixing apps
 
+For a project link or an app without its own guide, read `projects`. Compare the installed
+version with the project's deployment instructions for that version. Repair the smallest
+confirmed difference in the installed file. An unrelated catalog entry can share its name.
+
 Look first: `trine app NAME`, `trine logs NAME --lines 300`, `trine changes NAME`. Find the *first* error in the logs;
 the ones after it often follow from it. In an app with several services, begin with the one that others wait for.
 

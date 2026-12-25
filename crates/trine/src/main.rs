@@ -11,6 +11,7 @@ mod join;
 mod mcp;
 mod owner;
 mod pretend;
+mod project;
 mod show;
 mod skill;
 mod tools;

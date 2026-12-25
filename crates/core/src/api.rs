@@ -43,7 +43,7 @@ pub enum Request {
     Dependencies { app: String },
     /// Observed image digests, remote access and network reach of an app. Does not query external advisories.
     SecurityReview { app: String },
-    /// Compare installed images with the bundled catalog. Omit app for all active and stopped apps. Name one for dependency, recovery and downtime checks.
+    /// Review installed images, recovery and dependencies. Omit app to inventory the server. For apps without a catalog match, check the upstream project for releases.
     UpdatePlan {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         app: Option<String>,
@@ -76,7 +76,7 @@ pub enum Request {
         #[serde(default = "lines")]
         lines: u32,
     },
-    /// Apps that Trine has a ready app.toml for. With a name, that file.
+    /// Optional starting files. With a name, that file. An unlisted app can use its own app.toml.
     Catalog {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         name: Option<String>,
@@ -230,7 +230,7 @@ pub enum Action {
     },
     /// Only on request to rehearse a restore. Fetch backup data into temporary storage, verify its record and discard the test copy. Use recovery to check inclusion without a drill.
     RestoreDrill { app: String, copy: String },
-    /// Installs an app, or changes it to match an app.toml. A change that doesn't leave the app healthy is put back by itself. Preview first.
+    /// Installs or changes an app from a complete app.toml, including one you wrote for an unlisted project. Preview first. Trine rolls back an unhealthy change.
     Apply {
         /// The whole text of an app.toml. What it leaves out is taken away
         file: String,

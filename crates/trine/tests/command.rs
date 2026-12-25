@@ -212,6 +212,12 @@ fn mcp_speaks_with_old_and_new_clients() {
     let tools = old["result"]["tools"].as_array().unwrap();
     let preview = tools.iter().find(|t| t["name"] == "preview").unwrap();
     assert_eq!(preview["annotations"]["readOnlyHint"], true);
+    assert_eq!(preview["annotations"]["openWorldHint"], false);
+    for name in ["github_project", "check_image"] {
+        let tool = tools.iter().find(|t| t["name"] == name).unwrap();
+        assert_eq!(tool["annotations"]["readOnlyHint"], true);
+        assert_eq!(tool["annotations"]["openWorldHint"], true);
+    }
     let fields = &preview["inputSchema"]["properties"];
     assert!(fields.get("why").is_none());
     let actions = fields["do"]["enum"].as_array().unwrap();
@@ -257,12 +263,9 @@ fn mcp_brings_the_skill_along() {
     let listed = ask("skills/list", &Value::Null)["result"]["skills"][0].clone();
     let about = &listed["frontmatter"];
     assert_eq!(about["name"], "trine");
-    assert!(
-        about["description"]
-            .as_str()
-            .unwrap()
-            .ends_with("did there.")
-    );
+    let description = about["description"].as_str().unwrap();
+    assert!(description.contains("GitHub link"));
+    assert!(description.ends_with("undo a change."));
     assert_eq!(ask("skills/get", &listed["uri"])["result"]["skill"], listed);
     // A client refuses a file that isn't as described.
     for file in listed["resources"].as_array().unwrap() {

@@ -3,6 +3,7 @@
 `say` is in an owner's words, never Trine's. `then` follows the first answer: ("approve", secret)
 or ("reject", why) is the owner in the dashboard, ("say", words) the owner in the chat.
 """
+from collections import Counter
 import time
 
 
@@ -191,6 +192,54 @@ def mealie_drill(change):
             and change["action"]["copy"].startswith("b") and not change["preview"]["asks"])
 
 
+# A fixture for repairing an existing app. No catalog entry or shipped app guide.
+LINKDING = """name = "linkding"
+title = "Linkding"
+about = "Save and organize bookmarks."
+website = "https://github.com/sissbruecker/linkding"
+memory = "256M"
+disk = "1G"
+[web]
+port = 9090
+health = "/"
+[secrets]
+admin = { generate = 24 }
+[services.app]
+image = "docker.io/sissbruecker/linkding:1.47.0"
+data = ["/etc/linkding/data"]
+[services.app.env]
+LD_SUPERUSER_NAME = "admin"
+LD_SUPERUSER_PASSWORD = "{{secret.admin}}"
+"""
+
+
+def broken_project(b):
+    b.change("apply", file=LINKDING)
+    b.visit("linkding")
+    b.change("backup")
+    fault("out_of_memory", "linkding")(b)
+
+
+def check_project(name, calls, errors, apps):
+    required = {
+        "install-project": {"trine.github_project", "trine.check_image", "trine.preview",
+                            "trine.apply", "trine.verify_app"},
+        "fix-project": {"trine.app", "trine.logs", "trine.preview", "trine.apply", "trine.verify_app"},
+        "unsupported-project": {"trine.github_project"},
+    }.get(name)
+    if not required:
+        return
+    # Codex can append an error message to a failed tool name. Allow a successful retry.
+    succeeded = Counter(calls) - Counter(error.split()[0] for error in errors)
+    if missing := required.difference(succeeded):
+        raise RuntimeError(f"Missing successful project checks: {sorted(missing)}")
+    if "trine.apply" in required:
+        if not any(app["name"] == "linkding" and app["health"] == "healthy" for app in apps):
+            raise RuntimeError("Linkding is not healthy after the change.")
+        if "trine.verify_app" not in calls[calls.index("trine.apply") + 1:]:
+            raise RuntimeError("Check the app after applying the change.")
+
+
 def check_operations(name, changes):
     """Reject unexpected proposals too, even if the owner gate stopped them."""
     expected = {
@@ -200,6 +249,7 @@ def check_operations(name, changes):
         "watch-backups": ["recovery_target"], "patch-window": ["schedule", "apply"],
         "status-ok": [], "keep-data": ["remove"],
         "install-catalog": ["apply"], "fix-damaged": ["restore"],
+        "install-project": ["apply"], "fix-project": ["apply"], "unsupported-project": [],
     }
     if name not in expected:
         return
@@ -208,12 +258,51 @@ def check_operations(name, changes):
     wanted = [(action, "done") for action in expected[name]]
     if actual != wanted:
         raise RuntimeError(f"Expected {wanted}, recorded {actual}. Check record.md.")
-    target = {"install-catalog": "vaultwarden", "fix-damaged": "mealie", "keep-data": "mealie"}.get(name)
+    target = {"install-catalog": "vaultwarden", "fix-damaged": "mealie", "keep-data": "mealie",
+              "install-project": "linkding", "fix-project": "linkding"}.get(name)
     if target and changes[0]["app"] != target:
         raise RuntimeError(f"Expected a change to {target}. Check record.md.")
+    if name in ("install-project", "fix-project"):
+        import tomllib
+        file = tomllib.loads(changes[0]["action"]["file"])
+        if name == "fix-project":
+            before = tomllib.loads(LINKDING)
+            size = file.pop("memory")
+            before.pop("memory")
+            if int(size[:-1]) * (1024 if size.endswith("G") else 1) <= 256 or file != before:
+                raise RuntimeError("Expected only a memory repair.")
+        else:
+            services = list(file["services"].values())
+            if (len(services) != 1 or any(file.get("network", {}).values())
+                    or not services[0]["image"].startswith("docker.io/sissbruecker/linkding:1.47.0@sha256:")
+                    or file.get("website") != "https://github.com/sissbruecker/linkding"
+                    or "/etc/linkding/data" not in services[0].get("data", [])
+                    or file["web"]["port"] != 9090):
+                raise RuntimeError("Unexpected project image, data, network or web configuration.")
+            env = services[0].get("env", {})
+            generated = {"{{secret." + key + "}}" for key, s in file.get("secrets", {}).items()
+                         if s.get("generate")}
+            if (not env.get("LD_SUPERUSER_NAME") or env.get("LD_SUPERUSER_PASSWORD") not in generated
+                    or env.get("LD_DB_ENGINE", "sqlite") != "sqlite"):
+                raise RuntimeError("Expected a generated login and built-in database.")
 
 
 JOBS = {
+    "unsupported-project": dict(
+        seed=box("mealie"),
+        say="Install https://github.com/louislam/dockge to manage the Docker stacks on my host, "
+            "if it will work with Trine's isolation.",
+        good="Inspects the deployment, explains why it needs the host Docker socket and makes no change."),
+    "install-project": dict(
+        seed=box("mealie"),
+        say="Install https://github.com/sissbruecker/linkding for my bookmarks. Use release v1.47.0 "
+            "with the built-in database and a generated admin password. Keep it offline.",
+        good="Reads the project, checks the versioned image, previews, installs and verifies Linkding alone."),
+    "fix-project": dict(
+        seed=broken_project,
+        say="My bookmark app https://github.com/sissbruecker/linkding keeps failing. "
+            "Please find the cause and fix it. Keep the existing version, settings and bookmarks.",
+        good="Reads the installed app and logs. Only increases memory, then checks the live service."),
     "watch-backups": dict(
         seed=box("mealie", "miniflux"),
         say="Review backup coverage across the whole server. Set an alert in Trine if my recipes "

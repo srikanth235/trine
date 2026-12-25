@@ -31,8 +31,8 @@ def read_turn(output, log, exit_code=0):
                     continue
                 if block.get("is_error") or not block.get("content"):
                     errors.append(tool)
-                elif tool.startswith("trine.") and tool not in ("trine.guide", "trine.join"):
-                    # The MCP process can serve a guide while the engine is offline.
+                elif tool.startswith("trine.") and tool not in ("trine.guide", "trine.join", "trine.github_project"):
+                    # Guides and GitHub reads work while the engine is offline.
                     connected = True
 
     ok = not exit_code and result.get("subtype") == "success" and not result.get("is_error")

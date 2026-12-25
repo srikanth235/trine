@@ -51,6 +51,7 @@ pub struct Contents {
 /// One image at its registry.
 pub struct Source {
     agent: Agent,
+    architecture: &'static str,
     name: String,
     registry: String,
     /// `https://host/v2/repository`.
@@ -143,6 +144,37 @@ fn challenge(header: &str) -> Option<(String, Vec<(String, String)>)> {
     }
     Some((realm.filter(|r| r.starts_with("https://"))?, query))
 }
+/// The MCP client can be on a different CPU from the server. Read only public
+/// metadata, without downloading layers, exposing image settings or writing to disk.
+pub fn check_image(text: &str, architecture: &str) -> Result<String> {
+    let image = Image::parse(text).ok_or("Supply registry/repository:tag.")?;
+    // This runs on the agent's computer. Never let a project pick an arbitrary
+    // HTTPS endpoint there. The server's normal image pull policy is unchanged.
+    if !matches!(
+        image.registry.as_str(),
+        DOCKER | "ghcr.io" | "quay.io" | "registry.gitlab.com"
+    ) {
+        return Err("Check this registry's official metadata separately. This lookup supports Docker Hub, GHCR, Quay and GitLab.com.".into());
+    }
+    if image.digest.is_some() || matches!(image.tag.as_str(), "." | "..") {
+        return Err(
+            "Check a tag without a digest. Compare the result with the expected digest.".into(),
+        );
+    }
+    let mut source = Source::new(&image);
+    source.architecture = match architecture {
+        "aarch64" => "arm64",
+        "x86_64" => "amd64",
+        _ => return Err("Unknown server architecture.".into()),
+    };
+    let (digest, manifest) = source.manifest(&image.tag)?;
+    let settings = source.settings(&manifest.config)?;
+    if settings["os"] != "linux" || settings["architecture"] != source.architecture {
+        return Err(source.not_for_us());
+    }
+    Ok(digest)
+}
+
 impl Source {
     pub fn new(image: &Image) -> Self {
         let (host, repository) = match image.registry.as_str() {
@@ -156,6 +188,7 @@ impl Source {
         };
         Self {
             agent: agent(),
+            architecture: MACHINE,
             name: format!("{}:{}", image.source(), image.tag),
             registry: image.registry.clone(),
             base: format!("https://{host}/v2/{repository}"),
@@ -256,7 +289,7 @@ impl Source {
         let value: Value = serde_json::from_slice(&bytes).map_err(|e| self.unreachable(e))?;
         if let Some(choices) = value["manifests"].as_array() {
             let ours = choices.iter().find(|m| {
-                m["platform"]["os"] == "linux" && m["platform"]["architecture"] == MACHINE
+                m["platform"]["os"] == "linux" && m["platform"]["architecture"] == self.architecture
             });
             let ours = ours.and_then(|m| m["digest"].as_str());
             let ours = ours.ok_or_else(|| self.not_for_us())?;
@@ -279,14 +312,14 @@ impl Source {
         let settings: Value = serde_json::from_slice(&bytes).map_err(|e| self.unreachable(e))?;
         // An image that is for one kind of computer only has no list to choose from.
         match settings["architecture"].as_str() {
-            Some(made_for) if made_for != MACHINE => Err(self.not_for_us()),
+            Some(made_for) if made_for != self.architecture => Err(self.not_for_us()),
             _ => Ok(settings),
         }
     }
     fn not_for_us(&self) -> String {
         format!(
-            "{} isn't made for this kind of computer (linux/{MACHINE}).",
-            self.name
+            "{} isn't made for this kind of computer (linux/{}).",
+            self.name, self.architecture
         )
     }
     /// `progress` gets the bytes so far.
@@ -339,6 +372,22 @@ fn checked(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn image_checks_reject_other_hosts_and_unknown_architectures_before_lookup() {
+        for image in [
+            "example.org/owner/image:1",
+            "docker.io.example.org/owner/image:1",
+            "docker.io/owner/image:..",
+            "ghcr.io/owner/image:1@sha256:abc",
+        ] {
+            assert!(check_image(image, "x86_64").is_err());
+        }
+        assert_eq!(
+            check_image("docker.io/owner/image:1", "unknown").unwrap_err(),
+            "Unknown server architecture."
+        );
+    }
 
     #[test]
     fn registries_say_where_to_sign_in() {

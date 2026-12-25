@@ -123,6 +123,38 @@ class Journey(unittest.TestCase):
         self.assertEqual(self.call("verify_app", app=app)["owner_confirmed"], [])
         self.call("confirm_check", app=app, check="login", revision=revision, why="Stale.", fails=True)
 
+    def test_unlisted_project_repair_and_rollback(self):
+        app = "linkding"
+        self.assertIn("github_project", self.call("guide", topic="projects")["guide"])
+        self.assertNotIn(app, [a["name"] for a in self.call("catalog")["apps"]])
+        self.assertIn("projects", self.call("catalog", name=app, fails=True)["message"])
+        self.call("github_project", url="https://github.com.example.org/o/r", fails=True)
+        self.call("check_image", image="private.invalid/team/bookmarks:1.0", fails=True)
+        self.assertFalse(self.call("changes")["changes"])
+
+        self.done("apply", "Install bookmarks.", file=jobs.LINKDING)
+        plan = self.call("update_plan", app=app)
+        self.assertFalse(plan["catalog_match"])
+        self.assertEqual(plan["website"], "https://github.com/sissbruecker/linkding")
+        self.assertIn("projects", self.call("update_plan")["apps"][0]["next"])
+        self.home.visit(app, 2)
+        jobs.fault("out_of_memory", app)(self.home)
+        logs = self.call("logs", app=app)["lines"]
+        self.assertTrue(any("Out of memory" in line["text"] for line in logs))
+        current = self.call("app", app=app)["file"]
+        repaired = current.replace("256M", "512M")
+        self.done("apply", "Give bookmarks more memory.", file=repaired)
+        self.assertTrue(self.call("verify_app", app=app)["service_and_health_check_passed"])
+        self.home.fault(app, "bad_update")
+        update = self.propose("apply", "Update bookmarks.", file=repaired.replace("1.47.0", "1.47.1"))
+        self.assertEqual(update["state"], "rolled_back")
+        self.assertEqual(self.app(app)["file"], repaired)
+        # The two failed visits during the outage couldn't add anything.
+        self.assertIn("<dt>Entries</dt><dd>3</dd>", self.home.page(app))
+        wider = repaired + '\n[network]\noutbound = ["example.org:443"]\n'
+        self.assertEqual(self.propose("apply", "Allow a new site.", file=wider)["state"], "waiting")
+        self.assertEqual(self.app(app)["file"], repaired)
+
     def test_retry_and_stale_writes(self):
         self.install("actual")
         revision = self.app("actual")["app"]["revision"]

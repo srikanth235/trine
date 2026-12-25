@@ -4,6 +4,9 @@
 
 ## Inspect
 
+For an unlisted app, read `projects`. Use the installed file and publisher's release notes
+to identify candidates. A missing catalog match tells you nothing about available updates.
+
 Start with `update_plan` without an app to inventory the box. For each candidate read `update_plan` with the app, `dependencies`, `recovery` and `app_files`. Compare installed image references with the catalog. Read authoritative release notes for every required intermediate version. A different catalog tag can be older.
 
 ## Act within the request

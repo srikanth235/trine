@@ -22,6 +22,7 @@ fn compare(data: &mut Value, record: &App, items: &[(trine_core::manifest::Manif
         .map(|(item, _)| item)
         .find(|item| item.name == m.name);
     data["catalog_match"] = json!(catalog.is_some());
+    data["website"] = json!(m.website);
     if let Some(item) = catalog {
         let mut changes = vec![];
         let mut warnings = vec![];
@@ -72,6 +73,8 @@ fn compare(data: &mut Value, record: &App, items: &[(trine_core::manifest::Manif
                 .collect::<Vec<_>>()
         );
         data["configuration_differs"] = json!(m != item);
+    } else {
+        data["next"] = "Check the project's releases against the installed images. Read guide projects. Preview edits to the installed file and use apply for a reviewed update. Scheduled updates require a catalog patch.".into();
     }
 }
 
@@ -283,7 +286,7 @@ impl Engine {
                     data["available_disk_mib"] =
                         free(self.host.facts().map_err(internal)?.disk).into();
                     data["plan"] = json!([
-                        "Compare with the bundled catalog only. Check upstream ordering, compatibility and database migrations before changing tags.",
+                        "Check upstream releases, compatibility and migrations. A missing catalog comparison says nothing about available updates.",
                         "Verify a backup. Preserve local settings and preview one minimal edit against this revision.",
                         "Expect a brief outage for changed services. Verify the owner task after restart. Stop after rollback."
                     ]);

@@ -1,6 +1,7 @@
 # Writing app files
 
-Start from the app's official compose file or install page, at the version you install. Not from a blog post.
+Start from the project's official deployment documentation for the version you install.
+Use the `projects` guide for public GitHub links and apps without a catalog entry.
 
 ```toml
 name = "miniflux"                 # its name in every command and in its address
@@ -84,7 +85,9 @@ Unknown fields are errors. `trine check FILE` finds mistakes without asking the 
 
 ## Check that the tag exists
 
-Never guess a tag. Look at the releases page, then ask the registry:
+Never guess a tag. Check the release and call `check_image` over MCP with the full versioned
+image. It checks registry metadata for the server's CPU and returns a pinned reference. It
+cannot establish publisher trust. If checking manually, query the registry.
 
 ```sh
 curl -s -o /dev/null -w '%{http_code}\n' https://hub.docker.com/v2/repositories/library/postgres/tags/17.5

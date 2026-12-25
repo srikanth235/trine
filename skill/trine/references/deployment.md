@@ -4,7 +4,7 @@
 
 ## Inspect
 
-Look up `catalog`, the versioned app topic and `readiness`. Check CPU support, persistent folders, companion services, first-account ownership and where data will leave the VM. Read `app_files` before converting Compose.
+Check `readiness`. For a project link or an app outside the catalog, read `projects`. If a catalog file and guide exist, check that the publisher and version match the request. Check CPU support, persistent folders, companion services, first-account ownership and where data will leave the VM. Read `app_files` before converting Compose.
 
 ## Act within the request
 

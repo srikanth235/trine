@@ -55,6 +55,7 @@ python3 tests/trials/run.py --list
 python3 tests/trials/run.py --agent codex status-ok
 cargo build --locked -p trine-door --example relay
 python3 tests/trials/run.py --agent codex --paired install-catalog fix-oom
+python3 tests/trials/run.py --agent codex --paired install-project fix-project unsupported-project
 python3 tests/trials/run.py --agent codex --paired plan-home check-updates check-access verify-login
 python3 tests/trials/run.py --agent codex --paired backup-now watch-backups test-recovery plan-maintenance patch-window
 python3 tests/trials/run.py --agent codex --paired --interactive keep-data
@@ -70,6 +71,13 @@ The default client uses the simulated engine's socket. `--paired` starts a loopb
 a separate device with a single-use code and gives its MCP server only that device's settings.
 It checks the identity, revokes the device after the trial and verifies refusal with its old key.
 Both sides run on this computer. See [how pairing works](docs/access.md#from-a-paired-computer).
+
+The install and repair trials use Linkding, which has no bundled template or app guide. They exercise
+public GitHub and Docker Hub lookups from the agent's computer. The tests check the proposed
+image, durable data path and network settings, and that the repair changes only memory.
+The Dockge trial checks that a project needing the host Docker socket produces no change.
+These trials still use simulated apps. The scripted MCP tests cover rollback, retained
+data and approval on a network change without requiring internet access.
 
 Unattended `codex exec` can refuse destructive tools before Trine sees a request. With
 `--interactive` the operator answers Codex's one-time tool prompts and can follow up in the

@@ -21,7 +21,8 @@ def read_turn(output, log, exit_code=0):
                 state = part["state"]
                 if state["status"] != "completed" or (state.get("metadata") or {}).get("isError"):
                     errors.append(tool)
-                elif tool.startswith("trine.") and tool not in ("trine.guide", "trine.join") and state.get("output"):
+                elif (tool.startswith("trine.") and state.get("output")
+                      and tool not in ("trine.guide", "trine.join", "trine.github_project")):
                     connected = True
             elif kind == "step_finish":
                 finished = part["reason"] == "stop"

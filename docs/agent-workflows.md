@@ -17,7 +17,8 @@ workflow, `app_files` for authoring and `fixing` for a repair.
 
 | What the owner asks | What the agent does over MCP | How to check the outcome |
 | --- | --- | --- |
-| “Install a feed reader.” | Look up `catalog`, get the named file, `preview` it and explain outbound access. Call `apply` with the file and a reason. | Check `app`, give the address and first sign-in steps. A healthy server alone cannot prove the owner can sign in. |
+| “Can you run this GitHub project?” | Read `projects`. Inspect the release and deployment files with `github_project`, check each image, write the file and preview it. | Explain compatibility and risk. Stop at preview for a feasibility question. |
+| “Install a feed reader.” | Use a matching `catalog` file or write one from upstream deployment docs. Preview it and explain outbound access. Call `apply` with the file and a reason. | Check `app`, give the address and first sign-in steps. A healthy server alone cannot prove the owner can sign in. |
 | “Send mail through my provider.” | Declare a typed secret, preview the reach and submit once. Give the owner the change link for private input. | Resume with `wait`. Check the secret's presence and configuration. Report delivery separately if unverified. |
 | “Fix the recipes page.” | Read `status`, `app`, `logs` and `changes`. Let an automatic restart finish. Preview only the repair the evidence supports. | Recheck health and recent logs. Report a rolled-back update as an unsuccessful update even if service returned. |
 | “Undo yesterday’s update.” | Find the app's latest eligible change. Read `change`, then call `preview` with `{"do":"undo","id":7}` for change 7. Explain which later writes would be lost. | Call `undo` if requested. Verify version, data and reach. For a specific saved copy use `restore` with its copy ID. |
@@ -85,6 +86,14 @@ the installed file before using the advice.
 | “Uninstall it for now.” | `retirement` | Which apps depend on it, what data and copies remain, how to undo it and which deletions need separate consent. |
 
 ## Operating through MCP
+
+**Projects outside the catalog.** The [projects guide](../skill/trine/references/projects.md)
+works without an app-specific guide. `github_project` makes unauthenticated reads from
+`api.github.com` on the MCP client. `check_image` asks the server for its architecture, then
+reads public registry metadata on the client. Both need outbound access there. Keep
+credentials and server data out of these queries. Neither tool installs or runs repository
+code. A custom file goes through the same preview, approval, verification and rollback as
+a catalog install. Use the installed file for subsequent repairs.
 
 **How to avoid duplicate work.** Read the app's `revision` before editing. A restart preserves the
 revision so the preceding change can still be undone. On a change tool, supply `expected_revision`

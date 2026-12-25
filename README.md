@@ -95,6 +95,14 @@ somewhere other than the server. Without it a backup can't be read.
 
 ## Ask your agent
 
+The catalog is optional. Share a project link or its deployment instructions. Your agent
+can [inspect public GitHub files](skill/trine/references/projects.md), check published images
+and write a Trine app file. Trine runs compatible container images. Projects that only
+publish source need a separate build. Privileged containers and host Docker sockets
+are outside the VM model.
+
+- “Can you run https://github.com/sissbruecker/linkding on my server? Show me the plan first.”
+- “My bookmarks app keeps restarting. Here’s the project link. Fix it and keep my bookmarks.”
 - “Set up my photos privately. How do I know they synced from my phone?”
 - “Back up everything and test that you can recover my recipes without replacing them.”
 - “Check all my apps for updates. Tell me which ones need a database migration.”

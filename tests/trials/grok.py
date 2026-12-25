@@ -37,8 +37,8 @@ def read_turn(output, log):
                 elif tool and result.get("type") == "MCP" and result.get("server_name") == "trine":
                     if "OkayOutput" not in (result.get("output") or {}):
                         errors.append(tool)
-                    elif tool.startswith("trine.") and tool not in ("trine.guide", "trine.join"):
-                        # The local MCP process can serve the guide even when the box is offline.
+                    elif tool.startswith("trine.") and tool not in ("trine.guide", "trine.join", "trine.github_project"):
+                        # Guides and GitHub reads work while the engine is offline.
                         connected = True
             elif kind == "end":
                 finished = event.get("stopReason") == "end_turn"

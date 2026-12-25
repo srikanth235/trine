@@ -50,6 +50,7 @@ use trine_core::{
 };
 
 pub use outbound::{proxy, proxy_with, public};
+pub use registry::check_image;
 #[cfg(target_os = "macos")]
 pub use unit::keep;
 

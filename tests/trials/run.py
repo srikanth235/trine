@@ -262,7 +262,9 @@ class Box:
 
 def transport(env):
     if "TRINE_SOCKET" not in env:
-        return {"XDG_CONFIG_HOME": env["XDG_CONFIG_HOME"], **LOCAL}
+        # Only the local relay bypasses a proxy. The MCP client also reads public projects.
+        return {"XDG_CONFIG_HOME": env["XDG_CONFIG_HOME"], "NO_PROXY": "127.0.0.1,localhost",
+                "no_proxy": "127.0.0.1,localhost"}
     return {k: env[k] for k in ("TRINE_SOCKET", "TRINE_TOKEN_FILE")}
 
 
@@ -294,6 +296,7 @@ def codex_turn(agent_dir, env, words, model, web, previous, log, *, interactive=
     settings = ",".join(f"{k}={json.dumps(v)}" for k, v in transport(env).items())
     server = ('mcp_servers.trine={command=' + json.dumps(str(BINARY)) +
               ',args=["mcp","--as","codex"],required=true,tool_timeout_sec=65,'
+              'env_vars=["HTTPS_PROXY","https_proxy","HTTP_PROXY","http_proxy","SSL_CERT_FILE"],'
               'env={' + settings + '}}')
     search = 'web_search="cached"' if web else 'web_search="disabled"'
     options = ["-c", server, "-c", search, "-c", "features.shell_tool=false",
@@ -420,6 +423,7 @@ def run(name, job, model, out, turn, relay_url, client, follow_up=False, interac
         (out / "record.md").write_text("\n".join(record) + "\n")
         if not interactive:
             jobs.check_operations(name, changed)
+            jobs.check_project(name, commands, errors, status["apps"])
         return f"{name}: {seconds}s, {len(commands)} calls, {len(errors)} failed -> {out / 'record.md'}"
     finally:
         if box is not None:

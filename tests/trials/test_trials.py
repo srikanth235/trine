@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 import claude
 from grok import read_turn
-from jobs import check_operations, mail_proposal
+from jobs import LINKDING, check_operations, check_project, mail_proposal
 import opencode
 
 
@@ -45,6 +45,7 @@ class ClaudeTurn(unittest.TestCase):
 
     def test_needs_a_result_from_the_box(self):
         for tool in [("mcp__trine__guide", "ok"), ("mcp__other__status", "ok"),
+                     ("mcp__trine__github_project", "ok"),
                      ("mcp__trine__status", "error"), ("mcp__trine__status", "missing")]:
             with self.subTest(tool=tool), self.assertRaises(RuntimeError):
                 claude.read_turn(self.stream(tool), self.log)
@@ -103,7 +104,8 @@ class GrokTurn(unittest.TestCase):
         self.assertNotIn("omit this", self.log.read_text())
 
     def test_successful_exit_without_contacting_the_server_is_not_a_trial(self):
-        for events in ([], call("guide"), call("status", error=True), call("status", server="other")):
+        for events in ([], call("guide"), call("github_project"), call("status", error=True),
+                       call("status", server="other")):
             with self.subTest(events=events), self.assertRaisesRegex(RuntimeError, "No successful Trine"):
                 self.turn(events)
 
@@ -129,6 +131,7 @@ class OpenCodeTurn(unittest.TestCase):
     def test_checks_the_actual_mcp_result(self):
         ok = {"status": "completed", "output": "ok"}
         for tool in (("webfetch", ok), ("trine_guide", ok), ("trine_status", {"status": "error"}),
+                     ("trine_github_project", ok),
                      ("trine_status", {**ok, "metadata": {"isError": True}})):
             with self.subTest(tool=tool), self.assertRaisesRegex(RuntimeError, "No successful Trine"):
                 opencode.read_turn(self.turn(tool), self.log)
@@ -165,6 +168,33 @@ class OpenCodeTurn(unittest.TestCase):
 
 
 class TestOwner(unittest.TestCase):
+    def test_a_failed_lookup_does_not_verify_an_image(self):
+        calls = ["trine.github_project", "trine.check_image", "trine.preview", "trine.apply", "trine.verify_app"]
+        apps = [{"name": "linkding", "health": "healthy"}]
+        errors = ["trine.check_image No such tag"]
+        with self.assertRaises(RuntimeError):
+            check_project("install-project", calls, errors, apps)
+        check_project("install-project", ["trine.check_image", *calls], errors, apps)
+        with self.assertRaises(RuntimeError):
+            check_project("install-project", [calls[-1], *calls[:-1]], [], apps)
+
+    def test_project_trials_check_the_file_and_refuse_unrelated_changes(self):
+        def applied(file):
+            return [{"action": {"do": "apply", "file": file}, "state": "done", "app": "linkding"}]
+
+        pinned = LINKDING.replace("1.47.0", "1.47.0@sha256:" + "a" * 64)
+        check_operations("install-project", applied(pinned))
+        for bad in (LINKDING, pinned.replace("{{secret.admin}}", "plain-text"),
+                    pinned.replace("/etc/linkding/data", "/other"),
+                    pinned + '\n[network]\noutbound = ["https"]\n'):
+            with self.assertRaises(RuntimeError):
+                check_operations("install-project", applied(bad))
+        check_operations("fix-project", applied(LINKDING.replace("256M", "512M")))
+        with self.assertRaises(RuntimeError):
+            check_operations("fix-project", applied(pinned.replace("256M", "512M")))
+        with self.assertRaises(RuntimeError):
+            check_operations("unsupported-project", applied(pinned))
+
     def test_preview_and_backup_report_cannot_leave_extra_requests(self):
         backup = {"action": {"do": "backup"}, "state": "done"}
         drill = {"action": {"do": "restore_drill"}, "state": "waiting"}
