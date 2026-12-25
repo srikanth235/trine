@@ -381,9 +381,13 @@ impl Engine {
             return Err(format!("No app could be backed up. {why}"));
         }
 
-        self.note(id, "Letting go of old backups.");
-        if let Err(why) = self.host.prune_backups(&to, &prune) {
-            self.note(id, &format!("Old backups weren't removed: {why}"));
+        if self.locked_backups()? {
+            self.note(id, "Backup lock active. Keeping all repository snapshots.");
+        } else {
+            self.note(id, "Letting go of old backups.");
+            if let Err(why) = self.host.prune_backups(&to, &prune) {
+                self.note(id, &format!("Old backups weren't removed: {why}"));
+            }
         }
         self.list_backups(&to)?;
         if now() - ledger.checked >= CHECK_EVERY || ledger.damaged.is_some() {
@@ -464,7 +468,16 @@ impl Engine {
                 .back_up(to, Some((name, COPY)), &record, &progress)
         });
         self.drop_copy(name, COPY);
-        self.store.put_remote(&sent?, name, now(), &record)?;
+        let snapshot = sent?;
+        self.store.put_remote(&snapshot, name, now(), &record)?;
+        if self.locked_backups()? {
+            let _held = self.lock_for(name, id)?;
+            self.verify_snapshot(id, to, &snapshot, &app)?;
+            self.note(
+                id,
+                &format!("Read back {name} and discarded its test disk."),
+            );
+        }
         Ok(sound)
     }
 
@@ -472,6 +485,9 @@ impl Engine {
     fn list_backups(&self, to: &Repository) -> Result {
         let found = self.host.backups(to)?;
         let known = self.store.remote_ids()?;
+        if self.locked_backups()? && known.iter().any(|id| !found.iter().any(|s| s.id == *id)) {
+            return Err("A protected snapshot is missing. Check the repository and independent storage retention.".into());
+        }
         for gone in known
             .iter()
             .filter(|id| !found.iter().any(|s| s.id == **id))

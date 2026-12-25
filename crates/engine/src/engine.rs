@@ -106,6 +106,7 @@ pub(crate) struct Engine {
     pub(crate) simulated: bool,
     pub(crate) timing: Timing,
     pub(crate) door: Mutex<Option<At>>,
+    pub(crate) traffic: Mutex<crate::traffic::Traffic>,
     attempts: Attempts,
     /// The lock of each app that is being worked on.
     busy: Mutex<BTreeMap<String, Work>>,
@@ -193,6 +194,7 @@ impl Engine {
             simulated,
             timing,
             door: Mutex::default(),
+            traffic: Mutex::default(),
             attempts: Attempts::default(),
             busy: Mutex::default(),
             seen: Mutex::default(),
@@ -220,6 +222,9 @@ impl Engine {
                 Request::SignIn { password } => return self.sign_in(&password, from),
                 Request::SetUp { code, password } => return self.set_up(&code, &password, from),
                 Request::Join { code } => return self.join(&code),
+                Request::WebSample { sample } if agent.is_none() => {
+                    return self.web_sample(sample, from);
+                }
                 Request::Door { id, since } => return self.at_the_door(id, since, from),
                 _ => {}
             }
@@ -255,6 +260,8 @@ impl Engine {
             Request::Status => self.status(you).map_err(internal),
             Request::Readiness
             | Request::Permissions
+            | Request::Traffic { .. }
+            | Request::Protection { .. }
             | Request::Monitoring { .. }
             | Request::Notifications
             | Request::Dependencies { .. }
@@ -333,7 +340,8 @@ impl Engine {
                 Err(why) => fail(Code::Invalid, why),
             },
             Request::WakeReport { ok, words } => {
-                let woken = you == Actor::Agent { name: AGENT.into() };
+                let woken =
+                    matches!(&you,Actor::Agent{name} if name==AGENT || name==crate::wake::OBSERVER);
                 if woken && self.wake_report(ok, &words).map_err(internal)? {
                     return Ok(Reply::Done);
                 }
@@ -356,6 +364,7 @@ impl Engine {
             Request::SignIn { .. }
             | Request::SetUp { .. }
             | Request::Join { .. }
+            | Request::WebSample { .. }
             | Request::Door { .. } => fail(Code::Invalid, "This is for who has no token yet."),
         }
     }
@@ -425,6 +434,7 @@ impl Engine {
         let waiting = self.store.changes_in(State::Waiting)?;
         let mut problems = self.problems(&apps, facts.disk);
         problems.extend(self.backup_problems(&apps)?);
+        problems.extend(self.traffic_alerts());
         Ok(Reply::Status(Status {
             runs: self.runs()?,
             host: facts.name,
@@ -623,6 +633,17 @@ impl Engine {
         given: &Typed,
     ) -> Result<Plan, Failure> {
         self.authorize(by, Some(action))?;
+        let mut plan = self.unchecked_plan(busy, action, by, given)?;
+        self.enforce(&mut plan, by)?;
+        Ok(plan)
+    }
+    fn unchecked_plan(
+        &self,
+        busy: &BTreeMap<String, Work>,
+        action: &Action,
+        by: &Actor,
+        given: &Typed,
+    ) -> Result<Plan, Failure> {
         let apps = self.store.apps().map_err(internal)?;
         let name = match action {
             Action::RestoreDrill { app, copy } => {
@@ -1206,7 +1227,7 @@ impl Engine {
             free(&busy, change.app.as_deref().unwrap_or_default())?;
         }
         let mut plan = match change.undoes {
-            Some(past) => self.plan_undo(&busy, past, &change.by),
+            Some(past) => self.plan(&busy, &Action::Undo { id: past }, &change.by, &Typed::new()),
             None => self.plan(&busy, &change.action, &change.by, &Typed::new()),
         }
         .map_err(|e| Failure {

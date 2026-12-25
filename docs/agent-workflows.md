@@ -78,6 +78,7 @@ the installed file before using the advice.
 | “Back it up and tell me if we miss a night.” | `backups` | A fresh repository copy per app, an age target, skipped apps and private custody of the recovery password. |
 | “I deleted something. Can I get it back?” | `recovery` | The right point in time, later writes at risk and whether to undo, restore an app or rebuild a server. |
 | “Is anything exposed?” | `security` | Device grants, network reach, image sources and which vendor advisories still need checking. |
+| “Is this a flood? Keep my other apps working.” | `protection` | Recent pressure, possible causes, a targeted response, its effect on other users and when it ends. |
 | “Why is it slow, and when will space run out?” | `monitoring` | Measured host and guest usage over time, gaps in observations and practical headroom. |
 | “My recipes disappeared.” | `incidents` | What failed, when it began, which repairs already ran and whether the original task works again. |
 | “Keep everything up to date.” | `updates` | Catalog differences, migration risks, backup coverage, an ordered change plan and a stop after any rollback. |
@@ -105,8 +106,9 @@ revision requires a new review. An approval also checks the revision.
 
 **Permission boundaries.** `permissions` reports the authenticated identity and grants. `delegate`
 uses a place from `agents`. All clients using that device key or OS account share its grant.
-`read_only` permits inspecting all apps, change records and redacted logs. `restart` adds one
-app until `expires` (UTC Unix seconds) then returns to read-only. `normal` restores the usual
+`read_only` permits inspecting all apps, change records and redacted logs. `restart` permits
+restarting one app. `operate` also permits starting and stopping it. Both return to read-only
+at `expires` (UTC Unix seconds). `normal` restores the usual
 agent policy. Restricting access cancels pending work from the place. Already running work
 can finish. Use `shut_out` to end access. Changing grants, scheduling, confirming a task,
 setting backup age alerts and testing a restore require the owner's private decision.
@@ -148,6 +150,66 @@ keeps up to 2,016 samples for at most a week and returns 48 at a time. Use `befo
 `recovery_target` sets the maximum age of an app's backup in hours. Zero clears the alert.
 `notifications` returns problems, waiting approvals, failures among the last 100 changes and
 maintenance results when polled. Changing an alert never changes how often backups run.
+
+## Protection through MCP
+
+Start with `guide` topic [protection](../skill/trine/references/protection.md) and the
+`protection` report. The report includes the server clock, backup policy and app rules.
+Use `preview` and explain the scope and recovery path. Changes to these controls require
+private owner approval. Recheck the recorded change and the effective rule afterward.
+
+| Owner request | Agent workflow |
+| --- | --- |
+| “Pause my agents.” | `agent_guard` with `review` requires private approval of every change. `frozen` blocks agent writes except proposals for a new guard. `revoke` also disconnects agents and invalidates pairing codes. A guard change cancels waiting agent proposals and pending agent schedules. Running work may finish. `normal` restores ordinary grants. |
+| “Stop that app reaching more places.” | `firewall` with `locked` prevents expanding destinations and service links. `allowlist` forbids unrestricted HTTPS. `offline` requires no outbound or shared services. First narrow a conflicting file. `manifest` removes the ceiling. These checks apply to restore and undo as well as file changes. |
+| “I think an app was compromised.” | Inspect `security_review`, `changes`, `traffic` and `recovery`. `quarantine` stops the app and prevents restart until the owner approves a new firewall policy. It preserves data. Review a recovery point and rotate affected credentials before returning the app to service. |
+| “Close access for tonight.” | `web_access` with `closed` blocks new requests until a separate change. `configured` restores the existing route. `temporary` opens that route until `until`, then closes it. Existing streams continue. There is no new login, invitation, router rule or public link. |
+| “Can anyone delete my backup?” | Read `protection.backups` and `recovery`. Preview `lock_backups` with an absolute expiry. A lock covers every repository snapshot, including new ones. Check space and read-back results. The owner cannot shorten a lock through Trine. Direct access to the repository remains a separate risk. |
+| “Keep tags from moving under me.” | `image_policy` with `pinned` requires a digest for new or changed images, including fetching a tag again. `review` also requires private owner approval of image changes. Existing images keep running. `standard` restores ordinary approval rules. |
+
+### Recognizing overload
+
+`traffic` shows the latest sample, rules, alerts and up to 30 completed windows in memory.
+Filter by app for its counts. The web service exchanges counters and rules about once a second
+over the local engine socket. It counts distinct peers up to 512 per window. A reverse proxy
+can hide many clients behind one address. Request paths, headers, bodies and IP addresses
+stay out of the report. VM outbound counters start over when the proxy restarts.
+
+Trine flags a possible flood at 1,000 requests in a ten-second window, or at 100 requests
+when slow responses and server errors together reach 25% of requests. They can overlap.
+A peak of 360 concurrent connections also triggers a server alert. `status` and
+`notifications` carry the alert for five minutes. Look at recent windows, sample freshness,
+health and `monitoring` before suggesting action. Its disk trend extrapolates one to four
+hours of observed net growth. Replacements and size changes break the estimate.
+
+With a [host agent](design.md#when-restarting-doesnt-help) configured, the owner can enable
+`traffic_watch` per app. Three consecutive high-pressure windows can trigger a read-only
+investigation. A traffic run can incur model charges and share observations with the model
+provider. Trine allows one such run per hour across the server within the six-run daily budget.
+The investigation token can report findings and cannot approve or apply changes. Disable
+the watch with `enabled=false`. Ordinary local measurement continues.
+
+For relief, propose `rate_limit` with an app, a shared `per_second` budget and an expiry
+within 24 hours. Use the server's UTC Unix seconds. Extra requests get HTTP 429. Set both
+numbers to zero to clear the limit. Confirm that another app remains reachable. A local
+limit cannot relieve a saturated upstream link. Counts alone cannot prove a DDoS attack.
+
+### Checking an image before deployment
+
+`github_project` reports available publisher, fork, archive, license and last push metadata on
+the initial release lookup. `inspect_image` runs on the MCP computer. Install trusted
+[Trivy](https://trivy.dev/) and [Cosign](https://docs.sigstore.dev/cosign/system_config/installation/)
+binaries on its PATH for the checks you need. No scanner is installed by Trine. Allow space
+for layer downloads and the Trivy database under the client's cache directory. A first scan
+may need a database download before it can finish within the tool timeout.
+
+Use a public `registry/repository:tag` on Docker Hub, GHCR, Quay or GitLab.com. Pass a digest
+with the tag for an installed version. `inventory` reads packages and `advisories` checks
+known vulnerabilities. Follow `next_offset` in pages of 50. `signature` checks the expected
+GitHub Actions workflow identity and issuer with Cosign, including the signed index when
+the tag resolves to one. Obtain the exact workflow and ref from a trusted release process.
+Compare the selected platform digest with the deployment. An absent scanner, unsupported
+signer or failed check is inconclusive. No image is started by this tool.
 
 ## Where an agent still needs help
 

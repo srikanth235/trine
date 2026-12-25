@@ -33,6 +33,7 @@ mod ops;
 mod outside;
 mod places;
 mod policy;
+mod protection;
 mod record;
 mod reports;
 mod server;
@@ -41,6 +42,7 @@ mod store;
 #[cfg(test)]
 mod tests;
 mod text;
+mod traffic;
 mod wake;
 mod watch;
 mod work;

@@ -78,6 +78,13 @@ impl Api {
         };
         // Never with a name: this process would then be let in as the box's user that it runs as,
         // and with it everyone who reaches it.
+        if matches!(request, Ask::WebSample { .. }) {
+            return refuse(
+                StatusCode::FORBIDDEN,
+                Code::OwnerOnly,
+                "Only the web process can report traffic.",
+            );
+        }
         let envelope = Envelope {
             token,
             agent: None,
@@ -97,7 +104,7 @@ impl Api {
             ),
         }
     }
-    async fn ask(&self, envelope: &Envelope) -> std::io::Result<(StatusCode, Vec<u8>)> {
+    pub(crate) async fn ask(&self, envelope: &Envelope) -> std::io::Result<(StatusCode, Vec<u8>)> {
         let mut stream = connect(&self.engine).await?;
         let mut line = serde_json::to_vec(envelope)?;
         line.push(b'\n');

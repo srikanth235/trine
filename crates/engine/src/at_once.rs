@@ -12,7 +12,14 @@ use trine_core::api::{Action, Actor, Code, Failure, Reply, State, Told};
 impl Engine {
     pub(crate) fn plan_at_once(&self, action: &Action, by: &Actor) -> Result<Plan, Failure> {
         let (effect, need) = match action {
-            Action::Delegate { .. }
+            Action::AgentGuard { .. }
+            | Action::LockBackups { .. }
+            | Action::TrafficWatch { .. }
+            | Action::RateLimit { .. }
+            | Action::WebAccess { .. }
+            | Action::Firewall { .. }
+            | Action::ImagePolicy { .. }
+            | Action::Delegate { .. }
             | Action::RecoveryTarget { .. }
             | Action::ConfirmCheck { .. }
             | Action::Schedule { .. } => {
@@ -78,7 +85,14 @@ impl Engine {
             })
         };
         let told = match action {
-            Action::Delegate { .. }
+            Action::AgentGuard { .. }
+            | Action::LockBackups { .. }
+            | Action::TrafficWatch { .. }
+            | Action::RateLimit { .. }
+            | Action::WebAccess { .. }
+            | Action::Firewall { .. }
+            | Action::ImagePolicy { .. }
+            | Action::Delegate { .. }
             | Action::RecoveryTarget { .. }
             | Action::ConfirmCheck { .. }
             | Action::Schedule { .. } => {

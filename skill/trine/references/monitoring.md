@@ -4,7 +4,7 @@
 
 ## Inspect
 
-Use `monitoring`, `status`, `notifications` and `app`. Distinguish host disk, guest disk, memory pressure, a single service and a failing dependency. Use `before` with the oldest sample timestamp to read another page. Check observation times and gaps before inferring a trend.
+Use `monitoring`, `status`, `notifications` and `app`. Distinguish host disk, guest disk, memory pressure, a single service and a failing dependency. Use `before` with the oldest sample timestamp to read another page. Check observation times and gaps before inferring a trend. `live.disk_trend` and each app’s `disk_trend` extrapolate net growth over one to four hours. A missing estimate is inconclusive. Check `traffic` for request pressure.
 
 ## Act within the request
 

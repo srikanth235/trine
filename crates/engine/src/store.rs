@@ -41,6 +41,9 @@ create table if not exists copy (
 -- What is in the backup, so that it needn't be asked each time.
 create table if not exists remote (
     id text primary key, app text not null, at integer not null, record text not null);
+create trigger if not exists forget_verification after delete on remote begin
+    delete from setting where name = 'readback:' || old.id;
+end;
 -- `shown` is what the API gives. `hidden` holds secrets.
 create table if not exists change (
     id integer primary key autoincrement, app text, agent text, created integer not null,
@@ -698,6 +701,7 @@ impl Store {
         let (mut change, mut hidden) = self
             .change(id)?
             .ok_or_else(|| fail(format!("change {id} is gone")))?;
+        let already_done = change.state == State::Done;
         edit(&mut change, &mut hidden);
         let mut db = self.db();
         let tx = db.transaction().map_err(fail)?;
@@ -711,9 +715,59 @@ impl Store {
             ],
         )
         .map_err(fail)?;
-        if change.state == State::Done {
+        // Later history maintenance (e.g. erasing hidden data) must never replay a policy.
+        if change.state == State::Done && !already_done {
             use trine_core::api::Action;
+            let setting = |key: &str, value: &str| {
+                tx.execute(
+                    "insert or replace into setting values (?1,?2)",
+                    params![key, value],
+                )
+                .map_err(fail)
+            };
             match &change.action {
+                Action::AgentGuard { mode } => {
+                    if mode == "revoke" {
+                        tx.execute_batch("delete from code; delete from place; delete from agent; delete from setting where name glob 'grant:*';").map_err(fail)?;
+                        setting("agent_guard", "frozen")?;
+                    } else {
+                        setting("agent_guard", mode)?;
+                    }
+                }
+                Action::ImagePolicy { mode } => {
+                    setting("image_policy", mode)?;
+                }
+                Action::LockBackups { until } => {
+                    setting("backup_lock", &until.to_string())?;
+                }
+                Action::TrafficWatch { enabled, .. } => {
+                    if let Some(app) = &hidden.before {
+                        setting(
+                            &format!("watch:{}", app.born),
+                            if *enabled { "on" } else { "off" },
+                        )?;
+                    }
+                }
+                Action::WebAccess { .. } | Action::RateLimit { .. } => {
+                    let key = if matches!(change.action, Action::WebAccess { .. }) {
+                        "access"
+                    } else {
+                        "rate"
+                    };
+                    if let Some(app) = &hidden.before {
+                        setting(&format!("{key}:{}", app.born), &json(&change.action)?)?;
+                    }
+                }
+                Action::Firewall { mode, .. } => {
+                    if let Some(app) = &hidden.before {
+                        setting(&format!("firewall:{}", app.born), mode)?;
+                    }
+                }
+                Action::Quarantine { .. } => {
+                    if let Some(app) = &hidden.before {
+                        setting(&format!("firewall:{}", app.born), "quarantine")?;
+                    }
+                }
                 Action::RecoveryTarget { hours, .. } => {
                     if let Some(app) = &hidden.before {
                         let key = format!("recovery:{}", app.born);
@@ -801,6 +855,9 @@ impl Store {
         )?;
         if let Some(app) = self.app(name)? {
             self.set(&format!("recovery:{}", app.born), None)?;
+            self.set(&format!("firewall:{}", app.born), None)?;
+            self.set(&format!("access:{}", app.born), None)?;
+            self.set(&format!("rate:{}", app.born), None)?;
         }
         self.run("delete from copy where app = ?1", [name])?;
         self.run("delete from secret where app = ?1", [name])?;

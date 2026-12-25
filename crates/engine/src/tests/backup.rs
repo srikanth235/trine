@@ -21,6 +21,7 @@ use trine_core::{
 fn config(to: &Path) -> Config {
     Config {
         backup: Some(Backup {
+            append_only: false,
             to: to.to_str().unwrap().into(),
             credentials: None,
         }),
@@ -732,4 +733,37 @@ fn a_backup_that_isnt_there_keeps_an_app_from_being_half_erased() {
     });
     assert_eq!(failed.state, State::RolledBack, "{failed:#?}");
     assert!(home.engine.store.app("notes").unwrap().is_some());
+}
+
+#[test]
+fn locked_repository_verifies_new_snapshots_and_rejects_shortening_or_deletion() {
+    let home = home();
+    home.owner_does(apply(NOTES));
+    let until = crate::now() + 3600;
+    let proposal = home.agent_does(Action::LockBackups { until });
+    assert!(proposal.allows.is_none());
+    assert_eq!(home.approve(proposal.id, &[]).state, State::Done);
+    home.backed_up();
+    let Reply::Report { data } = home.agent(Request::Recovery {
+        app: Some("notes".into()),
+    }) else {
+        panic!()
+    };
+    assert_eq!(data["locked"], true);
+    assert!(data["newest_first"][0]["verified_at"].is_number(), "{data}");
+    assert_eq!(
+        error(home.owner(propose(Action::LockBackups { until: until - 60 }))).0,
+        Code::Invalid
+    );
+    home.owner_does(Action::Remove {
+        app: "notes".into(),
+    });
+    assert_eq!(
+        error(home.owner(propose(Action::Erase {
+            app: "notes".into(),
+            backup: true
+        })))
+        .0,
+        Code::OwnerOnly
+    );
 }

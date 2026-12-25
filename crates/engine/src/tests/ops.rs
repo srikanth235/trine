@@ -242,3 +242,189 @@ fn maintenance_runs_once_and_skips_a_stale_revision() {
             .is_err()
     );
 }
+
+#[test]
+fn review_freeze_and_revoke_apply_across_sessions() {
+    let mut home = Home::new();
+    home.owner_does(apply(NOTES));
+    let guard = |mode: &str| Action::AgentGuard { mode: mode.into() };
+    let older = home.agent_does(online("example.com"));
+    let pending = home.agent_does(guard("review"));
+    assert_eq!(pending.state, State::Waiting);
+    assert!(pending.allows.is_none());
+    assert_eq!(home.approve(pending.id, &[]).state, State::Done);
+    assert_eq!(home.change(older.id).state, State::Rejected);
+    home.restart(home.engine.host.clone());
+    let blocked = home.agent_does(restart());
+    assert_eq!(blocked.state, State::Waiting);
+    assert!(blocked.allows.is_none());
+    assert_eq!(
+        error(home.agent(approve(blocked.id, &[]))).0,
+        Code::OwnerOnly
+    );
+    home.owner_does(guard("frozen"));
+    assert_eq!(error(home.agent(propose(restart()))).0, Code::OwnerOnly);
+    assert!(matches!(home.agent(Request::Status), Reply::Status(_)));
+    let request = home.agent_does(guard("normal"));
+    assert_eq!(request.state, State::Waiting);
+    home.approve(request.id, &[]);
+    assert_eq!(home.agent_does(restart()).state, State::Done);
+    home.owner_does(guard("revoke"));
+    assert!(matches!(home.agent(Request::Status), Reply::Error(_)));
+    assert!(matches!(home.owner(Request::Status), Reply::Status(_)));
+}
+
+#[test]
+fn locked_network_rejects_rollback_and_quarantine_survives_restart() {
+    let mut home = Home::new();
+    home.owner_does(online("example.com"));
+    let changed = home.owner_does(apply(NOTES));
+    let firewall = |mode: &str| Action::Firewall {
+        app: "notes".into(),
+        mode: mode.into(),
+    };
+    home.owner_does(firewall("locked"));
+    assert_eq!(
+        error(home.owner(super::undo(changed.id))).0,
+        Code::OwnerOnly
+    );
+    assert_eq!(
+        error(home.agent(propose(online("example.com")))).0,
+        Code::OwnerOnly
+    );
+    let pending = home.agent_does(Action::Quarantine {
+        app: "notes".into(),
+    });
+    assert!(pending.allows.is_none());
+    assert_eq!(home.approve(pending.id, &[]).state, State::Done);
+    home.restart(home.engine.host.clone());
+    assert_eq!(
+        error(home.owner(propose(Action::Start {
+            app: "notes".into()
+        })))
+        .0,
+        Code::OwnerOnly
+    );
+    assert_eq!(error(home.agent(propose(apply(NOTES)))).0, Code::OwnerOnly);
+    home.owner_does(firewall("offline"));
+    assert_eq!(
+        home.owner_does(Action::Start {
+            app: "notes".into()
+        })
+        .state,
+        State::Done
+    );
+    assert_eq!(
+        error(home.owner(propose(online("example.com")))).0,
+        Code::OwnerOnly
+    );
+}
+
+#[test]
+fn digest_policy_preserves_existing_images_and_rejects_new_tags() {
+    let home = Home::new();
+    home.owner_does(apply(NOTES));
+    let pending = home.agent_does(Action::ImagePolicy {
+        mode: "pinned".into(),
+    });
+    assert!(pending.allows.is_none());
+    home.approve(pending.id, &[]);
+    assert_eq!(home.agent_does(restart()).state, State::Done);
+    let next = NOTES.replace("notes:1.0", "notes:1.1");
+    assert_eq!(error(home.owner(propose(apply(NOTES)))).0, Code::Invalid);
+    assert_eq!(error(home.owner(propose(apply(&next)))).0, Code::Invalid);
+    assert_eq!(
+        error(home.agent(propose(apply(&NOTES.replace("notes", "paper"))))).0,
+        Code::Invalid
+    );
+}
+
+#[test]
+fn operator_can_control_only_the_named_app_and_cannot_reconfigure_it() {
+    let home = Home::new();
+    home.engine
+        .store
+        .put_place("root", &Known::User(0), now())
+        .unwrap();
+    home.owner_does(apply(NOTES));
+    home.owner_does(grant("operate", Some(now() + 600)));
+    let call = |action| home.as_user(0, "ops", propose(action));
+    assert_eq!(
+        home.follow(call(Action::Stop {
+            app: "notes".into()
+        }))
+        .state,
+        State::Done
+    );
+    assert_eq!(
+        home.follow(call(Action::Start {
+            app: "notes".into()
+        }))
+        .state,
+        State::Done
+    );
+    assert_eq!(
+        error(call(Action::Stop {
+            app: "other".into()
+        }))
+        .0,
+        Code::OwnerOnly
+    );
+    assert_eq!(error(call(online("example.com"))).0, Code::OwnerOnly);
+}
+
+#[test]
+fn traffic_alerts_use_only_local_web_samples_and_preserve_completed_windows() {
+    use trine_core::api::{WebCounts, WebSample};
+    let home = Home::new();
+    home.owner_does(apply(NOTES));
+    let counts = WebCounts {
+        requests: 1200,
+        ..Default::default()
+    };
+    let burst = WebSample {
+        seconds: 10,
+        total: counts.clone(),
+        apps: [("notes".into(), counts.clone()), ("unknown".into(), counts)].into(),
+        ..Default::default()
+    };
+    assert!(matches!(
+        home.agent(Request::WebSample {
+            sample: burst.clone()
+        }),
+        Reply::Error(_)
+    ));
+    // SAFETY: geteuid takes no arguments and cannot fail. A simulated web process shares our uid.
+    let uid = unsafe { libc::geteuid() };
+    home.engine.web_sample(burst, uid).unwrap();
+    home.engine.web_sample(WebSample::default(), uid).unwrap();
+    let Reply::Report { data } = home.agent(Request::Traffic {
+        app: Some("notes".into()),
+    }) else {
+        panic!()
+    };
+    assert_eq!(data["sample"]["total"]["requests"], 0);
+    assert_eq!(data["recent_windows"][0]["counts"]["requests"], 1200);
+    assert_eq!(data["alerts"].as_array().unwrap().len(), 2);
+    assert!(
+        home.status()
+            .problems
+            .iter()
+            .any(|p| p.app.as_deref() == Some("notes") && p.text.contains("flood"))
+    );
+    for _ in 0..35 {
+        home.engine
+            .web_sample(
+                WebSample {
+                    seconds: 10,
+                    ..Default::default()
+                },
+                uid,
+            )
+            .unwrap();
+    }
+    let Reply::Report { data } = home.agent(Request::Traffic { app: None }) else {
+        panic!()
+    };
+    assert_eq!(data["recent_windows"].as_array().unwrap().len(), 30);
+}

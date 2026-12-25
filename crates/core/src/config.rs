@@ -42,6 +42,9 @@ pub struct Backup {
     /// A file only root can read, with `NAME=value` lines for the address. `backup.env` beside the
     /// config file if unsaid.
     pub credentials: Option<PathBuf>,
+    /// Keep all repository snapshots. Give this host append-only credentials at the storage provider too.
+    #[serde(default)]
+    pub append_only: bool,
 }
 #[derive(Deserialize, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]

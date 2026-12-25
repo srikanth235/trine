@@ -12,12 +12,12 @@ use std::{
     os::{
         fd::AsRawFd,
         unix::{
-            fs::{DirBuilderExt, MetadataExt, PermissionsExt, chown},
+            fs::{DirBuilderExt, FileExt, MetadataExt, OpenOptionsExt, PermissionsExt, chown},
             net::{UnixListener, UnixStream},
         },
     },
     path::PathBuf,
-    sync::Arc,
+    sync::{Arc, Mutex},
     thread,
     time::{Duration, Instant},
 };
@@ -28,6 +28,75 @@ use trine_core::{
     relay,
     vm::{Dial, Dialled, Reach, shared_socket},
 };
+
+// One fixed-size record per listener. No guest-supplied names, URLs, payloads
+// or error text leave the proxy. An old handler only holds its own inode.
+const ACTIVITY: &str = "activity";
+const COUNTERS: usize = 6;
+struct Activity {
+    file: fs::File,
+    totals: Mutex<[u64; COUNTERS]>,
+}
+fn epoch() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+}
+impl Activity {
+    fn open(paths: &Paths, app: &str) -> io::Result<Self> {
+        let path = folder(paths).join(app).join(ACTIVITY);
+        let _ = fs::remove_file(&path);
+        let file = fs::OpenOptions::new()
+            .write(true)
+            .mode(0o600)
+            .create_new(true)
+            .open(path)?;
+        let activity = Self {
+            file,
+            totals: Mutex::new([epoch(), 0, 0, 0, 0, 0]),
+        };
+        activity.record(None)?;
+        Ok(activity)
+    }
+    fn record(&self, event: Option<usize>) -> io::Result<()> {
+        let mut values = self.totals.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(index) = event {
+            values[index] = values[index].saturating_add(1);
+            values[1] = epoch();
+        }
+        self.file
+            .write_all_at(&values.map(u64::to_le_bytes).concat(), 0)
+    }
+}
+/// Counters reset when the app or proxy restarts. A missing record is distinct from zero.
+pub fn network_activity(paths: &Paths, app: &str) -> Option<serde_json::Value> {
+    if !is_name(app) {
+        return None;
+    }
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(folder(paths).join(app).join(ACTIVITY))
+        .ok()?;
+    let meta = file.metadata().ok()?;
+    if !meta.is_file() || meta.len() != 8 * COUNTERS as u64 {
+        return None;
+    }
+    let mut bytes = [0; 8 * COUNTERS];
+    file.read_exact_at(&mut bytes, 0).ok()?;
+    let mut counts = bytes
+        .as_chunks::<8>()
+        .0
+        .iter()
+        .copied()
+        .map(u64::from_le_bytes);
+    Some(
+        serde_json::json!({"since":counts.next(),"last_attempt":counts.next().filter(|n|*n!=0),
+        "internet_connected":counts.next(),"app_connected":counts.next(),"denied_or_failed":counts.next(),
+        "at_capacity":counts.next(),"connection_limit":MOST}),
+    )
+}
 
 const SOCKET: &str = "dial.sock";
 const LIST: &str = "reach.json";
@@ -139,17 +208,20 @@ fn listen(paths: &Paths, app: &str, allowed: fn(IpAddr) -> bool) -> io::Result<U
     // The folder decides who gets this far.
     fs::set_permissions(&path, fs::Permissions::from_mode(0o666))?;
     let ours = listener.try_clone()?;
+    let activity = Arc::new(Activity::open(paths, app)?);
     let app: Arc<(Paths, String)> = Arc::new((paths.clone(), app.into()));
     thread::spawn(move || {
         while let Ok((stream, _)) = listener.accept() {
             // Besides this one and those that are open, nobody has it.
             if Arc::strong_count(&app) > MOST {
+                let _ = activity.record(Some(5));
                 continue;
             }
+            let activity = activity.clone();
             let app = app.clone();
             let _ = thread::Builder::new().spawn(move || {
                 // The guest has been told why, and says it in its app's log.
-                let _ = answer(stream, &app.0, &app.1, allowed);
+                let _ = answer(stream, &app.0, &app.1, allowed, &activity);
             });
         }
     });
@@ -164,6 +236,7 @@ fn answer(
     paths: &Paths,
     app: &str,
     allowed: fn(IpAddr) -> bool,
+    activity: &Activity,
 ) -> io::Result<()> {
     stream.set_read_timeout(Some(PATIENCE))?;
     stream.set_write_timeout(Some(PATIENCE))?;
@@ -172,6 +245,11 @@ fn answer(
     BufReader::with_capacity(1, (&stream).take(1024)).read_line(&mut line)?;
     let dial: Dial = serde_json::from_str(&line)?;
     let way = way(&dial, paths, app, allowed);
+    let _ = activity.record(Some(match &way {
+        Ok(Way::Out(_)) => 2,
+        Ok(Way::App(_)) => 3,
+        Err(_) => 4,
+    }));
     let reply = Dialled {
         ok: way.is_ok(),
         error: way.as_ref().err().cloned(),
@@ -431,10 +509,15 @@ mod tests {
         let mail = UnixListener::bind(shared.join("port-25.sock")).unwrap();
         thread::spawn(move || mail.accept().unwrap().0.write_all(b"220").unwrap());
 
+        let activity: HashMap<_, _> = ["one", "two"]
+            .into_iter()
+            .map(|name| (name, Arc::new(Activity::open(&paths, name).unwrap())))
+            .collect();
         let ask = |app: &str, host: &str, port: u16, allowed: fn(IpAddr) -> bool| {
             let (mut client, server) = UnixStream::pair().unwrap();
             let (paths, app) = (paths.clone(), app.to_string());
-            thread::spawn(move || answer(server, &paths, &app, allowed));
+            let counters = activity[app.as_str()].clone();
+            thread::spawn(move || answer(server, &paths, &app, allowed, &counters));
             let dial = Dial {
                 host: host.into(),
                 port,
@@ -460,6 +543,14 @@ mod tests {
         assert!(ask("one", "example.com", port, any).contains("may not"));
         assert!(ask("two", "localhost", port, any).contains("may not"));
         assert!(ask("two", "smtp.trine.internal", 25, any).contains("may not"));
+        let one = network_activity(&paths, "one").unwrap();
+        assert_eq!(one["internet_connected"], 1);
+        assert_eq!(one["denied_or_failed"], 3);
+        assert_eq!(
+            network_activity(&paths, "two").unwrap()["denied_or_failed"],
+            2
+        );
+        assert!(!one.to_string().contains("example.com"));
         assert_eq!(
             ask("one", "smtp.trine.internal", 25, any),
             "{\"ok\":true}\n220"

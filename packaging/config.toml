@@ -23,6 +23,7 @@
 # For sftp:, root on this box needs the SSH key and the server in its known_hosts.
 #[backup]
 #to = "/mnt/usb/trine"
+#append_only = true  # Skip pruning and verify new app snapshots. Plan for storage growth.
 
 # Start your agent when restarting doesn't cure a problem. Then try it:
 # trine test-wake. See `trine test-wake --help`.

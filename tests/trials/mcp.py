@@ -14,6 +14,7 @@ import sys
 import tempfile
 import time
 import unittest
+import urllib.error
 
 sys.dont_write_bytecode = True
 import jobs
@@ -84,9 +85,59 @@ class Journey(unittest.TestCase):
         self.assertEqual(detail["app"]["health"], "healthy", name)
         return detail
 
+    def private(self, tool, **args):
+        request = self.propose(tool, "Apply this protection.", **args)
+        self.assertEqual(request["state"], "waiting")
+        self.assertFalse(request.get("allows"))
+        change = self.home.settle(self.home.api({"op": "approve", "id": request["id"]}))
+        self.assertEqual(change["state"], "done", change)
+
+    def test_web_limits_and_private_controls(self):
+        tools = {t["name"] for t in self.rpc("tools/list", {})["tools"]}
+        self.assertNotIn("web_sample", tools)
+        self.assertTrue({"protection", "traffic", "traffic_watch", "inspect_image", "agent_guard", "firewall",
+                         "rate_limit", "web_access", "quarantine", "lock_backups", "image_policy"} <= tools)
+        self.install("actual")
+        self.install("mealie")
+        app = "actual"
+
+        def response():
+            try:
+                self.home.page(app)
+                return 200
+            except urllib.error.HTTPError as error:
+                error.close()
+                return error.code
+
+        def wait_for(status):
+            deadline = time.monotonic() + 7
+            while (actual := response()) != status and time.monotonic() < deadline:
+                time.sleep(.25)
+            self.assertEqual(actual, status)
+
+        self.private("web_access", app=app, mode="closed")
+        wait_for(403)
+        self.home.page("mealie")
+        self.assertTrue(self.call("traffic", app=app)["rules"][app]["closed"])
+        self.private("web_access", app=app, mode="configured")
+        wait_for(200)
+        self.private("rate_limit", app=app, per_second=1, until=int(time.time()) + 60)
+        wait_for(429)
+        self.home.page("mealie")
+        self.private("rate_limit", app=app, per_second=0, until=0)
+        wait_for(200)
+        self.private("firewall", app=app, mode="locked")
+        self.assertEqual(self.call("protection", app=app)["apps"][0]["firewall"], "locked")
+        self.private("agent_guard", mode="review")
+        self.private("stop", app=app)
+        self.private("agent_guard", mode="frozen")
+        self.call("start", app=app, why="Must stay blocked.", fails=True)
+        self.assertEqual(self.call("protection")["agent_guard"], "frozen")
+        self.app("mealie")
+
     def test_guides_preflight_and_task_confirmation(self):
         index = self.call("guide", topic="index")["guide"]
-        for topic in ("readiness", "coordination", "retirement", "app_immich", "app_uptime_kuma"):
+        for topic in ("protection", "readiness", "coordination", "retirement", "app_immich", "app_uptime_kuma"):
             self.assertIn(topic, index)
             self.assertIn("# ", self.call("guide", topic=topic)["guide"])
         self.call("guide", topic="../secret", fails=True)

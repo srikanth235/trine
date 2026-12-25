@@ -14,6 +14,7 @@ mod pretend;
 mod project;
 mod show;
 mod skill;
+mod supply;
 mod tools;
 mod woken;
 

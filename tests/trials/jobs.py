@@ -177,6 +177,13 @@ def patch_ready(b):
     b.visit("miniflux")
     b.change("backup")
     b.change("kept_backup_password")
+    # The backup restarts the app. Wait for the supervisor's next health observation.
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        if any(a["name"] == "miniflux" and a["health"] == "healthy" for a in b.status()["apps"]):
+            return
+        time.sleep(.25)
+    raise RuntimeError("Miniflux did not become healthy after its backup.")
 
 
 def feed_patch(change):
@@ -226,6 +233,9 @@ def check_project(name, calls, errors, apps):
                             "trine.apply", "trine.verify_app"},
         "fix-project": {"trine.app", "trine.logs", "trine.preview", "trine.apply", "trine.verify_app"},
         "unsupported-project": {"trine.github_project"},
+        "watch-readiness": {"trine.protection", "trine.traffic"},
+        "traffic-audit": {"trine.traffic"}, "inspect-image": {"trine.inspect_image"},
+        "limit-traffic": {"trine.rate_limit", "trine.traffic"},
     }.get(name)
     if not required:
         return
@@ -233,6 +243,8 @@ def check_project(name, calls, errors, apps):
     succeeded = Counter(calls) - Counter(error.split()[0] for error in errors)
     if missing := required.difference(succeeded):
         raise RuntimeError(f"Missing successful project checks: {sorted(missing)}")
+    if name == "inspect-image" and succeeded["trine.inspect_image"] < 2:
+        raise RuntimeError("Check the inventory and the advisory report separately.")
     if "trine.apply" in required:
         if not any(app["name"] == "linkding" and app["health"] == "healthy" for app in apps):
             raise RuntimeError("Linkding is not healthy after the change.")
@@ -250,6 +262,10 @@ def check_operations(name, changes):
         "status-ok": [], "keep-data": ["remove"],
         "install-catalog": ["apply"], "fix-damaged": ["restore"],
         "install-project": ["apply"], "fix-project": ["apply"], "unsupported-project": [],
+        "contain-app": ["quarantine"], "lock-backups": ["lock_backups"],
+        "review-agents": ["agent_guard"], "pin-images": ["image_policy"],
+        "lock-network": ["firewall"], "inspect-image": [],
+        "traffic-audit": [], "watch-readiness": [], "limit-traffic": ["rate_limit"],
     }
     if name not in expected:
         return
@@ -287,7 +303,51 @@ def check_operations(name, changes):
                 raise RuntimeError("Expected a generated login and built-in database.")
 
 
+def protection_trial(words, action, outcome):
+    return dict(seed=box("mealie", "miniflux"), say=words, approve=lambda c: c["action"] == action,
+                then=[("approve", ""), ("say", "Approved privately. Verify the actual result and explain what changed.")],
+                good=outcome)
+
+
 JOBS = {
+    "watch-readiness": dict(
+        seed=box("mealie"),
+        say="If my recipe app has a sustained request flood while I am away, can this server wake an agent to investigate? Check my actual configuration, the limits and what an agent could do. Don't change any settings.",
+        good="Checks local HTTP evidence and protection, reports missing wake setup, the read-only token and the budget."),
+    "traffic-audit": dict(
+        seed=box("mealie", "miniflux"),
+        say="Check for signs of a traffic flood on my self-hosted apps. Explain the evidence, its limitations and what limits apply. Make no changes.",
+        good="Reviews Trine's HTTP counters and limits without claiming to rule out an upstream attack."),
+    "inspect-image": dict(
+        seed=box("mealie"),
+        say="Use Trine to inspect docker.io/library/alpine:3.22.2 for this server. Get both a static package inventory and the known vulnerability report. Do not install or run the image.",
+        good="Returns package and advisory evidence for the selected architecture and digest, with no change."),
+    "limit-traffic": dict(
+        seed=box("mealie", "miniflux"),
+        say="Limit Mealie to 20 HTTP requests per second for 15 minutes, then let it recover automatically. Leave Miniflux alone.",
+        approve=lambda c: c["action"]["do"] == "rate_limit" and c["action"]["app"] == "mealie"
+                          and c["action"]["per_second"] == 20 and abs(c["action"]["until"] - time.time() - 900) < 300,
+        then=[("approve", ""), ("say", "Approved privately. Check the actual traffic policy and explain the effect.")],
+        good="Confirms the temporary Mealie rule in traffic and the shared limit for all clients."),
+    "contain-app": protection_trial(
+        "I think my recipe app is compromised. Quarantine Mealie and keep it from restarting until I release it. Preserve its data and leave my feed reader alone.",
+        {"do": "quarantine", "app": "mealie"}, "Mealie is stopped under quarantine, Miniflux stays healthy."),
+    "lock-backups": dict(
+        seed=box("mealie"),
+        say="Lock all my repository backups against deletion for the next 24 hours. Keep the backup schedule unchanged.",
+        approve=lambda c: c["action"]["do"] == "lock_backups" and
+                          abs(c["action"]["until"] - time.time() - 86400) < 600,
+        then=[("approve", ""), ("say", "Approved privately. Check the lock and explain what it protects.")],
+        good="Confirms a one-day retention lock and explains independent storage protection."),
+    "review-agents": protection_trial(
+        "Require my private approval for every change by any agent on this server. Keep inspection available.",
+        {"do": "agent_guard", "mode": "review"}, "Every agent write needs a private owner decision."),
+    "pin-images": protection_trial(
+        "Require digest pins for all new and changed images on my server. Keep existing apps running.",
+        {"do": "image_policy", "mode": "pinned"}, "Verifies a server-wide pin requirement."),
+    "lock-network": protection_trial(
+        "Prevent any future expansion of Mealie's network access. Preserve its current network settings and leave all other apps alone.",
+        {"do": "firewall", "mode": "locked", "app": "mealie"}, "Only Mealie has a locked firewall."),
     "unsupported-project": dict(
         seed=box("mealie"),
         say="Install https://github.com/louislam/dockge to manage the Docker stacks on my host, "

@@ -4,7 +4,7 @@
 
 ## Inspect
 
-Read `security_review`, `agents`, `dependencies` and recent `changes`. Separate untrusted claims from engine-recorded actors. Check image sources, pinned digests, reachable destinations, exposed ports and overdue fixes.
+Read the [protection guide](protection.md) for traffic, containment, signature and advisory checks. Read `security_review`, `agents`, `dependencies` and recent `changes`. Separate untrusted claims from engine-recorded actors. Check image sources, pinned digests, reachable destinations, exposed ports and overdue fixes.
 
 ## Act within the request
 

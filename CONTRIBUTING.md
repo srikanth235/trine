@@ -60,6 +60,8 @@ python3 tests/trials/run.py --agent codex --paired plan-home check-updates check
 python3 tests/trials/run.py --agent codex --paired backup-now watch-backups test-recovery plan-maintenance patch-window
 python3 tests/trials/run.py --agent codex --paired --interactive keep-data
 python3 tests/trials/run.py --agent codex --paired --interactive fix-damaged
+python3 tests/trials/run.py --agent codex --paired --interactive contain-app lock-backups review-agents pin-images lock-network
+python3 tests/trials/run.py --agent codex --paired --interactive traffic-audit limit-traffic inspect-image watch-readiness
 python3 tests/trials/run.py --agent claude --model sonnet --paired status-ok watch-backups
 python3 tests/trials/run.py --agent grok --paired status-ok fix-oom
 opencode models
@@ -117,6 +119,12 @@ approval without a login. The approval check reads the proposed app file using P
 The model never gets Trine's `approve` tool in these trials. The test owner
 handles Trine decisions separately. Review `record.md` against the [job](tests/trials/jobs.py)
 and [agent workflows](docs/agent-workflows.md). A completed CLI turn alone cannot establish success.
+
+Use the same protection jobs with Grok or OpenCode. `inspect-image` needs Trivy on the MCP
+client's PATH and access to the public registry and vulnerability database. Look for both
+inventory and advisory evidence on the same digest. Traffic tests use local requests and
+synthetic counters. The signed-in clients run against simulated app guests unless explicitly
+connected to a machine running real VMs.
 
 ### Cross-machine agent trials
 

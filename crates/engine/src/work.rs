@@ -47,10 +47,54 @@ pub(crate) fn guarded<T>(work: impl FnOnce() -> Result<T>) -> Result<T> {
 }
 
 impl Engine {
+    /// Shared by requested drills and automatic checks of locked backups. The
+    /// caller holds the repository and app slots until the scratch disk is gone.
+    pub(crate) fn verify_snapshot(
+        &self,
+        id: u64,
+        to: &trine_core::host::Repository,
+        snapshot: &str,
+        expected: &App,
+    ) -> Result {
+        let app = &expected.manifest.name;
+        let scratch = fetched_id(id);
+        let result = guarded(|| {
+            let record = self.host.backup_record(to, snapshot)?;
+            let restored: App =
+                serde_json::from_str(&record).map_err(|_| "Unreadable backup record.")?;
+            if &restored != expected {
+                return Err("The saved record changed. Inspect the repository.".into());
+            }
+            let space = self.host.facts()?.disk;
+            if u64::from(restored.manifest.disk.mib)
+                > space
+                    .total_mib
+                    .saturating_sub(space.used_mib)
+                    .saturating_sub(SPARE_MIB)
+            {
+                return Err("There is too little free space for a test copy.".into());
+            }
+            self.note(
+                id,
+                &format!("Reading {app} back into isolated storage without starting a guest."),
+            );
+            self.host.fetch_back(to, snapshot, app, &scratch)?;
+            if !self.host.has_copy(app, &scratch) {
+                return Err("No test copy was restored.".into());
+            }
+            Ok(())
+        });
+        if self.host.has_copy(app, &scratch) {
+            self.host.delete_copy(app, &scratch)?;
+        }
+        result?;
+        self.store
+            .set(&format!("readback:{snapshot}"), Some(&now().to_string()))
+    }
+
     pub(crate) fn carry_out(self: Arc<Self>, held: Held, id: u64, plan: Plan) {
         let app = plan.app.clone();
         if let Action::RestoreDrill { copy, .. } = &plan.action {
-            let scratch = fetched_id(id);
             let started = std::time::Instant::now();
             let result = guarded(|| {
                 let _backup = self
@@ -58,41 +102,15 @@ impl Engine {
                     .ok_or("A backup is in progress.")?;
                 let saved = self.drill_copy(&app, copy).map_err(|e| e.message)?;
                 let snapshot = plan.fetch.as_deref().ok_or("Missing backup ID.")?;
+                if saved.from.as_deref() != Some(snapshot) {
+                    return Err("The saved record changed. Inspect the repository.".into());
+                }
                 let to = self
                     .repository()?
                     .ok_or("Backup destination unavailable.")?;
-                let record = self.host.backup_record(&to, snapshot)?;
-                let restored: App =
-                    serde_json::from_str(&record).map_err(|_| "Unreadable backup record.")?;
-                if restored != saved.app || saved.from.as_deref() != Some(snapshot) {
-                    return Err("The saved record changed. Inspect the repository.".into());
-                }
-                let space = self.host.facts()?.disk;
-                if u64::from(restored.manifest.disk.mib)
-                    > space
-                        .total_mib
-                        .saturating_sub(space.used_mib)
-                        .saturating_sub(SPARE_MIB)
-                {
-                    return Err("There is too little free space for a test copy.".into());
-                }
-                self.note(
-                    id,
-                    "Fetching into isolated storage without starting a guest.",
-                );
-                self.host.fetch_back(&to, snapshot, &app, &scratch)?;
-                if !self.host.has_copy(&app, &scratch) {
-                    return Err("No test copy was restored.".into());
-                }
-                Ok(())
+                self.verify_snapshot(id, &to, snapshot, &saved.app)
             });
-            let cleanup = guarded(|| {
-                if self.host.has_copy(&app, &scratch) {
-                    self.host.delete_copy(&app, &scratch)?;
-                }
-                Ok(())
-            });
-            match cleanup.and(result) {
+            match result {
                 Ok(()) => {
                     let elapsed = started.elapsed().as_millis();
                     let note = format!(
@@ -569,6 +587,11 @@ impl Engine {
     fn erase(&self, id: u64, app: &str, action: &Action) -> Result {
         // First, as it can fail: the disk may be unplugged. Then nothing here is gone yet.
         if matches!(action, Action::Erase { backup: true, .. }) {
+            // A restart can resume an already-approved erase with a new
+            // repository policy. Check again before touching the repository.
+            if self.locked_backups()? {
+                return Err("Backup deletion is locked. No data was erased.".into());
+            }
             self.note(id, "Deleting its backups.");
             let to = self.repository()?.ok_or("Backups aren't set up.")?;
             self.host.open_backup(&to)?;
@@ -654,13 +677,20 @@ impl Engine {
         let id = change.id;
         self.note(id, "Trine was stopped in the middle of this.");
         match &change.action {
-            Action::RestoreDrill{..}=>self.settle(id,app,&change.action),
+            Action::RestoreDrill { .. } => self.settle(id, app, &change.action),
             // Another run does it. The apps are started again as their records say.
-            Action::Backup => self.end(
-                id,
-                State::Failed,
-                "Trine was stopped, so the backup isn't complete. It runs again by itself.",
-            ),
+            Action::Backup => {
+                if let Ok(apps) = self.store.apps() {
+                    for name in apps.keys() {
+                        self.drop_copy(name, &fetched_id(id));
+                    }
+                }
+                self.end(
+                    id,
+                    State::Failed,
+                    "Trine was stopped, so the backup isn't complete. It runs again by itself.",
+                )
+            }
             action if action.at_once() => self.end(
                 id,
                 State::Failed,

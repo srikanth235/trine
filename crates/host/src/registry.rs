@@ -147,6 +147,14 @@ fn challenge(header: &str) -> Option<(String, Vec<(String, String)>)> {
 /// The MCP client can be on a different CPU from the server. Read only public
 /// metadata, without downloading layers, exposing image settings or writing to disk.
 pub fn check_image(text: &str, architecture: &str) -> Result<String> {
+    if text.contains('@') {
+        return Err("Supply a tag without a digest.".into());
+    }
+    inspect_image(text, architecture).map(|(platform, _)| platform)
+}
+/// The platform digest is for deployment. The index digest, when present,
+/// is the publisher's multi-platform artifact to check for signatures.
+pub fn inspect_image(text: &str, architecture: &str) -> Result<(String, String)> {
     let image = Image::parse(text).ok_or("Supply registry/repository:tag.")?;
     // This runs on the agent's computer. Never let a project pick an arbitrary
     // HTTPS endpoint there. The server's normal image pull policy is unchanged.
@@ -156,7 +164,7 @@ pub fn check_image(text: &str, architecture: &str) -> Result<String> {
     ) {
         return Err("Check this registry's official metadata separately. This lookup supports Docker Hub, GHCR, Quay and GitLab.com.".into());
     }
-    if image.digest.is_some() || matches!(image.tag.as_str(), "." | "..") {
+    if matches!(image.tag.as_str(), "." | "..") {
         return Err(
             "Check a tag without a digest. Compare the result with the expected digest.".into(),
         );
@@ -167,12 +175,13 @@ pub fn check_image(text: &str, architecture: &str) -> Result<String> {
         "x86_64" => "amd64",
         _ => return Err("Unknown server architecture.".into()),
     };
-    let (digest, manifest) = source.manifest(&image.tag)?;
+    let (digest, manifest, index) =
+        source.resolve(image.digest.as_deref().unwrap_or(&image.tag))?;
     let settings = source.settings(&manifest.config)?;
     if settings["os"] != "linux" || settings["architecture"] != source.architecture {
         return Err(source.not_for_us());
     }
-    Ok(digest)
+    Ok((digest, index))
 }
 
 impl Source {
@@ -284,6 +293,10 @@ impl Source {
     }
     /// What this machine needs from the image, with its digest. A tag or an index leads to it.
     pub fn manifest(&mut self, wanted: &str) -> Result<(String, Contents)> {
+        self.resolve(wanted)
+            .map(|(digest, contents, _)| (digest, contents))
+    }
+    fn resolve(&mut self, wanted: &str) -> Result<(String, Contents, String)> {
         let expected = wanted.contains(':').then_some(wanted);
         let (digest, bytes) = self.text(&format!("manifests/{wanted}"), expected)?;
         let value: Value = serde_json::from_slice(&bytes).map_err(|e| self.unreachable(e))?;
@@ -294,10 +307,10 @@ impl Source {
             let ours = ours.and_then(|m| m["digest"].as_str());
             let ours = ours.ok_or_else(|| self.not_for_us())?;
             hex(ours)?;
-            let (digest, bytes) = self.text(&format!("manifests/{ours}"), Some(ours))?;
-            return Ok((digest, self.contents(&bytes)?));
+            let (platform, bytes) = self.text(&format!("manifests/{ours}"), Some(ours))?;
+            return Ok((platform, self.contents(&bytes)?, digest));
         }
-        Ok((digest, self.contents(&bytes)?))
+        Ok((digest.clone(), self.contents(&bytes)?, digest))
     }
     fn contents(&self, bytes: &[u8]) -> Result<Contents> {
         let contents: Contents = serde_json::from_slice(bytes)

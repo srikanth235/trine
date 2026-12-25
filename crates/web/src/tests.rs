@@ -72,6 +72,9 @@ fn engine(stream: UnixStream) {
         })
     };
     let reply = match (&got.request, got.token.as_str()) {
+        (Ask::WebSample { .. }, _) => Reply::Report {
+            data: serde_json::json!({}),
+        },
         (Ask::Status, "") => error(Code::SignIn),
         (Ask::Agents, _) => error(Code::OwnerOnly),
         (Ask::Change { .. }, _) => error(Code::NotFound),

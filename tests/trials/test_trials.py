@@ -168,6 +168,16 @@ class OpenCodeTurn(unittest.TestCase):
 
 
 class TestOwner(unittest.TestCase):
+    def test_protection_jobs_require_evidence_and_reject_extra_writes(self):
+        with self.assertRaises(RuntimeError):
+            check_project("traffic-audit", ["trine.status"], [], [])
+        with self.assertRaises(RuntimeError):
+            check_project("inspect-image", ["trine.inspect_image"]*2, ["trine.inspect_image"], [])
+        check_project("inspect-image", ["trine.inspect_image"]*2, [], [])
+        with self.assertRaises(RuntimeError):
+            check_operations("traffic-audit", [{"action":{"do":"rate_limit"}, "state":"waiting"}])
+        check_operations("limit-traffic", [{"action":{"do":"rate_limit"}, "state":"done"}])
+
     def test_a_failed_lookup_does_not_verify_an_image(self):
         calls = ["trine.github_project", "trine.check_image", "trine.preview", "trine.apply", "trine.verify_app"]
         apps = [{"name": "linkding", "health": "healthy"}]

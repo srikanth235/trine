@@ -5,6 +5,31 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+/// Counters from the web process, without IP addresses, headers, URLs or content.
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Default, Clone, PartialEq)]
+pub struct WebCounts {
+    pub requests: u64,
+    pub peers: u32,
+    pub errors: u64,
+    pub limited: u64,
+    pub denied: u64,
+    pub slow: u64,
+}
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Default, Clone, PartialEq)]
+pub struct WebSample {
+    pub seconds: u32,
+    pub connections: u32,
+    pub peak_connections: u32,
+    pub total: WebCounts,
+    pub apps: BTreeMap<String, WebCounts>,
+}
+#[derive(Serialize, Deserialize, Debug, Default, Clone, PartialEq)]
+pub struct WebRule {
+    pub per_second: u32,
+    pub limit_until: i64,
+    pub closed: bool,
+    pub open_until: Option<i64>,
+}
 /// What a caller sends: `POST /api` with `Authorization: Bearer <token>`, or one JSON line on the
 /// engine's socket with the token inside.
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -29,7 +54,19 @@ pub enum Request {
     Readiness,
     /// Current identity, rights and expiry. Restrictions apply to the whole device or local account.
     Permissions,
-    /// Latest host and app health and resource samples, newest first. Optional app filter.
+    /// Inspect inbound request bursts, errors, connection pressure and suspected floods. Omit app for all apps. Counters contain no IP addresses.
+    Traffic {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        app: Option<String>,
+    },
+    #[schemars(extend("private" = "only the local web service reports traffic"))]
+    WebSample { sample: WebSample },
+    /// Report effective agent controls, protected backups, network access and pinned images. Omit app for the whole server.
+    Protection {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        app: Option<String>,
+    },
+    /// Latest health, disk growth estimates and resource samples, newest first. Estimates extrapolate 1 to 4 hours of net growth and can change. Optional app filter.
     Monitoring {
         /// Page back through recorded samples before this Unix timestamp
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -186,16 +223,49 @@ fn few() -> u32 {
 #[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 #[serde(tag = "do", rename_all = "snake_case")]
 pub enum Action {
-    /// Set a paired device or local account to read_only, restart (one app until expiry), or normal. The owner decides privately.
+    /// Set normal, review (every agent change needs private approval), frozen (stop agent writes) or revoke (also disconnect all agents and cancel pairing codes). Owner decides privately.
+    #[schemars(extend("destructive" = true))]
+    AgentGuard { mode: String },
+    /// Let the server's configured agent inspect sustained HTTP pressure on one app. Read-only Trine access, subject to the wake budget. Owner decides privately.
+    #[schemars(extend("destructive" = true))]
+    TrafficWatch { app: String, enabled: bool },
+    /// Temporarily limit one app's total HTTP requests per second until a UTC Unix second within 24 hours. Set per_second and until to zero to clear. Owner decides privately.
+    #[schemars(extend("destructive" = true))]
+    RateLimit {
+        app: String,
+        per_second: u32,
+        until: i64,
+    },
+    /// Gate new web requests to one app. Use closed, configured or temporary (until a UTC Unix second within one day, then closed). Does not create an internet route or grant a login.
+    #[schemars(extend("destructive" = true))]
+    WebAccess {
+        app: String,
+        mode: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        until: Option<i64>,
+    },
+    /// Set a ceiling on an app's network access. Use offline for no connections, allowlist for named destinations only, locked to prevent expansion, or manifest to release a restriction. Owner decides privately.
+    #[schemars(extend("destructive" = true))]
+    Firewall { app: String, mode: String },
+    /// Stop a suspected app and prevent it starting again until the owner releases it with firewall. Preserves its data.
+    #[schemars(extend("destructive" = true))]
+    Quarantine { app: String },
+    /// Protect all repository snapshots against deletion and pruning through Trine until this UTC Unix second. Cannot be shortened. Read back new backups during the lock.
+    #[schemars(extend("destructive" = true))]
+    LockBackups { until: i64 },
+    /// Choose standard, pinned (digest required for new or changed images) or review (also require private owner review of image changes).
+    #[schemars(extend("destructive" = true))]
+    ImagePolicy { mode: String },
+    /// Set a paired device or local account to read_only, restart or operate (one app until expiry), or normal. The owner decides privately.
     #[schemars(extend("destructive" = true))]
     Delegate {
         /// Place from agents
         name: String,
-        /// read_only, restart or normal
+        /// read_only, restart, operate (start, stop and restart only) or normal
         mode: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         app: Option<String>,
-        /// UTC Unix seconds. Required only for restart
+        /// UTC Unix seconds. Required for restart and operate
         #[serde(default, skip_serializing_if = "Option::is_none")]
         expires: Option<i64>,
     },
@@ -307,7 +377,12 @@ impl Action {
     /// The app it names. An `apply` has it in its file.
     pub fn app(&self) -> Option<&str> {
         match self {
-            Self::RecoveryTarget { app, .. }
+            Self::TrafficWatch { app, .. }
+            | Self::WebAccess { app, .. }
+            | Self::RateLimit { app, .. }
+            | Self::Firewall { app, .. }
+            | Self::Quarantine { app }
+            | Self::RecoveryTarget { app, .. }
             | Self::ConfirmCheck { app, .. }
             | Self::RestoreDrill { app, .. }
             | Self::Start { app }
@@ -319,7 +394,10 @@ impl Action {
             | Self::Erase { app, .. }
             | Self::ShowSecret { app, .. } => Some(app),
             Self::Schedule { app, .. } | Self::Delegate { app, .. } => app.as_deref(),
-            Self::Apply { .. }
+            Self::AgentGuard { .. }
+            | Self::LockBackups { .. }
+            | Self::ImagePolicy { .. }
+            | Self::Apply { .. }
             | Self::Undo { .. }
             | Self::Backup
             | Self::RestoreBox { .. }
@@ -334,6 +412,13 @@ impl Action {
         matches!(
             self,
             Self::Schedule { .. }
+                | Self::AgentGuard { .. }
+                | Self::LockBackups { .. }
+                | Self::ImagePolicy { .. }
+                | Self::WebAccess { .. }
+                | Self::TrafficWatch { .. }
+                | Self::RateLimit { .. }
+                | Self::Firewall { .. }
                 | Self::RecoveryTarget { .. }
                 | Self::ConfirmCheck { .. }
                 | Self::Delegate { .. }
@@ -357,6 +442,30 @@ impl Action {
         let every = || "every app".into();
         let app = || app.to_owned();
         match self {
+            Self::AgentGuard { .. } => {
+                (["Set", "Setting", "Set"], "server-wide agent access".into())
+            }
+            Self::TrafficWatch { .. } => (
+                ["Set", "Setting", "Set"],
+                format!("traffic monitoring for {}", app()),
+            ),
+            Self::RateLimit { .. } => (
+                ["Set", "Setting", "Set"],
+                format!("request limit for {}", app()),
+            ),
+            Self::WebAccess { .. } => (
+                ["Set", "Setting", "Set"],
+                format!("web access for {}", app()),
+            ),
+            Self::Firewall { .. } => (
+                ["Set", "Setting", "Set"],
+                format!("network limits for {}", app()),
+            ),
+            Self::Quarantine { .. } => (["Quarantine", "Quarantining", "Quarantined"], app()),
+            Self::LockBackups { .. } => {
+                (["Lock", "Locking", "Locked"], "repository backups".into())
+            }
+            Self::ImagePolicy { .. } => (["Set", "Setting", "Set"], "image policy".into()),
             Self::Schedule { task, .. } => (
                 ["Schedule", "Scheduling", "Scheduled"],
                 format!("maintenance ({task})"),

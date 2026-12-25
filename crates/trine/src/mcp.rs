@@ -38,6 +38,7 @@ const FOLLOW: Duration = Duration::from_secs(45);
 const INSTRUCTIONS: &str = "Trine runs apps on the owner's home server. Look before you change: status, then app and logs. \
 The catalog is optional. For a GitHub link or an unlisted app read guide projects. Use github_project to inspect public deployment files and check_image to verify image availability for this server. \
 Read `guide` with topic index for operator and app guides, overview for the workflow, app_files before writing a file, and fixing before a repair. \
+Read guide protection for traffic, containment and image checks. Use protection to verify policies. A traffic alert alone cannot confirm a DDoS. \
 Check backup inclusion with recovery. Only propose restore_drill when the owner asks to read back the data. \
 For a health check, report problems and suggest repairs. Wait for a request to make changes. \
 If the app already recovered and fresh logs confirm it, report that and stop. Do not restart a healthy app to test it. \
@@ -188,7 +189,7 @@ fn answer(id: Value, message: &Value) -> Value {
 }
 
 /// Those that aren't in the API.
-static MORE: LazyLock<[Tool; 6]> = LazyLock::new(|| {
+static MORE: LazyLock<[Tool; 7]> = LazyLock::new(|| {
     [
         Tool::extra(
             "guide",
@@ -210,6 +211,15 @@ static MORE: LazyLock<[Tool; 6]> = LazyLock::new(|| {
             "check_image",
             "Check a public image tag for this server's architecture before writing an app file. The client reads registry metadata from Docker Hub, GHCR, Quay or GitLab.com. No layers are installed. Does not verify publisher trust.",
             json!({"image":{"type":"string","description":"Full registry/repository:tag without a digest."}}),
+            "image",
+        ),
+        Tool::extra(
+            "inspect_image",
+            "Inspect a public image by digest on the MCP client. Use scan=inventory (Trivy CycloneDX), advisories (Trivy with vulnerability database), or signature (Cosign with the expected GitHub workflow identity). Reads registry data and may download layers for static inspection. Never runs the image.",
+            json!({"image":{"type":"string","description":"registry/repository:tag, optionally pinned with @sha256:..."},
+            "scan":{"type":"string","enum":["inventory","advisories","signature"]},
+            "identity":{"type":"string","description":"For signature only. Expected exact https://github.com/OWNER/REPO/.github/workflows/FILE@refs/tags/TAG identity, supplied independently."},
+            "offset":{"type":"integer","description":"Skip this many components or advisory findings to page results."}}),
             "image",
         ),
         preview_tool(),
@@ -267,7 +277,7 @@ fn tools() -> impl Iterator<Item = &'static Tool> {
 fn described(tool: &Tool) -> Value {
     let hints = match tool.destructive {
         None => {
-            json!({"readOnlyHint": true, "openWorldHint": matches!(tool.name.as_str(), "github_project" | "check_image")})
+            json!({"readOnlyHint": true, "openWorldHint": matches!(tool.name.as_str(), "github_project" | "check_image" | "inspect_image")})
         }
         Some(harsh) => {
             json!({"readOnlyHint": false, "destructiveHint": harsh, "openWorldHint": false})
@@ -331,12 +341,15 @@ fn call(tool: &Tool, mut given: Map<String, Value>) -> Result<(Value, String)> {
     }
     let client = Client::agent()?;
     let request = match tool.name.as_str() {
-        "check_image" => {
+        "check_image" | "inspect_image" => {
             let Reply::Report { data } = client.send(Request::Readiness)? else {
                 return Err(unexpected());
             };
             let arch = data["architecture"].as_str().ok_or_else(unexpected)?;
             let image = given["image"].as_str().unwrap_or_default();
+            if tool.name == "inspect_image" {
+                return crate::supply::review(image, arch, &given);
+            }
             let digest = trine_host::check_image(image, arch).map_err(invalid)?;
             let checked = json!({"image":image, "architecture":arch, "digest":digest, "pinned":format!("{image}@{digest}")});
             let text = checked.to_string();

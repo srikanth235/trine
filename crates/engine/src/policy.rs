@@ -116,7 +116,7 @@ pub fn plan(
             let mut target = current.clone();
             match action {
                 Action::Start { .. } => target.wanted = true,
-                Action::Stop { .. } => target.wanted = false,
+                Action::Stop { .. } | Action::Quarantine { .. } => target.wanted = false,
                 Action::Restart { .. } if !current.wanted => {
                     return invalid(format!("`{name}` is stopped. Start it instead."));
                 }
@@ -260,7 +260,7 @@ pub fn plan_undo(world: &World, past: &Past, by: &Actor) -> Result<Plan> {
 fn undoable(action: &Action) -> bool {
     !matches!(
         action,
-        Action::Restart { .. } | Action::Erase { .. } | Action::Backup
+        Action::Restart { .. } | Action::Erase { .. } | Action::Backup | Action::Quarantine { .. }
     )
 }
 fn limit(world: &World, by: &Actor, needs: &mut Vec<String>) {

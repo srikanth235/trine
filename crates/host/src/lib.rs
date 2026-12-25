@@ -49,8 +49,8 @@ use trine_core::{
     vm::{Ask, CONTROL_SOCKET, Vitals, WEB_SOCKET},
 };
 
-pub use outbound::{proxy, proxy_with, public};
-pub use registry::check_image;
+pub use outbound::{network_activity, proxy, proxy_with, public};
+pub use registry::{check_image, inspect_image};
 #[cfg(target_os = "macos")]
 pub use unit::keep;
 
@@ -103,7 +103,7 @@ pub fn users() -> Result {
 }
 #[cfg(target_os = "linux")]
 pub use system::kvm_permissions;
-pub use system::{can_run, memory};
+pub use system::{WEB as WEB_USER, can_run, memory};
 /// The disk that `path` is on.
 #[allow(clippy::unnecessary_cast)] // The numbers are shorter on some systems.
 pub fn room(path: &Path) -> std::io::Result<Usage> {

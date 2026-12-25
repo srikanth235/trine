@@ -15,6 +15,45 @@ fn free(u: Usage) -> u64 {
     u.total_mib.saturating_sub(u.used_mib)
 }
 
+/// Estimate only over a recent interval on a disk of the same size.
+/// A revision boundary can replace the app or restore older data.
+fn disk_trend(live: &Value, history: &[Value], app: Option<&str>) -> Option<Value> {
+    let read = |row: &Value| -> Option<Usage> {
+        let data = if let Some(name) = app {
+            let data = &row["apps"][name];
+            if data["revision"].as_u64()? != live["apps"][name]["revision"].as_u64()? {
+                return None;
+            }
+            data
+        } else {
+            row
+        };
+        serde_json::from_value(data["disk"].clone()).ok()
+    };
+    let current = read(live)?;
+    let at = live["at"].as_i64()?;
+    let mut prior = None;
+    for row in history {
+        let Some(disk) = read(row) else { break };
+        let seconds = at.checked_sub(row["at"].as_i64()?)?;
+        if disk.total_mib != current.total_mib || !(0..=14400).contains(&seconds) {
+            break;
+        }
+        if seconds >= 3600 {
+            prior = Some((seconds, disk.used_mib));
+        }
+    }
+    let (seconds, used) = prior?;
+    let increase = current.used_mib.saturating_sub(used);
+    let estimate = free(current)
+        .saturating_mul(seconds as u64)
+        .checked_div(increase);
+    Some(
+        json!({"seconds":seconds,"from_used_mib":used,"used_mib":current.used_mib,
+        "free_mib":free(current),"seconds_to_full_at_net_growth":estimate}),
+    )
+}
+
 fn compare(data: &mut Value, record: &App, items: &[(trine_core::manifest::Manifest, String)]) {
     let m = &record.manifest;
     let catalog = items
@@ -81,6 +120,8 @@ fn compare(data: &mut Value, record: &App, items: &[(trine_core::manifest::Manif
 impl Engine {
     pub(crate) fn report(&self, you: &Actor, request: &Request) -> Answer {
         let data = match request {
+            Request::Traffic { app } => self.traffic_report(app.as_deref())?,
+            Request::Protection { app } => self.protection(app.as_deref())?,
             Request::Readiness => {
                 let facts = self.host.facts().map_err(internal)?;
                 let apps = self.store.apps().map_err(internal)?;
@@ -155,8 +196,10 @@ impl Engine {
                 }
                 json!({
                     "you": you,
+                    "traffic_observer":matches!(you,Actor::Agent{name} if name==crate::wake::OBSERVER),
                     "place": place(you),
                     "grants": grants,
+                    "agent_guard": self.agent_mode()?,
                     "now": now(),
                     "read_scope": "All apps, changes and redacted logs. Normal rights remain subject to approval and cloud restrictions."
                 })
@@ -167,6 +210,18 @@ impl Engine {
                 }
                 let mut history = self.store.samples(*before).map_err(internal)?;
                 let mut live = self.metrics().map_err(internal)?;
+                if before.is_none() {
+                    live["disk_trend"] = json!(disk_trend(&live, &history, None));
+                    let names: Vec<_> = live["apps"]
+                        .as_object()
+                        .into_iter()
+                        .flat_map(|v| v.keys().cloned())
+                        .collect();
+                    for name in names {
+                        let trend = disk_trend(&live, &history, Some(&name));
+                        live["apps"][&name]["disk_trend"] = json!(trend);
+                    }
+                }
                 if let Some(app) = app {
                     for row in history.iter_mut().chain([&mut live]) {
                         if let Some(map) = row["apps"].as_object_mut() {
@@ -264,11 +319,12 @@ impl Engine {
                 let mut data = json!({"app":app,"revision":record.last,"services":services,"start_order":m.order().map_err(internal)?,
                     "network":m.network,"providers":providers,"dependents":consumers,"web_port":m.web.as_ref().map(|w|w.port)});
                 if matches!(request, Request::SecurityReview { .. }) {
+                    data["protection"] = self.app_protection(&record)?;
                     data["advisories"] =
-                        "Not checked. Match each recorded digest to published vendor advisories."
+                        "Not checked here. Use inspect_image with scan advisories and the running digest, then check vendor guidance."
                             .into();
                     data["provenance"] =
-                        "Local image records only. Signature verification is unconfirmed.".into();
+                        "Local records only. Use inspect_image with scan signature and an independently verified workflow identity.".into();
                     data["places"] = json!(
                         self.store
                             .places()
@@ -350,6 +406,7 @@ impl Engine {
                 "at": saved.at,
                 "age_seconds": now().saturating_sub(saved.at),
                 "version": saved.app.version(),
+                "verified_at": self.store.get(&format!("readback:{}",saved.from.as_deref().unwrap_or_default())).map_err(internal)?.and_then(|at|at.parse::<i64>().ok()),
                 "drill": drill
             }));
         }
@@ -358,6 +415,7 @@ impl Engine {
             "revision": record.last,
             "configured": state.is_some(),
             "backup_count": copies.len(),
+            "locked":self.locked_backups().map_err(internal)?,
             "newest_first": points,
             "target_hours": self.store.recovery_target(record).map_err(internal)?.map(|(hours,_)|hours),
             "password_saved": state.as_ref().is_some_and(|s|s.password_saved),
@@ -397,5 +455,24 @@ impl Engine {
             self.store.sample(at, &self.metrics()?)?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn growth_needs_enough_history_and_the_same_app() {
+        let row = |at, used, revision| json!({"at":at,"apps":{"photos":{"revision":revision,"disk":{"used_mib":used,"total_mib":1000}}}});
+        let live = row(7200, 600, 3);
+        let trend = |r| disk_trend(&live, &[r], Some("photos"));
+        assert!(trend(row(5000, 200, 3)).is_none());
+        assert!(trend(row(0, 200, 2)).is_none());
+        assert_eq!(
+            trend(row(0, 200, 3)).unwrap()["seconds_to_full_at_net_growth"],
+            7200
+        );
+        assert!(trend(row(0, 800, 3)).unwrap()["seconds_to_full_at_net_growth"].is_null());
     }
 }

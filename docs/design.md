@@ -230,6 +230,15 @@ secrets. A box that was off catches up. An app that can't be copied is left out 
 its older backups are kept. So are those of an app that wasn't healthy, whose data may be damaged.
 Otherwise 7 daily, 4 weekly and 6 monthly ones are kept. Once a week a part is read back.
 
+For retention against deletion through Trine, set `append_only = true` under `[backup]` or
+approve a time-limited `lock_backups` proposal. A time lock can be extended up to ten years
+from today. During protection Trine skips pruning, blocks repository erasure and verifies
+each new app snapshot by restoring it to a separate temporary location without booting it.
+Check `recovery` for `verified_at`, missing copies and skipped apps. Plan for storage growth,
+temporary space and bandwidth. This covers repository snapshots. Local undo copies still age
+out. Use independent storage permissions or retention for protection against direct deletion
+by a server administrator. Replacement hosts need their own controls.
+
 Status has a problem when nothing, or one app, wasn't backed up for two days, or the check failed.
 
 A place that doesn't answer is said in the change while Trine tries again: for 20 seconds when it opens

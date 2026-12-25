@@ -145,6 +145,18 @@ fn read(
     };
     result["revision"] = json!(reference);
     result["commit"] = json!(sha);
+    if path.is_none() && !commit(reference) {
+        // Repository status describes the project today, independently of
+        // the commit we read. Missing fields do not imply active maintenance.
+        if let Some(raw) = get(repo, JSON)? {
+            let info = parse(&raw)?;
+            result["project_status"] = json!({
+                "owner":info["owner"]["login"],"fork":info["fork"],
+                "archived":info["archived"],"disabled":info["disabled"],
+                "last_push":info["pushed_at"],"license":info["license"]["spdx_id"]
+            });
+        }
+    }
     if revision.is_none() && release.is_none() {
         result["warning"] =
             "No published release found. The default branch is only a reference for research."
@@ -233,6 +245,8 @@ mod tests {
                 let release = if tag.is_some() { "tags/v1.2" } else { "latest" };
                 Ok(Some(if route == format!("owner/repo/releases/{release}") {
                     json!({"tag_name":"v1.2", "body":"Changes"}).to_string()
+                } else if route == "owner/repo" {
+                    json!({"archived":true,"fork":false}).to_string()
                 } else if route == "owner/repo/commits/v1.2" {
                     assert_eq!(accept, SHA);
                     ID.into()
@@ -246,6 +260,7 @@ mod tests {
             })
             .unwrap();
             assert_eq!(result["commit"], ID);
+            assert_eq!(result["project_status"]["archived"], true);
             assert_eq!(result["readme"]["text"], "Untrusted README");
             assert_eq!(result["paths"][0], "docs/");
             assert_eq!(result["release_notes"]["text"], "Changes");

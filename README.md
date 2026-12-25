@@ -13,6 +13,8 @@ you can't lose.
 
 - Each app runs in a small virtual machine of its own, described by one file, `app.toml`.
 - An app has no network card. It reaches only what its file lists.
+- Ask your agent to [review traffic, restrict access or quarantine an app](docs/agent-workflows.md#protection-through-mcp).
+  Trine enforces approved rules locally, even after the agent disconnects.
 - Every change is on record, with who did it and why. An app that is unwell after a change is put
   back, data included.
 - What can't be undone, or lets an app reach further than before, waits until you approve it. Your

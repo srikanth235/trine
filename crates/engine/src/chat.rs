@@ -26,9 +26,23 @@ impl Engine {
     /// to look at it in the dashboard.
     pub(crate) fn allows(&self, change: &Change) -> Option<String> {
         let here = self.config.approve == Approve::Chat
+            && self.agent_mode().is_ok_and(|mode| mode == "normal")
+            && !change
+                .preview
+                .needs_approval
+                .iter()
+                .any(|n| n == crate::protection::REVIEW_IMAGE)
             && !matches!(
                 change.action,
-                Action::Delegate { .. }
+                Action::AgentGuard { .. }
+                    | Action::Quarantine { .. }
+                    | Action::WebAccess { .. }
+                    | Action::TrafficWatch { .. }
+                    | Action::RateLimit { .. }
+                    | Action::Firewall { .. }
+                    | Action::LockBackups { .. }
+                    | Action::ImagePolicy { .. }
+                    | Action::Delegate { .. }
                     | Action::RecoveryTarget { .. }
                     | Action::ConfirmCheck { .. }
                     | Action::Schedule { .. }
@@ -76,7 +90,7 @@ impl Engine {
 /// The agent's name. The one that Trine woke has nobody there to ask.
 pub(crate) fn asker(you: &Actor) -> Result<&str, Failure> {
     match you {
-        Actor::Agent { name } if name != AGENT => Ok(name),
+        Actor::Agent { name } if name != AGENT && name != crate::wake::OBSERVER => Ok(name),
         _ => fail(Code::OwnerOnly, "The owner decides this in the dashboard."),
     }
 }

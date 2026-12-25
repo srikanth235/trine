@@ -237,3 +237,62 @@ fn a_change_that_failed_is_handed_over_even_when_the_app_is_well() {
     assert!(prompt.contains(&failed), "{prompt}");
     fake.ends(&home, "It works, but look at it.");
 }
+
+#[test]
+fn traffic_needs_opt_in_and_only_gets_a_read_only_token() {
+    use trine_core::api::{WebCounts, WebSample};
+    let (home, fake) = home();
+    let pressure = || {
+        let counts = WebCounts {
+            requests: 1050,
+            ..Default::default()
+        };
+        let sample = WebSample {
+            seconds: 10,
+            total: counts.clone(),
+            apps: [("notes".into(), counts)].into(),
+            ..Default::default()
+        };
+        // SAFETY: the local simulated web service runs as this process's uid.
+        home.engine
+            .web_sample(sample, unsafe { libc::geteuid() })
+            .unwrap();
+    };
+    for _ in 0..3 {
+        pressure();
+    }
+    a_while();
+    assert_eq!(fake.jobs(), 0);
+    let watching = home.agent_does(Action::TrafficWatch {
+        app: "notes".into(),
+        enabled: true,
+    });
+    assert!(watching.allows.is_none());
+    assert_eq!(home.approve(watching.id, &[]).state, State::Done);
+    for _ in 0..3 {
+        pressure();
+    }
+    until("traffic investigation", || fake.jobs() == 1);
+    let limits = home.engine.wake_limits();
+    assert_eq!(limits["remaining_in_shared_budget"], 5);
+    assert!(limits["traffic_cooldown_until"].is_number());
+    assert!(lock(&fake.jobs)[0].1.prompt.contains("read-only"));
+    let token = fake.token();
+    assert!(matches!(
+        home.ask(&token, Request::Traffic { app: None }),
+        Reply::Report { .. }
+    ));
+    let stop = Action::Stop {
+        app: "notes".into(),
+    };
+    assert_eq!(error(home.ask(&token, propose(stop))).0, Code::OwnerOnly);
+    fake.ends(&home, "High request volume. No changes.");
+    until("report", || newest(&home).ended.is_some());
+    assert_eq!(error(home.ask(&token, Request::Status)).0, Code::SignIn);
+    for _ in 0..3 {
+        pressure();
+    }
+    a_while();
+    assert_eq!(fake.jobs(), 1);
+    assert_eq!(home.app("notes").app.health, Health::Healthy);
+}

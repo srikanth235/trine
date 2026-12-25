@@ -151,7 +151,7 @@ impl Restic<'_> {
         let done = private(&part).and_then(|()| {
             let part = part.to_str().ok_or("Trine's folder has an odd name.")?;
             self.run(
-                &["restore", &from, "--sparse", "--target", part],
+                &["restore", &from, "--verify", "--sparse", "--target", part],
                 PATIENT,
                 &|_| {},
             )

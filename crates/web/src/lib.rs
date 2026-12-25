@@ -8,6 +8,7 @@ mod api;
 mod pages;
 mod proxy;
 mod site;
+mod traffic;
 
 use http_body_util::{BodyExt, Full, combinators::BoxBody};
 use hyper::{
@@ -49,12 +50,14 @@ struct Server {
     api: api::Api,
     pages: pages::Pages,
     proxy: proxy::Proxy,
+    traffic: traffic::Traffic,
 }
 
 /// Serves `pages` (the built dashboard), `/api` and the apps.
 pub fn run(paths: &Paths, config: &Config, pages: &Path) -> Result<(), String> {
     let server = Arc::new(Server {
         site: Site::new(config),
+        traffic: traffic::Traffic::default(),
         api: api::Api::new(paths.engine()),
         pages: pages::Pages::new(pages),
         proxy: proxy::Proxy::new(paths.web()),
@@ -70,6 +73,8 @@ pub fn run(paths: &Paths, config: &Config, pages: &Path) -> Result<(), String> {
 }
 async fn serve(listener: TcpListener, server: Arc<Server>) -> Result<(), String> {
     let slots = Arc::new(Semaphore::new(CONNECTIONS));
+    traffic::exchange(&server, &slots).await;
+    tokio::spawn(traffic::report(server.clone(), slots.clone()));
     loop {
         let slot = slots.clone().acquire_owned().await.expect("never closed");
         let slot = Slot(Arc::new(slot));
@@ -83,6 +88,9 @@ async fn serve(listener: TcpListener, server: Arc<Server>) -> Result<(), String>
             }
         };
         notice_lost_clients(&stream);
+        server
+            .traffic
+            .connections((CONNECTIONS - slots.available_permits()) as u32);
         let server = server.clone();
         tokio::spawn(async move {
             let service = service_fn(|mut request: Request<Incoming>| {
@@ -126,7 +134,15 @@ async fn connect(path: &Path) -> std::io::Result<UnixStream> {
 
 async fn answer(server: &Server, request: Request<Incoming>, peer: SocketAddr) -> Response<Body> {
     let place = host(&request).and_then(|host| server.site.place(host));
-    match place {
+    let name = match &place {
+        Some(Place::App { app, .. }) => Some(app.to_string()),
+        _ => None,
+    };
+    if let Some(reply) = server.traffic.gate(name.as_deref(), peer.ip()) {
+        return reply;
+    }
+    let began = Instant::now();
+    let reply = match place {
         None => pages::text(
             StatusCode::MISDIRECTED_REQUEST,
             &format!("Trine isn't at this address. Open {}\n", server.site.url),
@@ -154,7 +170,11 @@ async fn answer(server: &Server, request: Request<Incoming>, peer: SocketAddr) -
                 .pass(request, &server.site, &app, scheme, &dashboard, peer)
                 .await
         }
-    }
+    };
+    server
+        .traffic
+        .result(name.as_deref(), reply.status(), began.elapsed());
+    reply
 }
 /// The one name the client asked for. Two different ones mean it is trying something.
 fn host(request: &Request<Incoming>) -> Option<&str> {

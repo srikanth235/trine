@@ -69,6 +69,23 @@ impl Engine {
     }
 
     pub(crate) fn authorize(&self, by: &Actor, action: Option<&Action>) -> Result<(), Failure> {
+        if matches!(by, Actor::Agent { name } if name == crate::wake::OBSERVER) {
+            return fail(
+                Code::OwnerOnly,
+                "Traffic investigations have read-only access.",
+            );
+        }
+        if matches!(by, Actor::Agent { .. }) {
+            let mode = self.agent_mode()?;
+            if (mode == "frozen" && !matches!(action, Some(Action::AgentGuard { .. })))
+                || (mode == "review" && action.is_none())
+            {
+                return fail(
+                    Code::OwnerOnly,
+                    "Agent access is restricted. Read protection. The owner decides privately.",
+                );
+            }
+        }
         let Some(name) = place(by) else { return Ok(()) };
         match self.grant(name)? {
             None => Ok(()),
@@ -78,9 +95,11 @@ impl Engine {
                 app: Some(scope),
                 expires: Some(until),
                 ..
-            }) if mode == "restart"
-                && until > now()
-                && matches!(action,Some(Action::Restart{app}) if app==&scope) =>
+            }) if until > now()
+                && ((matches!(mode.as_str(), "restart" | "operate")
+                    && matches!(action,Some(Action::Restart{app}) if app==&scope))
+                    || (mode == "operate"
+                        && matches!(action, Some(Action::Start{app}|Action::Stop{app}) if app==&scope))) =>
             {
                 Ok(())
             }
@@ -138,6 +157,13 @@ impl Engine {
 
     pub(crate) fn plan_operation(&self, action: &Action, by: &Actor) -> Result<Plan, Failure> {
         let effect = match action {
+            Action::AgentGuard { .. }
+            | Action::WebAccess { .. }
+            | Action::TrafficWatch { .. }
+            | Action::RateLimit { .. }
+            | Action::Firewall { .. }
+            | Action::LockBackups { .. }
+            | Action::ImagePolicy { .. } => self.protection_effect(action)?,
             Action::Delegate {
                 name,
                 mode,
@@ -150,20 +176,25 @@ impl Engine {
                         "normal agent rights, including proposing changes".into()
                     }
                     ("read_only", None, None) => "read-only access to all apps and logs".into(),
-                    ("restart", Some(app), Some(until)) if *until > now() => {
+                    ("restart" | "operate", Some(app), Some(until)) if *until > now() => {
                         let record = self.present(app)?;
-                        if record.removed || !record.wanted {
+                        if record.removed || (!record.wanted && mode == "restart") {
                             return fail(Code::Invalid, "Choose an app that should be running.");
                         }
+                        let actions = if mode == "restart" {
+                            "restart"
+                        } else {
+                            "start, stop and restart"
+                        };
                         format!(
-                            "read access to all apps and logs plus restart of {app} until {} ({until}), then read only",
+                            "read access to all apps and logs plus {actions} of {app} until {} ({until}), then read only",
                             time(*until)
                         )
                     }
                     _ => {
                         return fail(
                             Code::Invalid,
-                            "Use normal or read_only without app or expires. For restart give an app and a future expiry in Unix seconds.",
+                            "Use normal or read_only without app or expires. For restart or operate give an app and a future expiry in Unix seconds.",
                         );
                     }
                 };
@@ -321,6 +352,9 @@ impl Engine {
                         != Some(self.present(&plan.app)?.last))
             {
                 return fail(Code::Conflict, "The target changed. Review a new proposal.");
+            }
+            if matches!(action, Action::AgentGuard { .. }) {
+                self.cancel_agent_work().map_err(internal)?;
             }
             if let Action::Delegate { name, .. } = action {
                 let all = Actor::Agent {

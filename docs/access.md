@@ -131,6 +131,12 @@ password. `trine shut-out phone --owner` ends the key.
 
 ## Home network
 
+The owner can approve an agent's `web_access` proposal to close an app or temporarily open
+its existing route to everyone who can reach it. A `rate_limit` proposal sets one expiring
+HTTP budget across all clients of that app. These apply to new web requests and leave the
+dashboard available. Keep app sign-in and network controls in place.
+See [traffic and access controls](agent-workflows.md#protection-through-mcp).
+
 ```toml
 listen = "0.0.0.0:7474"
 url = "http://home.lan:7474"

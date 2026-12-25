@@ -13,7 +13,7 @@ update or repair it. A request for a feasibility check ends at preview.
    for example `https://github.com/OWNER/REPO`. For a link to a release or file, separate the
    root, revision and relative path. Preserve the owner's requested version in
    `revision`. With no version, inspect the latest release. A default branch alone establishes
-   no release. Check the publisher and whether the repository is a fork.
+   no release. Check `project_status` for the publisher, a fork, last push, archive or disabled state and license. Missing fields are unknown. See [protection](protection.md) for image checks.
 3. Repeat with the returned commit as `revision` and a relative `path` like `docker-compose.yml`,
    `docs/`, `.env.example` or `Dockerfile`. Inspect the deployment files for that same version.
    If text is truncated, obtain the missing sections before relying on them. Use authorized

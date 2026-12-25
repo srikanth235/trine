@@ -296,7 +296,7 @@ def codex_turn(agent_dir, env, words, model, web, previous, log, *, interactive=
     settings = ",".join(f"{k}={json.dumps(v)}" for k, v in transport(env).items())
     server = ('mcp_servers.trine={command=' + json.dumps(str(BINARY)) +
               ',args=["mcp","--as","codex"],required=true,tool_timeout_sec=65,'
-              'env_vars=["HTTPS_PROXY","https_proxy","HTTP_PROXY","http_proxy","SSL_CERT_FILE"],'
+              'env_vars=["HTTPS_PROXY","https_proxy","HTTP_PROXY","http_proxy","SSL_CERT_FILE","XDG_CACHE_HOME"],'
               'env={' + settings + '}}')
     search = 'web_search="cached"' if web else 'web_search="disabled"'
     options = ["-c", server, "-c", search, "-c", "features.shell_tool=false",
