@@ -147,7 +147,7 @@ impl Credentials {
         };
         Self {
             folder: directory(paths),
-            ledger: paths.state.with_file_name("trine-web"),
+            ledger: paths.web_state(),
             owner,
         }
     }

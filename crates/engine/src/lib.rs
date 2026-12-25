@@ -15,8 +15,12 @@
 //! - `store`: the database. It always describes the last state that worked.
 use engine::{Engine, Timing};
 use std::{
-    fs::{self, File},
-    os::fd::AsRawFd,
+    fs::{File, Permissions},
+    io::{Read, Write},
+    os::{
+        fd::AsRawFd,
+        unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
+    },
     sync::Arc,
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -61,7 +65,21 @@ pub fn run(
     simulated: bool,
 ) -> Result<(), String> {
     let store = store::Store::open(paths)?;
-    let lock = File::create(paths.state.join("lock")).map_err(|e| format!("Lock file: {e}"))?;
+    let problem = |e| format!("Lock file: {e}");
+    let lock = File::options()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(paths.state.join("lock"))
+        .map_err(problem)?;
+    let metadata = lock.metadata().map_err(problem)?;
+    if !metadata.is_file() || metadata.nlink() != 1 || metadata.uid() != unsafe { libc::geteuid() }
+    {
+        return Err("Expected an owned engine lock file without links.".into());
+    }
     // SAFETY: plain call on a descriptor that is open.
     if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
         return Err("Trine's engine already runs with this folder.".into());
@@ -110,14 +128,33 @@ pub fn prepare_dev(paths: &Paths) -> Result<DevAccess, String> {
         auth::set_password(&store, &password)?;
     }
     let file = paths.state.join("dev-agent-token");
-    let agent_token = match fs::read_to_string(&file) {
-        Ok(token) => token,
-        Err(_) => {
-            let token = auth::new_token()?;
-            fs::write(&file, &token).map_err(|e| format!("{}: {e}", file.display()))?;
-            token
-        }
-    };
+    let problem = |e| format!("{}: {e}", file.display());
+    let mut key = File::options()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(&file)
+        .map_err(problem)?;
+    let meta = key.metadata().map_err(problem)?;
+    if !meta.is_file()
+        || meta.uid() != unsafe { libc::geteuid() }
+        || meta.nlink() != 1
+        || meta.len() > 4096
+    {
+        return Err("Expected a private development agent token.".into());
+    }
+    // Earlier development folders used the caller's umask for this file.
+    key.set_permissions(Permissions::from_mode(0o600))
+        .map_err(problem)?;
+    let mut agent_token = String::new();
+    key.read_to_string(&mut agent_token).map_err(problem)?;
+    if agent_token.is_empty() {
+        agent_token = auth::new_token()?;
+        key.write_all(agent_token.as_bytes()).map_err(problem)?;
+    }
     store.put_agent("dev", &auth::hash(&agent_token))?;
     Ok(DevAccess {
         password,

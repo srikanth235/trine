@@ -8,13 +8,16 @@ use crate::{
     volumes::Volumes,
 };
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
     fs::{self, File},
-    io::Write,
-    os::unix::fs::OpenOptionsExt,
+    io::{self, Write},
+    os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt},
+    os::unix::net::UnixListener,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::{Child, Command, Stdio},
+    sync::{Arc, Mutex},
     thread,
     time::{Duration, Instant},
 };
@@ -61,24 +64,141 @@ pub struct Written {
     pub text: String,
 }
 
-pub fn runtime_of(plan: &Plan) -> Runtime {
-    if plan.runtime == "docker" {
-        Runtime::Docker
-    } else {
-        Runtime::Podman
-    }
-}
 fn bin(runtime: Runtime) -> &'static str {
     runtime.program()
 }
-fn pod(app: &str) -> String {
-    format!("trine-{app}")
+
+// Both app and service names may contain dashes but never dots. The label
+// and the exact runtime IDs delimit one installation's resources.
+#[derive(Clone)]
+struct Scope {
+    runtime: Runtime,
+    name: String,
+    label: String,
 }
-fn container(app: &str, service: &str) -> String {
-    format!("trine-{app}-{service}")
+impl Scope {
+    fn new(paths: &Paths, app: &str, runtime: Runtime) -> Self {
+        let digest = Sha256::digest(paths.state.as_os_str().as_encoded_bytes());
+        let fingerprint = u64::from_be_bytes(digest[..8].try_into().expect("SHA-256 length"));
+        let name = format!("trine-{fingerprint:016x}.{app}");
+        Self {
+            runtime,
+            label: format!("io.trine.owner={name}"),
+            name,
+        }
+    }
+    fn container(&self, service: &str) -> String {
+        format!("{}.{service}", self.name)
+    }
+    fn owned(&self) -> Result<Vec<String>> {
+        let filter = format!("label={}", self.label);
+        let args: &[&str] = match self.runtime {
+            Runtime::Docker => &["ps", "-aq", "--no-trunc", "--filter", &filter],
+            Runtime::Podman => &["pod", "ps", "-q", "--no-trunc", "--filter", &filter],
+        };
+        let out = run(bin(self.runtime), args)?;
+        out.split_whitespace()
+            .map(|id| {
+                if id.len() == 64 && id.bytes().all(|b| b.is_ascii_hexdigit()) {
+                    Ok(id.to_owned())
+                } else {
+                    Err("The runtime returned an invalid resource ID.".into())
+                }
+            })
+            .collect()
+    }
+    fn stop(&self) -> Result {
+        let program = bin(self.runtime);
+        let ids = self.owned()?;
+        if ids.is_empty() {
+            return Ok(());
+        }
+        let (mut stop, mut remove) = match self.runtime {
+            Runtime::Docker => (vec!["stop", "-t", "10"], vec!["rm", "-f", "-v"]),
+            Runtime::Podman => (vec!["pod", "stop", "-t", "10"], vec!["pod", "rm", "-f"]),
+        };
+        for id in &ids {
+            stop.push(id);
+            remove.push(id);
+        }
+        // A container may already have exited. Only confirmed removal makes
+        // the data safe to copy or restore.
+        let _ = run_any(program, &stop);
+        let result = run(program, &remove);
+        if !self.owned()?.is_empty() {
+            result?;
+            return Err("The runtime still has resources for this app.".into());
+        }
+        Ok(())
+    }
+    fn ensure_pod(&self, plan: &Plan) -> Result {
+        if self.runtime == Runtime::Docker {
+            return Ok(());
+        }
+        let memory = format!("{}m", plan.memory_mib);
+        let cpus = plan.cpus.to_string();
+        let mut args = vec![
+            "pod",
+            "create",
+            "--name",
+            &self.name,
+            "--label",
+            &self.label,
+            "--network",
+            "none",
+            "--memory",
+            &memory,
+            "--cpus",
+            &cpus,
+            "--share",
+            "net",
+        ];
+        let names = plan
+            .services
+            .iter()
+            .map(|s| format!("{}:127.0.0.1", s.name))
+            .collect::<Vec<_>>();
+        for name in &names {
+            args.extend(["--add-host", name]);
+        }
+        run("podman", &args).map(drop)
+    }
 }
-fn infra(app: &str) -> String {
-    format!("trine-{app}-net")
+
+fn runtime(s: &str) -> Result<Runtime> {
+    match s {
+        "docker" => Ok(Runtime::Docker),
+        "podman" => Ok(Runtime::Podman),
+        _ => Err("Unknown container runtime in the app record.".into()),
+    }
+}
+fn marker(paths: &Paths, app: &str) -> PathBuf {
+    paths.state.join("apps").join(app).join("container-runtime")
+}
+#[cfg(target_os = "linux")]
+pub(crate) fn pending(paths: &Paths, app: &str) -> Result<bool> {
+    crate::named(app)?;
+    let record = marker(paths, app);
+    record.try_exists().map_err(failed(&record))
+}
+fn settings(paths: &Paths, app: &str) -> PathBuf {
+    paths.run.join("machines").join(format!("{app}.files"))
+}
+pub(crate) fn cleanup(paths: &Paths, app: &str) -> Result {
+    crate::named(app)?;
+    let record = marker(paths, app);
+    let kind = match fs::read_to_string(&record) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        other => other.map_err(failed(&record))?,
+    };
+    let stopped = Scope::new(paths, app, runtime(&kind)?).stop();
+    let dir = settings(paths, app);
+    match fs::remove_dir_all(&dir) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(failed(&dir)(e)),
+        _ => {}
+    }
+    stopped?;
+    fs::remove_file(&record).map_err(failed(&record))
 }
 
 /// Pulls the image by digest, so a later start doesn't depend on the tag.
@@ -107,9 +227,13 @@ pub fn plan(launch: &Launch, volumes: &Volumes, runtime: Runtime) -> Result<Plan
         } else {
             &service.command
         };
-        let mut env = image.env.clone();
-        env.extend(service.env.iter().map(|(k, v)| (k.clone(), fill(v, value))));
-        volumes.prepare(&app.name, name, &service.data)?;
+        // Image defaults are already supplied by the runtime. Only pass overrides.
+        let env = service
+            .env
+            .iter()
+            .map(|(k, v)| (k.clone(), fill(v, value)))
+            .collect();
+        prepare_data(volumes, &app.name, name, &service.data, &image.user)?;
         services.push(Service {
             name: name.into(),
             image: format!("{}@{}", image_source(&service.image), image.digest),
@@ -137,7 +261,7 @@ pub fn plan(launch: &Launch, volumes: &Volumes, runtime: Runtime) -> Result<Plan
     let mut publish: Vec<u16> = app.network.provides.values().copied().collect();
     publish.sort();
     publish.dedup();
-    Ok(Plan {
+    let plan = Plan {
         app: app.name.clone(),
         memory_mib: app.memory.mib,
         disk_mib: app.disk.mib,
@@ -149,7 +273,82 @@ pub fn plan(launch: &Launch, volumes: &Volumes, runtime: Runtime) -> Result<Plan
         files,
         dial: None,
         runtime: runtime.program().into(),
-    })
+    };
+    validate_mounts(&plan)?;
+    Ok(plan)
+}
+
+// The runtime's -v syntax uses colons to delimit the destination and
+// options. Also check saved plans before forming any host-side file path.
+fn validate_mounts(plan: &Plan) -> Result {
+    let valid = |name: &str| {
+        name.strip_prefix('/').is_some_and(|relative| {
+            !name.contains(':')
+                && !name.chars().any(char::is_control)
+                && relative
+                    .split('/')
+                    .all(|part| !matches!(part, "" | "." | ".."))
+                && name != "/etc/resolv.conf"
+        })
+    };
+    for service in &plan.services {
+        crate::named(&service.name)?;
+        if !service.data.iter().all(|path| valid(path)) {
+            return Err(format!(
+                "Invalid container data mount for {}.",
+                service.name
+            ));
+        }
+    }
+    for file in &plan.files {
+        if !valid(&file.path)
+            || !plan
+                .services
+                .iter()
+                .any(|s| s.name == file.service && !s.data.contains(&file.path))
+        {
+            return Err("A container file needs a known service and a distinct absolute path without colons. Trine supplies /etc/resolv.conf.".into());
+        }
+    }
+    Ok(())
+}
+// A bind mount hides the ownership supplied by the image. Only set the
+// owner on new mount points. Existing data may belong to a different UID.
+fn prepare_data(
+    volumes: &Volumes,
+    app: &str,
+    service: &str,
+    data: &[String],
+    user: &str,
+) -> Result {
+    let (uid, gid) = user.split_once(':').unwrap_or((user, ""));
+    let numeric = |s: &str| s.parse::<u32>().ok().filter(|&v| v != u32::MAX);
+    let owner = numeric(uid).filter(|&uid| uid != 0);
+    let previous = data
+        .iter()
+        .map(|path| {
+            let host = volumes.mount(app, service, path);
+            host.try_exists().map_err(failed(&host))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    for ((host, _), existed) in volumes
+        .prepare(app, service, data)?
+        .into_iter()
+        .zip(previous)
+    {
+        if !existed {
+            if let Some(uid) = owner {
+                std::os::unix::fs::chown(&host, Some(uid), numeric(gid)).map_err(failed(&host))?;
+            } else {
+                // Root entrypoints such as PostgreSQL 18 create a data
+                // subdirectory, then switch users. They must still be able
+                // to traverse this mount. Its host parents remain private.
+                fs::set_permissions(&host, fs::Permissions::from_mode(0o755))
+                    .map_err(failed(&host))?;
+            }
+        }
+    }
+    Ok(())
 }
 fn image_source(image: &str) -> String {
     trine_core::manifest::Image::parse(image)
@@ -177,8 +376,10 @@ pub fn save(paths: &Paths, plan: &Plan) -> Result {
 fn inspect_pid(runtime: Runtime, name: &str) -> Result<u32> {
     let said = run(bin(runtime), &["inspect", "-f", "{{.State.Pid}}", name])?;
     said.trim()
-        .parse()
-        .map_err(|_| format!("{name} has no process."))
+        .parse::<u32>()
+        .ok()
+        .filter(|pid| *pid > 1)
+        .ok_or_else(|| format!("{name} has no process."))
 }
 fn running(runtime: Runtime, name: &str) -> bool {
     run_any(bin(runtime), &["inspect", "-f", "{{.State.Running}}", name])
@@ -186,212 +387,265 @@ fn running(runtime: Runtime, name: &str) -> bool {
         .is_some_and(|(code, out, _)| code == Some(0) && out.trim() == "true")
 }
 
-fn ensure_pod(runtime: Runtime, plan: &Plan) -> Result {
-    match runtime {
-        Runtime::Podman => {
-            let name = pod(&plan.app);
-            let _ = run_any("podman", &["pod", "rm", "-f", &name]);
-            let memory = format!("{}m", plan.memory_mib);
-            let cpus = plan.cpus.to_string();
-            let mut args = vec![
-                "pod".into(),
-                "create".into(),
-                "--name".into(),
-                name,
-                "--network".into(),
-                "none".into(),
-                "--memory".into(),
-                memory,
-                "--cpus".into(),
-                cpus,
-                "--share".into(),
-                "net".into(),
-            ];
-            for service in &plan.services {
-                args.extend(["--add-host".into(), format!("{}:127.0.0.1", service.name)]);
-            }
-            let args: Vec<&str> = args.iter().map(String::as_str).collect();
-            run("podman", &args).map(drop)
+// The network helper makes run/apps/APP traversable for the web server.
+// Keep generated files, including credentials, in the private machines tree.
+fn write_files(paths: &Paths, plan: &Plan) -> Result<PathBuf> {
+    validate_mounts(plan)?;
+    if [&paths.state, &paths.run]
+        .iter()
+        .any(|p| p.as_os_str().as_encoded_bytes().contains(&b':'))
+    {
+        return Err("Container data and run directories cannot contain colons.".into());
+    }
+    let dir = settings(paths, &plan.app);
+    private(&paths.run.join("machines"))?;
+    fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&dir)
+        .map_err(failed(&dir))?;
+    let resolv = dir.join("resolv.conf");
+    fs::write(&resolv, "nameserver 127.0.0.1\noptions ndots:0\n").map_err(failed(&resolv))?;
+    fs::set_permissions(&resolv, fs::Permissions::from_mode(0o644)).map_err(failed(&resolv))?;
+    for service in &plan.services {
+        if service.env.is_empty() {
+            continue;
         }
-        Runtime::Docker => {
-            // Docker has no pods. The first container holds the network namespace.
-            Ok(())
+        let path = dir.join(format!("{}.env", service.name));
+        let mut file = File::options()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&path)
+            .map_err(failed(&path))?;
+        for (key, value) in &service.env {
+            if key.is_empty()
+                || !key.bytes().all(|b| b == b'_' || b.is_ascii_alphanumeric())
+                || value.contains(['\r', '\n', '\0'])
+            {
+                return Err(format!(
+                    "{} requires a single-line environment value. Use a mounted file for multiline settings.",
+                    service.name
+                ));
+            }
+            writeln!(file, "{key}={value}").map_err(failed(&path))?;
         }
     }
-}
-
-fn write_resolv(paths: &Paths, app: &str) -> Result<PathBuf> {
-    let dir = paths.run.join("apps").join(app);
-    private(&dir)?;
-    let path = dir.join("resolv.conf");
-    fs::write(&path, "nameserver 127.0.0.1\noptions ndots:0\n").map_err(failed(&path))?;
-    Ok(path)
-}
-fn write_files(paths: &Paths, plan: &Plan) -> Result<BTreeMap<String, PathBuf>> {
-    let mut mounts = BTreeMap::new();
     for file in &plan.files {
-        let host = paths
-            .run
-            .join("apps")
-            .join(&plan.app)
-            .join("files")
+        let path = dir
             .join(&file.service)
             .join(file.path.trim_start_matches('/'));
-        if let Some(parent) = host.parent() {
-            fs::create_dir_all(parent).map_err(failed(parent))?;
+        if let Some(parent) = path.parent() {
+            private(parent)?;
         }
-        fs::write(&host, &file.text).map_err(failed(&host))?;
-        mounts.insert(format!("{}:{}", file.service, file.path), host);
+        let mut out = File::options()
+            .write(true)
+            .create_new(true)
+            .mode(0o644)
+            .open(&path)
+            .map_err(failed(&path))?;
+        out.write_all(file.text.as_bytes())
+            .and_then(|()| out.set_permissions(fs::Permissions::from_mode(0o644)))
+            .map_err(failed(&path))?;
     }
-    Ok(mounts)
+    Ok(dir)
 }
 
-fn run_service(
-    runtime: Runtime,
+fn service_args(
+    scope: &Scope,
     volumes: &Volumes,
     plan: &Plan,
     service: &Service,
-    resolv: &Path,
-    files: &BTreeMap<String, PathBuf>,
-    network: &str,
-) -> Result {
-    let name = container(&plan.app, &service.name);
-    let _ = run_any(bin(runtime), &["rm", "-f", &name]);
+    dir: &Path,
+) -> Result<Vec<String>> {
     let mut args: Vec<String> = vec![
         "run".into(),
         "-d".into(),
         "--name".into(),
-        name.clone(),
-        "--network".into(),
-        network.into(),
+        scope.container(&service.name),
+        "--label".into(),
+        scope.label.clone(),
         "--memory".into(),
         format!("{}m", plan.memory_mib),
         "--cpus".into(),
         plan.cpus.to_string(),
         "--restart".into(),
         "no".into(),
-        "-v".into(),
-        format!("{}:/etc/resolv.conf:ro", resolv.display()),
-        "--hostname".into(),
-        plan.app.clone(),
+        "--cap-drop".into(),
+        "NET_ADMIN".into(),
+        "--cap-drop".into(),
+        "NET_RAW".into(),
     ];
-    if runtime == Runtime::Podman {
-        args.extend(["--pod".into(), pod(&plan.app)]);
-        // The pod already has no network. `--network none` on a pod member is refused.
-        if let Some(at) = args.iter().position(|a| a == "--network") {
-            args.drain(at..at + 2);
+    match scope.runtime {
+        Runtime::Podman => {
+            args.extend(["--pod".into(), scope.name.clone()]);
+        }
+        Runtime::Docker => {
+            let first = plan.services.first().ok_or("No container service.")?;
+            if service.name == first.name {
+                args.extend([
+                    "--network".into(),
+                    "none".into(),
+                    "--hostname".into(),
+                    plan.app.clone(),
+                ]);
+                for other in &plan.services {
+                    args.extend(["--add-host".into(), format!("{}:127.0.0.1", other.name)]);
+                }
+            } else {
+                // Docker forbids hostname and host mapping options for a
+                // container joining an existing network namespace.
+                args.extend([
+                    "--network".into(),
+                    format!("container:{}", scope.container(&first.name)),
+                ]);
+            }
         }
     }
+    args.extend([
+        "-v".into(),
+        format!("{}:/etc/resolv.conf:ro", dir.join("resolv.conf").display()),
+    ]);
     if !service.user.is_empty() {
         args.extend(["--user".into(), service.user.clone()]);
     }
     if !service.cwd.is_empty() {
         args.extend(["--workdir".into(), service.cwd.clone()]);
     }
-    for (key, value) in &service.env {
-        args.extend(["-e".into(), format!("{key}={value}")]);
-    }
-    if runtime == Runtime::Docker {
-        for other in &plan.services {
-            args.extend(["--add-host".into(), format!("{}:127.0.0.1", other.name)]);
-        }
+    if !service.env.is_empty() {
+        args.extend([
+            "--env-file".into(),
+            dir.join(format!("{}.env", service.name))
+                .display()
+                .to_string(),
+        ]);
     }
     for path in &service.data {
         let host = volumes.mount(&plan.app, &service.name, path);
-        private(&host)?;
         args.extend(["-v".into(), format!("{}:{path}", host.display())]);
     }
-    for written in &plan.files {
-        if written.service == service.name
-            && let Some(host) = files.get(&format!("{}:{}", written.service, written.path))
-        {
-            args.extend([
-                "-v".into(),
-                format!("{}:{}:ro", host.display(), written.path),
-            ]);
-        }
+    for written in plan
+        .files
+        .iter()
+        .filter(|file| file.service == service.name)
+    {
+        let host = dir
+            .join(&service.name)
+            .join(written.path.trim_start_matches('/'));
+        args.extend([
+            "-v".into(),
+            format!("{}:{}:ro", host.display(), written.path),
+        ]);
     }
     if let Some(first) = service.argv.first() {
         args.extend(["--entrypoint".into(), first.clone()]);
     }
     args.push(service.image.clone());
-    let mut command = Command::new(bin(runtime));
-    command.args(&args);
-    if service.argv.len() > 1 {
-        command.args(&service.argv[1..]);
+    args.extend(service.argv.iter().skip(1).cloned());
+    Ok(args)
+}
+fn run_service(
+    scope: &Scope,
+    volumes: &Volumes,
+    plan: &Plan,
+    service: &Service,
+    dir: &Path,
+) -> Result {
+    volumes.prepare(&plan.app, &service.name, &service.data)?;
+    let args = service_args(scope, volumes, plan, service, dir)?;
+    let args: Vec<_> = args.iter().map(String::as_str).collect();
+    let started = run(bin(scope.runtime), &args).map(drop);
+    if !service.env.is_empty() {
+        let path = dir.join(format!("{}.env", service.name));
+        fs::remove_file(&path).map_err(failed(&path))?;
     }
-    let output = command
-        .env("LC_ALL", "C")
-        .output()
-        .map_err(|e| format!("{}: {e}", bin(runtime)))?;
-    if !output.status.success() {
-        return Err(format!(
-            "{} failed: {}",
-            bin(runtime),
-            String::from_utf8_lossy(&output.stderr).trim()
-        ));
-    }
-    Ok(())
+    started
 }
 
-fn wait_ready(plan: &Plan, service: &Service) -> Result {
-    let Some(port) = service.ready else {
-        return Ok(());
-    };
-    let until = Instant::now() + PATIENCE;
-    let runtime = runtime_of(plan);
-    let name = if runtime == Runtime::Docker && service.name == plan.services[0].name {
-        infra(&plan.app)
-    } else {
-        container(&plan.app, &service.name)
-    };
-    while Instant::now() < until {
-        if running(runtime, &name) || running(runtime, &container(&plan.app, &service.name)) {
-            let pid = inspect_pid(runtime, &container(&plan.app, &service.name))
-                .or_else(|_| inspect_pid(runtime, &infra(&plan.app)));
-            if let Ok(pid) = pid {
-                let check = Command::new("nsenter")
-                    .args([
-                        "-t",
-                        &pid.to_string(),
-                        "-n",
-                        "--",
-                        "sh",
-                        "-c",
-                        &format!("echo >/dev/tcp/127.0.0.1/{port}"),
-                    ])
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null())
-                    .status();
-                if check.map(|s| s.success()).unwrap_or(false) {
-                    return Ok(());
+fn forward_log(mut from: impl io::BufRead, service: &str) {
+    use io::{BufRead, Read};
+    let mut line = Vec::new();
+    while let Ok(1..) = from.by_ref().take(65536).read_until(b'\n', &mut line) {
+        println!(
+            "[{service}] {}",
+            String::from_utf8_lossy(line.trim_ascii_end())
+        );
+        line.clear();
+    }
+}
+
+// A killed runner cannot reap its own children. Don't let a helper or a
+// logs follower keep its output pipe or network namespace open forever.
+fn tied(command: &mut Command) {
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::process::CommandExt;
+        let parent = std::process::id() as libc::pid_t;
+        // SAFETY: only system calls in the post-fork child.
+        unsafe {
+            command.pre_exec(move || {
+                if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL, 0, 0, 0) != 0 {
+                    return Err(io::Error::last_os_error());
                 }
-            }
+                if libc::getppid() != parent {
+                    return Err(io::Error::from_raw_os_error(libc::ESRCH));
+                }
+                Ok(())
+            });
         }
-        thread::sleep(Duration::from_millis(200));
     }
-    Err(format!("{} didn't open port {port} in time.", service.name))
+    #[cfg(not(target_os = "linux"))]
+    let _ = command;
 }
-
 fn start_helper(paths: &Paths, plan: &Plan, pid: u32) -> Result<std::process::Child> {
     let program = std::env::current_exe().map_err(|e| format!("Trine's own program: {e}"))?;
-    Command::new("nsenter")
-        .args([
-            "-t",
-            &pid.to_string(),
-            "-n",
-            "--",
-            &program.to_string_lossy(),
-            "container-net",
-            &plan.app,
-        ])
-        .env("TRINE_DATA_DIR", paths.state.as_os_str())
-        .env("TRINE_RUN_DIR", paths.run.as_os_str())
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::inherit())
+    let mut cmd = Command::new("nsenter");
+    tied(&mut cmd);
+    cmd.args([
+        "--no-fork",
+        "-t",
+        &pid.to_string(),
+        "-n",
+        "--",
+        &program.to_string_lossy(),
+        "container-net",
+        &plan.app,
+    ])
+    .env("TRINE_DATA_DIR", paths.state.as_os_str())
+    .env("TRINE_RUN_DIR", paths.run.as_os_str())
+    .stdin(Stdio::null())
+    .stdout(Stdio::null())
+    .stderr(Stdio::inherit())
+    .spawn()
+    .map_err(|e| format!("The network helper: {e}"))
+}
+
+fn follow_logs(scope: &Scope, service: &str) -> Result<Child> {
+    let name = scope.container(service);
+    let program = bin(scope.runtime);
+    let service = service.to_string();
+    let mut cmd = Command::new(program);
+    tied(&mut cmd);
+    let mut child = cmd
+        .args(["logs", "-f", &name])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
         .spawn()
-        .map_err(|e| format!("The network helper: {e}"))
+        .map_err(|e| format!("Cannot follow {} logs: {e}", service))?;
+    if let Some(out) = child.stdout.take() {
+        let service = service.to_string();
+        thread::spawn(move || {
+            use std::io::BufReader;
+            forward_log(BufReader::new(out), &service);
+        });
+    }
+    if let Some(err) = child.stderr.take() {
+        let service = service.to_string();
+        thread::spawn(move || {
+            use std::io::BufReader;
+            forward_log(BufReader::new(err), &service);
+        });
+    }
+    Ok(child)
 }
 
 fn parse_bytes(text: &str) -> Option<u64> {
@@ -410,234 +664,376 @@ fn parse_bytes(text: &str) -> Option<u64> {
     };
     Some((value * mul) as u64)
 }
-fn memory_used_kib(runtime: Runtime, plan: &Plan) -> u64 {
-    let mut used = 0;
-    for service in &plan.services {
-        let name = container(&plan.app, &service.name);
-        if let Ok((_, out, _)) = run_any(
-            bin(runtime),
-            &["stats", "--no-stream", "--format", "{{.MemUsage}}", &name],
-        ) {
-            let used_part = out.split('/').next().unwrap_or("").trim();
-            if let Some(bytes) = parse_bytes(used_part) {
-                used += bytes / 1024;
-            }
-        }
+fn memory_used_kib(runtime: Runtime, names: &[String]) -> Option<u64> {
+    let mut command = Command::new(bin(runtime));
+    tied(&mut command);
+    let stats = command
+        .args(["stats", "--no-stream", "--format", "{{.MemUsage}}"])
+        .args(names)
+        .output()
+        .ok()?;
+    if !stats.status.success() {
+        return None;
     }
-    used
+    String::from_utf8_lossy(&stats.stdout)
+        .lines()
+        .filter_map(|line| parse_bytes(line.split('/').next()?))
+        .map(|bytes| bytes / 1024)
+        .reduce(u64::saturating_add)
 }
 fn dir_bytes(path: &Path) -> u64 {
-    let mut total = 0;
-    let Ok(entries) = fs::read_dir(path) else {
-        return 0;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.is_dir() {
-            total += dir_bytes(&path);
-        } else if let Ok(meta) = entry.metadata() {
-            total += meta.len();
+    let mut total = 0u64;
+    let mut pending = vec![path.to_owned()];
+    while let Some(path) = pending.pop() {
+        let Ok(entries) = fs::read_dir(path) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            // Data may contain symlinks back to parents or outside the app.
+            let Ok(meta) = entry.metadata() else {
+                continue;
+            };
+            if meta.is_dir() {
+                pending.push(entry.path());
+            }
+            if meta.is_file() {
+                total = total.saturating_add(meta.len());
+            }
         }
     }
     total
 }
-fn vitals_of(plan: &Plan) -> Vitals {
-    let runtime = runtime_of(plan);
-    let services = plan
-        .services
-        .iter()
-        .map(|service| {
-            let name = container(&plan.app, &service.name);
-            let up = running(runtime, &name);
-            Vital {
+// Keep the control socket responsive even when a service is starting,
+// the runtime is busy, or walking the data volume takes a long time.
+fn report(paths: &Paths, plan: &Plan) -> Result<Arc<Mutex<Vitals>>> {
+    let memory_total_kib = u64::from(plan.memory_mib) * 1024;
+    let disk_total_mib = u64::from(plan.disk_mib);
+    let status = Arc::new(Mutex::new(Vitals {
+        services: plan
+            .services
+            .iter()
+            .map(|service| Vital {
                 name: service.name.clone(),
-                running: up,
-                ready: up,
+                running: false,
+                ready: false,
                 restarts: 0,
                 exit: None,
+            })
+            .collect(),
+        memory_total_kib,
+        memory_available_kib: memory_total_kib,
+        disk_total_mib,
+        disk_free_mib: disk_total_mib,
+    }));
+    let observer = Arc::downgrade(&status);
+    container_net::control(paths, &plan.app, move || {
+        observer
+            .upgrade()
+            .and_then(|s| s.lock().ok().map(|v| v.clone()))
+            .unwrap_or_default()
+    })?;
+    Ok(status)
+}
+fn sample_usage(scope: &Scope, plan: &Plan, data: PathBuf, status: &Arc<Mutex<Vitals>>) -> Result {
+    let runtime = scope.runtime;
+    let names = plan
+        .services
+        .iter()
+        .map(|s| scope.container(&s.name))
+        .collect::<Vec<_>>();
+    let observer = Arc::downgrade(status);
+    thread::Builder::new()
+        .name("app usage".into())
+        .spawn(move || {
+            while observer.strong_count() > 0 {
+                let memory = memory_used_kib(runtime, &names);
+                let disk = dir_bytes(&data) >> 20;
+                if let Some(status) = observer.upgrade()
+                    && let Ok(mut current) = status.lock()
+                {
+                    if let Some(used) = memory {
+                        current.memory_available_kib =
+                            current.memory_total_kib.saturating_sub(used);
+                    }
+                    current.disk_free_mib = current.disk_total_mib.saturating_sub(disk);
+                }
+                thread::sleep(Duration::from_secs(15));
             }
         })
-        .collect();
-    let memory_total_kib = u64::from(plan.memory_mib) * 1024;
-    let used_kib = memory_used_kib(runtime, plan).min(memory_total_kib);
-    let disk_total_mib = u64::from(plan.disk_mib);
-    let used_mib = dir_bytes(
-        &Paths::default()
-            .state
-            .join("apps")
-            .join(&plan.app)
-            .join("data"),
-    ) >> 20;
-    Vitals {
-        services,
-        memory_total_kib,
-        memory_available_kib: memory_total_kib.saturating_sub(used_kib),
-        disk_total_mib,
-        disk_free_mib: disk_total_mib.saturating_sub(used_mib),
+        .map(drop)
+        .map_err(|e| format!("The app usage monitor: {e}"))
+}
+
+struct Children {
+    helper: Child,
+    logs: Vec<Child>,
+}
+impl Children {
+    fn alive(&mut self) -> Result {
+        if let Some(exit) = self
+            .helper
+            .try_wait()
+            .map_err(|e| format!("Network helper: {e}"))?
+        {
+            return Err(format!("The app's network helper ended ({exit})."));
+        }
+        self.logs
+            .retain_mut(|c| !matches!(c.try_wait(), Ok(Some(_))));
+        Ok(())
+    }
+}
+impl Drop for Children {
+    fn drop(&mut self) {
+        for child in self.logs.iter_mut().chain([&mut self.helper]) {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
     }
 }
 
-/// `trine container APP`: starts the app's containers and stays until asked to stop.
-pub fn keep(app: &str) -> Result {
-    let paths = Paths::default();
-    let plan: Plan = serde_json::from_slice(
-        &fs::read(paths.run.join("machines").join(app)).map_err(|e| format!("{app}: {e}"))?,
-    )
-    .map_err(|e| format!("{app}: {e}"))?;
-    let runtime = runtime_of(&plan);
-    let volumes = Volumes::new(&paths.state)?;
-    let stop = bind_stop(&paths, app);
-    stop_all(runtime, app);
-    ensure_pod(runtime, &plan)?;
-    let resolv = write_resolv(&paths, app)?;
-    let files = write_files(&paths, &plan)?;
-    let mut helper = None;
-    for (index, service) in plan.services.iter().enumerate() {
-        let network = if runtime == Runtime::Docker {
-            if index == 0 {
-                "none".into()
-            } else {
-                format!("container:{}", infra(app))
-            }
-        } else {
-            "none".into()
-        };
-        if runtime == Runtime::Docker && index == 0 {
-            // Hold the namespace with a pause-like process from the same image.
-            let name = infra(app);
-            let _ = run_any("docker", &["rm", "-f", &name]);
-            run(
-                "docker",
-                &[
-                    "run",
-                    "-d",
-                    "--name",
-                    &name,
-                    "--network",
-                    "none",
-                    "--entrypoint",
-                    "sleep",
-                    &service.image,
-                    "infinity",
-                ],
-            )?;
-        }
-        run_service(runtime, &volumes, &plan, service, &resolv, &files, &network)?;
-        if helper.is_none() {
-            let pid = if runtime == Runtime::Docker {
-                inspect_pid(runtime, &infra(app))?
-            } else {
-                inspect_pid(runtime, &container(app, &service.name))?
-            };
-            // Give the namespace a moment, then start DNS, proxy and web sockets.
-            thread::sleep(Duration::from_millis(100));
-            helper = Some(start_helper(&paths, &plan, pid)?);
-            thread::sleep(Duration::from_millis(200));
-        }
-        wait_ready(&plan, service)?;
-        follow_logs(runtime, app, &service.name);
+fn requested(listener: &UnixListener) -> Result<bool> {
+    match listener.accept() {
+        Ok(_) => Ok(true),
+        Err(e) if e.kind() == io::ErrorKind::WouldBlock => Ok(false),
+        Err(e) => Err(format!("The stop socket: {e}")),
     }
-    let plan_for_vitals = plan.clone();
-    container_net::control(&paths, app, move || vitals_of(&plan_for_vitals));
-    println!("trine: started");
-    // Stay in the foreground. The keeper reads this process's output as the app's log.
-    wait_until_stopped(stop);
-    if let Some(mut helper) = helper {
-        let _ = helper.kill();
-        let _ = helper.wait();
+}
+fn check(scope: &Scope, service: &Service) -> Result {
+    if !running(scope.runtime, &scope.container(&service.name)) {
+        return Err(stopped(scope, service));
     }
-    stop_all(runtime, app);
     Ok(())
 }
+fn stopped(scope: &Scope, service: &Service) -> String {
+    let program = bin(scope.runtime);
+    let name = scope.container(&service.name);
+    // A short-lived service can exit before the log follower attaches.
+    // Stream through the keeper's bounded log reader. A line written by a
+    // service may be arbitrarily long.
+    let _ = Command::new(program)
+        .args(["logs", "--tail", "2", &name])
+        .stdin(Stdio::null())
+        .status();
+    let status = run(
+        program,
+        &[
+            "inspect",
+            "-f",
+            "{{.State.Status}}, exit {{.State.ExitCode}}, OOM killed {{.State.OOMKilled}}",
+            &name,
+        ],
+    )
+    .unwrap_or_else(|_| "runtime state unavailable".into());
+    format!("Service {} stopped ({}).", service.name, status.trim())
+}
+fn port_open(pid: u32, port: u16) -> bool {
+    // Ubuntu's /bin/sh lacks /dev/tcp. Only open the connection, without
+    // sending a probe line into a database or other binary protocol.
+    Command::new("nsenter")
+        .args([
+            "-t",
+            &pid.to_string(),
+            "-n",
+            "--",
+            "bash",
+            "-c",
+            "exec 3<>/dev/tcp/127.0.0.1/$1",
+            "trine",
+            &port.to_string(),
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success())
+}
 
-fn bind_stop(paths: &Paths, app: &str) -> Option<std::os::unix::net::UnixListener> {
+fn serve(paths: &Paths, scope: &Scope, plan: Plan) -> Result {
+    let app = &plan.app;
     let dir = paths.run.join("apps").join(app);
-    let _ = fs::create_dir_all(&dir);
-    let path = dir.join("stop");
-    let _ = fs::remove_file(&path);
-    std::os::unix::net::UnixListener::bind(&path).ok()
-}
-fn wait_until_stopped(listener: Option<std::os::unix::net::UnixListener>) {
-    let term = unsafe {
-        let mut set = std::mem::zeroed();
-        libc::sigemptyset(&mut set);
-        libc::sigaddset(&mut set, libc::SIGTERM);
-        libc::sigaddset(&mut set, libc::SIGINT);
-        libc::sigprocmask(libc::SIG_BLOCK, &set, std::ptr::null_mut());
-        set
-    };
-    if let Some(listener) = listener {
-        thread::spawn(move || {
-            if listener.accept().is_ok() {
-                unsafe { libc::kill(libc::getpid(), libc::SIGTERM) };
-            }
-        });
+    private(&dir)?;
+    let stop = container_net::bind_private(&dir.join("stop"))?;
+    stop.set_nonblocking(true)
+        .map_err(|e| format!("The stop socket: {e}"))?;
+    let net = dir.join("net-ready");
+    match fs::remove_file(&net) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(failed(&net)(e)),
+        _ => {}
     }
-    let mut which = 0;
-    unsafe { libc::sigwait(&term, &mut which) };
-}
-fn follow_logs(runtime: Runtime, app: &str, service: &str) {
-    let name = container(app, service);
-    let program = bin(runtime);
-    let service = service.to_string();
-    thread::spawn(move || {
-        let mut child = match Command::new(program)
-            .args(["logs", "-f", &name])
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-        {
-            Ok(child) => child,
-            Err(_) => return,
-        };
-        if let Some(out) = child.stdout.take() {
-            let service = service.to_string();
-            thread::spawn(move || {
-                use std::io::{BufRead, BufReader};
-                for line in BufReader::new(out).lines().map_while(|l| l.ok()) {
-                    println!("[{service}] {line}");
-                }
-            });
+    let status = report(paths, &plan)?;
+    let volumes = Volumes::new(&paths.state)?;
+    let files = write_files(paths, &plan)?;
+    scope.ensure_pod(&plan)?;
+    let mut children = None;
+    for (index, service) in plan.services.iter().enumerate() {
+        if requested(&stop)? {
+            return Ok(());
         }
-        if let Some(err) = child.stderr.take() {
-            let service = service.to_string();
-            thread::spawn(move || {
-                use std::io::{BufRead, BufReader};
-                for line in BufReader::new(err).lines().map_while(|l| l.ok()) {
-                    println!("[{service}] {line}");
+        println!("trine: starting {}", service.name);
+        run_service(scope, &volumes, &plan, service, &files)?;
+        let pid = inspect_pid(scope.runtime, &scope.container(&service.name))
+            .map_err(|_| stopped(scope, service))?;
+        status
+            .lock()
+            .map_err(|_| "Cannot report app status.")?
+            .services[index]
+            .running = true;
+        if children.is_none() {
+            let mut started = Children {
+                helper: start_helper(paths, &plan, pid)?,
+                logs: vec![],
+            };
+            let until = Instant::now() + Duration::from_secs(5);
+            while !net.try_exists().map_err(failed(&net))? {
+                if requested(&stop)? {
+                    return Ok(());
                 }
-            });
+                started.alive()?;
+                if Instant::now() >= until {
+                    return Err("The app's network helper did not start.".into());
+                }
+                thread::sleep(Duration::from_millis(25));
+            }
+            children = Some(started);
         }
-        let _ = child.wait();
-    });
+        let children = children.as_mut().expect("helper started");
+        children.logs.push(follow_logs(scope, &service.name)?);
+        if let Some(port) = service.ready {
+            let until = Instant::now() + PATIENCE;
+            loop {
+                if requested(&stop)? {
+                    return Ok(());
+                }
+                children.alive()?;
+                check(scope, service)?;
+                if port_open(pid, port) {
+                    break;
+                }
+                if Instant::now() >= until {
+                    return Err(format!("{} didn't open port {port} in time.", service.name));
+                }
+                thread::sleep(Duration::from_millis(200));
+            }
+        }
+    }
+    let mut children = children.ok_or("No container services.")?;
+    let mut started = false;
+    loop {
+        if requested(&stop)? {
+            return Ok(());
+        }
+        children.alive()?;
+        for service in &plan.services {
+            check(scope, service)?;
+        }
+        if !started {
+            sample_usage(scope, &plan, volumes.data(app), &status)?;
+            for service in &mut status
+                .lock()
+                .map_err(|_| "Cannot report app status.")?
+                .services
+            {
+                service.ready = true;
+            }
+            started = true;
+            println!("trine: started");
+        }
+        // Service or helper exit must reach the keeper so its bounded
+        // restart policy applies even to an app without a web endpoint.
+        for _ in 0..20 {
+            if requested(&stop)? {
+                return Ok(());
+            }
+            children.alive()?;
+            thread::sleep(Duration::from_millis(100));
+        }
+    }
 }
 
-pub fn stop_all(runtime: Runtime, app: &str) {
-    match runtime {
-        Runtime::Podman => {
-            let _ = run_any("podman", &["pod", "rm", "-f", &pod(app)]);
-        }
-        Runtime::Docker => {
-            if let Ok((_, listed, _)) = run_any(
-                "docker",
-                &["ps", "-aq", "--filter", &format!("name=trine-{app}")],
-            ) {
-                for id in listed.split_whitespace() {
-                    let _ = run_any("docker", &["rm", "-f", id]);
-                }
-            }
-        }
-    }
+/// Run one attempt. A durable marker makes cleanup retryable if either
+/// supervisor is killed between creating the first service and teardown.
+pub fn keep(app: &str) -> Result {
+    let paths = Paths::default();
+    let plan = container_net::read_plan(&paths, app)?;
+    let runtime = runtime(&plan.runtime)?;
+    let scope = Scope::new(&paths, app, runtime);
+    cleanup(&paths, app)?;
+    let record = marker(&paths, app);
+    let tmp = record.with_extension("new");
+    fs::write(&tmp, &plan.runtime)
+        .and_then(|_| fs::rename(&tmp, &record))
+        .map_err(failed(&record))?;
+    let result = serve(&paths, &scope, plan);
+    cleanup(&paths, app)?;
+    result
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::unix::fs::MetadataExt;
+    use trine_core::manifest::Size;
+
+    struct Place(Paths);
+    impl Place {
+        fn new(tag: &str) -> Self {
+            let base = std::env::temp_dir().join(format!("trine-ctr-{tag}-{}", std::process::id()));
+            fs::create_dir(&base).unwrap();
+            let paths = Paths::inside(&base);
+            Volumes::new(&paths.state)
+                .unwrap()
+                .ensure("notes", Size { mib: 256 })
+                .unwrap();
+            Self(paths)
+        }
+    }
+    impl Drop for Place {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(self.0.run.parent().unwrap());
+        }
+    }
+    fn sample(runtime: Runtime) -> Plan {
+        let service = |name: &str| Service {
+            name: name.into(),
+            image: format!("example.org/{name}@sha256:dummy"),
+            argv: vec!["/run".into(), "start".into()],
+            env: BTreeMap::from([("PASSWORD".into(), "fake value #".into())]),
+            cwd: "/srv".into(),
+            user: "1001:1001".into(),
+            data: vec![],
+            ready: None,
+            stop_signal: 15,
+        };
+        Plan {
+            app: "notes".into(),
+            memory_mib: 512,
+            disk_mib: 256,
+            cpus: 1,
+            web: None,
+            publish: vec![],
+            reach: vec![],
+            dial: None,
+            runtime: runtime.program().into(),
+            files: vec![Written {
+                service: "app".into(),
+                path: "/etc/app.ini".into(),
+                text: "fake value #".into(),
+            }],
+            services: vec![service("db"), service("app")],
+        }
+    }
 
     #[test]
     fn names_stay_inside_the_app() {
-        assert_eq!(pod("web"), "trine-web");
-        assert_eq!(container("web", "db"), "trine-web-db");
+        let names =
+            |base: &str, app| Scope::new(&Paths::inside(Path::new(base)), app, Runtime::Docker);
+        let web = names("/a", "web");
+        assert_ne!(
+            web.container("db-app"),
+            names("/a", "web-db").container("app")
+        );
+        assert_ne!(web.label, names("/b", "web").label);
+        assert_ne!(web.label, names("/a", "web-db").label);
         assert_eq!(
             image_source("docker.io/library/nginx:1.27"),
             "docker.io/library/nginx"
@@ -651,5 +1047,250 @@ mod tests {
         );
         assert_eq!(parse_bytes("256MB"), Some(256 * 1024 * 1024));
         assert_eq!(parse_bytes("1024"), Some(1024));
+    }
+
+    #[test]
+    fn services_share_one_namespace_without_exposing_credentials_on_the_command_line() {
+        let place = Place::new("args");
+        let paths = &place.0;
+        let volumes = Volumes::new(&paths.state).unwrap();
+        let plan = sample(Runtime::Docker);
+        let files = write_files(paths, &plan).unwrap();
+        assert_eq!(files.metadata().unwrap().mode() & 0o077, 0);
+        assert_eq!(files.join("app.env").metadata().unwrap().mode() & 0o077, 0);
+        assert_eq!(
+            fs::read_to_string(files.join("app.env")).unwrap(),
+            "PASSWORD=fake value #\n"
+        );
+        assert_eq!(
+            files.join("app/etc/app.ini").metadata().unwrap().mode() & 0o777,
+            0o644
+        );
+        for runtime in [Runtime::Docker, Runtime::Podman] {
+            let scope = Scope::new(paths, "notes", runtime);
+            for service in &plan.services {
+                let args = service_args(&scope, &volumes, &plan, service, &files).unwrap();
+                let flag = |key: &str| args.windows(2).find(|p| p[0] == key).map(|p| p[1].as_str());
+                assert_eq!(flag("--label"), Some(scope.label.as_str()));
+                assert_eq!(flag("--entrypoint"), Some("/run"));
+                assert_eq!(args[args.len() - 2..], [service.image.as_str(), "start"]);
+                assert!(flag("--env-file").is_some());
+                assert!(!args.join(" ").contains("fake value"));
+                match runtime {
+                    Runtime::Docker if service.name == "db" => {
+                        assert_eq!(flag("--network"), Some("none"));
+                        assert_eq!(flag("--add-host"), Some("db:127.0.0.1"));
+                    }
+                    Runtime::Docker => {
+                        let namespace = format!("container:{}", scope.container("db"));
+                        assert_eq!(flag("--network"), Some(namespace.as_str()));
+                        assert!(flag("--hostname").is_none());
+                        assert!(flag("--add-host").is_none());
+                    }
+                    Runtime::Podman => {
+                        assert_eq!(flag("--pod"), Some(scope.name.as_str()));
+                        assert!(flag("--network").is_none());
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn invalid_saved_mounts_fail_before_any_file_is_written() {
+        let place = Place::new("paths");
+        let mut plan = sample(Runtime::Docker);
+        for path in [
+            "",
+            "/etc/resolv.conf",
+            "config",
+            "/a/../config",
+            "/a:ro",
+            "/a//b",
+        ] {
+            plan.files[0].path = path.into();
+            assert!(write_files(&place.0, &plan).is_err());
+        }
+        plan.files[0].path = "/etc/app.ini".into();
+        plan.files[0].service = "missing".into();
+        assert!(write_files(&place.0, &plan).is_err());
+        plan.files[0].service = "app".into();
+        plan.services[1].data.push("/etc/app.ini".into());
+        assert!(write_files(&place.0, &plan).is_err());
+        assert!(!settings(&place.0, "notes").exists());
+    }
+
+    #[test]
+    fn restored_mount_ownership_and_symlink_boundaries_are_preserved() {
+        let place = Place::new("mounts");
+        let volumes = Volumes::new(&place.0.state).unwrap();
+        let data = ["/var/db".into()];
+        let mount = volumes.mount("notes", "db", "/var/db");
+        prepare_data(&volumes, "notes", "db", &data, "").unwrap();
+        assert_eq!(mount.metadata().unwrap().mode() & 0o777, 0o755);
+        assert_eq!(
+            mount.parent().unwrap().metadata().unwrap().mode() & 0o077,
+            0
+        );
+        let before = mount.metadata().unwrap().uid();
+        fs::write(mount.join("db"), b"abc").unwrap();
+        std::os::unix::fs::symlink(&mount, mount.join("cycle")).unwrap();
+        prepare_data(&volumes, "notes", "db", &data, "1002:1002").unwrap();
+        assert_eq!(mount.metadata().unwrap().uid(), before);
+        assert_eq!(dir_bytes(&mount), 3);
+    }
+    #[cfg(target_os = "linux")]
+    fn stop_during_stats() {
+        use std::{
+            io::{BufRead, BufReader},
+            os::unix::net::UnixStream,
+        };
+        use trine_core::vm::{Ask, CONTROL_SOCKET};
+        let paths = Paths::default();
+        let until = Instant::now() + Duration::from_secs(2);
+        while !paths.run.join("stats").exists() {
+            assert!(Instant::now() < until);
+            thread::sleep(Duration::from_millis(10));
+        }
+        let socket = paths.run.join("apps/notes").join(CONTROL_SOCKET);
+        let ask = |command: Ask| {
+            let mut stream = UnixStream::connect(&socket).unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(1)))
+                .unwrap();
+            writeln!(stream, "{}", serde_json::to_string(&command).unwrap()).unwrap();
+            let mut line = String::new();
+            BufReader::new(stream).read_line(&mut line).unwrap();
+            line
+        };
+        let status: Vitals = serde_json::from_str(&ask(Ask::Status { now: 0 })).unwrap();
+        assert_eq!(status.services.len(), 2);
+        assert!(status.services.iter().all(|s| s.running && s.ready));
+        for name in ["db.env", "app.env"] {
+            assert!(!settings(&paths, "notes").join(name).exists());
+        }
+        assert!(ask(Ask::Stop).contains("true"));
+    }
+    /// Run the production runner with a private PATH in a child of the
+    /// test process. No ambient runtime is used or modified.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn teardown_handles_partial_start_helper_death_and_service_exit() {
+        const MODE: &str = "TRINE_TEST_RUNNER";
+        if let Ok(mode) = std::env::var(MODE) {
+            let paths = Paths::default();
+            assert_eq!(std::env::var_os("PATH").unwrap(), paths.run);
+            if mode == "stop" {
+                let stopping = thread::spawn(stop_during_stats);
+                keep("notes").unwrap();
+                stopping.join().unwrap();
+                return;
+            }
+            if mode == "busy" {
+                assert!(keep("notes").is_err());
+                assert!(pending(&paths, "notes").unwrap());
+                assert!(!settings(&paths, "notes").exists());
+                fs::write(paths.run.join("retry"), "").unwrap();
+                cleanup(&paths, "notes").unwrap();
+                return;
+            }
+            let error = keep("notes").unwrap_err();
+            let expected = match mode.as_str() {
+                "partial" => "failed",
+                "helper" => "network helper ended",
+                "exit" => "Service db stopped",
+                "early" => "exit 19",
+                _ => unreachable!(),
+            };
+            assert!(error.contains(expected), "{error}");
+            return;
+        }
+        for (runtime, mode) in [
+            (Runtime::Docker, "partial"),
+            (Runtime::Podman, "helper"),
+            (Runtime::Docker, "exit"),
+            (Runtime::Podman, "early"),
+            (Runtime::Docker, "busy"),
+            (Runtime::Podman, "stop"),
+        ] {
+            let place = Place::new(mode);
+            let paths = &place.0;
+            let plan = sample(runtime);
+            save(paths, &plan).unwrap();
+            let script = |name: &str, text: &str| {
+                let path = paths.run.join(name);
+                fs::write(&path, text).unwrap();
+                fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
+            };
+            script(
+                runtime.program(),
+                r#"#!/bin/sh
+set -eu
+printf '%s\n' "$*" >> "$TRINE_RUN_DIR/calls"
+if [ "$1" = pod ]; then shift; fi
+owned="$TRINE_RUN_DIR/owned"
+case "$1" in
+    run)
+        case "$TRINE_TEST_RUNNER $*" in "partial "*".notes.app "*) exit 9 ;; esac
+        echo yes > "$owned" ;;
+    inspect)
+        case "$*" in
+            *Pid*) if [ "$TRINE_TEST_RUNNER" = early ]; then echo 0; else echo 123; fi ;;
+            *ExitCode*) echo "exited, exit 19, OOM killed false" ;;
+            *) case "$TRINE_TEST_RUNNER" in exit|busy) echo false ;; *) echo true ;; esac ;;
+        esac ;;
+    ps)
+        if [ -s "$owned" ]; then echo 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef; fi ;;
+    rm)
+        if [ "$TRINE_TEST_RUNNER" = busy ] && [ ! -e "$TRINE_RUN_DIR/retry" ]; then exit 4; fi
+        : > "$owned" ;;
+    stats) : > "$TRINE_RUN_DIR/stats"; exec /bin/sleep 3 ;;
+    create|logs|stop) ;;
+    *) exit 1 ;;
+esac
+"#,
+            );
+            script(
+                "nsenter",
+                r#"#!/bin/sh
+set -eu
+: > "$TRINE_RUN_DIR/apps/notes/net-ready"
+if [ "$TRINE_TEST_RUNNER" = helper ]; then exit 1; fi
+exec /bin/sleep 3
+"#,
+            );
+            // Another cargo invocation can replace the test binary while
+            // this suite is running. Re-exec the same open image.
+            let output = Command::new("/proc/self/exe")
+                .args(["--exact", "containers::tests::teardown_handles_partial_start_helper_death_and_service_exit"])
+                .env_clear()
+                .env("PATH", &paths.run)
+                .env("TRINE_DATA_DIR", &paths.state)
+                .env("TRINE_RUN_DIR", &paths.run)
+                .env(MODE, mode)
+                .output().unwrap();
+            assert!(
+                output.status.success(),
+                "{}: {} {}",
+                mode,
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            let scope = Scope::new(paths, "notes", runtime);
+            let calls = fs::read_to_string(paths.run.join("calls")).unwrap();
+            assert!(
+                calls.contains(&format!("--filter label={}", scope.label)),
+                "{calls}"
+            );
+            assert!(calls.contains("stop -t 10 0123456789abcdef"), "{calls}");
+            assert!(calls.contains("rm -f "), "{calls}");
+            if mode == "early" {
+                assert!(calls.contains("logs --tail 2"), "{calls}");
+            }
+            assert!(!calls.contains("fake value"), "{calls}");
+            assert!(!pending(paths, "notes").unwrap());
+            assert!(!settings(paths, "notes").exists());
+            assert_eq!(paths.run.join("owned").metadata().unwrap().len(), 0);
+        }
     }
 }

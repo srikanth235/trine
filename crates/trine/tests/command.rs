@@ -471,6 +471,9 @@ fn doctor_looks_without_rights_and_without_a_token() {
     let socket = folder.0.join("nobody-listens");
     let (_, out, err) = said(
         trine(&socket, "")
+            .env("TRINE_DATA_DIR", &folder.0)
+            .env_remove("TRINE_CONFIG")
+            .env_remove("TRINE_RUN_DIR")
             .args(["doctor", "--json"])
             .output()
             .unwrap(),
@@ -491,6 +494,26 @@ fn doctor_looks_without_rights_and_without_a_token() {
     assert!(machine, "{out}");
     for name in ["system", "memory", "disk", "socket", "web", "names"] {
         assert!(names.contains(&name), "{name}: {out}");
+    }
+    let failed_socket = checks
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["name"] == "socket")
+        .unwrap();
+    let text = failed_socket["text"].as_str().unwrap();
+    assert_eq!(failed_socket["state"], "fail");
+    assert!(text.contains(socket.to_str().unwrap()), "{text}");
+    if cfg!(target_os = "linux") && !trine_core::paths::systemd() {
+        assert!(
+            text.contains(folder.0.join("logs/engine.log").to_str().unwrap()),
+            "{text}"
+        );
+    } else {
+        assert!(
+            text.contains(&trine_core::paths::log_of("engine")),
+            "{text}"
+        );
     }
 }
 #[test]

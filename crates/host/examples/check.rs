@@ -18,7 +18,7 @@ use trine_core::{
     manifest::{Image, Manifest},
     paths::Paths,
 };
-use trine_host::Machines;
+use trine_host::{Machines, VmImages};
 
 type Result<T = ()> = std::result::Result<T, String>;
 
@@ -49,7 +49,7 @@ fn read(file: &str) -> Result<Manifest> {
     Manifest::parse(&text).map_err(|e| format!("{file}: {e}"))
 }
 fn pull(store: &Path, dir: &Path, files: &[&str]) -> Result {
-    let host = Machines::new(&Paths::inside(store))?;
+    let host = VmImages::new(Paths::inside(store).state.join("images"))?;
     let refs_file = store.join(REFS);
     let mut refs: BTreeMap<String, String> = fs::read_to_string(&refs_file)
         .ok()
@@ -81,7 +81,7 @@ fn pull(store: &Path, dir: &Path, files: &[&str]) -> Result {
     fs::write(dir.join(REFS), text).map_err(|e| e.to_string())
 }
 /// Docker Hub limits how often one may pull. Google's copy of it holds the same images.
-fn fetch(host: &Machines, name: &str) -> Result<String> {
+fn fetch(host: &VmImages, name: &str) -> Result<String> {
     let copy = name.replacen("docker.io/", "mirror.gcr.io/", 1);
     for from in [copy.as_str(), name] {
         let image = Image::parse(from).ok_or(format!("{from} isn't an image"))?;

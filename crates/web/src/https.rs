@@ -81,7 +81,7 @@ impl Https {
     pub(crate) fn new(paths: &Paths, config: &Config) -> Self {
         let plan = Plan::default();
         Self {
-            folder: paths.state.with_file_name("trine-web").join("https"),
+            folder: paths.web_state().join("https"),
             config: config.clone(),
             report: watch::channel(plan.status(None)).0,
             updates: watch::channel((Instant::now(), plan)).0,

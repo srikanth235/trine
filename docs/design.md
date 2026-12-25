@@ -295,6 +295,11 @@ own HOME so that the tool's sign-in works, with limits on memory, CPU and time, 
 `sudo`, and with its output in the journal. It is the agent `wake`, with no more rights than any
 agent. Its token is made for each run, handed over as a systemd credential, and dead afterwards.
 
+On standalone Linux, the engine opens the credential before dropping to the configured user's
+UID and GID. The child uses a clean environment with the selected engine socket and a private
+working directory. It cannot gain privileges. It has the same time limit and engine grants.
+Systemd's per-job CPU, memory and task limits apply only on packaged VM hosts.
+
 | `run` | How Trine starts it |
 |---|---|
 | `claude` | `claude -p` with `--tools ""`, `--strict-mcp-config` with `trine mcp`, `--allowedTools mcp__trine`, `--permission-mode dontAsk` |
@@ -333,8 +338,10 @@ writes more than about 15 of them a second for long, so that it can't push out w
 The guest is the same everywhere: `kernel/config`, and a few options for each processor in
 `kernel/config-x86_64` and `kernel/config-aarch64`. Images are those for the box's own processor.
 
-**Linux on x86-64**, with `/dev/kvm`. Without `/dev/kvm`, apps run as containers instead. See
-[containers](containers.md). Without systemd, `trine serve` starts the parts that systemd would.
+**Linux on x86-64** uses the packaged systemd services and `/dev/kvm` for microVMs.
+The [standalone supervisor](containers.md) supports Podman and Docker on hosts with or without
+systemd. Its apps share the kernel. The host refuses to start an app over another runtime's
+storage format. An agent can inspect the selected runtime and storage limits with `readiness`.
 
 **Linux on 64-bit ARM**, which means a Raspberry Pi 4 or newer. Its own 64-bit system can run virtual
 machines as it is. Two things are different there. The 32-bit system runs on a 64-bit kernel, so the

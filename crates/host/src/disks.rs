@@ -40,7 +40,21 @@ fn filesystem_size(disk: &Path) -> io::Result<u64> {
     if block[0x38..0x3a] != [0x53, 0xef] {
         return Err(io::Error::other("this isn't an ext4 disk"));
     }
-    Ok((number(0x150) << 32 | number(4)) * (1024 << number(0x18)))
+    let count = (number(0x150) << 32) | number(4);
+    let size = number(0x18);
+    if size > 6 || count == 0 {
+        return Err(io::Error::other("invalid ext4 block size or count"));
+    }
+    count
+        .checked_mul(1024 << size)
+        .ok_or_else(|| io::Error::other("invalid ext4 size"))
+}
+pub fn check(path: &Path) -> Result {
+    let len = fs::metadata(path).map_err(failed(path))?.len();
+    if filesystem_size(path).map_err(failed(path))? > len {
+        return Err("The VM disk copy is incomplete.".into());
+    }
+    Ok(())
 }
 /// Finishes what a VM that ended suddenly was doing. A disk that needs decisions is damaged.
 fn repair(disk: &Path) -> Result {
@@ -134,7 +148,9 @@ impl Disks {
             return Err(format!("{app} has no copy {id}."));
         }
         private(&self.apps.join(app))?;
-        copy(&self.copy_of(app, id), &self.disk(app))
+        let from = self.copy_of(app, id);
+        check(&from)?;
+        copy(&from, &self.disk(app))
     }
     pub fn has_copy(&self, app: &str, id: &str) -> bool {
         self.copy_of(app, id).is_file()

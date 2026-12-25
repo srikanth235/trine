@@ -69,7 +69,7 @@ async fn chromium_login() {
     let dir = tempfile::tempdir().unwrap();
     let paths = Paths::inside(dir.path());
     credentials::fixture(&paths, USER, PASS, SEED);
-    let folder = paths.state.with_file_name("trine-web").join("https");
+    let folder = paths.web_state().join("https");
     fs::DirBuilder::new().mode(0o700).create(&folder).unwrap();
     let pair =
         rcgen::generate_simple_self_signed(vec!["home.test".into(), "news.home.test".into()])

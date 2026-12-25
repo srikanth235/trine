@@ -12,6 +12,8 @@ Call `status` and `readiness`. Compare available memory and disk with the intend
 
 ## Verify and hand off
 
-On Linux, `kvm_device_accessible` checks device permissions for the app runner. A successful boot is stronger evidence. If `backup_on_server_disk` is true, check the backup mount before starting a backup. A different filesystem alone cannot prove that the physical disk is independent.
+Use `runtime`, `shared_host_kernel`, `disk_limit_enforced` and `copy_format` to explain the actual isolation and recovery options. A container shares the host kernel. Its kept folders can grow beyond the requested disk size. Allow space for a staged restore and watch the host disk. Check that the target accepts the same copy format before moving data. A VM disk and a container archive are incompatible.
+
+On a Linux VM host, `kvm_device_accessible` checks device permissions for the app runner. A successful boot is stronger evidence. If `backup_on_server_disk` is true, check the backup mount before starting a backup. A different filesystem alone cannot prove that the physical disk is independent.
 
 Report measured capacity separately from estimates. If the engine is unavailable use the setup skill and ask the owner for `trine doctor` results. A simulated host does not establish hardware support.

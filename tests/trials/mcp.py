@@ -366,9 +366,13 @@ class Journey(unittest.TestCase):
             self.assertIn(topic, index)
             self.assertIn("# ", self.call("guide", topic=topic)["guide"])
         self.call("guide", topic="../secret", fails=True)
+        self.assertEqual((self.home.dir / "state/dev-agent-token").stat().st_mode & 0o777, 0o600)
         readiness = self.call("readiness")
         self.assertTrue(readiness["simulated"])
         self.assertIsNone(readiness["kvm_device_accessible"])
+        self.assertEqual(readiness["runtime"], "simulated")
+        for field in ("shared_host_kernel", "disk_limit_enforced", "copy_format"):
+            self.assertIsNone(readiness[field])
         self.assertIsNone(readiness["backup_on_server_disk"])
         self.assertIn("you", self.call("permissions"))
         self.install("actual")

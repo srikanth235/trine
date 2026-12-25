@@ -18,7 +18,7 @@ use trine_core::{
     manifest::{Image, Manifest},
     paths::Paths,
 };
-use trine_host::Machines;
+use trine_host::{Machines, VmImages};
 
 type Result<T = ()> = std::result::Result<T, String>;
 
@@ -50,7 +50,7 @@ fn main() -> ExitCode {
     }
 }
 fn pull(dir: &Path, images: &[&str]) -> Result {
-    let host = Machines::new(&Paths::inside(dir))?;
+    let host = VmImages::new(Paths::inside(dir).state.join("images"))?;
     let mut refs = BTreeMap::new();
     for name in images {
         let image = Image::parse(name).ok_or(format!("{name} isn't an image"))?;

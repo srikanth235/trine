@@ -15,6 +15,8 @@
 # the same files, such as file:///home/ana/trine/build/packages.
 set -eu
 repository=https://github.com/srikanth235/trine
+standalone=
+supervisor=
 
 die() {
     printf '%s\n' "$*" >&2
@@ -109,44 +111,70 @@ put Raspberry Pi OS (64-bit) on it." ;;
     [ "$(getconf LONG_BIT)" = 64 ] ||
         die "This is a 32-bit system on a 64-bit machine. Trine needs the 64-bit one, such as
 Raspberry Pi OS (64-bit)."
-    standalone=
-    if [ ! -d /run/systemd/system ]; then
-        standalone=yes
+    boot=
+    if [ -d /run/systemd/system ] && [ "$(cat /proc/1/comm)" = systemd ]; then
+        boot=systemd
     fi
     if command -v apt-get >/dev/null; then
         file=trine-$arch.deb
     elif command -v dnf >/dev/null; then
         file=trine-$machine.rpm
-    elif [ -n "$standalone" ]; then
-        file=trine-linux-$machine
     else
         die "Trine has packages for Debian 12+, Ubuntu 22.04+ and Fedora. This system has neither apt nor dnf."
     fi
+
+    standalone=${TRINE_STANDALONE:-}
+    runtime=${TRINE_ISOLATION:-auto}
+    if [ -f /etc/trine/standalone-data ]; then
+        standalone=yes
+        if [ -z "${TRINE_ISOLATION:-}" ] && [ -f /etc/trine/standalone-runtime ]; then
+            runtime=$(cat /etc/trine/standalone-runtime)
+        fi
+    fi
+    [ -n "$boot" ] || standalone=yes
+    case $runtime in
+        kvm | auto)
+            if [ ! -e /dev/kvm ]; then
+                modprobe kvm_intel 2>/dev/null || modprobe kvm_amd 2>/dev/null || :
+            fi
+            if [ -c /dev/kvm ]; then
+                runtime=kvm
+            elif [ "$runtime" = kvm ]; then
+                die "TRINE_ISOLATION=kvm needs /dev/kvm."
+            elif command -v docker >/dev/null && ! command -v podman >/dev/null; then
+                runtime=docker
+            else
+                runtime=podman
+            fi ;;
+        docker | podman) ;;
+        *) die "Use TRINE_ISOLATION=auto, kvm, podman or docker." ;;
+    esac
+    # The packaged VM engine cannot enter namespaces or run a container daemon.
+    [ "$runtime" = kvm ] || standalone=yes
     if [ -z "$standalone" ]; then
         systemd=$(systemctl --version | sed -n '1s/^systemd \([0-9]*\).*/\1/p')
         [ "$systemd" -ge 249 ] ||
             die "This system is too old. Trine needs Debian 12+, Ubuntu 22.04+ or a current Fedora."
+        return
     fi
-
-    # Apps run in virtual machines when the processor can. Otherwise they run as containers.
-    if [ ! -e /dev/kvm ]; then
-        modprobe kvm_intel 2>/dev/null || modprobe kvm_amd 2>/dev/null || :
+    [ "$runtime" != kvm ] || die "Linux KVM needs Trine's packaged systemd sandbox. For a standalone install select TRINE_ISOLATION=podman or docker explicitly."
+    if [ -e /usr/lib/trine/trine-runner ] || [ -e /usr/lib/systemd/system/trine-engine.service ]; then
+        die "A packaged server is installed. Keep its configuration and data separate from a standalone installation."
     fi
-    if [ ! -e /dev/kvm ]; then
-        if ! command -v podman >/dev/null && ! command -v docker >/dev/null; then
-            if command -v apt-get >/dev/null; then
-                apt-get update -q || :
-                apt-get install -y podman || die "This box has no /dev/kvm. Install Podman so that apps can run as containers:
-  sudo apt-get install podman"
-            elif command -v dnf >/dev/null; then
-                dnf install -y podman || die "This box has no /dev/kvm. Install Podman so that apps can run as containers:
-  sudo dnf install podman"
-            else
-                die "This box has no /dev/kvm. Install Podman or Docker so that apps can run as containers."
-            fi
+    if [ -f /etc/trine/standalone-runtime ] && [ "$runtime" != "$(cat /etc/trine/standalone-runtime)" ]; then
+        die "Keep the installed runtime. A different daemon cannot stop the existing app processes."
+    fi
+    echo "Apps will use $runtime and share the host kernel. Kept folders use free space on the host."
+    if [ "$runtime" = podman ] && ! command -v podman >/dev/null; then
+        if command -v apt-get >/dev/null; then
+            apt-get update -q || :
+            apt-get install -y podman
+        else
+            dnf install -y podman
         fi
-        echo "This box has no /dev/kvm. Apps will run as containers, which share the host kernel."
     fi
+    "$runtime" info >/dev/null || die "Start a working local $runtime runtime for root before installing Trine."
+    command -v nsenter >/dev/null || die "Install util-linux for nsenter."
 }
 case $(uname -s) in
     Darwin) check_mac ;;
@@ -162,59 +190,89 @@ if [ $# -gt 0 ]; then
 else
     download
     package=$work/$file
-    if [ ! -d /run/systemd/system ] && [ ! -f "$package" ]; then
-        file=trine-standalone-linux-$(uname -m).tar.gz
-        download || :
-        package=$work/$file
-    fi
 fi
 
 data=${TRINE_DATA_DIR:-/var/lib/trine}
+if [ -z "${TRINE_DATA_DIR:-}" ] && [ -f /etc/trine/standalone-data ]; then
+    data=$(cat /etc/trine/standalone-data)
+fi
 before=
 if [ -f "$data/trine.db" ] || [ -f /var/lib/trine/trine.db ] || [ -f /var/db/trine/trine.db ]; then before=yes; fi
 if [ "$(uname -s)" = Darwin ]; then
     tar -xzf "$package" -C "$work"
     "$work/trine/install"
-elif [ ! -d /run/systemd/system ]; then
-    # No systemd: put the program in place and start it in the foreground's supervisor.
-    install -d -m755 /usr/local/bin /usr/local/lib/trine /usr/local/share/trine/web /usr/local/share/trine/apps
-    if [ "${package##*.}" = deb ] && command -v dpkg-deb >/dev/null; then
-        dpkg-deb -x "$package" "$work/root"
-        install -m755 "$work/root/usr/bin/trine" /usr/local/bin/trine
-        [ -d "$work/root/usr/lib/trine" ] && cp -a "$work/root/usr/lib/trine/." /usr/local/lib/trine/
-        [ -d "$work/root/usr/share/trine" ] && cp -a "$work/root/usr/share/trine/." /usr/local/share/trine/
-    elif [ -f "$package" ]; then
-        case $package in
-            *.tar.gz) tar -xzf "$package" -C "$work"
-                if [ -x "$work/trine/trine" ]; then
-                    install -m755 "$work/trine/trine" /usr/local/bin/trine
-                    [ -d "$work/trine/lib" ] && cp -a "$work/trine/lib/." /usr/local/lib/trine/
-                    [ -d "$work/trine/web" ] && cp -a "$work/trine/web/." /usr/local/share/trine/web/
-                    [ -d "$work/trine/apps" ] && cp -a "$work/trine/apps/." /usr/local/share/trine/apps/
-                else
-                    install -m755 "$package" /usr/local/bin/trine
-                fi
-                ;;
-            *) install -m755 "$package" /usr/local/bin/trine ;;
-        esac
+elif [ -n "$standalone" ]; then
+    # Extract the verified distribution package without registering its VM units.
+    case $package in
+        *.deb) dpkg-deb -x "$package" "$work/root" ;;
+        *.rpm)
+            command -v rpm2cpio >/dev/null && command -v cpio >/dev/null ||
+                die "Install rpm2cpio and cpio to extract the Fedora package."
+            mkdir "$work/root"
+            rpm2cpio "$package" >"$work/package.cpio"
+            (cd "$work/root" && cpio --quiet -idm --no-absolute-filenames <"$work/package.cpio") ;;
+        *) die "A standalone install needs the full .deb or .rpm package for this host." ;;
+    esac
+    payload=$work/root/usr
+    [ -x "$payload/bin/trine" ] && [ -x "$payload/lib/trine/restic" ] &&
+        [ -f "$payload/share/trine/web/index.html" ] && [ -d "$payload/share/trine/apps" ] ||
+        die "The package is missing the server, dashboard, apps or backup program."
+    "$payload/bin/trine" serve --help 2>&1 | grep -q -e '--data-dir' ||
+        die "This package predates standalone support. Use a build that includes trine serve."
+
+    case $data in
+        /*) ;;
+        *) die "TRINE_DATA_DIR must be a dedicated absolute path." ;;
+    esac
+    [ "$data" != / ] && [ "$data" = "$(realpath -m -- "$data")" ] &&
+        [ "$(printf '%s' "$data" | tr -d '[:cntrl:]')" = "$data" ] ||
+        die "Use a dedicated absolute TRINE_DATA_DIR without links, control characters or '..'."
+    if [ -f /etc/trine/standalone-data ]; then
+        [ "$(cat /etc/trine/standalone-data)" = "$data" ] ||
+            die "This installation already uses another data folder. Keep its original TRINE_DATA_DIR."
     fi
-    for user in trine-web trine-proxy trine-door; do
-        id "$user" >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin "$user"
-    done
-    install -d -m700 "$data"
-    export TRINE_DATA_DIR=$data
-    export TRINE_PROGRAMS=/usr/local/lib/trine
-    export TRINE_PAGES=/usr/local/share/trine/web
-    export TRINE_APPS=/usr/local/share/trine/apps
-    export TRINE_STANDALONE=1
-    if [ ! -x /usr/local/lib/trine/restic ] && command -v restic >/dev/null; then
-        install -m755 "$(command -v restic)" /usr/local/lib/trine/restic
-    fi
-    if ! pgrep -f '/usr/local/bin/trine serve' >/dev/null; then
-        nohup env TRINE_DATA_DIR="$data" TRINE_PROGRAMS=/usr/local/lib/trine \
-            TRINE_PAGES=/usr/local/share/trine/web TRINE_APPS=/usr/local/share/trine/apps \
-            TRINE_STANDALONE=1 /usr/local/bin/trine serve --data-dir "$data" \
-            >/var/log/trine-serve.log 2>&1 &
+    [ ! -L /etc/trine ] || die "/etc/trine must be a real directory."
+    install -d -m755 /etc/trine /usr/local/bin /usr/local/lib/trine /usr/local/share/trine
+    install -m755 "$payload/bin/trine" /usr/local/bin/trine.new
+    mv -f /usr/local/bin/trine.new /usr/local/bin/trine
+    cp -a "$payload/lib/trine/." /usr/local/lib/trine/
+    cp -a "$payload/share/trine/." /usr/local/share/trine/
+    printf '%s\n' "$data" >"$work/standalone-data"
+    printf '%s\n' "$runtime" >"$work/standalone-runtime"
+    install -m644 "$work/standalone-data" "$work/standalone-runtime" /etc/trine/
+    export PATH=/usr/local/lib/trine:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+    export TRINE_DATA_DIR="$data" TRINE_STANDALONE=1 TRINE_ISOLATION="$runtime"
+    unset TRINE_SOCKET TRINE_KEY TRINE_TOKEN TRINE_TOKEN_FILE TRINE_CONFIG TRINE_RUN_DIR
+    unset TRINE_PROGRAMS TRINE_APPS TRINE_PAGES
+    if [ "$boot" = systemd ]; then
+        cat >"$work/trine-standalone.service" <<'UNIT'
+[Unit]
+Description=Trine standalone server
+After=network-online.target docker.service
+Conflicts=trine-engine.service trine-web.service trine-door.service trine-proxy.service
+
+[Service]
+Type=exec
+Environment=PATH=/usr/local/lib/trine:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+Environment=TRINE_STANDALONE=1
+ExecStart=/usr/local/bin/trine serve
+Restart=on-failure
+RestartSec=3
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+        install -m644 "$work/trine-standalone.service" /etc/systemd/system/
+        systemctl daemon-reload
+        systemctl enable trine-standalone.service
+        systemctl restart trine-standalone.service
+    else
+        if [ -S "$data/run/serve.sock" ]; then
+            trine serve --stop || die "Couldn't stop the existing supervisor for $data."
+        fi
+        nohup trine serve </dev/null >/var/log/trine-serve.log 2>&1 &
+        supervisor=$!
     fi
 elif command -v apt-get >/dev/null; then
     apt-get update -q || echo "Couldn't refresh the package lists. Trying with the ones there are." >&2
@@ -225,12 +283,28 @@ fi
 
 # The services need a moment before they answer.
 for _ in 1 2 3 4 5 6 7 8 9 10; do
-    if trine doctor >/dev/null 2>&1; then break; fi
+    if [ -n "${supervisor:-}" ] && ! kill -0 "$supervisor" 2>/dev/null; then
+        die "Trine stopped during startup. Check /var/log/trine-serve.log."
+    fi
+    if [ -n "${standalone:-}" ]; then
+        trine doctor >"$work/checks" 2>&1 || :
+        if grep -q '^ok *socket ' "$work/checks" && grep -q '^ok *web ' "$work/checks"; then
+            break
+        fi
+    elif trine doctor >/dev/null 2>&1; then
+        break
+    fi
     sleep 1
 done
 echo
 echo "Checking this box:"
-trine doctor | grep -v '^ok ' || :
+if [ -n "${standalone:-}" ]; then
+    grep -v '^ok ' "$work/checks" || :
+    grep -q '^ok *socket ' "$work/checks" && grep -q '^ok *web ' "$work/checks" ||
+        die "The server or dashboard failed to start. See the service logs in $data/logs."
+else
+    trine doctor | grep -v '^ok ' || :
+fi
 echo
 if [ -n "$before" ]; then
     echo "Trine is installed again, with your apps and settings as they were."

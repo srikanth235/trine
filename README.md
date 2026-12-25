@@ -70,9 +70,9 @@ You need one of these:
 
 - **An x86-64 machine with virtualisation** (`/dev/kvm`), running Debian 12 or newer, Ubuntu 22.04 or
   newer, or a current Fedora. Many rented servers have no virtualisation.
-- **A Linux box without `/dev/kvm`**, such as a cloud VM without nested virtualisation. Apps then
-  run as Podman or Docker containers. See [docs/containers.md](docs/containers.md). systemd is
-  optional: without it, `trine serve` keeps the server running.
+- **A Linux box with Podman or Docker**, including a cloud VM without nested virtualisation.
+  The [standalone server](docs/containers.md) runs with or without systemd. Containers share
+  the host kernel and disk space. Linux microVMs require the packaged systemd services.
 - **A Raspberry Pi 4 or newer** with a 64-bit system: Raspberry Pi OS (64-bit), Debian or Ubuntu. Give it
   4 GB of memory or more for the bigger apps, and an SSD: apps write all the time, which wears SD cards
   out. So far this has only been tried on emulated ones.
@@ -91,6 +91,10 @@ The same line brings a newer version later, and keeps your apps and settings.
 To remove Trine from a Mac: `sudo /usr/local/lib/trine/uninstall`, with `--all` for the apps' data too.
 
 The installer checks the box, installs, and prints a link to set your password.
+The standalone container install keeps its configuration at `DATA/config.toml`. By default
+that is `/var/lib/trine/config.toml`. Use that path wherever the packaged server instructions
+mention `/etc/trine/config.toml`. See the [container guide](docs/containers.md) for setup,
+storage requirements and recovery.
 
 ## The first five minutes
 
@@ -203,6 +207,9 @@ target/debug/trine dev --demo --pages web/dist
 It prints the address, the password, and how to connect your agents to it.
 
 ## Remove
+
+For a standalone container server, follow the [standalone shutdown steps](docs/containers.md#stop-or-replace-a-server).
+The package manager handles packaged VM installs.
 
 `sudo apt remove trine` or `sudo dnf remove trine` stops Trine and its apps, and keeps their data in
 `/var/lib/trine`. To delete that too, for good: `sudo apt purge trine`, or on Fedora

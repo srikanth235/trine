@@ -7,6 +7,7 @@ use crate::{
 use serde::Serialize;
 use std::{
     net::{IpAddr, SocketAddr, ToSocketAddrs},
+    os::unix::fs::PermissionsExt,
     path::Path,
     process::{Command, ExitCode},
     time::Duration,
@@ -57,7 +58,7 @@ fn check(name: &'static str, state: State, text: impl Into<String>) -> Check {
 /// Exits with 1 when something is broken. Warnings don't count.
 pub fn run(json: bool) -> ExitCode {
     let checks = match Home::find() {
-        Ok(Home::Here(_)) => checks(&Paths::default()),
+        Ok(Home::Here(socket)) => checks(&Paths::default(), &socket),
         elsewhere => vec![paired(elsewhere)],
     };
     let broken = checks.iter().filter(|c| c.state == State::Fail).count();
@@ -99,27 +100,30 @@ fn paired(home: crate::client::Result<Home>) -> Check {
         Err(e) => bad("paired", e.message),
     }
 }
-fn checks(paths: &Paths) -> Vec<Check> {
+fn checks(paths: &Paths, socket: &Path) -> Vec<Check> {
     let (config, config_check) = match Config::load(&paths.config) {
         Ok(config) => {
             let at = format!("Trine listens on {} as {}.", config.listen, config.url);
             (config, good("config", at))
         }
         Err(e) => {
-            let text = format!("{e} Correct it, then: {}", system::RESTART);
+            let text = format!("{e} Correct it. {}", restart());
             (Config::default(), bad("config", text))
         }
     };
-    let mut checks = system::before(paths);
+    #[cfg(target_os = "linux")]
+    let (mut checks, vm) = system::before(paths);
+    #[cfg(target_os = "macos")]
+    let (mut checks, vm) = (system::before(paths), true);
     checks.extend([
         memory(trine_host::memory()),
         disk(&paths.state),
-        files(paths),
+        files(paths, vm),
         users(),
         config_check,
     ]);
     checks.extend(system::services());
-    checks.push(engine(&paths.engine()));
+    checks.push(engine(socket));
     checks.push(web(&config));
     checks.push(names(&config));
     checks.extend(system::after());
@@ -190,29 +194,36 @@ fn disk(state: &Path) -> Check {
         good("disk", text)
     }
 }
-fn files(paths: &Paths) -> Check {
-    let ours: &[&str] = if matches!(
-        trine_host::isolation(),
-        Ok(trine_host::IsolationKind::Container(_))
-    ) {
-        &["restic"]
-    } else {
-        &["trine-runner", "vmlinux", "initramfs", "restic"]
+fn executable(file: &Path) -> bool {
+    file.metadata()
+        .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+}
+fn files(paths: &Paths, vm: bool) -> Check {
+    #[cfg(target_os = "linux")]
+    let restic = system::find("restic");
+    #[cfg(target_os = "macos")]
+    let restic = executable(&paths.programs.join("restic"));
+    files_for(paths, vm, restic)
+}
+fn files_for(paths: &Paths, vm: bool, restic: bool) -> Check {
+    let mut missing = vec![];
+    let mut require = |file: &Path, program: bool| {
+        if !file.is_file() || (program && !executable(file)) {
+            missing.push(file.display().to_string());
+        }
     };
-    let ours = ours.iter();
-    let missing: Vec<_> = ours
-        .chain(system::BROUGHT)
-        .map(|file| paths.programs.join(file))
-        .chain([paths.pages.join("index.html")])
-        .filter(|file| {
-            !file.is_file()
-                && !(file.file_name().is_some_and(|n| n == "restic")
-                    && std::env::var_os("PATH").is_some_and(|path| {
-                        std::env::split_paths(&path).any(|dir| dir.join("restic").is_file())
-                    }))
-        })
-        .map(|file| file.display().to_string())
-        .collect();
+    require(&paths.pages.join("index.html"), false);
+    if vm {
+        for program in ["trine-runner"].iter().chain(system::BROUGHT) {
+            require(&paths.programs.join(program), true);
+        }
+        for file in ["vmlinux", "initramfs"] {
+            require(&paths.programs.join(file), false);
+        }
+    }
+    if !restic {
+        missing.push("restic".into());
+    }
     if missing.is_empty() {
         return good("files", "Trine's own files are in place.");
     }
@@ -225,15 +236,23 @@ fn users() -> Check {
         Err(e) => bad("users", e),
     }
 }
+#[cfg(target_os = "linux")]
+fn restart() -> &'static str {
+    system::restart()
+}
+#[cfg(target_os = "macos")]
+fn restart() -> String {
+    format!("Run `{}`.", system::RESTART)
+}
 /// One of the parts that always run: `engine`, `web`, `proxy` or `door`.
 fn service(part: &str, runs: bool) -> Check {
     if runs {
         return good("service", format!("The {part} runs."));
     }
-    let (log, restart) = (log_of(part), system::RESTART);
+    let (log, restart) = (log_of(part), restart());
     bad(
         "service",
-        format!("The {part} doesn't run. `{log}` says why. Then: {restart}"),
+        format!("The {part} doesn't run. Check `{log}`. {restart}"),
     )
 }
 fn engine(socket: &Path) -> Check {
@@ -340,6 +359,21 @@ fn names(config: &Config) -> Check {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn containers_need_the_dashboard_and_backup_program_but_no_vm_files() {
+        let dir = std::env::temp_dir().join(format!("trine-doctor-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let mut paths = Paths::inside(&dir);
+        paths.programs = dir.clone();
+        paths.pages = dir.clone();
+        assert_eq!(files_for(&paths, false, true).state, State::Fail);
+        std::fs::write(dir.join("index.html"), "home").unwrap();
+        assert_eq!(files_for(&paths, false, true).state, State::Ok);
+        assert_eq!(files_for(&paths, false, false).state, State::Fail);
+        assert_eq!(files_for(&paths, true, true).state, State::Fail);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn little_memory_is_told_apart_from_used_memory() {

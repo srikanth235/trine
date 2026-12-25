@@ -1,11 +1,12 @@
 //! `trine woken`: what Trine runs, as the owner's ordinary user, when it wakes their agent. It
 //! starts the agent's program so that it can use Trine's tools and nothing else, and tells Trine
 //! how it ended.
-use crate::client::Client;
+use crate::client::{Client, private_text};
 use serde_json::json;
 use std::{
     env, fs,
     io::{BufRead, BufReader},
+    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     process::{Command, Stdio},
 };
@@ -34,19 +35,30 @@ pub fn run(args: &[String]) -> Result<(), String> {
         .first()
         .and_then(|job| serde_json::from_str(job).ok())
         .ok_or("Only Trine runs this.")?;
-    // This program ends then, and with it all that it started: systemd and launchd see to that.
+    #[cfg(target_os = "linux")]
+    if let [encoded, flag, parent] = args
+        && flag == "--parent"
+    {
+        return standalone::run(encoded, parent);
+    }
+    // The unit, launchd or our standalone supervisor stops any descendants.
     unsafe { libc::alarm(LIMIT) };
     let token_file = env::var_os("TRINE_TOKEN_FILE")
         .map(PathBuf::from)
         .or_else(|| Some(Path::new(&env::var_os("CREDENTIALS_DIRECTORY")?).join("trine-token")))
         .ok_or("There is no token. Only Trine runs this.")?;
-    let token =
-        fs::read_to_string(&token_file).map_err(|e| format!("{}: {e}", token_file.display()))?;
-    // An empty folder, so that no project's settings or instructions come along.
-    let folder = env::temp_dir().join(format!("trine-woken-{}", std::process::id()));
-    fs::create_dir_all(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
-    let outcome = start(&job, &token_file, &folder);
-    let _ = fs::remove_dir_all(&folder);
+    let token = private_text(&token_file).map_err(|e| format!("{}: {e}", token_file.display()))?;
+    if token.trim().is_empty() {
+        return Err("The wake token is empty.".into());
+    }
+    // Create a fresh empty folder exclusively. A predictable reused workspace
+    // could bring along someone else's instructions or extension files.
+    let folder = tempfile::Builder::new()
+        .prefix("trine-woken-")
+        .permissions(fs::Permissions::from_mode(0o700))
+        .tempdir()
+        .map_err(|e| e.to_string())?;
+    let outcome = start(&job, &token_file, folder.path(), token.trim());
     let (ok, words) = outcome.unwrap_or_else(|e| {
         eprintln!("{e}");
         (false, String::new())
@@ -59,7 +71,12 @@ pub fn run(args: &[String]) -> Result<(), String> {
 }
 
 /// Runs the program. Says whether it ended well, and what it said last.
-fn start(job: &Job, token_file: &Path, folder: &Path) -> Result<(bool, String), String> {
+fn start(
+    job: &Job,
+    token_file: &Path,
+    folder: &Path,
+    secret: &str,
+) -> Result<(bool, String), String> {
     let trine = env::current_exe().map_err(|e| format!("Where is `trine`: {e}"))?;
     let mut tools_env = vec![(
         "TRINE_TOKEN_FILE",
@@ -85,7 +102,7 @@ fn start(job: &Job, token_file: &Path, folder: &Path) -> Result<(bool, String), 
     if let Some(out) = child.stdout.take() {
         for line in BufReader::new(out).split(b'\n') {
             let Ok(line) = line else { break };
-            let line = String::from_utf8_lossy(&line).into_owned();
+            let line = String::from_utf8_lossy(&line).replace(secret, "[private]");
             // The log gets all of it.
             println!("{line}");
             said.push_str(&line);
@@ -210,4 +227,142 @@ fn command(
             command
         }
     })
+}
+
+/// Without a service manager, keep the credential and child lifetime tied to
+/// this engine process. The engine may start a wake from a short-lived thread,
+/// so a parent-death signal tied to that thread would end valid runs early.
+#[cfg(target_os = "linux")]
+mod standalone {
+    use super::LIMIT;
+    use std::{
+        fs::{self, OpenOptions},
+        io::{self, Read, Write},
+        os::unix::{
+            fs::{OpenOptionsExt, PermissionsExt},
+            process::CommandExt,
+        },
+        path::PathBuf,
+        process::{Child, Command, Stdio},
+        thread,
+        time::{Duration, Instant},
+    };
+
+    fn credential(input: impl Read) -> io::Result<(tempfile::TempDir, PathBuf)> {
+        let folder = tempfile::Builder::new()
+            .prefix("trine-wake-")
+            .permissions(fs::Permissions::from_mode(0o700))
+            .tempdir()?;
+        let file = folder.path().join("token");
+        let mut token = String::new();
+        if input.take(4097).read_to_string(&mut token)? > 4096 || token.trim().is_empty() {
+            return Err(io::Error::other("Invalid wake credential."));
+        }
+        OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .mode(0o600)
+            .open(&file)?
+            .write_all(token.as_bytes())?;
+        Ok((folder, file))
+    }
+
+    fn parent_alive(parent: libc::pid_t) -> bool {
+        parent > 0 && unsafe { libc::getppid() } == parent
+    }
+
+    fn monitor(mut child: Child, parent: libc::pid_t) -> io::Result<()> {
+        let deadline = Instant::now() + Duration::from_secs(u64::from(LIMIT) + 5);
+        let pid = child.id() as libc::pid_t;
+        loop {
+            // Keep the leader unreaped until the group is closed. This
+            // prevents the process group number from being reused.
+            let mut info = unsafe { std::mem::zeroed::<libc::siginfo_t>() };
+            let result = unsafe {
+                libc::waitid(
+                    libc::P_PID,
+                    child.id(),
+                    &raw mut info,
+                    libc::WNOHANG | libc::WEXITED | libc::WNOWAIT,
+                )
+            };
+            if result != 0 {
+                let error = io::Error::last_os_error();
+                if error.kind() == io::ErrorKind::Interrupted {
+                    continue;
+                }
+                return Err(error);
+            }
+            if unsafe { info.si_pid() } == pid
+                || !parent_alive(parent)
+                || Instant::now() >= deadline
+            {
+                // This is a dedicated group, created below from our direct child.
+                unsafe { libc::killpg(pid, libc::SIGKILL) };
+                let status = child.wait()?;
+                return if status.success() {
+                    Ok(())
+                } else {
+                    Err(io::Error::other(format!("The agent stopped ({status}).")))
+                };
+            }
+            thread::sleep(Duration::from_millis(200));
+        }
+    }
+
+    pub(super) fn run(job: &str, parent: &str) -> Result<(), String> {
+        let parent = parent.parse().map_err(|_| "Invalid wake parent.")?;
+        if !parent_alive(parent)
+            || unsafe {
+                libc::geteuid() == 0
+                    || libc::getegid() == 0
+                    || libc::prctl(libc::PR_GET_NO_NEW_PRIVS, 0, 0, 0, 0) != 1
+            }
+        {
+            return Err(
+                "A standalone wake needs a live engine and an unprivileged account.".into(),
+            );
+        }
+        let (folder, token) = credential(io::stdin().lock()).map_err(|e| e.to_string())?;
+        let child = Command::new(std::env::current_exe().map_err(|e| e.to_string())?)
+            .args(["woken", job])
+            .env("TRINE_TOKEN_FILE", token)
+            .env("TMPDIR", folder.path())
+            .stdin(Stdio::null())
+            .process_group(0)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        monitor(child, parent).map_err(|e| e.to_string())
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn a_wake_gets_an_exclusive_temporary_credential() {
+            let (guard, token) = credential("sample".as_bytes()).unwrap();
+            let (_other, second) = credential("other".as_bytes()).unwrap();
+            assert_ne!(token, second);
+            assert_eq!(
+                fs::metadata(guard.path()).unwrap().permissions().mode() & 0o777,
+                0o700
+            );
+            assert_eq!(
+                fs::metadata(&token).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+            assert_eq!(crate::client::private_text(&token).unwrap(), "sample");
+            drop(guard);
+            assert!(!token.exists());
+            assert!(credential("".as_bytes()).is_err());
+            assert!(credential(vec![b'x'; 4097].as_slice()).is_err());
+        }
+
+        #[test]
+        fn a_standalone_job_is_reaped() {
+            let child = Command::new("/bin/true").process_group(0).spawn().unwrap();
+            monitor(child, unsafe { libc::getppid() }).unwrap();
+        }
+    }
 }

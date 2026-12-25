@@ -17,6 +17,7 @@ workflow, `app_files` for authoring and `fixing` for a repair.
 
 | What the owner asks | What the agent does over MCP | How to check the outcome |
 | --- | --- | --- |
+| “What kind of server is this?” | Call `readiness` and `guide` with topic `readiness`. Report the selected runtime, isolation, free disk and copy format. | On a [container host](containers.md), explain the shared kernel and check free space before a restore. A simulated result says nothing about hardware. |
 | “Can you run this GitHub project?” | Read `projects`. Inspect the release and deployment files with `github_project`, check each image, write the file and preview it. | Explain compatibility and risk. Stop at preview for a feasibility question. |
 | “Install a feed reader.” | Use a matching `catalog` file or write one from upstream deployment docs. Preview it and explain outbound access. Call `apply` with the file and a reason. | Check `app`, give the address and first sign-in steps. A healthy server alone cannot prove the owner can sign in. |
 | “Send mail through my provider.” | Declare a typed secret, preview the reach and submit once. Give the owner the change link for private input. | Resume with `wait`. Check the secret's presence and configuration. Report delivery separately if unverified. |

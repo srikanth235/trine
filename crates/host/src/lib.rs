@@ -33,14 +33,15 @@ mod volumes;
 
 use backup::Restic;
 use disks::{Disks, failed, private};
-use images::Images;
+// Test and packaging hosts can prepare VM images without a local hypervisor.
+pub use images::Images as VmImages;
 use isolation::Isolation;
 use std::{
     ffi::CString,
     fs,
     io::{BufRead, BufReader, Read, Write},
     os::unix::{
-        fs::{OpenOptionsExt, PermissionsExt, symlink},
+        fs::{MetadataExt, OpenOptionsExt, symlink},
         net::UnixStream,
     },
     path::{Path, PathBuf},
@@ -60,6 +61,7 @@ pub use container_net::serve as container_net;
 pub use containers::keep as container;
 pub use isolation::{
     Isolation as IsolationKind, Runtime, can_run as isolation_ready, choose as isolation,
+    standalone as standalone_isolation,
 };
 #[cfg(target_os = "linux")]
 pub use keep_linux::keep;
@@ -74,7 +76,7 @@ const PATIENCE: Duration = Duration::from_secs(5);
 
 pub struct Machines {
     paths: Paths,
-    images: Images,
+    images: VmImages,
     disks: Disks,
     volumes: Volumes,
     isolation: Isolation,
@@ -106,10 +108,32 @@ fn numbered(id: &str) -> Result {
 /// The number of a user and its group, which the package makes.
 fn user(name: &str) -> Result<(u32, u32)> {
     let c_name = CString::new(name).expect("a plain name");
-    let found = unsafe { libc::getpwnam(c_name.as_ptr()).as_ref() };
-    found
-        .map(|u| (u.pw_uid, u.pw_gid))
-        .ok_or_else(|| format!("The user {name} is missing. Install Trine again."))
+    let mut buffer = vec![0; 16384];
+    let mut account = std::mem::MaybeUninit::<libc::passwd>::uninit();
+    let mut found = std::ptr::null_mut();
+    // Each lookup has its own storage, including during concurrent app starts.
+    let status = unsafe {
+        libc::getpwnam_r(
+            c_name.as_ptr(),
+            account.as_mut_ptr(),
+            buffer.as_mut_ptr(),
+            buffer.len(),
+            &mut found,
+        )
+    };
+    if status != 0 || found.is_null() {
+        return Err(format!(
+            "Cannot look up service account {name}. Check the installation."
+        ));
+    }
+    // SAFETY: a successful lookup with a non-null result initialized account.
+    let account = unsafe { account.assume_init() };
+    if account.pw_uid == 0 || account.pw_gid == 0 {
+        return Err(format!(
+            "Service account {name} must have its own unprivileged user and group."
+        ));
+    }
+    Ok((account.pw_uid, account.pw_gid))
 }
 /// Whether the users exist that parts of Trine run as.
 pub fn users() -> Result {
@@ -196,12 +220,25 @@ fn line(stream: &UnixStream) -> Option<String> {
 }
 impl Machines {
     pub fn new(paths: &Paths) -> Result<Self> {
-        if paths.walkable() {
-            fs::create_dir_all(&paths.state).map_err(failed(&paths.state))?;
-            fs::set_permissions(&paths.state, fs::Permissions::from_mode(0o755))
-                .map_err(failed(&paths.state))?;
-        } else {
-            private(&paths.state)?;
+        Self::with_isolation(paths, isolation::choose()?)
+    }
+    fn with_isolation(paths: &Paths, isolation: Isolation) -> Result<Self> {
+        // The supervisor and store set traversal permissions after validating ownership.
+        // In particular, do not chmod a symlink when invoked directly as `trine engine`.
+        private(&paths.state)?;
+        let state = paths
+            .state
+            .symlink_metadata()
+            .map_err(failed(&paths.state))?;
+        if !state.is_dir()
+            || state.uid() != unsafe { libc::geteuid() }
+            || state.mode() & 0o022 != 0
+            || paths.state.file_name().is_none()
+        {
+            return Err(format!(
+                "{} must be an owned directory without other writers.",
+                paths.state.display()
+            ));
         }
         for dir in ["web", "proxy"] {
             let dir = paths.run.join(dir);
@@ -209,14 +246,10 @@ impl Machines {
         }
         private(&paths.run.join("machines"))?;
         Ok(Self {
-            images: Images::new(paths.state.join("images"))?,
+            images: VmImages::new(paths.state.join("images"))?,
             disks: Disks::new(&paths.state)?,
             volumes: Volumes::new(&paths.state)?,
-            isolation: if cfg!(target_os = "macos") {
-                Isolation::Kvm
-            } else {
-                isolation::choose().unwrap_or(Isolation::Kvm)
-            },
+            isolation,
             backup: paths.state.join("backup"),
             paths: paths.clone(),
         })
@@ -242,6 +275,18 @@ impl Machines {
         )
         .ok()?;
         serde_json::from_str(&line(&guest)?).ok()
+    }
+    fn compatible(&self, app: &str) -> Result {
+        let (other, required) = match self.isolation {
+            Isolation::Kvm => (self.volumes.data(app), "a container runtime"),
+            Isolation::Container(_) => (self.disks.disk(app), "a VM host"),
+        };
+        if other.try_exists().map_err(failed(&other))? {
+            return Err(format!(
+                "{app} has existing data that requires {required}. Use its original isolation mode."
+            ));
+        }
+        Ok(())
     }
     fn stopped(&self, app: &str) -> Result {
         named(app)?;
@@ -281,6 +326,7 @@ impl Host for Machines {
     fn start(&self, launch: &Launch) -> Result {
         let app = launch.manifest.name.as_str();
         self.stopped(app)?;
+        self.compatible(app)?;
         system::can_run()?;
         if let Isolation::Container(runtime) = self.isolation {
             return self.start_container(launch, runtime);
@@ -362,6 +408,7 @@ impl Host for Machines {
     fn copy(&self, app: &str, id: &str) -> Result {
         numbered(id)?;
         self.stopped(app)?;
+        self.compatible(app)?;
         match self.isolation {
             Isolation::Kvm => self.disks.copy(app, id),
             Isolation::Container(_) => self.volumes.copy(app, id),
@@ -370,6 +417,7 @@ impl Host for Machines {
     fn restore(&self, app: &str, id: &str) -> Result {
         numbered(id)?;
         self.stopped(app)?;
+        self.compatible(app)?;
         match self.isolation {
             Isolation::Kvm => self.disks.restore(app, id),
             Isolation::Container(_) => self.volumes.restore(app, id),
@@ -438,7 +486,15 @@ impl Host for Machines {
             Isolation::Kvm => self.disks.new_copy(app, copy)?,
             Isolation::Container(_) => self.volumes.new_copy(app, copy)?,
         };
-        self.restic(to).fetch(id, &dest)
+        self.restic(to).fetch(id, &dest)?;
+        let result = match self.isolation {
+            Isolation::Kvm => disks::check(&dest),
+            Isolation::Container(_) => volumes::check(&dest),
+        };
+        if result.is_err() {
+            let _ = fs::remove_file(dest);
+        }
+        result
     }
     fn prune_backups(&self, to: &Repository, apps: &[Option<String>]) -> Result {
         self.restic(to).prune(apps)
@@ -460,8 +516,8 @@ impl Machines {
     fn start_container(&self, launch: &Launch, runtime: isolation::Runtime) -> Result {
         let app = launch.manifest.name.as_str();
         let dial = outbound::socket(&self.paths, app);
-        let mut plan = containers::plan(launch, &self.volumes, runtime)?;
         self.volumes.ensure(app, launch.manifest.disk)?;
+        let mut plan = containers::plan(launch, &self.volumes, runtime)?;
         if plan.reach.is_empty() {
             outbound::close(&self.paths, app)?;
         } else {
@@ -481,7 +537,7 @@ impl Machines {
                     })
                     .collect(),
             };
-            let proxy = user(system::PROXY).unwrap_or((0, 0));
+            let proxy = user(system::PROXY)?;
             outbound::open(&self.paths, app, &list, proxy)?;
             plan.dial = Some(dial.display().to_string());
         }
@@ -504,7 +560,16 @@ mod tests {
     #[test]
     fn names_are_checked_before_they_are_used() {
         let dir = std::env::temp_dir().join(format!("trine-names-{}", std::process::id()));
-        let host = Machines::new(&Paths::inside(&dir)).unwrap();
+        let host = Machines::with_isolation(&Paths::inside(&dir), Isolation::Kvm).unwrap();
+        assert!(host.compatible("app").is_ok());
+        private(&host.volumes.data("app")).unwrap();
+        assert!(host.compatible("app").is_err());
+        let containers =
+            Machines::with_isolation(&Paths::inside(&dir), Isolation::Container(Runtime::Podman))
+                .unwrap();
+        assert!(containers.compatible("app").is_ok());
+        fs::write(host.disks.disk("app"), b"vm").unwrap();
+        assert!(containers.compatible("app").is_err());
         for app in ["../x", "a/b", "", "A", "x.service", "x\n"] {
             assert!(
                 host.erase(app).is_err() && host.logs(app, 1).is_err(),

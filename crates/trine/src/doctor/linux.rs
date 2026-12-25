@@ -1,9 +1,28 @@
 //! What only a Linux box can have wrong.
-use super::{Check, bad, good, said, service, version, warn};
-use std::{fs, path::PathBuf};
+use super::{Check, bad, executable, good, said, service, version, warn};
+use std::{
+    fs,
+    io::{self, Read},
+    os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt},
+    path::Path,
+};
 use trine_core::paths::Paths;
+use trine_host::{IsolationKind, Runtime};
 
-pub const RESTART: &str = "sudo systemctl restart trine-engine trine-web trine-door";
+fn standalone(paths: &Paths) -> bool {
+    !trine_core::paths::systemd() || paths.run.join("serve.sock").exists()
+}
+pub fn restart() -> &'static str {
+    if !standalone(&Paths::default()) {
+        "Run `sudo systemctl restart trine-engine trine-web trine-proxy trine-door`."
+    } else if Path::new("/run/systemd/system").is_dir()
+        && Path::new("/etc/trine/standalone-data").is_file()
+    {
+        "Run `sudo systemctl restart trine-standalone`."
+    } else {
+        "Run `sudo trine serve --stop` and `sudo trine serve` with the same folders as before."
+    }
+}
 /// What mends names like `app.localhost`.
 pub const NAMES: &str = " Installing libnss-myhostname (apt) or systemd-resolved mends it.";
 /// Tools that come with Trine, besides restic.
@@ -11,14 +30,45 @@ pub const BROUGHT: &[&str] = &[];
 const ARM: bool = cfg!(target_arch = "aarch64");
 const PROCESSOR: &str = if ARM { "64-bit ARM" } else { "x86-64" };
 
-pub fn before(_: &Paths) -> Vec<Check> {
-    vec![
-        system(),
-        kvm(),
+pub fn before(paths: &Paths) -> (Vec<Check>, bool) {
+    let standalone = standalone(paths);
+    let mut checks = vec![
+        system(standalone),
         kernel(&read("/proc/sys/kernel/osrelease")),
         limits(&read("/sys/fs/cgroup/cgroup.controllers")),
-        tools(),
-    ]
+    ];
+    let selected = if standalone {
+        trine_host::standalone_isolation().map(IsolationKind::Container)
+    } else {
+        trine_host::isolation()
+    };
+    let vm = matches!(selected, Ok(IsolationKind::Kvm));
+    match selected {
+        Ok(kind) => {
+            checks.push(isolation(kind));
+            checks.push(tools(kind, find));
+            if let IsolationKind::Container(runtime) = kind {
+                if !find("ip") {
+                    checks.push(warn(
+                        "tools",
+                        "Install iproute2 if the container runtime leaves loopback down.",
+                    ));
+                }
+                if runtime == Runtime::Docker
+                    && !fs::metadata("/run/docker.sock").is_ok_and(|m| m.file_type().is_socket())
+                {
+                    checks.push(warn("docker", "No local daemon socket at /run/docker.sock. Check Docker on this box. Trine needs local container processes."));
+                }
+            }
+        }
+        Err(e) => {
+            checks.push(bad("isolation", e));
+            if !standalone && !Path::new("/dev/kvm").exists() {
+                checks.push(bad("kvm", no_kvm(&read("/proc/cpuinfo"))));
+            }
+        }
+    }
+    (checks, vm)
 }
 pub fn after() -> Vec<Check> {
     vec![clock(), guard()]
@@ -26,11 +76,11 @@ pub fn after() -> Vec<Check> {
 fn read(path: &str) -> String {
     fs::read_to_string(path).unwrap_or_default()
 }
-fn system() -> Check {
-    if !trine_core::paths::systemd() {
+fn system(standalone: bool) -> Check {
+    if standalone {
         return good(
             "system",
-            format!("{PROCESSOR} without systemd. Trine runs with `trine serve`."),
+            format!("{PROCESSOR} with the `trine serve` supervisor."),
         );
     }
     let said = said("systemctl", &["--version"]).unwrap_or_default();
@@ -66,16 +116,16 @@ fn no_kvm(cpuinfo: &str) -> &'static str {
         "The processor's virtualisation is turned off or missing. Turn on Intel VT-x or AMD SVM in the BIOS settings."
     }
 }
-fn kvm() -> Check {
-    match trine_host::isolation() {
-        Ok(trine_host::IsolationKind::Container(runtime)) => good(
+fn isolation(kind: IsolationKind) -> Check {
+    match kind {
+        IsolationKind::Container(runtime) => good(
             "isolation",
             format!(
-                "Apps run as {} containers, because this box has no /dev/kvm. They share the host kernel.",
+                "Apps use {} containers and share the host kernel.",
                 runtime.program()
             ),
         ),
-        Ok(trine_host::IsolationKind::Kvm) => match trine_host::kvm_permissions() {
+        IsolationKind::Kvm => match trine_host::kvm_permissions() {
             Ok(true) => good(
                 "kvm",
                 "App runners have read and write permissions on /dev/kvm.",
@@ -89,7 +139,6 @@ fn kvm() -> Check {
             }
             Err(e) => bad("kvm", format!("Could not check KVM permissions. {e}")),
         },
-        Err(e) => bad("isolation", e),
     }
 }
 fn kernel(release: &str) -> Check {
@@ -116,45 +165,48 @@ fn limits(controllers: &str) -> Check {
         "The system doesn't limit how much memory a program takes, so nothing stops a virtual machine that misbehaves from taking more than its share. On a Raspberry Pi, add ` cgroup_enable=memory` to the end of the one line in /boot/firmware/cmdline.txt, then restart it.",
     )
 }
-/// Debian keeps some tools where a user's PATH doesn't look.
-fn find(tool: &str) -> Option<PathBuf> {
-    let path = std::env::var_os("PATH").unwrap_or_default();
-    std::env::split_paths(&path)
-        .chain(["/usr/sbin".into(), "/sbin".into()])
-        .map(|dir| dir.join(tool))
-        .find(|file| file.is_file())
-}
-fn tools() -> Check {
-    if matches!(
-        trine_host::isolation(),
-        Ok(trine_host::IsolationKind::Container(_))
-    ) {
-        let runtime = match trine_host::isolation() {
-            Ok(trine_host::IsolationKind::Container(runtime)) => runtime.program(),
-            _ => "podman",
-        };
-        return if find(runtime).is_some() && find("nsenter").is_some() {
-            good("tools", format!("{runtime} and nsenter are installed."))
-        } else {
-            bad(
-                "tools",
-                format!("Missing {runtime} or nsenter. Install Podman and util-linux."),
-            )
-        };
-    }
-    let needed = [
-        ("mksquashfs", "squashfs-tools"),
-        ("mkfs.ext4", "e2fsprogs"),
-        ("e2fsck", "e2fsprogs"),
-        ("resize2fs", "e2fsprogs"),
+/// Match the engine's search path. The owner's shell may have additional programs.
+pub fn find(tool: &str) -> bool {
+    let dirs = [
+        "/usr/lib/trine",
+        "/usr/local/sbin",
+        "/usr/local/bin",
+        "/usr/sbin",
+        "/usr/bin",
+        "/sbin",
+        "/bin",
     ];
+    dirs.iter()
+        .any(|dir| executable(&Path::new(dir).join(tool)))
+        || (standalone(&Paths::default())
+            && executable(&Path::new("/usr/local/lib/trine").join(tool)))
+}
+fn tools(kind: IsolationKind, has: impl Fn(&str) -> bool) -> Check {
+    let needed: &[(&str, &str)] = match kind {
+        IsolationKind::Container(runtime) => &[
+            (runtime.program(), runtime.program()),
+            ("nsenter", "util-linux"),
+            ("bash", "bash"),
+        ],
+        IsolationKind::Kvm => &[
+            ("mksquashfs", "squashfs-tools"),
+            ("mkfs.ext4", "e2fsprogs"),
+            ("e2fsck", "e2fsprogs"),
+            ("resize2fs", "e2fsprogs"),
+        ],
+    };
     let missing: Vec<_> = needed
         .iter()
-        .filter(|(tool, _)| find(tool).is_none())
+        .filter(|(tool, _)| !has(tool))
         .map(|(tool, package)| format!("{tool} (package {package})"))
         .collect();
     if missing.is_empty() {
-        good("tools", "squashfs-tools and e2fsprogs are installed.")
+        let tools = needed
+            .iter()
+            .map(|(tool, _)| *tool)
+            .collect::<Vec<_>>()
+            .join(", ");
+        good("tools", format!("Installed programs include {tools}."))
     } else {
         bad(
             "tools",
@@ -166,23 +218,92 @@ fn tools() -> Check {
     }
 }
 
+fn locked_pid(file: fs::File) -> io::Result<u32> {
+    if !matches!(file.try_lock_shared(), Err(fs::TryLockError::WouldBlock)) {
+        return Err(io::Error::other("The supervisor's PID file is not locked."));
+    }
+    let mut text = String::new();
+    file.take(32).read_to_string(&mut text)?;
+    text.trim()
+        .parse::<u32>()
+        .ok()
+        .filter(|&p| p > 0)
+        .ok_or_else(|| io::Error::other("Invalid supervisor PID."))
+}
+
+fn running_parts(paths: &Paths) -> io::Result<(u32, Vec<String>)> {
+    let socket = fs::symlink_metadata(paths.run.join("serve.sock"))?;
+    if !socket.file_type().is_socket() || socket.uid() != 0 || socket.mode() & 0o077 != 0 {
+        return Err(io::Error::other(
+            "Expected a private supervisor socket owned by root.",
+        ));
+    }
+    let file = fs::File::options()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(paths.pid())?;
+    let meta = file.metadata()?;
+    if !meta.is_file() || meta.uid() != 0 || meta.len() > 32 {
+        return Err(io::Error::other("Expected the supervisor's PID file."));
+    }
+    let pid = locked_pid(file)?;
+    let program = fs::read_link(format!("/proc/{pid}/exe"))?;
+    let children = fs::read_to_string(format!("/proc/{pid}/task/{pid}/children"))?;
+    let mut parts = vec![];
+    for child in children.split_whitespace() {
+        // A child that just exited may be about to restart.
+        if let Ok(argv) = fs::read(format!("/proc/{child}/cmdline"))
+            && let Some(part) = part(&argv, &program)
+        {
+            parts.push(part.to_owned());
+        }
+    }
+    Ok((pid, parts))
+}
+
+fn part<'a>(argv: &'a [u8], program: &Path) -> Option<&'a str> {
+    let mut args = argv.strip_suffix(&[0])?.split(|&c| c == 0);
+    let exe = args.next()?;
+    let role = std::str::from_utf8(args.next()?).ok()?;
+    (exe == program.as_os_str().as_encoded_bytes() && args.next().is_none()).then_some(role)
+}
+
+fn can_enter_network(status: &str) -> Option<bool> {
+    // nsenter needs CAP_SYS_ADMIN. A supervisor cannot give its children
+    // a capability absent from the Linux capability bounding set.
+    const SYS_ADMIN: u64 = 1 << 21;
+    let bound = status
+        .lines()
+        .find_map(|line| line.strip_prefix("CapBnd:"))?;
+    Some(u64::from_str_radix(bound.trim(), 16).ok()? & SYS_ADMIN != 0)
+}
+fn supervised(paths: &Paths) -> Vec<Check> {
+    match running_parts(paths) {
+        Ok((pid, running)) => {
+            let mut checks: Vec<_> = ["engine", "web", "proxy", "door"]
+                .into_iter()
+                .map(|part| service(part, running.iter().any(|arg| arg == part)))
+                .collect();
+            if can_enter_network(&read(&format!("/proc/{pid}/status"))) == Some(false) {
+                checks.push(bad("isolation", "The supervisor cannot enter private container networks. Run Trine on a Linux host or VM that supports local network namespaces."));
+            }
+            checks
+        }
+        Err(e) if e.kind() == io::ErrorKind::PermissionDenied => vec![warn(
+            "service",
+            "Run `sudo trine doctor` to check the supervisor's private process records. The engine and dashboard are tested separately.",
+        )],
+        Err(e) => vec![bad(
+            "service",
+            format!("Cannot verify the standalone supervisor. {e} {}", restart()),
+        )],
+    }
+}
+
 pub fn services() -> Vec<Check> {
-    if !trine_core::paths::systemd() {
-        let paths = Paths::default();
-        let running = paths.pid().is_file()
-            && fs::read_to_string(paths.pid())
-                .ok()
-                .and_then(|t| t.trim().parse::<i32>().ok())
-                .is_some_and(|pid| unsafe { libc::kill(pid, 0) } == 0);
-        return ["engine", "web", "proxy", "door"]
-            .into_iter()
-            .map(|part| {
-                service(
-                    part,
-                    running && (part != "engine" || paths.engine().exists()),
-                )
-            })
-            .collect();
+    let paths = Paths::default();
+    if standalone(&paths) {
+        return supervised(&paths);
     }
     let look = |part| {
         let state = said("systemctl", &["is-active", &format!("trine-{part}")]);
@@ -264,6 +385,55 @@ fn guard() -> Check {
 #[cfg(test)]
 mod tests {
     use super::{super::State, *};
+
+    #[test]
+    fn container_checks_cover_the_selected_runtime_and_namespace_tools() {
+        let docker = IsolationKind::Container(Runtime::Docker);
+        let selected = isolation(docker);
+        assert!(!selected.text.contains("no /dev/kvm"));
+        let has = |name: &str| matches!(name, "docker" | "nsenter" | "bash");
+        assert_eq!(tools(docker, has).state, State::Ok);
+        assert_eq!(tools(IsolationKind::Kvm, has).state, State::Fail);
+        for missing in ["docker", "nsenter", "bash"] {
+            let check = tools(docker, |name| name != missing);
+            assert_eq!(check.state, State::Fail);
+            assert!(check.text.contains(missing));
+            assert!(!check.text.contains("podman"));
+        }
+    }
+
+    #[test]
+    fn supervisor_checks_never_trust_a_stale_pid() {
+        let file = std::env::temp_dir().join(format!("trine-pid-{}", std::process::id()));
+        let owner = fs::File::create_new(&file).unwrap();
+        fs::write(&file, format!("{}\n", std::process::id())).unwrap();
+        let pid = || locked_pid(fs::File::open(&file).unwrap());
+        assert!(pid().is_err());
+        owner.try_lock().unwrap();
+        assert_eq!(pid().unwrap(), std::process::id());
+        drop(owner);
+        assert!(pid().is_err());
+        fs::remove_file(file).unwrap();
+    }
+
+    #[test]
+    fn only_direct_service_commands_count_as_running() {
+        let trine = Path::new("/usr/bin/trine");
+        assert_eq!(part(b"/usr/bin/trine\0proxy\0", trine), Some("proxy"));
+        assert_eq!(part(b"/usr/bin/other\0proxy\0", trine), None);
+        assert_eq!(part(b"/usr/bin/trine\0proxy\0arg\0", trine), None);
+        assert_eq!(part(b"", trine), None);
+    }
+
+    #[test]
+    fn a_supervisor_with_no_namespace_capability_is_reported() {
+        assert_eq!(can_enter_network("CapBnd:\t0000000000200000\n"), Some(true));
+        assert_eq!(
+            can_enter_network("CapBnd:\t0000000000000001\n"),
+            Some(false)
+        );
+        assert_eq!(can_enter_network(""), None);
+    }
 
     #[test]
     fn missing_memory_limits_are_a_warning() {

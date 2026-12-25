@@ -1,31 +1,80 @@
-//! Starts the agent with systemd.
+//! Starts the agent with systemd or a standalone, unprivileged supervisor.
 use super::{Outside, person, trine};
 use std::{
-    fs,
+    fs::{File, OpenOptions},
+    io,
+    os::unix::{
+        fs::{MetadataExt, OpenOptionsExt},
+        process::CommandExt,
+    },
     path::Path,
-    process::{Child, Command, Stdio},
+    process::{Child, Command},
     sync::Mutex,
 };
-use trine_core::wake::Job;
+use trine_core::{paths::Paths, wake::Job};
 
 static RUNNING: Mutex<Option<Child>> = Mutex::new(None);
 
+fn opened(path: &Path, log: bool) -> io::Result<File> {
+    let file = OpenOptions::new()
+        .read(!log)
+        .append(log)
+        .create(log)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)?;
+    let meta = file.metadata()?;
+    if !meta.is_file()
+        || meta.uid() != unsafe { libc::geteuid() }
+        || meta.nlink() != 1
+        || meta.mode() & 0o077 != 0
+    {
+        return Err(io::Error::other("Expected a private owned file."));
+    }
+    Ok(file)
+}
+
 fn start_here(user: &str, job: &str, token: &Path) -> Result<(), String> {
-    let (uid, home) = person(user)?;
-    let token = fs::canonicalize(token).map_err(|e| format!("The token: {e}"))?;
+    let (uid, gid, home) = person(user)?;
+    let paths = Paths::default();
+    // Only this one credential crosses the UID boundary. The agent never
+    // gets access to the engine's state folder or its inherited environment.
+    let token = opened(token, false).map_err(|e| format!("The wake token: {e}"))?;
+    let log =
+        opened(&paths.logs().join("wake.log"), true).map_err(|e| format!("The wake log: {e}"))?;
+    let stderr = log.try_clone().map_err(|e| e.to_string())?;
     let mut command = Command::new(trine()?);
     command
-        .args(["woken", job])
+        .args(["woken", job, "--parent", &std::process::id().to_string()])
+        .env_clear()
         .env("HOME", home)
-        .env("TRINE_TOKEN_FILE", token)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null());
-    {
-        use std::os::unix::process::CommandExt;
-        command.uid(uid);
+        .env("USER", user)
+        .env("PATH", "/usr/local/bin:/usr/bin:/bin")
+        .env("TRINE_SOCKET", paths.engine())
+        .current_dir("/")
+        .gid(gid)
+        .uid(uid)
+        .stdin(token)
+        .stdout(log)
+        .stderr(stderr);
+    // SAFETY: only async-signal-safe operations between fork and exec. Rust
+    // clears supplementary groups as part of dropping UID.
+    unsafe {
+        command.pre_exec(|| {
+            libc::umask(0o077);
+            if libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(())
+        });
     }
-    let child = command.spawn().map_err(|e| e.to_string())?;
-    *RUNNING.lock().unwrap_or_else(|e| e.into_inner()) = Some(child);
+    let mut running = RUNNING.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(child) = &mut *running
+        && child.try_wait().map_err(|e| e.to_string())?.is_none()
+    {
+        return Err("The woken agent is still running.".into());
+    }
+    *running = Some(command.spawn().map_err(|e| e.to_string())?);
     Ok(())
 }
 
@@ -36,11 +85,11 @@ const UNIT: &str = "trine-wake.service";
 pub(crate) struct System;
 impl Outside for System {
     fn start(&self, user: &str, job: &Job, token: &Path) -> Result<(), String> {
-        let (_, home) = person(user)?;
         let job = serde_json::to_string(job).map_err(|e| e.to_string())?;
         if !trine_core::paths::systemd() {
             return start_here(user, &job, token);
         }
+        let (_, _, home) = person(user)?;
         let out = Command::new("systemd-run")
             .args(["--unit", UNIT, "--uid", user, "--collect", "--quiet"])
             .arg("--description=The agent that Trine woke")

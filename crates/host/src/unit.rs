@@ -1,5 +1,13 @@
 //! Keeps an app running: with systemd when it is PID 1, otherwise with a keeper of our own.
-use crate::{State, isolation, keeper};
+use crate::{State, containers, isolation, keep_linux, keeper};
+use std::{
+    fs, io,
+    os::unix::{net::UnixStream, process::CommandExt},
+    process::{Child, Command, Stdio},
+    sync::mpsc,
+    thread,
+    time::{Duration, Instant},
+};
 use trine_core::{api::LogLine, host::Result, paths};
 
 #[cfg(target_os = "linux")]
@@ -12,7 +20,13 @@ fn standalone() -> bool {
 
 pub fn state(app: &str) -> Result<State> {
     if standalone() {
-        keeper::state(&paths::Paths::default(), app)
+        let paths = paths::Paths::default();
+        let mut state = keeper::state(&paths, app)?;
+        if !state.active && containers::pending(&paths, app)? {
+            // Machines::stopped must clean up abandoned writers before a copy or restore.
+            state.waits = true;
+        }
+        Ok(state)
     } else {
         systemd::state(app)
     }
@@ -46,21 +60,38 @@ pub fn forget(app: &str) {
     }
 }
 
+// Reserve the waiter before forking. If the engine is short of threads,
+// don't start an app that nobody can reap.
+fn spawn_keeper(command: &mut Command) -> Result<thread::JoinHandle<()>> {
+    let (send, receive) = mpsc::channel::<Child>();
+    let reaper = thread::Builder::new()
+        .name("keeper wait".into())
+        .spawn(move || {
+            if let Ok(mut child) = receive.recv() {
+                let _ = child.wait();
+            }
+        })
+        .map_err(|e| format!("The keeper's waiter: {e}"))?;
+    let child = command
+        .spawn()
+        .map_err(|e| format!("The app's keeper: {e}"))?;
+    if let Err(mpsc::SendError(mut child)) = send.send(child) {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err("The keeper's waiter ended.".into());
+    }
+    Ok(reaper)
+}
+
 fn keeper_start(app: &str) -> Result {
     use crate::disks::{failed, private};
-    use std::{
-        fs,
-        os::unix::process::CommandExt,
-        process::{Command, Stdio},
-        thread,
-        time::{Duration, Instant},
-    };
+    let runtime = keep_linux::runtime()?;
     let paths = paths::Paths::default();
     for dir in ["kept", "jobs"] {
         private(&paths.run.join(dir))?;
     }
     private(&paths.state.join("logs"))?;
-    keeper_stop(app)?;
+    stop_keeper(&paths, app)?;
     let program = std::env::current_exe().map_err(|e| format!("Trine's own program: {e}"))?;
     let log = paths.state.join("logs").join("apps.log");
     let out = fs::OpenOptions::new()
@@ -76,94 +107,102 @@ fn keeper_start(app: &str) -> Result {
         .stdout(out)
         .stderr(err)
         .env("TRINE_DATA_DIR", &paths.state)
-        .env("TRINE_RUN_DIR", &paths.run);
-    // A new session, so that an engine that ends leaves the app running.
+        .env("TRINE_RUN_DIR", &paths.run)
+        .env("TRINE_ISOLATION", runtime.program());
+    // SAFETY: setsid is async-signal-safe. A normal engine restart must
+    // leave the keeper and app running.
     unsafe {
         command.pre_exec(|| {
-            libc::setsid();
+            if libc::setsid() < 0 {
+                return Err(io::Error::last_os_error());
+            }
             Ok(())
         });
     }
-    let child = command
-        .spawn()
-        .map_err(|e| format!("The app's keeper: {e}"))?;
-    // The engine stays the parent after setsid. Reap the keeper when it ends, or it stays a zombie.
-    thread::spawn(move || {
-        let mut child = child;
-        let _ = child.wait();
-    });
+    let waiter = spawn_keeper(&mut command)?;
     let until = Instant::now() + Duration::from_secs(30);
     while Instant::now() < until {
         let state = keeper::state(&paths, app)?;
-        if state.up || state.crashed {
-            return if state.up {
-                Ok(())
-            } else {
-                Err(format!(
-                    "{app} doesn't start. {} may say why.",
-                    paths.state.join("logs").join(app).display()
-                ))
-            };
-        }
-        thread::sleep(Duration::from_millis(20));
-    }
-    let _ = keeper_stop(app);
-    Err(format!("{app} doesn't start."))
-}
-fn keeper_stop(app: &str) -> Result {
-    use std::{
-        fs, thread,
-        time::{Duration, Instant},
-    };
-    let paths = paths::Paths::default();
-    let pid_file = paths.run.join("jobs").join(app);
-    if let Ok(text) = fs::read_to_string(&pid_file)
-        && let Ok(pid) = text.trim().parse::<i32>()
-    {
-        unsafe { libc::kill(pid, libc::SIGTERM) };
-    }
-    let until = Instant::now() + Duration::from_secs(120);
-    while Instant::now() < until {
-        if !keeper::state(&paths, app)?.active {
-            keeper::clear(&paths, app);
-            let _ = fs::remove_file(&pid_file);
+        if state.up {
             return Ok(());
         }
+        if state.crashed || waiter.is_finished() {
+            break;
+        }
         thread::sleep(Duration::from_millis(20));
     }
-    if let Ok(text) = fs::read_to_string(&pid_file)
-        && let Ok(pid) = text.trim().parse::<i32>()
-    {
-        unsafe { libc::kill(pid, libc::SIGKILL) };
+    stop_keeper(&paths, app)?;
+    Err(format!(
+        "{app} doesn't start. Check the keeper and app logs."
+    ))
+}
+
+fn keeper_stop(app: &str) -> Result {
+    stop_keeper(&paths::Paths::default(), app)
+}
+
+fn stop_keeper(paths: &paths::Paths, app: &str) -> Result {
+    let stop = paths.run.join("jobs").join(format!("{app}.stop"));
+    let until = Instant::now() + Duration::from_secs(120);
+    let mut asked = false;
+    loop {
+        if let Some(_job) = keep_linux::job(paths, app)? {
+            if keeper::state(paths, app)?.active {
+                return Err(format!(
+                    "An older keeper still runs {app}. Stop it before changing this app."
+                ));
+            }
+            containers::cleanup(paths, app)?;
+            keeper::clear(paths, app);
+            let _ = fs::remove_file(stop);
+            return Ok(());
+        }
+        if !asked {
+            match UnixStream::connect(&stop) {
+                Ok(_) => asked = true,
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
+                    ) => {}
+                Err(e) => return Err(format!("Can't stop the keeper of {app}: {e}")),
+            }
+        }
+        if Instant::now() >= until {
+            // A timeout must not authorize copying or erasing a live app.
+            return Err(format!(
+                "The keeper of {app} is still running. Check its log before retrying."
+            ));
+        }
+        thread::sleep(Duration::from_millis(20));
     }
-    keeper::clear(&paths, app);
-    let _ = fs::remove_file(pid_file);
-    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
-    use std::{
-        fs,
-        process::Command,
-        thread,
-        time::{Duration, Instant},
-    };
-
+    use super::*;
     #[test]
-    fn a_finished_child_is_reaped() {
-        let mut child = Command::new("true").spawn().unwrap();
-        let pid = child.id();
-        thread::spawn(move || {
-            let _ = child.wait();
+    fn the_production_waiter_reaps_a_finished_keeper() {
+        let waiter = spawn_keeper(&mut Command::new("true")).unwrap();
+        waiter.join().unwrap();
+    }
+    #[test]
+    fn stop_waits_for_the_keeper_lock_and_ignores_old_pid_text() {
+        let base = std::env::temp_dir().join(format!("trine-stop-{}", std::process::id()));
+        let paths = paths::Paths::inside(&base);
+        let guard = keep_linux::job(&paths, "notes").unwrap().unwrap();
+        assert!(keep_linux::job(&paths, "notes").unwrap().is_none());
+        let jobs = paths.run.join("jobs");
+        fs::write(jobs.join("notes"), "invalid old pid record").unwrap();
+        let listener = std::os::unix::net::UnixListener::bind(jobs.join("notes.stop")).unwrap();
+        thread::scope(|scope| {
+            let stopped = scope.spawn(|| stop_keeper(&paths, "notes"));
+            listener.accept().unwrap();
+            assert!(!stopped.is_finished());
+            drop(guard);
+            stopped.join().unwrap().unwrap();
         });
-        let until = Instant::now() + Duration::from_secs(2);
-        while Instant::now() < until {
-            if !fs::exists(format!("/proc/{pid}")).unwrap_or(false) {
-                return;
-            }
-            thread::sleep(Duration::from_millis(10));
-        }
-        panic!("process {pid} stayed as a zombie");
+        assert!(keep_linux::job(&paths, "notes").unwrap().is_some());
+        fs::remove_dir_all(base).unwrap();
     }
 }

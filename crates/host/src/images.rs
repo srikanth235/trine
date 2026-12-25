@@ -96,6 +96,13 @@ impl Images {
         Ok(self.file(digest)?.with_extension("index"))
     }
     pub fn stored(&self, digest: &str) -> Result<Option<Stored>> {
+        // Container pulls store metadata without packing a VM image.
+        if !self.file(digest)?.is_file() {
+            return Ok(None);
+        }
+        self.metadata(digest)
+    }
+    fn metadata(&self, digest: &str) -> Result<Option<Stored>> {
         let path = self.file(digest)?.with_extension("json");
         match fs::read(&path) {
             Ok(bytes) => serde_json::from_slice(&bytes)
@@ -175,7 +182,7 @@ impl Images {
         if let Some(wanted) = &wanted {
             let leads = fs::read_to_string(self.index(wanted)?);
             let leads = leads.ok().filter(|l| registry::hex(l).is_ok());
-            if let Some(stored) = self.stored(leads.as_ref().unwrap_or(wanted))? {
+            if let Some(stored) = self.metadata(leads.as_ref().unwrap_or(wanted))? {
                 return Ok(stored.fetched);
             }
         }
@@ -185,7 +192,7 @@ impl Images {
             let index = self.index(&wanted)?;
             fs::write(&index, &digest).map_err(failed(&index))?;
         }
-        if let Some(stored) = self.stored(&digest)? {
+        if let Some(stored) = self.metadata(&digest)? {
             return Ok(stored.fetched);
         }
         progress(&format!("Reading {}:{}", image.source(), image.tag));
@@ -332,6 +339,9 @@ mod tests {
         assert!(images.stored(&digests[1]).unwrap().is_none());
         assert!(images.index(&indexes[0]).unwrap().exists());
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 3);
+        fs::remove_file(images.file(&digests[0]).unwrap()).unwrap();
+        assert!(images.stored(&digests[0]).unwrap().is_none());
+        assert!(images.metadata(&digests[0]).unwrap().is_some());
         assert!(images.keep(&["../x".into()]).is_err());
         fs::remove_dir_all(dir).unwrap();
     }

@@ -2,8 +2,14 @@
 //! device.
 use std::{
     env, fs,
-    io::{BufRead, BufReader, ErrorKind, Write},
-    os::unix::{fs::PermissionsExt, net::UnixStream},
+    io::{self, BufRead, BufReader, ErrorKind, Read, Write},
+    os::{
+        fd::AsRawFd,
+        unix::{
+            fs::{FileTypeExt, MetadataExt, OpenOptionsExt},
+            net::UnixStream,
+        },
+    },
     path::{Path, PathBuf},
     sync::{Arc, Mutex, OnceLock, PoisonError},
     time::{Duration, Instant},
@@ -70,10 +76,9 @@ impl Home {
             return Ok(Self::Paired(key));
         }
         let paths = Paths::default();
-        if paths.programs.join("trine-runner").exists()
-            || paths.engine().exists()
-            || paths.state.join("trine.db").exists()
-            || paths.pid().exists()
+        // A local selection must not fall through to a different paired server
+        // just because its engine is temporarily down.
+        if set("TRINE_DATA_DIR").is_some() || set("TRINE_RUN_DIR").is_some() || local_engine(&paths)
         {
             return Ok(Self::Here(paths.engine()));
         }
@@ -81,20 +86,47 @@ impl Home {
             return Ok(Self::Nowhere);
         };
         let failed = |why: &str| internal(format!("{}: {why}", file.display()));
-        let key = match fs::read_to_string(&file) {
+        let key = match private_text(&file) {
             Ok(text) => text.parse(),
             Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Self::Nowhere),
             Err(e) => return Err(failed(&e.to_string())),
         };
-        if fs::metadata(&file).is_ok_and(|m| m.permissions().mode() & 0o077 != 0) {
-            eprintln!(
-                "Warning: others can read this computer's key. Run: chmod 600 {}",
-                file.display()
-            );
-        }
         key.map(Self::Paired)
             .map_err(|()| failed("This isn't a key any more. Delete the file and pair again."))
     }
+}
+fn local_engine(paths: &Paths) -> bool {
+    paths.programs.join("trine-runner").is_file()
+        || fs::symlink_metadata(paths.engine())
+            .is_ok_and(|m| m.file_type().is_socket() && trusted(m.uid()))
+}
+
+fn trusted(uid: u32) -> bool {
+    uid == 0 || uid == unsafe { libc::geteuid() }
+}
+
+pub(crate) fn private_text(path: &Path) -> io::Result<String> {
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)?;
+    let meta = file.metadata()?;
+    if !meta.is_file() || meta.nlink() != 1 || !trusted(meta.uid()) {
+        return Err(io::Error::other(
+            "Expected a private file owned by this user.",
+        ));
+    }
+    if meta.mode() & 0o077 != 0 {
+        return Err(io::Error::other(format!(
+            "Others can read this key. Run: chmod 600 {}",
+            path.display()
+        )));
+    }
+    let mut text = String::new();
+    if file.take(4097).read_to_string(&mut text)? > 4096 {
+        return Err(io::Error::other("This key file is too large."));
+    }
+    Ok(text)
 }
 /// This computer's own key, once it is paired.
 pub fn key_file() -> Option<PathBuf> {
@@ -239,6 +271,44 @@ impl Client {
     }
 }
 
+/// Check the connected peer, even for explicitly supplied paths. The service
+/// runs as root on an installed box and as the caller in a development tree.
+#[cfg(target_os = "linux")]
+pub(crate) fn peer_uid(stream: &UnixStream) -> io::Result<u32> {
+    let mut peer = libc::ucred {
+        pid: 0,
+        uid: u32::MAX,
+        gid: 0,
+    };
+    let mut len = size_of::<libc::ucred>() as libc::socklen_t;
+    // SAFETY: the socket is live and the buffer size matches the struct.
+    let result = unsafe {
+        libc::getsockopt(
+            stream.as_raw_fd(),
+            libc::SOL_SOCKET,
+            libc::SO_PEERCRED,
+            (&raw mut peer).cast(),
+            &raw mut len,
+        )
+    };
+    if result != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    if len as usize != size_of::<libc::ucred>() {
+        return Err(io::Error::other("Missing socket credentials."));
+    }
+    Ok(peer.uid)
+}
+#[cfg(target_os = "macos")]
+pub(crate) fn peer_uid(stream: &UnixStream) -> io::Result<u32> {
+    let (mut uid, mut gid) = (u32::MAX, 0);
+    // SAFETY: the socket is live and both output values are writable.
+    if unsafe { libc::getpeereid(stream.as_raw_fd(), &raw mut uid, &raw mut gid) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(uid)
+}
+
 fn over_socket(path: &Path, token: &str, request: Request) -> Result<String> {
     let away = |e: std::io::Error| {
         internal(format!(
@@ -247,7 +317,14 @@ fn over_socket(path: &Path, token: &str, request: Request) -> Result<String> {
         ))
     };
     let mut stream = UnixStream::connect(path).map_err(away)?;
+    if !trusted(peer_uid(&stream).map_err(away)?) {
+        return Err(internal(format!(
+            "Refusing to send credentials. An unexpected user runs the service at {}.",
+            path.display()
+        )));
+    }
     stream.set_read_timeout(Some(PATIENCE)).map_err(away)?;
+    stream.set_write_timeout(Some(PATIENCE)).map_err(away)?;
     let mut line = serde_json::to_string(&Envelope {
         token: token.into(),
         agent: (!matches!(request, Request::RecoverOwner { .. })).then(name),
@@ -295,7 +372,10 @@ fn token() -> Result<String> {
     let Some(file) = set("TRINE_TOKEN_FILE") else {
         return Ok(String::new());
     };
-    match fs::read_to_string(&file) {
+    match private_text(Path::new(&file)) {
+        Ok(token) if token.trim().is_empty() => {
+            Err(internal(format!("{file}: The token is empty.")))
+        }
         Ok(token) => Ok(token.trim().into()),
         Err(e) => Err(internal(format!("{file}: {e}"))),
     }
@@ -308,6 +388,53 @@ pub const HOW_TO_BE_LET_IN: &str =
 mod tests {
     use super::*;
     use std::{os::unix::net::UnixListener, thread};
+
+    #[test]
+    fn old_files_do_not_hide_a_saved_pairing() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut paths = Paths::inside(dir.path());
+        paths.programs = dir.path().join("lib");
+        fs::create_dir_all(&paths.state).unwrap();
+        fs::create_dir_all(&paths.run).unwrap();
+        fs::write(paths.pid(), "123").unwrap();
+        fs::write(paths.state.join("trine.db"), "").unwrap();
+        fs::write(paths.engine(), "").unwrap();
+        assert!(!local_engine(&paths));
+        fs::remove_file(paths.engine()).unwrap();
+        let _socket = UnixListener::bind(paths.engine()).unwrap();
+        assert!(local_engine(&paths));
+    }
+
+    #[test]
+    fn private_keys_are_single_owned_files() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("key");
+        fs::write(&file, "sample").unwrap();
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(
+            private_text(&file)
+                .unwrap_err()
+                .to_string()
+                .contains("chmod 600")
+        );
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
+        assert_eq!(private_text(&file).unwrap(), "sample");
+        let alias = dir.path().join("link");
+        symlink(&file, &alias).unwrap();
+        assert!(private_text(&alias).is_err());
+        fs::hard_link(&file, dir.path().join("copy")).unwrap();
+        assert!(private_text(&file).is_err());
+    }
+
+    #[test]
+    fn the_peer_is_checked_before_sending_a_secret() {
+        let (stream, _other) = UnixStream::pair().unwrap();
+        assert_eq!(peer_uid(&stream).unwrap(), unsafe { libc::geteuid() });
+        assert!(trusted(peer_uid(&stream).unwrap()));
+        assert!(trusted(0));
+        assert!(!trusted(u32::MAX));
+    }
 
     fn said(client: Client) -> String {
         client.send(Request::Status).unwrap_err().message

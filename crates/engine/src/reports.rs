@@ -147,6 +147,13 @@ impl Engine {
                 };
                 #[cfg(not(target_os = "linux"))]
                 let kvm: Option<bool> = None;
+                let isolation = if self.simulated {
+                    None
+                } else {
+                    Some(trine_host::isolation().map_err(internal)?)
+                };
+                let shared_kernel =
+                    isolation.map(|i| matches!(i, trine_host::IsolationKind::Container(_)));
                 let local_backup = self.config.backup.as_ref().filter(|b| {
                     !self.simulated && (b.to.starts_with('/') || b.to.starts_with("local:"))
                 });
@@ -163,6 +170,11 @@ impl Engine {
                     "os": std::env::consts::OS,
                     "architecture": std::env::consts::ARCH,
                     "kvm_device_accessible": kvm,
+                    "runtime": if self.simulated { "simulated" } else if cfg!(target_os = "macos") { "hypervisor.framework" } else { isolation.map_or("unknown", |i| i.name()) },
+                    "systemd": !self.simulated && trine_core::paths::systemd(),
+                    "shared_host_kernel": shared_kernel,
+                    "disk_limit_enforced": shared_kernel.map(|shared| !shared),
+                    "copy_format": shared_kernel.map(|shared| if shared { "volume_tar" } else { "ext4" }),
                     "memory": facts.memory,
                     "disk": facts.disk,
                     "free_memory_mib": free(facts.memory),
@@ -173,6 +185,8 @@ impl Engine {
                     "backup_on_server_disk": same_disk,
                     "next": if same_disk == Some(true) {
                         "The local backup destination is on the system or app disk. Check the mount before backing up."
+                    } else if shared_kernel == Some(true) {
+                        "Containers share the host kernel and kept folders have no VM disk ceiling. Check free space and use a container host for recovery."
                     } else {
                         "Check virtualization with trine doctor and allow space for test copies and images."
                     }

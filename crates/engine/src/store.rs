@@ -9,7 +9,9 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
     fs::{self, DirBuilder, OpenOptions, Permissions},
-    os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt},
+    io,
+    os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt},
+    path::Path,
     sync::{Arc, Mutex, MutexGuard},
     time::Duration,
 };
@@ -121,6 +123,37 @@ fn write_copy(db: &Connection, app: &str, copy: &Saved) -> Result {
     .map_err(fail)
 }
 
+/// A standalone state folder is traversable. Protect the database and any
+/// existing SQLite recovery files before allowing the services to walk it.
+fn protect_database(path: &Path, create: bool) -> io::Result<()> {
+    let safe =
+        |m: &fs::Metadata| m.is_file() && m.nlink() == 1 && m.uid() == unsafe { libc::geteuid() };
+    match fs::symlink_metadata(path) {
+        Ok(m) if !safe(&m) => {
+            return Err(io::Error::other(
+                "Expected an owned, private database file.",
+            ));
+        }
+        // Closing an extra descriptor to a live SQLite file can also release
+        // this process's advisory locks. Leave already-private files alone.
+        Ok(m) if m.mode() & 0o7777 == 0o600 => return Ok(()),
+        Ok(_) => {}
+        Err(e) if e.kind() == io::ErrorKind::NotFound && !create => return Ok(()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e),
+    }
+    let file = OpenOptions::new()
+        .create(create)
+        .append(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .mode(0o600)
+        .open(path)?;
+    if !safe(&file.metadata()?) {
+        return Err(io::Error::other("Unsafe database file."));
+    }
+    file.set_permissions(Permissions::from_mode(0o600))
+}
+
 impl Store {
     pub fn open(paths: &Paths) -> Result<Self> {
         let state = &paths.state;
@@ -130,19 +163,36 @@ impl Store {
         let mode = if paths.walkable() { 0o755 } else { 0o700 };
         DirBuilder::new()
             .recursive(true)
-            .mode(mode)
+            .mode(0o700)
             .create(state)
             .map_err(at)?;
-        fs::set_permissions(state, Permissions::from_mode(mode)).map_err(at)?;
-        let file = state.join("trine.db");
-        // SQLite gives its other files the same mode.
-        OpenOptions::new()
-            .create(true)
-            .append(true)
-            .mode(0o600)
-            .open(&file)
+        let dir = OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+            .open(state)
             .map_err(at)?;
-        let mut db = Connection::open(&file).map_err(fail)?;
+        let meta = dir.metadata().map_err(at)?;
+        if state.file_name().is_none()
+            || meta.uid() != unsafe { libc::geteuid() }
+            || meta.mode() & 0o022 != 0
+        {
+            return Err(format!(
+                "{} must be an owned directory with no other writers.",
+                state.display()
+            ));
+        }
+        // macOS uses /var -> /private/var. Resolve trusted parent aliases once
+        // and still ask SQLite to reject symlinks when opening its files.
+        let state = fs::canonicalize(state).map_err(at)?;
+        for suffix in ["", "-wal", "-shm", "-journal"] {
+            let path = state.join(format!("trine.db{suffix}"));
+            protect_database(&path, suffix.is_empty())
+                .map_err(|e| format!("{}: {e}", path.display()))?;
+        }
+        dir.set_permissions(Permissions::from_mode(mode))
+            .map_err(at)?;
+        let flags = rusqlite::OpenFlags::default() | rusqlite::OpenFlags::SQLITE_OPEN_NOFOLLOW;
+        let mut db = Connection::open_with_flags(state.join("trine.db"), flags).map_err(fail)?;
         db.busy_timeout(Duration::from_secs(10)).map_err(fail)?;
         db.pragma_update(None, "journal_mode", "wal")
             .map_err(fail)?;
@@ -992,9 +1042,52 @@ mod tests {
             pages: dir.join("web"),
             programs: dir.join("lib"),
         };
-        Store::open(&paths).unwrap();
+        fs::write(dir.join("trine.db"), "").unwrap();
+        fs::set_permissions(dir.join("trine.db"), Permissions::from_mode(0o644)).unwrap();
+        let store = Store::open(&paths).unwrap();
         assert_eq!(mode(&dir), 0o755);
-        assert_eq!(mode(&dir.join("trine.db")), 0o600);
+        for name in ["trine.db", "trine.db-wal", "trine.db-shm"] {
+            assert_eq!(mode(&dir.join(name)), 0o600);
+        }
+        drop(store);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn setup_rejects_links_and_shared_writers() {
+        use std::os::unix::fs::symlink;
+        let dir = std::env::temp_dir().join(format!("trine-private-{}", std::process::id()));
+        let paths = Paths::inside(&dir);
+        fs::create_dir(&dir).unwrap();
+        let target = dir.join("unrelated");
+        fs::write(&target, "untouched").unwrap();
+        fs::set_permissions(&target, Permissions::from_mode(0o644)).unwrap();
+        symlink(&dir, &paths.state).unwrap();
+        assert!(Store::open(&paths).is_err());
+        fs::remove_file(&paths.state).unwrap();
+        fs::create_dir(&paths.state).unwrap();
+        for name in [
+            "trine.db",
+            "trine.db-wal",
+            "trine.db-shm",
+            "trine.db-journal",
+        ] {
+            let link = paths.state.join(name);
+            symlink(&target, &link).unwrap();
+            assert!(Store::open(&paths).is_err());
+            fs::remove_file(&link).unwrap();
+        }
+        fs::remove_file(paths.state.join("trine.db")).unwrap();
+        fs::hard_link(&target, paths.state.join("trine.db")).unwrap();
+        assert!(Store::open(&paths).is_err());
+        fs::remove_file(paths.state.join("trine.db")).unwrap();
+        assert_eq!(mode(&target), 0o644);
+        assert_eq!(fs::read_to_string(&target).unwrap(), "untouched");
+        fs::set_permissions(&paths.state, Permissions::from_mode(0o777)).unwrap();
+        assert!(Store::open(&paths).is_err());
+        fs::set_permissions(&paths.state, Permissions::from_mode(0o755)).unwrap();
+        Store::open(&paths).unwrap();
+        assert_eq!(mode(&paths.state), 0o700);
         fs::remove_dir_all(dir).unwrap();
     }
 }

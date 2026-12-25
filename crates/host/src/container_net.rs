@@ -1,127 +1,127 @@
-//! The way out of a container app. Names it may reach get an address on loopback, and connections
-//! to that address go to the proxy on the host, by name. The same idea as the guest, without a VM.
+//! DNS and port forwarding inside an app's loopback-only network namespace.
+//! The host proxy checks each destination again before it connects.
+use crate::{containers::Plan, disks::failed};
 use std::{
     collections::HashMap,
     fs,
     io::{self, BufRead, BufReader, Read, Write},
-    net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream, UdpSocket},
-    os::unix::fs::PermissionsExt,
-    os::unix::net::{UnixListener, UnixStream},
-    path::PathBuf,
-    process::Command,
-    sync::{Arc, Mutex},
+    net::{Ipv4Addr, TcpListener, TcpStream, UdpSocket},
+    os::{
+        fd::AsRawFd,
+        unix::{
+            fs::{DirBuilderExt, FileTypeExt, OpenOptionsExt, PermissionsExt, chown},
+            net::{UnixListener, UnixStream},
+        },
+    },
+    path::{Path, PathBuf},
+    sync::Arc,
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 use trine_core::{
     host::Result,
+    manifest::is_name,
     paths::Paths,
     relay,
-    vm::{CONTROL_SOCKET, Dial, Dialled, Reach, WEB_SOCKET, shared_socket},
+    vm::{Ask, CONTROL_SOCKET, Dial, Dialled, Reach, Vitals, WEB_SOCKET, shared_socket},
 };
 
-const RANGE: [u8; 2] = [11, 0];
 const SUFFIX: &str = ".trine.internal";
+const TTL: u8 = 60;
+const MAX_LISTENERS: usize = 256;
+const MAX_CONNECTIONS: usize = 256;
+
+struct Outgoing {
+    listener: TcpListener,
+    target: Dial,
+    last_used: Instant,
+}
 
 #[derive(Default)]
-struct Given {
-    by_name: HashMap<String, u16>,
-    names: Vec<String>,
-    next: usize,
-}
 struct Names {
     services: Vec<String>,
     reach: Vec<Reach>,
-    given: Mutex<Given>,
-    listening: Mutex<HashMap<(Ipv4Addr, u16), ()>>,
     dial: Option<PathBuf>,
+    assigned: HashMap<String, Ipv4Addr>,
+    outgoing: Vec<Outgoing>,
 }
+
 impl Names {
-    fn allowed(&self, name: &str) -> bool {
-        if let Some(name) = name.strip_suffix(SUFFIX) {
-            return self
-                .reach
-                .iter()
-                .any(|r| matches!(r, Reach::App { service, .. } if service == name));
-        }
-        self.reach.iter().any(|r| match r {
-            Reach::Host { host, .. } if host == "*" => {
-                let last = name.rsplit_once('.').map(|(_, last)| last);
-                last.is_some_and(|l| !matches!(l, "internal" | "local" | "localhost" | "arpa"))
-            }
-            Reach::Host { host, .. } => host == name,
-            Reach::App { .. } => false,
-        })
-    }
     fn ports_for(&self, name: &str) -> Vec<u16> {
-        if let Some(service) = name.strip_suffix(SUFFIX) {
-            return self
-                .reach
-                .iter()
-                .filter_map(|r| match r {
-                    Reach::App { service: s, port } if s == service => Some(*port),
-                    _ => None,
-                })
-                .collect();
-        }
-        self.reach
+        let internal = name.strip_suffix(SUFFIX);
+        let public = name.rsplit_once('.').is_some_and(|(_, last)| {
+            !matches!(last, "internal" | "local" | "localhost" | "arpa")
+                && !last.bytes().all(|b| b.is_ascii_digit())
+        });
+        let mut ports: Vec<_> = self
+            .reach
             .iter()
-            .filter_map(|r| match r {
-                Reach::Host { host, port } if host == "*" || host == name => Some(*port),
+            .filter_map(|reach| match (internal, reach) {
+                (Some(name), Reach::App { service, port }) if service == name => Some(*port),
+                (None, Reach::Host { host, port }) if host == name => Some(*port),
+                (None, Reach::Host { host, port: 443 }) if host == "*" && public => Some(443),
                 _ => None,
             })
-            .collect()
+            .collect();
+        ports.sort_unstable();
+        ports.dedup();
+        ports
     }
-    fn address(&self, name: &str) -> Option<Ipv4Addr> {
-        if self.services.iter().any(|s| s == name) || name == "localhost" {
-            return Some(Ipv4Addr::LOCALHOST);
+
+    /// Publish an address only when every advertised port can actually forward.
+    /// Linux already routes all of 127/8 through lo, including these aliases.
+    fn listen(&mut self, name: &str, mut ports: Vec<u16>) -> io::Result<Ipv4Addr> {
+        if self.dial.is_none() || ports.is_empty() || ports.contains(&0) {
+            return Err(io::ErrorKind::PermissionDenied.into());
         }
-        if !self.allowed(name) {
-            return None;
-        }
-        let mut given = self.given.lock().unwrap();
-        let place = match given.by_name.get(name) {
-            Some(place) => *place,
+        let address = match self.assigned.get(name) {
+            Some(address) => *address,
             None => {
-                let place = given.next;
-                given.next = (place + 1) % (u16::MAX as usize - 1);
-                if place < given.names.len() {
-                    let old = std::mem::replace(&mut given.names[place], name.into());
-                    given.by_name.remove(&old);
-                } else {
-                    given.names.push(name.into());
-                }
-                given.by_name.insert(name.into(), place as u16);
-                place as u16
+                // Never retarget an address an app might still have cached.
+                let slot = u16::try_from(self.assigned.len() + 1)
+                    .map_err(|_| io::Error::other("No free addresses."))?;
+                let [a, b] = slot.to_be_bytes();
+                Ipv4Addr::new(127, 85, a, b)
             }
         };
-        let [c, d] = (place + 1).to_be_bytes();
-        Some([RANGE[0], RANGE[1], c, d].into())
+        for old in self.outgoing.iter_mut().filter(|s| s.target.host == name) {
+            old.last_used = Instant::now();
+            ports.retain(|port| *port != old.target.port);
+        }
+        // A wildcard must not cost a permanent descriptor or thread per name.
+        if self.outgoing.len() + ports.len() > MAX_LISTENERS {
+            self.outgoing
+                .retain(|s| s.last_used.elapsed() < Duration::from_secs(TTL.into()));
+            if self.outgoing.len() + ports.len() > MAX_LISTENERS {
+                return Err(io::Error::other("No free listeners."));
+            }
+        }
+        let mut new = Vec::new();
+        for port in ports {
+            let listener = TcpListener::bind((address, port))?;
+            listener.set_nonblocking(true)?;
+            new.push(Outgoing {
+                listener,
+                target: Dial {
+                    host: name.into(),
+                    port,
+                },
+                last_used: Instant::now(),
+            });
+        }
+        self.outgoing.extend(new);
+        self.assigned.insert(name.into(), address);
+        Ok(address)
     }
-    fn name(&self, address: Ipv4Addr) -> Option<String> {
-        let [a, b, c, d] = address.octets();
-        let place = u16::from_be_bytes([c, d]).checked_sub(1)?;
-        ([a, b] == RANGE)
-            .then(|| {
-                self.given
-                    .lock()
-                    .unwrap()
-                    .names
-                    .get(place as usize)
-                    .cloned()
-            })
-            .flatten()
-    }
-    fn answer(&self, question: &[u8]) -> Option<Vec<u8>> {
-        const A: u16 = 1;
-        const NO_SUCH_NAME: u8 = 3;
+
+    fn answer(&mut self, question: &[u8]) -> Option<Vec<u8>> {
         let number = |at: usize| {
             Some(u16::from_be_bytes([
                 *question.get(at)?,
                 *question.get(at + 1)?,
             ]))
         };
-        if number(4)? != 1 || question[2] & 0x80 != 0 {
+        if number(4)? != 1 || question[2] & 0xf8 != 0 {
             return None;
         }
         let mut name = String::new();
@@ -129,264 +129,434 @@ impl Names {
         loop {
             let len = *question.get(at)? as usize;
             at += 1;
-            match len {
-                0 => break,
-                1..=63 => {
-                    if !name.is_empty() {
-                        name.push('.');
-                    }
-                    let label = question.get(at..at + len)?;
-                    name.push_str(&String::from_utf8_lossy(label).to_ascii_lowercase());
-                    at += len;
-                }
-                _ => return None,
+            if len == 0 {
+                break;
             }
+            if len > 63 || at + len > 12 + 254 {
+                return None;
+            }
+            let label = question.get(at..at + len)?;
+            if !label
+                .iter()
+                .all(|b| b.is_ascii_alphanumeric() || *b == b'-')
+                || label.starts_with(b"-")
+                || label.ends_with(b"-")
+            {
+                return None;
+            }
+            if !name.is_empty() {
+                name.push('.');
+            }
+            name.push_str(std::str::from_utf8(label).ok()?);
+            at += len;
         }
-        let address = self.address(&name);
-        let found = address.filter(|_| number(at) == Some(A));
+        name.make_ascii_lowercase();
+        let ipv4 = number(at)? == 1;
+        if number(at + 2)? != 1 {
+            return None;
+        }
         let mut reply = question.get(..at + 4)?.to_vec();
+        let local = name == "localhost" || self.services.contains(&name);
+        let ports = self.ports_for(&name);
+        let (code, found) = if !local && ports.is_empty() {
+            (3, None) // NXDOMAIN
+        } else if !ipv4 {
+            (0, None) // In particular, an AAAA lookup allocates nothing.
+        } else if local {
+            (0, Some(Ipv4Addr::LOCALHOST))
+        } else {
+            match self.listen(&name, ports) {
+                Ok(address) => (0, Some(address)),
+                Err(_) => (2, None), // SERVFAIL, retry later.
+            }
+        };
         reply[2] = 0x80 | (question[2] & 0x01);
-        reply[3] = 0x80 | if address.is_none() { NO_SUCH_NAME } else { 0 };
+        reply[3] = 0x80 | code;
         reply[6..12].copy_from_slice(&[0, found.is_some() as u8, 0, 0, 0, 0]);
         if let Some(address) = found {
-            reply.extend([0xc0, 12, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4]);
+            reply.extend([0xc0, 12, 0, 1, 0, 1, 0, 0, 0, TTL, 0, 4]);
             reply.extend(address.octets());
         }
         Some(reply)
     }
-    fn listen_out(&self, address: Ipv4Addr, port: u16) -> io::Result<()> {
-        let mut listening = self.listening.lock().unwrap();
-        if listening.contains_key(&(address, port)) {
-            return Ok(());
+}
+
+fn line(stream: &UnixStream) -> io::Result<String> {
+    let mut line = String::new();
+    // The proxy's first byte of payload may follow the newline immediately.
+    BufReader::with_capacity(1, stream.take(4096)).read_line(&mut line)?;
+    if !line.ends_with('\n') {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    Ok(line)
+}
+
+fn forward_out(dial: &Path, target: &Dial, app: TcpStream) -> io::Result<()> {
+    let mut stream = UnixStream::connect(dial)?;
+    stream.set_write_timeout(Some(crate::PATIENCE))?;
+    stream.set_read_timeout(Some(Duration::from_secs(45)))?;
+    writeln!(stream, "{}", serde_json::to_string(target)?)?;
+    let answer: Dialled = serde_json::from_str(&line(&stream)?)?;
+    if !answer.ok {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    app.set_nodelay(true)?;
+    relay::run(app, stream, relay::IDLE)
+}
+
+// One poller accepts both directions. Reserve separate budgets so outbound
+// connections cannot keep the host from checking an app's web port.
+fn relay_one(active: &Arc<()>, work: impl FnOnce() + Send + 'static) {
+    if Arc::strong_count(active) > MAX_CONNECTIONS {
+        return;
+    }
+    let slot = active.clone();
+    let _ = thread::Builder::new().spawn(move || {
+        work();
+        drop(slot);
+    });
+}
+
+fn watch(socket: &impl AsRawFd) -> libc::pollfd {
+    libc::pollfd {
+        fd: socket.as_raw_fd(),
+        events: libc::POLLIN,
+        revents: 0,
+    }
+}
+
+fn accepted<S, A>(connection: io::Result<(S, A)>) -> io::Result<Option<S>> {
+    match connection {
+        Ok((stream, _)) => Ok(Some(stream)),
+        Err(e)
+            if matches!(
+                e.kind(),
+                io::ErrorKind::WouldBlock
+                    | io::ErrorKind::Interrupted
+                    | io::ErrorKind::ConnectionAborted
+            ) =>
+        {
+            Ok(None)
         }
-        let listener = TcpListener::bind((address, port))?;
-        listening.insert((address, port), ());
-        drop(listening);
-        let names = NamesHandle {
-            dial: self.dial.clone(),
-        };
-        thread::spawn(move || {
-            for app in listener.incoming().flatten() {
-                let names = names.clone();
-                let _ = thread::Builder::new().spawn(move || {
-                    let _ = forward_out(&names, app);
+        Err(e) if matches!(e.raw_os_error(), Some(libc::EMFILE | libc::ENFILE)) => {
+            thread::sleep(Duration::from_millis(100));
+            Ok(None)
+        }
+        Err(e) => Err(e),
+    }
+}
+
+#[derive(Default)]
+struct Forwards {
+    incoming: Vec<(UnixListener, u16)>,
+    names: Names,
+    into_app: Arc<()>,
+    out_of_app: Arc<()>,
+    events: Vec<libc::pollfd>,
+}
+
+impl Forwards {
+    fn poll(&mut self, dns: &UdpSocket, wait_ms: i32) -> io::Result<()> {
+        let Self {
+            incoming,
+            names,
+            events,
+            into_app,
+            out_of_app,
+        } = self;
+        events.clear();
+        events.extend(incoming.iter().map(|(listener, _)| watch(listener)));
+        events.extend(names.outgoing.iter().map(|s| watch(&s.listener)));
+        events.push(watch(dns));
+        // SAFETY: the vector contains exactly len initialized pollfd values.
+        // Its storage and all sockets stay live for the duration of poll.
+        if unsafe { libc::poll(events.as_mut_ptr(), events.len() as libc::nfds_t, wait_ms) } < 0 {
+            let error = io::Error::last_os_error();
+            if error.kind() == io::ErrorKind::Interrupted {
+                return Ok(());
+            }
+            return Err(error);
+        }
+        let (published, rest) = events.split_at(incoming.len());
+        let (outgoing, dns_ready) = rest.split_at(names.outgoing.len());
+        for ((listener, port), event) in incoming.iter().zip(published) {
+            if event.revents != 0
+                && let Some(stream) = accepted(listener.accept())?
+            {
+                let address = (Ipv4Addr::LOCALHOST, *port).into();
+                relay_one(into_app, move || {
+                    if let Ok(tcp) = TcpStream::connect_timeout(&address, crate::PATIENCE) {
+                        let _ = relay::run(stream, tcp, relay::IDLE);
+                    }
                 });
             }
-        });
+        }
+        for (socket, event) in names.outgoing.iter_mut().zip(outgoing) {
+            if event.revents != 0
+                && let Some(app) = accepted(socket.listener.accept())?
+                && let Some(dial) = names.dial.clone()
+            {
+                socket.last_used = Instant::now();
+                let target = socket.target.clone();
+                relay_one(out_of_app, move || {
+                    let _ = forward_out(&dial, &target, app);
+                });
+            }
+        }
+        // Answer last, since this can change the listeners we polled.
+        if dns_ready[0].revents != 0 {
+            let mut question = [0; 1500];
+            let (n, from) = dns.recv_from(&mut question)?;
+            if let Some(reply) = names.answer(&question[..n]) {
+                let _ = dns.send_to(&reply, from);
+            }
+        }
         Ok(())
     }
 }
-#[derive(Clone)]
-struct NamesHandle {
-    dial: Option<PathBuf>,
-}
-fn question_name(question: &[u8]) -> Option<String> {
-    let mut name = String::new();
-    let mut at = 12;
-    loop {
-        let len = *question.get(at)? as usize;
-        at += 1;
-        match len {
-            0 => break,
-            1..=63 => {
-                if !name.is_empty() {
-                    name.push('.');
-                }
-                let label = question.get(at..at + len)?;
-                name.push_str(&String::from_utf8_lossy(label).to_ascii_lowercase());
-                at += len;
-            }
-            _ => return None,
-        }
-    }
-    Some(name)
-}
-fn line(stream: impl Read) -> io::Result<String> {
-    let mut line = String::new();
-    BufReader::with_capacity(1, stream.take(4096)).read_line(&mut line)?;
-    Ok(line)
-}
-fn forward_out(names: &NamesHandle, app: TcpStream) -> io::Result<()> {
-    let SocketAddr::V4(to) = app.local_addr()? else {
-        return Ok(());
-    };
-    // The name is recovered from the address the app connected to.
-    let host = host_of(*to.ip()).ok_or_else(|| io::Error::other(format!("{to} has no name")))?;
-    let Some(dial) = &names.dial else {
-        return Err(io::Error::other("this app may not reach anything"));
-    };
-    let mut stream = UnixStream::connect(dial)?;
-    let asked = Dial {
-        host,
-        port: to.port(),
-    };
-    writeln!(stream, "{}", serde_json::to_string(&asked)?)?;
-    let answer: Dialled = serde_json::from_str(&line(&stream)?)?;
-    if !answer.ok {
-        let why = answer.error.unwrap_or_default();
-        return Err(io::Error::other(why));
-    }
-    app.set_nodelay(true)?;
-    let _ = relay::run(app, stream, relay::IDLE);
-    Ok(())
-}
-/// Set by the running helper so that a connection can recover the name. One helper per app.
-static GIVEN: Mutex<Option<Arc<Names>>> = Mutex::new(None);
-fn host_of(address: Ipv4Addr) -> Option<String> {
-    GIVEN.lock().unwrap().as_ref()?.name(address)
+
+fn loopback_only(devices: &str) -> bool {
+    let mut interfaces = devices
+        .lines()
+        .skip(2)
+        .filter(|line| !line.trim().is_empty());
+    interfaces
+        .next()
+        .and_then(|line| line.split_once(':'))
+        .is_some_and(|(name, _)| name.trim() == "lo")
+        && interfaces.next().is_none()
 }
 
 fn bring_loopback() -> Result {
-    let _ = Command::new("ip")
-        .args(["link", "set", "lo", "up"])
-        .status();
-    let added = Command::new("ip")
-        .args(["addr", "add", "11.0.0.1/16", "dev", "lo"])
-        .status();
-    if added.map(|s| s.success()).unwrap_or(false) {
-        return Ok(());
+    let net = Path::new("/proc/self/ns/net");
+    let init = Path::new("/proc/1/ns/net");
+    let devices = Path::new("/proc/self/net/dev");
+    if fs::read_link(net).map_err(failed(net))? == fs::read_link(init).map_err(failed(init))?
+        || !loopback_only(&fs::read_to_string(devices).map_err(failed(devices))?)
+    {
+        return Err("The app needs a separate network with only loopback.".into());
     }
-    // Already there is fine.
+    // A runtime may already have brought lo up. Check the route without sending a packet.
+    let check =
+        || UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))?.connect((Ipv4Addr::new(127, 85, 0, 1), 53));
+    if check().is_err() {
+        crate::run::run("ip", &["link", "set", "lo", "up"])?;
+        check().map_err(|e| format!("The app's loopback is unavailable: {e}"))?;
+    }
     Ok(())
 }
 
-fn sockets(paths: &Paths, app: &str) -> PathBuf {
-    paths.run.join("apps").join(app)
-}
-
-fn forward_tcp(from: UnixListener, port: u16) {
-    thread::spawn(move || {
-        for incoming in from.incoming().flatten() {
-            thread::spawn(move || {
-                if let Ok(tcp) = TcpStream::connect(("127.0.0.1", port)) {
-                    let _ = relay::run(incoming, tcp, relay::IDLE);
-                }
-            });
+// The web user and the outbound proxy have different socket directories.
+// Remove old sockets even if this launch no longer publishes their ports.
+fn socket_folder(dir: &Path, group: Option<u32>) -> Result {
+    let prepare = || -> io::Result<()> {
+        match fs::DirBuilder::new().mode(0o700).create(dir) {
+            Err(e)
+                if e.kind() == io::ErrorKind::AlreadyExists
+                    && fs::symlink_metadata(dir)?.is_dir() => {}
+            other => other?,
         }
-    });
-}
-
-/// `trine container-net APP`: runs in the app's network namespace.
-pub fn serve(app: &str) -> Result {
-    let paths = Paths::default();
-    let plan: crate::containers::Plan = serde_json::from_slice(
-        &fs::read(paths.run.join("machines").join(app)).map_err(|e| format!("{app}: {e}"))?,
-    )
-    .map_err(|e| format!("{app}: {e}"))?;
-    bring_loopback()?;
-    let names = Arc::new(Names {
-        services: plan.services.iter().map(|s| s.name.clone()).collect(),
-        reach: plan.reach.clone(),
-        given: Mutex::default(),
-        listening: Mutex::default(),
-        dial: plan.dial.clone().map(PathBuf::from),
-    });
-    *GIVEN.lock().unwrap() = Some(names.clone());
-    let dir = sockets(&paths, app);
-    fs::create_dir_all(dir.join("web")).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let _ = fs::set_permissions(dir.join("web"), fs::Permissions::from_mode(0o755));
-    let _ = fs::set_permissions(&dir, fs::Permissions::from_mode(0o755));
-    fs::create_dir_all(dir.join("shared")).ok();
-    if let Some(port) = plan.web {
-        let path = dir.join(WEB_SOCKET);
-        let _ = fs::remove_file(&path);
-        let listener = UnixListener::bind(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-        let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o666));
-        forward_tcp(listener, port);
-    }
-    for port in &plan.publish {
-        let path = dir.join(shared_socket(*port));
-        let _ = fs::remove_file(&path);
-        if let Ok(listener) = UnixListener::bind(&path) {
-            forward_tcp(listener, *port);
-        }
-    }
-    let dns = UdpSocket::bind("127.0.0.1:53").map_err(|e| format!("the name server: {e}"))?;
-    let answering = names.clone();
-    thread::spawn(move || {
-        let mut question = [0; 1500];
-        loop {
-            match dns.recv_from(&mut question) {
-                Ok((n, from)) => {
-                    if let Some(reply) = answering.answer(&question[..n]) {
-                        if let Some(name) = question_name(&question[..n])
-                            && let Some(address) = answering.address(&name)
-                        {
-                            for port in answering.ports_for(&name) {
-                                let _ = answering.listen_out(address, port);
-                            }
-                        }
-                        let _ = dns.send_to(&reply, from);
-                    }
-                }
-                Err(_) => thread::sleep(Duration::from_millis(10)),
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
+        for entry in fs::read_dir(dir)? {
+            let entry = entry?;
+            if entry.file_type()?.is_socket() {
+                fs::remove_file(entry.path())?;
             }
         }
-    });
-    // Stay until the container process ends this helper.
+        if let Some(gid) = group {
+            chown(dir, None, Some(gid))?;
+            fs::set_permissions(dir, fs::Permissions::from_mode(0o710))?;
+        }
+        Ok(())
+    };
+    prepare().map_err(failed(dir))
+}
+
+pub(crate) fn bind_private(path: &Path) -> Result<UnixListener> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) if meta.file_type().is_socket() => fs::remove_file(path).map_err(failed(path))?,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => (),
+        Ok(_) => return Err(format!("{} isn't a socket.", path.display())),
+        Err(e) => return Err(failed(path)(e)),
+    }
+    let listener = UnixListener::bind(path).map_err(failed(path))?;
+    fs::set_permissions(path, fs::Permissions::from_mode(0o600)).map_err(failed(path))?;
+    Ok(listener)
+}
+
+fn publish(path: &Path, group: Option<u32>) -> Result<UnixListener> {
+    let listener = bind_private(path)?;
+    if let Some(gid) = group {
+        chown(path, None, Some(gid))
+            .and_then(|_| fs::set_permissions(path, fs::Permissions::from_mode(0o660)))
+            .map_err(failed(path))?;
+    }
+    listener.set_nonblocking(true).map_err(failed(path))?;
+    Ok(listener)
+}
+
+pub(crate) fn read_plan(paths: &Paths, app: &str) -> Result<Plan> {
+    crate::named(app)?;
+    let file = paths.run.join("machines").join(app);
+    let bytes = fs::read(&file).map_err(failed(&file))?;
+    // A serde error can quote a value from a file that includes app secrets.
+    let plan: Plan =
+        serde_json::from_slice(&bytes).map_err(|_| format!("{app}: unreadable container plan."))?;
+    let expected = (!plan.reach.is_empty()).then(|| crate::outbound::socket(paths, app));
+    if plan.app != app
+        || plan.dial.as_deref().map(Path::new) != expected.as_deref()
+        || plan.services.is_empty()
+        || plan.services.iter().any(|s| !is_name(&s.name))
+        || plan.web == Some(0)
+        || plan.publish.contains(&0)
+        || plan.reach.iter().any(|r| match r {
+            Reach::Host { host, port } => *port == 0 || (host == "*" && *port != 443),
+            Reach::App { service, port } => *port == 0 || !is_name(service),
+        })
+    {
+        return Err(format!("{app}: inconsistent container network plan."));
+    }
+    Ok(plan)
+}
+
+fn ports(
+    dir: &Path,
+    plan: &Plan,
+    web: Option<u32>,
+    proxy: Option<u32>,
+) -> Result<Vec<(UnixListener, u16)>> {
+    fs::set_permissions(dir, fs::Permissions::from_mode(0o711)).map_err(failed(dir))?;
+    socket_folder(&dir.join("web"), web)?;
+    socket_folder(&dir.join("shared"), proxy)?;
+    let mut incoming = Vec::new();
+    if let Some(port) = plan.web {
+        incoming.push((publish(&dir.join(WEB_SOCKET), web)?, port));
+    }
+    for &port in &plan.publish {
+        incoming.push((publish(&dir.join(shared_socket(port)), proxy)?, port));
+    }
+    Ok(incoming)
+}
+
+/// Runs in the app's network namespace, with the host's filesystem.
+pub fn serve(app: &str) -> Result {
+    let paths = Paths::default();
+    let plan = read_plan(&paths, app)?;
+    bring_loopback()?;
+    let dns =
+        UdpSocket::bind((Ipv4Addr::LOCALHOST, 53)).map_err(|e| format!("The name server: {e}"))?;
+    let dir = paths.run.join("apps").join(app);
+    let web = plan
+        .web
+        .map(|_| crate::user(crate::system::WEB).map(|(_, gid)| gid))
+        .transpose()?;
+    let proxy = plan
+        .publish
+        .first()
+        .map(|_| crate::user(crate::system::PROXY).map(|(_, gid)| gid))
+        .transpose()?;
+    let incoming = ports(&dir, &plan, web, proxy)?;
+    let names = Names {
+        services: plan.services.iter().map(|s| s.name.clone()).collect(),
+        reach: plan.reach.clone(),
+        dial: plan.dial.clone().map(PathBuf::from),
+        ..Names::default()
+    };
+    drop(plan);
+    let mut forwards = Forwards {
+        incoming,
+        names,
+        ..Forwards::default()
+    };
+    let ready = dir.join("net-ready");
+    fs::File::options()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&ready)
+        .map_err(failed(&ready))?;
     loop {
-        thread::sleep(Duration::from_secs(3600));
+        forwards
+            .poll(&dns, -1)
+            .map_err(|e| format!("{app}: network forwarding stopped: {e}"))?;
+    }
+}
+
+fn respond(mut stream: UnixStream, stop: &Path, vitals: &impl Fn() -> Vitals) -> io::Result<()> {
+    stream.set_read_timeout(Some(crate::PATIENCE))?;
+    stream.set_write_timeout(Some(crate::PATIENCE))?;
+    match serde_json::from_str::<Ask>(&line(&stream)?)? {
+        Ask::Status { .. } => writeln!(stream, "{}", serde_json::to_string(&vitals())?),
+        Ask::Stop => {
+            UnixStream::connect(stop)?;
+            writeln!(stream, "{{\"ok\":true}}")
+        }
     }
 }
 
 /// Answers the engine's questions about a container app, as the guest does for a VM.
-pub fn control(
-    paths: &Paths,
-    app: &str,
-    vitals: impl Fn() -> trine_core::vm::Vitals + Send + 'static,
-) {
-    let app = app.to_string();
-    let path = sockets(paths, &app).join(CONTROL_SOCKET);
-    let _ = fs::remove_file(&path);
-    let Ok(listener) = UnixListener::bind(&path) else {
-        return;
-    };
-    thread::spawn(move || {
-        for stream in listener.incoming().flatten() {
-            let mut stream = stream;
-            let mut asked = String::new();
-            if BufReader::new(&stream).read_line(&mut asked).is_err() {
-                continue;
+pub fn control(paths: &Paths, app: &str, vitals: impl Fn() -> Vitals + Send + 'static) -> Result {
+    crate::named(app)?;
+    let dir = paths.run.join("apps").join(app);
+    let listener = bind_private(&dir.join(CONTROL_SOCKET))?;
+    let stop = dir.join("stop");
+    thread::Builder::new()
+        .spawn(move || {
+            loop {
+                match listener.accept() {
+                    Ok((stream, _)) => {
+                        let _ = respond(stream, &stop, &vitals);
+                    }
+                    Err(_) => thread::sleep(Duration::from_millis(100)),
+                }
             }
-            let reply = match serde_json::from_str::<trine_core::vm::Ask>(&asked) {
-                Ok(trine_core::vm::Ask::Status { .. }) => {
-                    serde_json::to_string(&vitals()).unwrap_or_else(|_| "{}".into())
-                }
-                Ok(trine_core::vm::Ask::Stop) => {
-                    let stop = trine_core::paths::Paths::default()
-                        .run
-                        .join("apps")
-                        .join(&app)
-                        .join("stop");
-                    let _ = std::os::unix::net::UnixStream::connect(stop);
-                    "{\"ok\":true}".into()
-                }
-                Err(_) => continue,
-            };
-            let _ = writeln!(stream, "{reply}");
-        }
-    });
+        })
+        .map(drop)
+        .map_err(|e| format!("{app}: the control listener: {e}"))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::unix::fs::MetadataExt;
 
-    fn names(reach: &[Reach]) -> Names {
-        Names {
-            services: vec!["db".into()],
-            reach: reach.to_vec(),
-            given: Mutex::default(),
-            listening: Mutex::default(),
-            dial: None,
+    struct Place(Paths);
+    impl Place {
+        fn new(name: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!("tn-{name}-{}", std::process::id()));
+            fs::create_dir(&dir).unwrap();
+            let paths = Paths::inside(&dir);
+            fs::create_dir_all(paths.run.join("apps/mail")).unwrap();
+            Self(paths)
+        }
+
+        fn app(&self) -> PathBuf {
+            self.0.run.join("apps/mail")
         }
     }
-    fn host(host: &str) -> Reach {
+    impl Drop for Place {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(self.0.run.parent().unwrap());
+        }
+    }
+
+    fn plan() -> Plan {
+        serde_json::from_value(serde_json::json!({
+            "app": "mail", "memory_mib": 512, "cpus": 1, "web": 8080,
+            "runtime": "docker", "publish": [], "reach": [], "files": [],
+            "services": [{"name": "db", "image":"example", "argv":[], "env":{},
+                "cwd":"", "user":"", "data":[], "stop_signal":15}]
+        }))
+        .unwrap()
+    }
+
+    fn host(name: &str, port: u16) -> Reach {
         Reach::Host {
-            host: host.into(),
-            port: 443,
+            host: name.into(),
+            port,
         }
     }
+
     fn ask(name: &str, kind: u8) -> Vec<u8> {
         let mut question = vec![7, 7, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0];
         for label in name.split('.') {
@@ -396,32 +566,274 @@ mod tests {
         question.extend([0, 0, kind, 0, 1]);
         question
     }
+
     #[test]
-    fn only_listed_names_have_an_address() {
-        let some = names(&[
-            host("example.com"),
-            Reach::App {
-                service: "smtp".into(),
-                port: 587,
-            },
-        ]);
-        let first = some.address("example.com").unwrap();
-        assert_eq!(some.address("example.com"), Some(first));
-        assert_eq!(some.name(first).unwrap(), "example.com");
-        assert_eq!(some.address("db"), Some(Ipv4Addr::LOCALHOST));
-        for other in ["www.example.com", "smtp", "imap.trine.internal", "com", ""] {
-            assert_eq!(some.address(other), None, "{other}");
-        }
-        assert_eq!(some.ports_for("example.com"), [443]);
-        assert_eq!(some.ports_for("smtp.trine.internal"), [587]);
+    fn helper_accepts_only_a_loopback_network() {
+        let head = "Inter-\n face\n";
+        assert!(!loopback_only(head));
+        assert!(loopback_only(&format!("{head}    lo: 0 0\n")));
+        assert!(!loopback_only(&format!("{head} lo: 0 0\neth0: 0 0\n")));
+        assert!(!loopback_only(&format!("{head}eth0: 0 0\n")));
     }
+
     #[test]
-    fn dns_answers() {
-        let some = names(&[host("example.com")]);
-        let reply = some.answer(&ask("Example.COM", 1)).unwrap();
-        assert_eq!((reply[3] & 15, reply[7]), (0, 1));
-        assert_eq!(reply[reply.len() - 4..], [11, 0, 0, 1]);
-        let reply = some.answer(&ask("example.org", 1)).unwrap();
-        assert_eq!((reply[3] & 15, reply[7]), (3, 0));
+    fn plan_and_proxy_must_belong_to_this_app() {
+        let Place(ref paths) = Place::new("plan");
+        let mut plan = plan();
+        let file = paths.run.join("machines/mail");
+        crate::containers::save(paths, &plan).unwrap();
+        assert!(read_plan(paths, "mail").is_ok());
+        assert!(read_plan(paths, "../mail").is_err());
+        plan.dial = Some(crate::outbound::socket(paths, "mail").display().to_string());
+        crate::containers::save(paths, &plan).unwrap();
+        assert!(
+            read_plan(paths, "mail").is_err(),
+            "isolated apps have no proxy"
+        );
+        plan.reach.push(host("example.com", 443));
+        crate::containers::save(paths, &plan).unwrap();
+        assert!(read_plan(paths, "mail").is_ok());
+        plan.dial = Some(
+            crate::outbound::socket(paths, "other")
+                .display()
+                .to_string(),
+        );
+        crate::containers::save(paths, &plan).unwrap();
+        assert!(read_plan(paths, "mail").is_err());
+        plan.app = "other".into();
+        fs::write(&file, serde_json::to_vec(&plan).unwrap()).unwrap();
+        assert!(read_plan(paths, "mail").is_err());
+        fs::write(&file, br#"{"cpus":"private-value"}"#).unwrap();
+        assert!(
+            !read_plan(paths, "mail")
+                .unwrap_err()
+                .contains("private-value")
+        );
+    }
+
+    #[test]
+    fn isolated_apps_resolve_only_their_own_services() {
+        let mut names = Names {
+            services: vec!["db".into()],
+            ..Names::default()
+        };
+        for service in ["localhost", "DB"] {
+            let reply = names.answer(&ask(service, 1)).unwrap();
+            assert_eq!(reply[reply.len() - 4..], [127, 0, 0, 1]);
+        }
+        for peer in [
+            "www.example.com",
+            "smtp.trine.internal",
+            "smtp",
+            "127.0.0.1",
+        ] {
+            let reply = names.answer(&ask(peer, 1)).unwrap();
+            assert_eq!((reply[3] & 15, reply[7]), (3, 0));
+        }
+        assert!(names.outgoing.is_empty());
+    }
+
+    #[test]
+    fn https_never_grants_extra_ports_on_local_or_shared_names() {
+        let mut names = Names {
+            reach: vec![
+                host("*", 443),
+                host("files.local", 8443),
+                host("site.test", 443),
+                Reach::App {
+                    service: "smtp".into(),
+                    port: 587,
+                },
+            ],
+            ..Names::default()
+        };
+        for name in [
+            "db",
+            "127.0.0.1",
+            "server.internal",
+            "other.local",
+            "other.localhost",
+            "mail.trine.internal",
+            "home.arpa",
+        ] {
+            assert!(names.ports_for(name).is_empty(), "{name}");
+        }
+        assert_eq!(names.ports_for("files.local"), [8443]);
+        assert_eq!(names.ports_for("smtp.trine.internal"), [587]);
+        assert_eq!(names.ports_for("site.test"), [443]);
+        assert_eq!(names.ports_for("example.com"), [443]);
+        let aaaa = names.answer(&ask("example.com", 28)).unwrap();
+        assert_eq!((aaaa[3] & 15, aaaa[7]), (0, 0));
+        let mut broken = ask("example.com", 1);
+        broken[13] = b'.';
+        assert!(names.answer(&broken).is_none());
+        broken = ask("example.com", 1);
+        broken.pop();
+        assert!(names.answer(&broken).is_none());
+        assert!(names.assigned.is_empty());
+        let no_proxy = names.answer(&ask("example.com", 1)).unwrap();
+        assert_eq!((no_proxy[3] & 15, no_proxy[7]), (2, 0));
+    }
+
+    #[test]
+    fn private_control_refuses_bad_binds_and_requires_a_live_stop_listener() {
+        let place = Place::new("control");
+        let control_path = place.app().join(CONTROL_SOCKET);
+        fs::write(&control_path, b"keep").unwrap();
+        assert!(control(&place.0, "mail", Vitals::default).is_err());
+        assert_eq!(fs::read(&control_path).unwrap(), b"keep");
+        fs::remove_file(&control_path).unwrap();
+        let listener = bind_private(&control_path).unwrap();
+        assert_eq!(fs::metadata(&control_path).unwrap().mode() & 0o777, 0o600);
+        let stop = place.app().join("stop");
+        let send = |ask: Ask| {
+            let mut client = UnixStream::connect(&control_path).unwrap();
+            writeln!(client, "{}", serde_json::to_string(&ask).unwrap()).unwrap();
+            let (server, _) = listener.accept().unwrap();
+            respond(server, &stop, &Vitals::default)?;
+            line(&client)
+        };
+        assert_eq!(
+            serde_json::from_str::<Vitals>(&send(Ask::Status { now: 0 }).unwrap()).unwrap(),
+            Vitals::default()
+        );
+        assert!(send(Ask::Stop).is_err());
+        let _stop = bind_private(&stop).unwrap();
+        assert_eq!(send(Ask::Stop).unwrap().trim(), r#"{"ok":true}"#);
+    }
+
+    #[test]
+    fn isolated_restart_removes_previous_shared_ports() {
+        let place = Place::new("ports");
+        let dir = place.app();
+        let gid = fs::metadata(&dir).unwrap().gid();
+        let mut plan = plan();
+        plan.publish.push(587);
+        let sockets = ports(&dir, &plan, Some(gid), Some(gid)).unwrap();
+        assert_eq!(sockets.len(), 2);
+        let web = dir.join(WEB_SOCKET);
+        let shared = dir.join(shared_socket(587));
+        let mode = |path: &Path| fs::metadata(path).unwrap().mode() & 0o777;
+        assert_eq!(mode(&dir), 0o711);
+        for socket in [&web, &shared] {
+            assert_eq!(mode(socket), 0o660);
+            assert_eq!(mode(socket.parent().unwrap()), 0o710);
+        }
+        drop(sockets);
+        plan.publish.clear();
+        let isolated = ports(&dir, &plan, Some(gid), None).unwrap();
+        assert_eq!(isolated.len(), 1);
+        assert!(web.exists());
+        assert!(!shared.exists());
+    }
+
+    fn wait_for<S, A>(accept: impl Fn() -> io::Result<(S, A)>) -> S {
+        let start = Instant::now();
+        loop {
+            if let Some(stream) = accepted(accept()).unwrap() {
+                return stream;
+            }
+            assert!(start.elapsed() < crate::PATIENCE);
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn an_isolated_apps_web_health_check_still_reaches_its_declared_port() {
+        let place = Place::new("health");
+        let dir = place.app();
+        let backend = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        backend.set_nonblocking(true).unwrap();
+        let mut plan = plan();
+        plan.web = Some(backend.local_addr().unwrap().port());
+        let gid = fs::metadata(&dir).unwrap().gid();
+        let mut forwards = Forwards {
+            incoming: ports(&dir, &plan, Some(gid), None).unwrap(),
+            ..Forwards::default()
+        };
+        let dns = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let mut web = UnixStream::connect(dir.join(WEB_SOCKET)).unwrap();
+        web.set_read_timeout(Some(crate::PATIENCE)).unwrap();
+        web.write_all(b"ping").unwrap();
+        forwards.poll(&dns, 1000).unwrap();
+        let mut app = wait_for(|| backend.accept());
+        app.set_read_timeout(Some(crate::PATIENCE)).unwrap();
+        let mut data = [0; 4];
+        app.read_exact(&mut data).unwrap();
+        assert_eq!(&data, b"ping");
+        app.write_all(b"pong").unwrap();
+        web.read_exact(&mut data).unwrap();
+        assert_eq!(&data, b"pong");
+        assert!(forwards.names.outgoing.is_empty());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_busy_port_is_not_advertised_as_a_working_address() {
+        let bound = TcpListener::bind(("127.85.0.1", 0)).unwrap();
+        let port = bound.local_addr().unwrap().port();
+        let mut names = Names {
+            reach: vec![host("example.com", port)],
+            dial: Some("unused".into()),
+            ..Names::default()
+        };
+        let query = ask("example.com", 1);
+        let busy = names.answer(&query).unwrap();
+        assert_eq!((busy[3] & 15, busy[7]), (2, 0));
+        assert!(names.assigned.is_empty() && names.outgoing.is_empty());
+        drop(bound);
+        let ok = names.answer(&query).unwrap();
+        assert_eq!((ok[3] & 15, ok[7]), (0, 1));
+        assert_eq!(names.answer(&query).unwrap(), ok);
+        assert_eq!(names.outgoing.len(), 1);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn dns_to_proxy_keeps_the_exact_host_port_and_first_byte_of_payload() {
+        let place = Place::new("relay");
+        let path = place.app().join("dial.sock");
+        let proxy = bind_private(&path).unwrap();
+        proxy.set_nonblocking(true).unwrap();
+        let port = TcpListener::bind(("127.85.0.1", 0))
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let dns = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let client = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        client.set_read_timeout(Some(crate::PATIENCE)).unwrap();
+        let mut forwards = Forwards::default();
+        forwards.names.dial = Some(path);
+        forwards.names.reach = vec![host("example.com", port), host("second.example", port)];
+        for (slot, name) in [(1, "example.com"), (2, "second.example")] {
+            client
+                .send_to(&ask(name, 1), dns.local_addr().unwrap())
+                .unwrap();
+            forwards.poll(&dns, 1000).unwrap();
+            let mut buffer = [0; 512];
+            let n = client.recv(&mut buffer).unwrap();
+            assert_eq!(buffer[n - 4..n], [127, 85, 0, slot]);
+        }
+        let mut app = TcpStream::connect(("127.85.0.2", port)).unwrap();
+        app.set_read_timeout(Some(crate::PATIENCE)).unwrap();
+        forwards.poll(&dns, 1000).unwrap();
+        let mut stream = wait_for(|| proxy.accept());
+        stream.set_read_timeout(Some(crate::PATIENCE)).unwrap();
+        let target = serde_json::from_str::<Dial>(&line(&stream).unwrap()).unwrap();
+        assert_eq!(
+            target,
+            Dial {
+                host: "second.example".into(),
+                port
+            }
+        );
+        stream.write_all(b"{\"ok\":true}\nhello").unwrap();
+        let mut payload = [0; 5];
+        app.read_exact(&mut payload).unwrap();
+        assert_eq!(&payload, b"hello");
+        app.write_all(b"reply").unwrap();
+        stream.read_exact(&mut payload).unwrap();
+        assert_eq!(&payload, b"reply");
     }
 }

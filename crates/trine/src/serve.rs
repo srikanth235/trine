@@ -1,181 +1,508 @@
-//! `trine serve`: the engine, the dashboard, the proxy and the door, without systemd.
-//!
-//! Each part is a child of this process. If one ends, it is started again. SIGTERM and SIGINT stop
-//! them all. Apps have keepers of their own, so they keep running when this process ends.
+//! Standalone Linux supervisor. The proxy, web service and door each have
+//! their own user. App keepers outlive this process.
+use crate::client::peer_uid;
 use std::{
-    fs::{self, File, OpenOptions},
-    io::Write,
+    fs::{self, File, OpenOptions, Permissions},
+    io::{self, ErrorKind, Read, Write},
     os::unix::{
-        fs::{OpenOptionsExt, PermissionsExt},
+        fs::{DirBuilderExt, FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt, fchown},
+        net::{UnixListener, UnixStream},
         process::CommandExt,
     },
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
     process::{Child, Command, Stdio},
+    sync::atomic::{AtomicBool, Ordering},
     thread,
     time::{Duration, Instant},
 };
-use trine_core::paths::{self, Paths};
+use trine_core::{config::Config, paths::Paths};
+use trine_host::Runtime;
 
 const USAGE: &str = "Usage: sudo trine serve [--data-dir FOLDER] [--run-dir FOLDER] [--stop]
-  --data-dir  where the database, apps and copies are. /var/lib/trine, or TRINE_DATA_DIR
-  --run-dir   sockets and the pid file. Beside the data when systemd isn't running
-  --stop      ends a daemon that is already running";
+  --data-dir  absolute path to the database, apps and copies
+  --run-dir   sockets and pid file (defaults to DATA/run with --data-dir)
+  --stop      stop the supervisor for the same folders";
 
+#[derive(Default)]
 struct Options {
     data: Option<PathBuf>,
     run: Option<PathBuf>,
     stop: bool,
 }
 fn options(args: &[String]) -> Result<Options, String> {
-    let mut options = Options {
-        data: None,
-        run: None,
-        stop: false,
-    };
+    let mut options = Options::default();
     let mut args = args.iter();
     while let Some(arg) = args.next() {
         match arg.as_str() {
-            "--data-dir" => {
-                options.data = Some(args.next().ok_or("--data-dir needs a folder.")?.into())
-            }
-            "--run-dir" => {
-                options.run = Some(args.next().ok_or("--run-dir needs a folder.")?.into())
+            "--data-dir" | "--run-dir" => {
+                let slot = if arg == "--data-dir" {
+                    &mut options.data
+                } else {
+                    &mut options.run
+                };
+                let folder = args
+                    .next()
+                    .ok_or_else(|| format!("{arg} needs a folder."))?;
+                if slot.is_some() || !Path::new(folder).is_absolute() {
+                    return Err(format!("{arg} needs one absolute path."));
+                }
+                *slot = Some(folder.into());
             }
             "--stop" => options.stop = true,
-            "--help" | "-h" => return Err(USAGE.into()),
             other => return Err(format!("Unknown option {other}.\n{USAGE}")),
         }
     }
     Ok(options)
 }
 
-fn apply(options: &Options) {
-    if let Some(data) = &options.data {
-        // SAFETY: this process is still single-threaded.
-        unsafe { std::env::set_var("TRINE_DATA_DIR", data) };
+fn validate(paths: &Paths) -> Result<(), String> {
+    for path in [&paths.state, &paths.run, &paths.config] {
+        if !path.is_absolute()
+            || path.file_name().is_none()
+            || path.components().any(|c| c == Component::ParentDir)
+        {
+            return Err(format!(
+                "Use an absolute path without '..': {}",
+                path.display()
+            ));
+        }
     }
-    if let Some(run) = &options.run {
-        unsafe { std::env::set_var("TRINE_RUN_DIR", run) };
+    if paths.state.starts_with(&paths.run)
+        || ["apps", "backup", "copies", "disks", "images"]
+            .iter()
+            .any(|name| paths.run.starts_with(paths.state.join(name)))
+        || [paths.logs(), paths.door(), paths.web_state()]
+            .iter()
+            .any(|p| {
+                paths.run.starts_with(p) || p.starts_with(&paths.run) || paths.config.starts_with(p)
+            })
+        || paths.config.starts_with(&paths.run)
+    {
+        return Err(
+            "Use separate data, config and socket locations, or keep sockets in DATA/run.".into(),
+        );
     }
-    if !paths::systemd() {
-        unsafe { std::env::set_var("TRINE_STANDALONE", "1") };
-    }
+    Ok(())
 }
 
-fn mkdir(path: &Path, mode: u32) -> Result<(), String> {
-    fs::create_dir_all(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    fs::set_permissions(path, fs::Permissions::from_mode(mode))
-        .map_err(|e| format!("{}: {e}", path.display()))
-}
+type Account = (u32, u32);
 
-fn user(name: &str) -> Option<(u32, u32)> {
-    let c_name = std::ffi::CString::new(name).ok()?;
-    unsafe {
-        libc::getpwnam(c_name.as_ptr())
+fn service_user(name: &str) -> Result<Account, String> {
+    let login = std::ffi::CString::new(name).expect("fixed service name");
+    // SAFETY: this supervisor has one thread. Copy both values before the next lookup.
+    let lookup = || unsafe {
+        libc::getpwnam(login.as_ptr())
             .as_ref()
             .map(|u| (u.pw_uid, u.pw_gid))
+    };
+    if let Some(user) = lookup() {
+        return Ok(user);
     }
-}
-
-fn ensure_user(name: &str) {
-    if user(name).is_some() {
-        return;
-    }
-    let _ = Command::new("useradd")
+    let status = Command::new("/usr/sbin/useradd")
         .args([
             "--system",
+            "--user-group",
             "--no-create-home",
             "--shell",
             "/usr/sbin/nologin",
             name,
         ])
-        .status();
+        .status()
+        .map_err(|e| format!("Couldn't create {name}: {e}"))?;
+    lookup().ok_or_else(|| format!("Couldn't create {name} ({status})."))
 }
 
-fn prepare(paths: &Paths) -> Result<(), String> {
-    if unsafe { libc::geteuid() } != 0 {
-        return Err("Run `trine serve` as root.".into());
-    }
-    // 0755 so the web and door users can read the config and reach their sockets.
-    // The database and copies stay root-only inside.
-    mkdir(&paths.state, 0o755)?;
-    mkdir(&paths.run, 0o755)?;
-    mkdir(&paths.run.join("web"), 0o755)?;
-    mkdir(&paths.run.join("proxy"), 0o755)?;
-    mkdir(&paths.run.join("apps"), 0o755)?;
-    mkdir(&paths.logs(), 0o700)?;
-    mkdir(&paths.door(), 0o700)?;
-    let web_state = paths.state.with_file_name("trine-web");
-    mkdir(&web_state, 0o700)?;
-    for name in ["trine-web", "trine-proxy", "trine-door"] {
-        ensure_user(name);
-    }
-    if let Some((uid, gid)) = user("trine-web") {
-        let _ = std::os::unix::fs::chown(&web_state, Some(uid), Some(gid));
-        let _ = std::os::unix::fs::chown(paths.web(), Some(0), Some(gid));
-        let _ = fs::set_permissions(paths.web(), fs::Permissions::from_mode(0o750));
-    }
-    if let Some((uid, gid)) = user("trine-door") {
-        let _ = std::os::unix::fs::chown(paths.door(), Some(uid), Some(gid));
-    }
-    if !paths.config.exists() {
-        if let Some(parent) = paths.config.parent() {
-            mkdir(parent, 0o755)?;
+fn check_users(users: &[Account]) -> Result<(), String> {
+    for (index, &(uid, gid)) in users.iter().enumerate() {
+        if uid == 0 || gid == 0 || users[..index].iter().any(|&(u, g)| uid == u || gid == g) {
+            return Err(
+                "Trine needs a separate unprivileged user and group for each service.".into(),
+            );
         }
-        fs::write(
-            &paths.config,
-            "listen = \"127.0.0.1:7474\"\nurl = \"http://localhost:7474\"\n",
-        )
-        .map_err(|e| format!("{}: {e}", paths.config.display()))?;
-        fs::set_permissions(&paths.config, fs::Permissions::from_mode(0o644))
-            .map_err(|e| format!("{}: {e}", paths.config.display()))?;
     }
     Ok(())
 }
 
-fn log_file(paths: &Paths, part: &str) -> Result<File, String> {
-    let path = paths.logs().join(format!("{part}.log"));
-    OpenOptions::new()
+// No untrusted parent may replace a file or directory while root prepares it.
+// A sticky system temporary directory is safe for a root-owned child.
+fn parents(path: &Path, create: bool) -> io::Result<()> {
+    let mut ancestors: Vec<_> = path.ancestors().skip(1).collect();
+    while let Some(dir) = ancestors.pop() {
+        if create {
+            match fs::DirBuilder::new().mode(0o755).create(dir) {
+                Err(e) if e.kind() == ErrorKind::AlreadyExists => {}
+                Err(e) => return Err(e),
+                Ok(()) => fs::set_permissions(dir, Permissions::from_mode(0o755))?,
+            }
+        }
+        let meta = fs::symlink_metadata(dir)?;
+        if !meta.is_dir()
+            || meta.uid() != 0
+            || meta.mode() & 0o022 != 0 && meta.mode() & 0o1000 == 0
+            || meta.mode() & 0o001 == 0
+        {
+            return Err(io::Error::other(format!(
+                "{} must be a root-owned, traversable directory without untrusted writers or links.",
+                dir.display()
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn directory(path: &Path, owner: Account, mode: u32) -> io::Result<()> {
+    let made = match fs::DirBuilder::new().mode(0o700).create(path) {
+        Ok(()) => true,
+        Err(e) if e.kind() == ErrorKind::AlreadyExists => false,
+        Err(e) => return Err(e),
+    };
+    let file = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+        .open(path)?;
+    let meta = file.metadata()?;
+    if !made && (meta.uid() != owner.0 || meta.mode() & 0o022 != 0) {
+        return Err(io::Error::other(format!(
+            "Unexpected owner or writers: {}",
+            path.display()
+        )));
+    }
+    if meta.uid() != owner.0 || meta.gid() != owner.1 {
+        fchown(&file, Some(owner.0), Some(owner.1))?;
+    }
+    file.set_permissions(Permissions::from_mode(mode))
+}
+
+fn private_file(path: &Path) -> io::Result<File> {
+    let file = OpenOptions::new()
         .create(true)
         .append(true)
         .mode(0o600)
-        .open(&path)
-        .map_err(|e| format!("{}: {e}", path.display()))
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)?;
+    let meta = file.metadata()?;
+    if !meta.is_file() || meta.nlink() != 1 || meta.uid() != unsafe { libc::geteuid() } {
+        return Err(io::Error::other(format!(
+            "Expected an owned, private file: {}",
+            path.display()
+        )));
+    }
+    file.set_permissions(Permissions::from_mode(0o600))?;
+    Ok(file)
 }
 
-fn spawn(paths: &Paths, part: &str, user_name: Option<&str>) -> Result<Child, String> {
+fn config(path: &Path) -> io::Result<()> {
+    parents(path, true)?;
+    match OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o644)
+        .open(path)
+    {
+        Ok(mut file) => {
+            file.write_all(b"listen = \"127.0.0.1:7474\"\nurl = \"http://localhost:7474\"\n")?;
+            file.set_permissions(Permissions::from_mode(0o644))
+        }
+        Err(e) if e.kind() == ErrorKind::AlreadyExists => {
+            let meta = fs::symlink_metadata(path)?;
+            if !meta.is_file()
+                || meta.uid() != 0
+                || meta.mode() & 0o022 != 0
+                || meta.mode() & 0o004 == 0
+            {
+                return Err(io::Error::other(
+                    "Use a readable root-owned config without other writers or links.",
+                ));
+            }
+            Ok(())
+        }
+        Err(e) => Err(e),
+    }
+}
+
+// A pid file is diagnostic only. Lock both locations, and exchange the stop
+// request on a private socket. Stale or forged PIDs can never signal a process.
+struct Control {
+    _data: File,
+    _pid: File,
+    listener: UnixListener,
+    socket: PathBuf,
+    pid: PathBuf,
+}
+impl Drop for Control {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.socket);
+        let _ = fs::remove_file(&self.pid);
+    }
+}
+fn lock(path: &Path) -> io::Result<File> {
+    let file = private_file(path)?;
+    file.try_lock()
+        .map_err(|_| io::Error::other(format!("Trine already runs here: {}", path.display())))?;
+    Ok(file)
+}
+fn unused(path: &Path) -> io::Result<bool> {
+    match fs::symlink_metadata(path) {
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(e),
+        Ok(m) if m.file_type().is_socket() && m.uid() == unsafe { libc::geteuid() } => {}
+        Ok(_) => {
+            return Err(io::Error::other(format!(
+                "Unexpected socket: {}",
+                path.display()
+            )));
+        }
+    }
+    match UnixStream::connect(path) {
+        Err(e) if e.kind() == ErrorKind::ConnectionRefused => Ok(true),
+        Err(e) => Err(e),
+        Ok(_) => Err(io::Error::other(format!(
+            "Already listening on {}",
+            path.display()
+        ))),
+    }
+}
+impl Control {
+    fn start(paths: &Paths) -> io::Result<Self> {
+        let data = lock(&paths.state.join(".serve.lock"))?;
+        let pid = paths.pid();
+        let mut file = lock(&pid)?;
+        unused(&paths.engine())?;
+        let socket = paths.run.join("serve.sock");
+        if unused(&socket)? {
+            fs::remove_file(&socket)?;
+        }
+        file.set_len(0)?;
+        writeln!(file, "{}", std::process::id())?;
+        let control = Self {
+            _data: data,
+            _pid: file,
+            listener: UnixListener::bind(&socket)?,
+            socket,
+            pid,
+        };
+        fs::set_permissions(&control.socket, Permissions::from_mode(0o600))?;
+        control.listener.set_nonblocking(true)?;
+        Ok(control)
+    }
+
+    fn requested(&self) -> io::Result<Option<UnixStream>> {
+        let mut stream = match self.listener.accept() {
+            Ok((stream, _)) => stream,
+            Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::Interrupted) => {
+                return Ok(None);
+            }
+            Err(e) => return Err(e),
+        };
+        if peer_uid(&stream).ok() != Some(unsafe { libc::geteuid() }) {
+            return Ok(None);
+        }
+        stream.set_read_timeout(Some(Duration::from_millis(250)))?;
+        let mut request = [0; 5];
+        Ok((stream.read_exact(&mut request).is_ok() && &request == b"stop\n").then_some(stream))
+    }
+}
+
+fn stop(paths: &Paths) -> io::Result<()> {
+    let socket = paths.run.join("serve.sock");
+    let meta = fs::symlink_metadata(&socket)?;
+    if !meta.file_type().is_socket()
+        || meta.uid() != unsafe { libc::geteuid() }
+        || meta.mode() & 0o077 != 0
+    {
+        return Err(io::Error::other("Expected a private supervisor socket."));
+    }
+    let mut stream = UnixStream::connect(&socket)?;
+    if peer_uid(&stream)? != unsafe { libc::geteuid() } {
+        return Err(io::Error::other(
+            "The supervisor is running as an unexpected user.",
+        ));
+    }
+    stream.set_read_timeout(Some(Duration::from_secs(20)))?;
+    stream.write_all(b"stop\n")?;
+    let mut answer = [0; 5];
+    stream.read_exact(&mut answer)?;
+    if &answer != b"done\n" {
+        return Err(io::Error::other("Trine didn't confirm stopping."));
+    }
+    Ok(())
+}
+
+struct Service {
+    part: &'static str,
+    account: Option<Account>,
+    child: Child,
+    started: Instant,
+    failures: u32,
+}
+
+fn spawn(
+    paths: &Paths,
+    runtime: Runtime,
+    part: &'static str,
+    account: Option<Account>,
+) -> Result<Child, String> {
     let program = std::env::current_exe().map_err(|e| format!("Trine's own program: {e}"))?;
-    let log = log_file(paths, part)?;
+    let log = private_file(&paths.logs().join(format!("{part}.log")))
+        .map_err(|e| format!("The {part} log: {e}"))?;
     let err = log.try_clone().map_err(|e| e.to_string())?;
     let mut command = Command::new(program);
+    if let Some((uid, gid)) = account {
+        // Dropping UID with CommandExt also clears supplementary groups.
+        command
+            .env_clear()
+            .env("PATH", "/usr/local/bin:/usr/bin:/bin")
+            .gid(gid)
+            .uid(uid);
+    } else if part == "engine" {
+        // restic is bundled alongside Trine's helpers. Never put a caller's
+        // custom program directory on the privileged search path.
+        command.env("PATH", "/usr/local/lib/trine:/usr/lib/trine:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin");
+    } else {
+        return Err(format!("No service account for {part}."));
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let parent = std::process::id() as libc::pid_t;
+        // SAFETY: the single supervisor thread owns each direct child.
+        // No allocation or locking between fork and exec.
+        unsafe {
+            command.pre_exec(move || {
+                if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM, 0, 0, 0) != 0 {
+                    return Err(io::Error::last_os_error());
+                }
+                if libc::getppid() != parent {
+                    return Err(io::Error::from_raw_os_error(libc::ESRCH));
+                }
+                Ok(())
+            });
+        }
+    }
     command
         .arg(part)
         .stdin(Stdio::null())
         .stdout(log)
         .stderr(err)
+        .env_remove("TRINE_KEY")
+        .env_remove("TRINE_TOKEN")
+        .env_remove("TRINE_TOKEN_FILE")
+        .env_remove("TRINE_SOCKET")
         .env("TRINE_DATA_DIR", &paths.state)
         .env("TRINE_RUN_DIR", &paths.run)
         .env("TRINE_CONFIG", &paths.config)
         .env("TRINE_PAGES", &paths.pages)
         .env("TRINE_PROGRAMS", &paths.programs)
         .env("TRINE_APPS", &paths.apps)
-        .env("TRINE_STANDALONE", "1");
-    if let Some(name) = user_name
-        && let Some((uid, gid)) = user(name)
-    {
-        command.uid(uid).gid(gid);
-    }
-    command
+        .env("TRINE_STANDALONE", "1")
+        .env("TRINE_ISOLATION", runtime.program())
         .spawn()
         .map_err(|e| format!("Couldn't start the {part}: {e}"))
 }
 
-fn stop_pid(pid: i32) {
-    unsafe { libc::kill(pid, libc::SIGTERM) };
+#[derive(Default)]
+struct Children(Vec<Service>);
+impl Drop for Children {
+    fn drop(&mut self) {
+        for service in &mut self.0 {
+            if let Ok(None) = service.child.try_wait() {
+                // This process still owns an unreaped child. Its PID cannot be reused.
+                unsafe { libc::kill(service.child.id() as i32, libc::SIGTERM) };
+            }
+        }
+        let until = Instant::now() + Duration::from_secs(10);
+        for service in &mut self.0 {
+            while Instant::now() < until && matches!(service.child.try_wait(), Ok(None)) {
+                thread::sleep(Duration::from_millis(50));
+            }
+            if matches!(service.child.try_wait(), Ok(None)) {
+                let _ = service.child.kill();
+            }
+            let _ = service.child.wait();
+        }
+    }
 }
 
-fn read_pid(paths: &Paths) -> Option<i32> {
-    fs::read_to_string(paths.pid()).ok()?.trim().parse().ok()
+static STOPPING: AtomicBool = AtomicBool::new(false);
+extern "C" fn stop_signal(_: libc::c_int) {
+    STOPPING.store(true, Ordering::Relaxed);
+}
+
+fn supervise(
+    paths: &Paths,
+    control: &Control,
+    runtime: Runtime,
+) -> Result<Option<UnixStream>, String> {
+    let web = service_user("trine-web")?;
+    let proxy = service_user("trine-proxy")?;
+    let door = service_user("trine-door")?;
+    check_users(&[web, proxy, door])?;
+    directory(&paths.web_state(), web, 0o700)
+        .and_then(|()| directory(&paths.door(), door, 0o700))
+        .and_then(|()| directory(&paths.web(), (0, web.1), 0o750))
+        .and_then(|()| directory(&paths.run.join("proxy"), (0, 0), 0o755))
+        .and_then(|()| directory(&paths.run.join("apps"), (0, 0), 0o755))
+        .and_then(|()| directory(&paths.logs(), (0, 0), 0o700))
+        .map_err(|e| format!("Couldn't prepare service folders: {e}"))?;
+    config(&paths.config).map_err(|e| format!("{}: {e}", paths.config.display()))?;
+    let url = Config::load(&paths.config)?.url;
+    let mut children = Children::default();
+    for (part, account) in [
+        ("proxy", Some(proxy)),
+        ("engine", None),
+        ("web", Some(web)),
+        ("door", Some(door)),
+    ] {
+        children.0.push(Service {
+            part,
+            account,
+            child: spawn(paths, runtime, part, account)?,
+            started: Instant::now(),
+            failures: 0,
+        });
+    }
+
+    let mut ready = false;
+    while !STOPPING.load(Ordering::Relaxed) {
+        if let Some(stream) = control.requested().map_err(|e| e.to_string())? {
+            return Ok(Some(stream));
+        }
+        let mut running = true;
+        for service in &mut children.0 {
+            if let Some(status) = service.child.try_wait().map_err(|e| e.to_string())? {
+                running = false;
+                let lifetime = service.started.elapsed();
+                if lifetime < Duration::from_secs(1) {
+                    continue;
+                }
+                service.failures = if lifetime < Duration::from_secs(10) {
+                    service.failures + 1
+                } else {
+                    0
+                };
+                if service.failures >= 5 {
+                    return Err(format!(
+                        "The {} kept stopping ({status}). See {}/{}.log.",
+                        service.part,
+                        paths.logs().display(),
+                        service.part
+                    ));
+                }
+                service.child = spawn(paths, runtime, service.part, service.account)?;
+                service.started = Instant::now();
+            }
+        }
+        if !ready && running && UnixStream::connect(paths.engine()).is_ok() {
+            ready = true;
+            let _ = writeln!(
+                io::stdout(),
+                "Trine is running. Dashboard: {url}\nData: {}\nSockets: {}\nStop with sudo trine serve --stop and the same folder options.",
+                paths.state.display(),
+                paths.run.display()
+            );
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+    Ok(None)
 }
 
 pub fn run(args: &[String]) -> Result<(), String> {
@@ -184,113 +511,172 @@ pub fn run(args: &[String]) -> Result<(), String> {
         return Ok(());
     }
     let options = options(args)?;
-    apply(&options);
-    let paths = Paths::default();
+    if !cfg!(target_os = "linux") || unsafe { libc::geteuid() } != 0 {
+        return Err("Run `trine serve` as root on Linux.".into());
+    }
+    let paths = Paths::standalone(options.data.as_deref(), options.run.as_deref());
+    validate(&paths)?;
     if options.stop {
-        let pid = read_pid(&paths).ok_or("Trine isn't running.")?;
-        stop_pid(pid);
-        let until = Instant::now() + Duration::from_secs(20);
-        while Instant::now() < until {
-            if unsafe { libc::kill(pid, 0) } != 0 {
-                let _ = fs::remove_file(paths.pid());
-                println!("Trine has stopped.");
-                return Ok(());
-            }
-            thread::sleep(Duration::from_millis(50));
+        parents(&paths.run.join("serve.sock"), false)
+            .and_then(|()| stop(&paths))
+            .map_err(|e| format!("Couldn't stop Trine in {}: {e}", paths.run.display()))?;
+        println!("Trine has stopped.");
+        return Ok(());
+    }
+    // Check before making directories or creating service users. Pin this
+    // choice across restarts even if host capabilities change later.
+    let runtime = trine_host::standalone_isolation()?;
+    // A caught signal reverts to its default disposition on exec. This also
+    // lets replacement services receive SIGTERM after their first restart.
+    for signal in [libc::SIGINT, libc::SIGTERM] {
+        if unsafe { libc::signal(signal, stop_signal as *const () as libc::sighandler_t) }
+            == libc::SIG_ERR
+        {
+            return Err(io::Error::last_os_error().to_string());
         }
-        return Err("Trine didn't stop.".into());
     }
-    prepare(&paths)?;
-    if let Some(pid) = read_pid(&paths)
-        && unsafe { libc::kill(pid, 0) } == 0
-    {
-        return Err(format!("Trine already runs as process {pid}."));
-    }
-    fs::write(paths.pid(), format!("{}\n", std::process::id()))
-        .map_err(|e| format!("{}: {e}", paths.pid().display()))?;
-
-    let parts: [(&str, Option<&str>); 4] = [
-        ("proxy", Some("trine-proxy")),
-        ("engine", None),
-        ("web", Some("trine-web")),
-        ("door", Some("trine-door")),
-    ];
-    let mut children: Vec<(&str, Option<&str>, Child)> = vec![];
-    for (part, user_name) in parts {
-        children.push((part, user_name, spawn(&paths, part, user_name)?));
-    }
-
-    let term = unsafe {
-        let mut set = std::mem::zeroed();
-        libc::sigemptyset(&mut set);
-        libc::sigaddset(&mut set, libc::SIGTERM);
-        libc::sigaddset(&mut set, libc::SIGINT);
-        libc::sigprocmask(libc::SIG_BLOCK, &set, std::ptr::null_mut());
-        set
-    };
-    let stopping = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let flag = stopping.clone();
-    thread::spawn(move || {
-        let mut which = 0;
-        unsafe { libc::sigwait(&term, &mut which) };
-        flag.store(true, std::sync::atomic::Ordering::SeqCst);
-    });
-
-    println!(
-        "Trine is running. Dashboard: {}",
-        trine_core::config::Config::load(&paths.config)
-            .unwrap_or_default()
-            .url
-    );
-    println!("Data: {}", paths.state.display());
-    println!("Stop with: sudo trine serve --stop");
-    let _ = std::io::stdout().flush();
-
-    while !stopping.load(std::sync::atomic::Ordering::SeqCst) {
-        for (part, user_name, child) in &mut children {
-            if child.try_wait().ok().flatten().is_some() {
-                thread::sleep(Duration::from_secs(1));
-                if stopping.load(std::sync::atomic::Ordering::SeqCst) {
-                    break;
-                }
-                *child = spawn(&paths, part, *user_name)?;
-            }
+    // An invoking shell can also have blocked signals. Don't pass that
+    // mask on to any child, including children started much later.
+    unsafe {
+        let mut mask = std::mem::zeroed();
+        libc::sigemptyset(&mut mask);
+        libc::sigaddset(&mut mask, libc::SIGINT);
+        libc::sigaddset(&mut mask, libc::SIGTERM);
+        if libc::sigprocmask(libc::SIG_UNBLOCK, &mask, std::ptr::null_mut()) != 0 {
+            return Err(io::Error::last_os_error().to_string());
         }
-        thread::sleep(Duration::from_millis(200));
     }
-    for (_, _, child) in &mut children {
-        stop_pid(child.id() as i32);
+    let mode = if paths.walkable() { 0o755 } else { 0o700 };
+    for (dir, mode) in [(&paths.state, mode), (&paths.run, 0o755)] {
+        parents(dir, true)
+            .and_then(|()| directory(dir, (0, 0), mode))
+            .map_err(|e| format!("{}: {e}", dir.display()))?;
     }
-    let until = Instant::now() + Duration::from_secs(10);
-    for (_, _, child) in &mut children {
-        while Instant::now() < until {
-            if child.try_wait().ok().flatten().is_some() {
-                break;
-            }
-            thread::sleep(Duration::from_millis(50));
-        }
-        let _ = child.kill();
-        let _ = child.wait();
+    let control = Control::start(&paths).map_err(|e| format!("Couldn't start Trine: {e}"))?;
+    let stopped = supervise(&paths, &control, runtime)?;
+    drop(control);
+    if let Some(mut stream) = stopped {
+        stream.write_all(b"done\n").map_err(|e| e.to_string())?;
     }
-    let _ = fs::remove_file(paths.pid());
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::unix::fs::symlink;
 
     #[test]
     fn serve_reads_its_folders() {
-        let options = options(&[
+        let parsed = options(&[
             "--data-dir".into(),
             "/workspace/trine".into(),
             "--run-dir".into(),
             "/workspace/trine/run".into(),
+            "--stop".into(),
         ])
         .unwrap();
-        assert_eq!(options.data.unwrap(), PathBuf::from("/workspace/trine"));
-        assert!(!options.stop);
-        assert!(super::options(&["--wat".into()]).is_err());
+        assert_eq!(parsed.data.unwrap(), PathBuf::from("/workspace/trine"));
+        assert!(parsed.stop);
+        assert!(options(&["--wat".into()]).is_err());
+        assert!(options(&["--run-dir".into(), "--stop".into()]).is_err());
+        assert!(
+            options(&[
+                "--data-dir".into(),
+                "/a".into(),
+                "--data-dir".into(),
+                "/b".into()
+            ])
+            .is_err()
+        );
+        let mut paths = Paths::inside(Path::new("/srv/example"));
+        validate(&paths).unwrap();
+        paths.run = paths.state.clone();
+        assert!(validate(&paths).is_err());
+        paths.run = paths.door();
+        assert!(validate(&paths).is_err());
+        paths.run = paths.state.join("apps");
+        assert!(validate(&paths).is_err());
+        paths.run = paths.state.join("sockets");
+        validate(&paths).unwrap();
+        paths.run = paths.state.join("run");
+        validate(&paths).unwrap();
+        paths.state = "/srv/../etc".into();
+        assert!(validate(&paths).is_err());
+    }
+
+    #[test]
+    fn service_accounts_are_separate_and_unprivileged() {
+        check_users(&[(1, 2), (2, 3), (3, 4)]).unwrap();
+        for invalid in [(0, 10), (10, 0), (1, 10), (10, 2)] {
+            assert!(check_users(&[(1, 2), invalid]).is_err());
+        }
+    }
+
+    #[test]
+    fn private_files_reject_aliases() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("target");
+        let path = dir.path().join("log");
+        fs::write(&target, "untouched").unwrap();
+        symlink(&target, &path).unwrap();
+        assert!(private_file(&path).is_err());
+        fs::remove_file(&path).unwrap();
+        fs::hard_link(&target, &path).unwrap();
+        assert!(private_file(&path).is_err());
+        assert_eq!(fs::read_to_string(target).unwrap(), "untouched");
+    }
+
+    fn folders() -> (tempfile::TempDir, Paths) {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::inside(dir.path());
+        fs::create_dir(&paths.state).unwrap();
+        fs::create_dir(&paths.run).unwrap();
+        (dir, paths)
+    }
+
+    #[test]
+    fn stop_requires_the_socket_and_acknowledgement() {
+        let (_dir, paths) = folders();
+        fs::write(paths.pid(), "invalid").unwrap();
+        assert!(stop(&paths).is_err());
+        let control = Control::start(&paths).unwrap();
+        assert!(Control::start(&paths).is_err());
+        assert_eq!(fs::metadata(&control.socket).unwrap().mode() & 0o777, 0o600);
+        let mut other = paths.clone();
+        other.run = paths.state.join("run");
+        fs::create_dir(&other.run).unwrap();
+        assert!(Control::start(&other).is_err());
+        let other = paths.clone();
+        let client = thread::spawn(move || stop(&other));
+        let until = Instant::now() + Duration::from_secs(3);
+        let mut reply = loop {
+            if let Some(stream) = control.requested().unwrap() {
+                break stream;
+            }
+            assert!(Instant::now() < until);
+            thread::sleep(Duration::from_millis(10));
+        };
+        drop(control);
+        reply.write_all(b"done\n").unwrap();
+        client.join().unwrap().unwrap();
+        assert!(!paths.pid().exists());
+        assert!(!paths.run.join("serve.sock").exists());
+        Control::start(&paths).unwrap();
+    }
+
+    #[test]
+    fn no_second_engine_or_clobbering_foreign_socket_files() {
+        let (_dir, paths) = folders();
+        let engine = UnixListener::bind(paths.engine()).unwrap();
+        assert!(Control::start(&paths).is_err());
+        drop(engine);
+        let path = paths.run.join("serve.sock");
+        fs::write(&path, "keep").unwrap();
+        assert!(Control::start(&paths).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "keep");
+        fs::remove_file(&path).unwrap();
+        drop(UnixListener::bind(&path).unwrap());
+        Control::start(&paths).unwrap();
     }
 }

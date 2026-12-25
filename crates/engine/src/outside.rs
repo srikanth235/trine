@@ -26,8 +26,8 @@ pub(crate) use system::System;
 fn trine() -> Result<PathBuf, String> {
     std::env::current_exe().map_err(|e| format!("Where is `trine`: {e}"))
 }
-/// The number and the home folder of an ordinary user. Root is refused, under any name.
-fn person(user: &str) -> Result<(u32, PathBuf), String> {
+/// The user, primary group and home of an ordinary user. Root is refused, under any name.
+fn person(user: &str) -> Result<(u32, u32, PathBuf), String> {
     let name = std::ffi::CString::new(user).map_err(|_| "That is no user's name.")?;
     let mut buffer = vec![0; 16384];
     // SAFETY: the struct is plain data, and the pointers in it point into `buffer`, which outlives
@@ -45,11 +45,15 @@ fn person(user: &str) -> Result<(u32, PathBuf), String> {
         if found.is_null() {
             return Err(format!("There is no user \"{user}\" on this box."));
         }
-        if entry.pw_uid == 0 {
+        if entry.pw_uid == 0 || entry.pw_gid == 0 {
             return Err("The agent may not run as root. Set `wake.user` to another user.".into());
         }
         let home = std::ffi::CStr::from_ptr(entry.pw_dir);
-        Ok((entry.pw_uid, home.to_string_lossy().into_owned().into()))
+        Ok((
+            entry.pw_uid,
+            entry.pw_gid,
+            home.to_string_lossy().into_owned().into(),
+        ))
     }
 }
 

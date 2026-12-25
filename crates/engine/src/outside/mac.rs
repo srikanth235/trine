@@ -15,7 +15,7 @@ const LOG: &str = "/var/log/trine/wake.log";
 pub(crate) struct System;
 impl Outside for System {
     fn start(&self, user: &str, job: &Job, token: &Path) -> Result<(), String> {
-        let (number, home) = person(user)?;
+        let (number, _, home) = person(user)?;
         let job = serde_json::to_string(job).map_err(|e| e.to_string())?;
         let jobs = Paths::default().run.join("jobs");
         let given = Paths::default().run.join("wake-token");

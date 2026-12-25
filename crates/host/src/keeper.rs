@@ -149,6 +149,14 @@ struct Vm {
     child: Child,
     log: JoinHandle<()>,
 }
+// A concurrent fork can inherit the open file description until exec.
+// Unlock explicitly on every return, including failed startup and shutdown.
+struct Held<'a>(&'a File);
+impl Drop for Held<'_> {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
 fn start(mut command: Command, mut log: Log, tell: &Sender<Event>) -> io::Result<Vm> {
     let (said, says) = io::pipe()?;
     let child = command.stdout(says.try_clone()?).stderr(says).spawn()?;
@@ -185,9 +193,8 @@ pub fn keep(
         .open(&path)
         .map_err(failed(&path))?;
     // Waits for whoever is reading it.
-    if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) } != 0 {
-        return Err(failed(&path)(io::Error::last_os_error()));
-    }
+    file.lock().map_err(failed(&path))?;
+    let _held = Held(&file);
     let say = |what: u8| file.write_all_at(&[what], 0).map_err(failed(&path));
     let add = |text: &str| {
         let _ = Log::open(log(paths, app)).and_then(|mut log| log.add(text.as_bytes()));
@@ -293,6 +300,20 @@ mod tests {
         }
     }
 
+    #[test]
+    fn keeper_releases_its_lock_even_if_a_child_inherited_a_descriptor() {
+        let place = Place::new("lock");
+        let path = note(&place.0, "app");
+        let file = File::create(&path).unwrap();
+        file.lock().unwrap();
+        let inherited = file.try_clone().unwrap();
+        {
+            let _held = Held(&file);
+            assert!(state(&place.0, "app").unwrap().active);
+        }
+        assert!(!state(&place.0, "app").unwrap().active);
+        drop(inherited);
+    }
     #[test]
     fn gives_up_on_what_keeps_ending() {
         let place = Place::new("crash");
