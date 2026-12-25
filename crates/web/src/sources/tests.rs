@@ -62,6 +62,9 @@ fn reload_fails_closed_only_for_the_app_using_a_bad_feed() {
     let db = db.read(dir.path());
     assert_eq!(db.allowed(&g, peer(), 0), Ok(true));
     fs::set_permissions(&file, fs::Permissions::from_mode(0o666)).unwrap();
+    // Exercise a filesystem whose change time didn't advance during chmod.
+    let mut db = db;
+    db.reputation.stamp.as_mut().unwrap().changed = stamp(&fs::metadata(&file).unwrap()).changed;
     assert_eq!(db.read(dir.path()).allowed(&g, peer(), 0), Err(()));
     fs::rename(&file, &next).unwrap();
     symlink(&next, &file).unwrap();

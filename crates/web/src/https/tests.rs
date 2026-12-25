@@ -209,7 +209,7 @@ async fn cached_acme_certificate_is_deployed_without_network_access() {
 #[test]
 fn no_unapproved_name_in_a_local_key_pair_and_no_readable_or_linked_keys() {
     let dir = tempfile::tempdir().unwrap();
-    let folder = dir.path().join("https");
+    let folder = Https::new(&Paths::inside(dir.path()), &config()).folder;
     let _ = provision(&folder);
     let plan = Plan::new(&config(), local(), &["missing".into()]);
     assert!(Tls::prepare(&folder, &plan).is_err());

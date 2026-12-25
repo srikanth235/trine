@@ -99,9 +99,27 @@ fn database(bytes: Vec<u8>) -> Result<Database, &'static str> {
     db.verify().map_err(|_| "unverified MMDB")?;
     Ok(db)
 }
-type Stamp = (u64, i64, i64, u64);
+// Ownership and mode can change within a single filesystem clock tick.
+// Check them on cache hits and again on the opened file before decoding.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Stamp {
+    device: u64,
+    inode: u64,
+    changed: (i64, i64),
+    size: u64,
+    owner: u32,
+    mode: u32,
+}
+
 fn stamp(m: &fs::Metadata) -> Stamp {
-    (m.ino(), m.ctime(), m.ctime_nsec(), m.len())
+    Stamp {
+        device: m.dev(),
+        inode: m.ino(),
+        changed: (m.ctime(), m.ctime_nsec()),
+        size: m.len(),
+        owner: m.uid(),
+        mode: m.mode(),
+    }
 }
 
 struct Dataset<T> {
