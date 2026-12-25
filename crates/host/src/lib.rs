@@ -40,7 +40,7 @@ use std::{
     fs,
     io::{BufRead, BufReader, Read, Write},
     os::unix::{
-        fs::{OpenOptionsExt, symlink},
+        fs::{OpenOptionsExt, PermissionsExt, symlink},
         net::UnixStream,
     },
     path::{Path, PathBuf},
@@ -196,8 +196,10 @@ fn line(stream: &UnixStream) -> Option<String> {
 }
 impl Machines {
     pub fn new(paths: &Paths) -> Result<Self> {
-        if std::env::var_os("TRINE_STANDALONE").is_some_and(|v| !v.is_empty()) {
+        if paths.walkable() {
             fs::create_dir_all(&paths.state).map_err(failed(&paths.state))?;
+            fs::set_permissions(&paths.state, fs::Permissions::from_mode(0o755))
+                .map_err(failed(&paths.state))?;
         } else {
             private(&paths.state)?;
         }

@@ -494,6 +494,25 @@ fn doctor_looks_without_rights_and_without_a_token() {
     }
 }
 #[test]
+fn setup_code_leaves_a_standalone_data_folder_walkable() {
+    let folder = Folder::new();
+    fs::set_permissions(&folder.0, fs::Permissions::from_mode(0o755)).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_trine"))
+        .args(["setup-code"])
+        .env("TRINE_DATA_DIR", &folder.0)
+        .env_remove("TRINE_STANDALONE")
+        .env("TRINE_SOCKET", folder.0.join("engine.sock"))
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let mode = fs::metadata(&folder.0).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o755, "setup-code must not hide the data folder");
+}
+#[test]
 fn the_skill_goes_where_the_agent_looks() {
     let folder = Folder::new();
     let socket = folder.0.join("nobody-listens");

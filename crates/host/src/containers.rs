@@ -31,6 +31,8 @@ const PATIENCE: Duration = Duration::from_secs(60);
 pub struct Plan {
     pub app: String,
     pub memory_mib: u32,
+    #[serde(default)]
+    pub disk_mib: u32,
     pub cpus: u8,
     pub web: Option<u16>,
     pub publish: Vec<u16>,
@@ -138,6 +140,7 @@ pub fn plan(launch: &Launch, volumes: &Volumes, runtime: Runtime) -> Result<Plan
     Ok(Plan {
         app: app.name.clone(),
         memory_mib: app.memory.mib,
+        disk_mib: app.disk.mib,
         cpus: app.cpus,
         web: app.web.as_ref().map(|w| w.port),
         publish,
@@ -391,6 +394,53 @@ fn start_helper(paths: &Paths, plan: &Plan, pid: u32) -> Result<std::process::Ch
         .map_err(|e| format!("The network helper: {e}"))
 }
 
+fn parse_bytes(text: &str) -> Option<u64> {
+    let text = text.trim();
+    let split = text
+        .find(|c: char| c.is_ascii_alphabetic())
+        .unwrap_or(text.len());
+    let (number, unit) = text.split_at(split);
+    let value: f64 = number.trim().parse().ok()?;
+    let mul = match unit.trim().to_ascii_lowercase().as_str() {
+        "" | "b" => 1.0,
+        "k" | "kb" | "kib" => 1024.0,
+        "m" | "mb" | "mib" => 1024.0 * 1024.0,
+        "g" | "gb" | "gib" => 1024.0 * 1024.0 * 1024.0,
+        _ => return None,
+    };
+    Some((value * mul) as u64)
+}
+fn memory_used_kib(runtime: Runtime, plan: &Plan) -> u64 {
+    let mut used = 0;
+    for service in &plan.services {
+        let name = container(&plan.app, &service.name);
+        if let Ok((_, out, _)) = run_any(
+            bin(runtime),
+            &["stats", "--no-stream", "--format", "{{.MemUsage}}", &name],
+        ) {
+            let used_part = out.split('/').next().unwrap_or("").trim();
+            if let Some(bytes) = parse_bytes(used_part) {
+                used += bytes / 1024;
+            }
+        }
+    }
+    used
+}
+fn dir_bytes(path: &Path) -> u64 {
+    let mut total = 0;
+    let Ok(entries) = fs::read_dir(path) else {
+        return 0;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            total += dir_bytes(&path);
+        } else if let Ok(meta) = entry.metadata() {
+            total += meta.len();
+        }
+    }
+    total
+}
 fn vitals_of(plan: &Plan) -> Vitals {
     let runtime = runtime_of(plan);
     let services = plan
@@ -408,12 +458,22 @@ fn vitals_of(plan: &Plan) -> Vitals {
             }
         })
         .collect();
+    let memory_total_kib = u64::from(plan.memory_mib) * 1024;
+    let used_kib = memory_used_kib(runtime, plan).min(memory_total_kib);
+    let disk_total_mib = u64::from(plan.disk_mib);
+    let used_mib = dir_bytes(
+        &Paths::default()
+            .state
+            .join("apps")
+            .join(&plan.app)
+            .join("data"),
+    ) >> 20;
     Vitals {
         services,
-        memory_total_kib: u64::from(plan.memory_mib) * 1024,
-        memory_available_kib: 0,
-        disk_total_mib: 0,
-        disk_free_mib: 0,
+        memory_total_kib,
+        memory_available_kib: memory_total_kib.saturating_sub(used_kib),
+        disk_total_mib,
+        disk_free_mib: disk_total_mib.saturating_sub(used_mib),
     }
 }
 
@@ -582,5 +642,14 @@ mod tests {
             image_source("docker.io/library/nginx:1.27"),
             "docker.io/library/nginx"
         );
+    }
+    #[test]
+    fn memory_usage_from_podman_is_read() {
+        assert_eq!(
+            parse_bytes("12.5MiB"),
+            Some((12.5 * 1024.0 * 1024.0) as u64)
+        );
+        assert_eq!(parse_bytes("256MB"), Some(256 * 1024 * 1024));
+        assert_eq!(parse_bytes("1024"), Some(1024));
     }
 }

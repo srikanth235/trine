@@ -124,13 +124,9 @@ impl Store {
     pub fn open(paths: &Paths) -> Result<Self> {
         let state = &paths.state;
         let at = |e| format!("{}: {e}", state.display());
-        // A standalone daemon keeps the config in this folder, so the web user must walk it.
-        // The database itself stays 0600. Tests and systemd installs keep the folder private.
-        let mode = if std::env::var_os("TRINE_STANDALONE").is_some_and(|v| !v.is_empty()) {
-            0o755
-        } else {
-            0o700
-        };
+        // When sockets or the config live in this folder, other users must walk it.
+        // The database itself stays 0600. A systemd install keeps the folder private.
+        let mode = if paths.walkable() { 0o755 } else { 0o700 };
         DirBuilder::new()
             .recursive(true)
             .mode(mode)
@@ -901,5 +897,35 @@ impl Store {
         self.run("delete from secret where app = ?1", [name])?;
         self.run("delete from app where name = ?1", [name])
             .map(drop)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+    use trine_core::paths::Paths;
+
+    fn mode(path: &std::path::Path) -> u32 {
+        fs::metadata(path).unwrap().permissions().mode() & 0o777
+    }
+
+    #[test]
+    fn setup_keeps_a_standalone_data_folder_walkable() {
+        let dir = std::env::temp_dir().join(format!("trine-walk-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let paths = Paths {
+            state: dir.clone(),
+            run: dir.join("run"),
+            config: dir.join("config.toml"),
+            apps: dir.join("apps"),
+            pages: dir.join("web"),
+            programs: dir.join("lib"),
+        };
+        Store::open(&paths).unwrap();
+        assert_eq!(mode(&dir), 0o755);
+        assert_eq!(mode(&dir.join("trine.db")), 0o600);
+        fs::remove_dir_all(dir).unwrap();
     }
 }

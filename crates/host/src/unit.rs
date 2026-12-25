@@ -84,9 +84,14 @@ fn keeper_start(app: &str) -> Result {
             Ok(())
         });
     }
-    command
+    let child = command
         .spawn()
         .map_err(|e| format!("The app's keeper: {e}"))?;
+    // The engine stays the parent after setsid. Reap the keeper when it ends, or it stays a zombie.
+    thread::spawn(move || {
+        let mut child = child;
+        let _ = child.wait();
+    });
     let until = Instant::now() + Duration::from_secs(30);
     while Instant::now() < until {
         let state = keeper::state(&paths, app)?;
@@ -134,4 +139,31 @@ fn keeper_stop(app: &str) -> Result {
     keeper::clear(&paths, app);
     let _ = fs::remove_file(pid_file);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{
+        fs,
+        process::Command,
+        thread,
+        time::{Duration, Instant},
+    };
+
+    #[test]
+    fn a_finished_child_is_reaped() {
+        let mut child = Command::new("true").spawn().unwrap();
+        let pid = child.id();
+        thread::spawn(move || {
+            let _ = child.wait();
+        });
+        let until = Instant::now() + Duration::from_secs(2);
+        while Instant::now() < until {
+            if !fs::exists(format!("/proc/{pid}")).unwrap_or(false) {
+                return;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        panic!("process {pid} stayed as a zombie");
+    }
 }
