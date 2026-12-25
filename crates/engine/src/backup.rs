@@ -29,7 +29,9 @@ const CHECK_EVERY: i64 = 7 * 86400;
 /// After a run that didn't work, another is tried this much later.
 const AGAIN: i64 = 4 * 3600;
 
-const LEDGER: &str = "backup";
+pub(crate) const LEDGER: &str = "backup";
+/// Leave time to check the apps before the first automatic backup stops them.
+pub(crate) const CATCH_UP_GRACE: i64 = 300;
 pub(crate) const PASSWORD: &str = "backup_password";
 const SAVED: &str = "backup_password_saved";
 

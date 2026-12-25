@@ -68,5 +68,6 @@ recovery material separately. Test retrieving them from a spare device.
    access and possible restart. Check the record again after reconnecting. A revision
    change requires a fresh check.
 7. Verify sign-in, backup storage and alerts again. Normal repository backups and Trine's
-   additional HTTPS listener are blocked while any app is staged. Take a fresh backup
-   before retiring the old copy. Revoke lost devices and rotate exposed secrets.
+   additional HTTPS listener are blocked while any app is staged. After the last app
+   reconnects, the automatic backup waits at least five minutes so you can verify the apps.
+   You can start a manual backup immediately. Take a fresh backup before retiring the old copy. Revoke lost devices and rotate exposed secrets.

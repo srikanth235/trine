@@ -528,6 +528,19 @@ fn isolated_replacement_releases_only_verified_installations_and_preserves_remov
     assert_eq!(live["notes"].file, file);
     assert_eq!(new.visit("notes"), 3);
     assert!(new.engine.check_recovery(&Action::Backup).is_ok());
+    let due = new.engine.ledger().unwrap().next;
+    assert!(due >= crate::now() + crate::backup::CATCH_UP_GRACE - 5);
+    assert!(
+        new.engine
+            .propose(
+                trine_core::api::Actor::Trine,
+                &Action::Backup,
+                "A stale timer tick.",
+                &Default::default()
+            )
+            .is_err()
+    );
+    new.backed_up();
 }
 
 #[test]

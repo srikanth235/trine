@@ -180,6 +180,7 @@ impl Engine {
             revision,
         };
         plan.preview.effects.push(format!("Release isolated recovery for {app} revision {revision} and restore the saved network {}. Disconnect the old server and check for duplicate external jobs first.",json!(manifest.network)));
+        plan.preview.effects.push("After the final reconnection, the next automatic backup can briefly pause each app. It will wait at least five minutes.".into());
         plan.preview.undoable = false;
         if matches!(by, Actor::Agent { .. }) {
             plan.preview.needs_approval.push(

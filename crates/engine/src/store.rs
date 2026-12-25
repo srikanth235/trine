@@ -765,6 +765,18 @@ impl Store {
                             [format!("isolated:{}", app.born)],
                         )
                         .map_err(fail)?;
+                        // Publish the new due time with the last release. Keep any
+                        // later nightly run and leave manual backups available.
+                        let earliest = change.finished.unwrap_or_else(crate::now)
+                            + crate::backup::CATCH_UP_GRACE;
+                        tx.execute(
+                            "update setting set value=json_set(value, '$.next',
+                                max(json_extract(value, '$.next'), ?1))
+                             where name=?2 and not exists
+                               (select 1 from setting where name glob 'isolated:*')",
+                            params![earliest, crate::backup::LEDGER],
+                        )
+                        .map_err(fail)?;
                     }
                 }
                 Action::Recurring { .. } => {

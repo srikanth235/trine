@@ -70,7 +70,7 @@ impl Default for Timing {
             watch: Duration::from_secs(5),
             retry: Duration::from_secs(10),
             retry_most: Duration::from_secs(900),
-            catch_up: Duration::from_secs(300),
+            catch_up: Duration::from_secs(crate::backup::CATCH_UP_GRACE as u64),
             lock_wait: Duration::from_secs(1800),
             patience: Duration::from_secs(180),
             settled: Duration::from_secs(300),
@@ -755,6 +755,10 @@ impl Engine {
                 Code::Invalid,
                 "Backups aren't set up. The owner adds `[backup]` with `to` to /etc/trine/config.toml.",
             );
+        }
+        // A reconnect can finish between the timer's check and admission.
+        if *by == Actor::Trine && self.ledger().map_err(internal)?.next > now() {
+            return fail(Code::Busy, "Automatic backup is not due yet.");
         }
         let recent = self.store.count_agent_backups(now() - 3600);
         if matches!(by, Actor::Agent { .. }) && recent.map_err(internal)? > 0 {
