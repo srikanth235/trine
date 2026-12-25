@@ -70,7 +70,11 @@ impl Home {
             return Ok(Self::Paired(key));
         }
         let paths = Paths::default();
-        if paths.programs.join("trine-runner").exists() {
+        if paths.programs.join("trine-runner").exists()
+            || paths.engine().exists()
+            || paths.state.join("trine.db").exists()
+            || paths.pid().exists()
+        {
             return Ok(Self::Here(paths.engine()));
         }
         let Some(file) = key_file() else {

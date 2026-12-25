@@ -1,166 +1,137 @@
-//! An app's systemd unit and its journal.
-use crate::{State, disks::failed, log_line, registry::digest, run::run};
-use serde_json::Value;
-use std::{fs, path::PathBuf};
-use trine_core::{api::LogLine, host::Result};
+//! Keeps an app running: with systemd when it is PID 1, otherwise with a keeper of our own.
+use crate::{State, isolation, keeper};
+use trine_core::{api::LogLine, host::Result, paths};
 
-fn name(app: &str) -> String {
-    format!("trine-app@{app}.service")
+#[cfg(target_os = "linux")]
+#[path = "systemd.rs"]
+mod systemd;
+
+fn standalone() -> bool {
+    !paths::systemd() || !matches!(isolation::choose(), Ok(isolation::Isolation::Kvm))
 }
-fn read(said: &str) -> State {
-    let value = |key: &str| {
-        let mut pairs = said.lines().filter_map(|l| l.split_once('='));
-        pairs.find(|(k, _)| *k == key).map_or("", |(_, v)| v)
-    };
-    let (state, sub) = (value("ActiveState"), value("SubState"));
-    State {
-        up: state == "active",
-        active: !matches!(state, "inactive" | "failed"),
-        waits: sub.starts_with("auto-restart"),
-        crashed: state == "failed",
-    }
-}
+
 pub fn state(app: &str) -> Result<State> {
-    run(
-        "systemctl",
-        &["show", "--property=ActiveState,SubState", &name(app)],
-    )
-    .map(|said| read(&said))
-}
-/// systemd would give all instances of a unit the same throwaway user, so each needs a name of its
-/// own. User names have at most 31 letters, one less than apps, so long ones are cut. App names
-/// can't have an underscore, so a cut name is never another app's.
-fn user(app: &str) -> String {
-    if app.len() <= 27 {
-        return format!("app-{app}");
+    if standalone() {
+        keeper::state(&paths::Paths::default(), app)
+    } else {
+        systemd::state(app)
     }
-    let hash = digest(app.as_bytes());
-    let hash = hash.trim_start_matches("sha256:");
-    format!("app-{}_{}", &app[..18], &hash[..8])
 }
 pub fn start(app: &str, memory_mib: u32) -> Result {
-    let unit = name(app);
-    // What differs between apps is added to the unit file they share.
-    let folder = PathBuf::from(format!("/run/systemd/system/{unit}.d"));
-    let file = folder.join("app.conf");
-    let user = user(app);
-    let text = format!("[Service]\nUser={user}\nMemoryMax={memory_mib}M\n");
-    fs::create_dir_all(&folder)
-        .and_then(|_| fs::write(&file, text))
-        .map_err(failed(&file))?;
-    run("systemctl", &["daemon-reload"])?;
-    // It may have used up its restarts. That is over once someone starts it.
-    let _ = run("systemctl", &["reset-failed", &unit]);
-    run("systemctl", &["start", &unit]).map(drop)
+    if standalone() {
+        keeper_start(app)
+    } else {
+        systemd::start(app, memory_mib)
+    }
 }
-/// The unit asks the guest first. Also calls off a restart that systemd has planned.
 pub fn stop(app: &str) -> Result {
-    let unit = name(app);
-    run("systemctl", &["stop", &unit])?;
-    let _ = run("systemctl", &["reset-failed", &unit]);
-    Ok(())
+    if standalone() {
+        keeper_stop(app)
+    } else {
+        systemd::stop(app)
+    }
 }
 pub fn logs(app: &str, lines: u32) -> Result<Vec<LogLine>> {
-    // journald itself writes which unit a line is from.
-    let unit = format!("_SYSTEMD_UNIT={}", name(app));
-    let lines = format!("--lines={lines}");
-    let said = run(
-        "journalctl",
-        &[
-            "--output=json",
-            "--all",
-            "--quiet",
-            "--no-pager",
-            &lines,
-            &unit,
-        ],
-    )?;
-    Ok(said.lines().filter_map(entry).collect())
+    if standalone() {
+        keeper::logs(&paths::Paths::default(), app, lines)
+    } else {
+        systemd::logs(app, lines)
+    }
 }
-fn entry(line: &str) -> Option<LogLine> {
-    let entry: Value = serde_json::from_str(line).ok()?;
-    let at: i64 = entry["__REALTIME_TIMESTAMP"].as_str()?.parse().ok()?;
-    let text = match &entry["MESSAGE"] {
-        Value::String(text) => text.clone(),
-        // Text that isn't UTF-8 comes as numbers.
-        Value::Array(bytes) => {
-            let bytes: Vec<u8> = bytes
-                .iter()
-                .filter_map(|b| b.as_u64().map(|b| b as u8))
-                .collect();
-            String::from_utf8_lossy(&bytes).into_owned()
-        }
-        _ => return None,
+pub fn forget(app: &str) {
+    if standalone() {
+        keeper::forget(&paths::Paths::default(), app);
+    } else {
+        systemd::forget(app);
+    }
+}
+
+fn keeper_start(app: &str) -> Result {
+    use crate::disks::{failed, private};
+    use std::{
+        fs,
+        os::unix::process::CommandExt,
+        process::{Command, Stdio},
+        thread,
+        time::{Duration, Instant},
     };
-    Some(log_line(at / 1_000_000, text))
+    let paths = paths::Paths::default();
+    for dir in ["kept", "jobs"] {
+        private(&paths.run.join(dir))?;
+    }
+    private(&paths.state.join("logs"))?;
+    keeper_stop(app)?;
+    let program = std::env::current_exe().map_err(|e| format!("Trine's own program: {e}"))?;
+    let log = paths.state.join("logs").join("apps.log");
+    let out = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&log)
+        .map_err(failed(&log))?;
+    let err = out.try_clone().map_err(failed(&log))?;
+    let mut command = Command::new(program);
+    command
+        .args(["keep", app])
+        .stdin(Stdio::null())
+        .stdout(out)
+        .stderr(err)
+        .env("TRINE_DATA_DIR", &paths.state)
+        .env("TRINE_RUN_DIR", &paths.run);
+    // A new session, so that an engine that ends leaves the app running.
+    unsafe {
+        command.pre_exec(|| {
+            libc::setsid();
+            Ok(())
+        });
+    }
+    command
+        .spawn()
+        .map_err(|e| format!("The app's keeper: {e}"))?;
+    let until = Instant::now() + Duration::from_secs(30);
+    while Instant::now() < until {
+        let state = keeper::state(&paths, app)?;
+        if state.up || state.crashed {
+            return if state.up {
+                Ok(())
+            } else {
+                Err(format!(
+                    "{app} doesn't start. {} may say why.",
+                    paths.state.join("logs").join(app).display()
+                ))
+            };
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    let _ = keeper_stop(app);
+    Err(format!("{app} doesn't start."))
 }
-/// Nothing is left of an app that was erased. The journal clears itself.
-pub fn forget(_app: &str) {}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn what_systemd_says() {
-        let state = |up, active, waits, crashed| State {
-            up,
-            active,
-            waits,
-            crashed,
-        };
-        for (said, means) in [
-            (
-                "ActiveState=active\nSubState=running\n",
-                state(true, true, false, false),
-            ),
-            (
-                "ActiveState=activating\nSubState=auto-restart\n",
-                state(false, true, true, false),
-            ),
-            (
-                "ActiveState=activating\nSubState=start\n",
-                state(false, true, false, false),
-            ),
-            (
-                "ActiveState=deactivating\nSubState=stop\n",
-                state(false, true, false, false),
-            ),
-            (
-                "ActiveState=failed\nSubState=failed\n",
-                state(false, false, false, true),
-            ),
-            (
-                "ActiveState=inactive\nSubState=dead\n",
-                state(false, false, false, false),
-            ),
-        ] {
-            assert_eq!(read(said), means, "{said}");
+fn keeper_stop(app: &str) -> Result {
+    use std::{
+        fs, thread,
+        time::{Duration, Instant},
+    };
+    let paths = paths::Paths::default();
+    let pid_file = paths.run.join("jobs").join(app);
+    if let Ok(text) = fs::read_to_string(&pid_file)
+        && let Ok(pid) = text.trim().parse::<i32>()
+    {
+        unsafe { libc::kill(pid, libc::SIGTERM) };
+    }
+    let until = Instant::now() + Duration::from_secs(120);
+    while Instant::now() < until {
+        if !keeper::state(&paths, app)?.active {
+            keeper::clear(&paths, app);
+            let _ = fs::remove_file(&pid_file);
+            return Ok(());
         }
+        thread::sleep(Duration::from_millis(20));
     }
-    #[test]
-    fn every_app_has_its_own_user() {
-        assert_eq!(user("web"), "app-web");
-        let long = "a-very-long-name-for-an-app-one";
-        let other = "a-very-long-name-for-an-app-two";
-        assert_ne!(user(long), user(other));
-        assert!(user(long).len() <= 31 && user(long).contains('_'));
+    if let Ok(text) = fs::read_to_string(&pid_file)
+        && let Ok(pid) = text.trim().parse::<i32>()
+    {
+        unsafe { libc::kill(pid, libc::SIGKILL) };
     }
-    #[test]
-    fn journal_lines() {
-        let line = |message: &str| {
-            entry(&format!(
-                r#"{{"__REALTIME_TIMESTAMP":"1700000000123456","MESSAGE":{message}}}"#
-            ))
-        };
-        let db = line(r#""[db] ready [app] x""#).unwrap();
-        assert_eq!((db.at, db.service.as_deref()), (1_700_000_000, Some("db")));
-        assert_eq!(db.text, "ready [app] x");
-        for own in [r#""trine: started""#, r#""[    0.1] kernel""#, r#""[db]x""#] {
-            assert_eq!(line(own).unwrap().service, None, "{own}");
-        }
-        assert_eq!(line("[91,97,93,32,255]").unwrap().text, "\u{fffd}");
-        assert!(line("null").is_none());
-        assert!(entry("not json").is_none());
-    }
+    keeper::clear(&paths, app);
+    let _ = fs::remove_file(pid_file);
+    Ok(())
 }

@@ -1,9 +1,6 @@
 //! What only a Linux box can have wrong.
 use super::{Check, bad, good, said, service, version, warn};
-use std::{
-    fs,
-    path::{Path, PathBuf},
-};
+use std::{fs, path::PathBuf};
 use trine_core::paths::Paths;
 
 pub const RESTART: &str = "sudo systemctl restart trine-engine trine-web trine-door";
@@ -30,10 +27,10 @@ fn read(path: &str) -> String {
     fs::read_to_string(path).unwrap_or_default()
 }
 fn system() -> Check {
-    if !Path::new("/run/systemd/system").is_dir() {
-        return bad(
+    if !trine_core::paths::systemd() {
+        return good(
             "system",
-            "systemd isn't running this box. Trine needs it, so a container or WSL without systemd won't do.",
+            format!("{PROCESSOR} without systemd. Trine runs with `trine serve`."),
         );
     }
     let said = said("systemctl", &["--version"]).unwrap_or_default();
@@ -70,19 +67,29 @@ fn no_kvm(cpuinfo: &str) -> &'static str {
     }
 }
 fn kvm() -> Check {
-    match trine_host::kvm_permissions() {
-        Ok(true) => good(
-            "kvm",
-            "App runners have read and write permissions on /dev/kvm.",
+    match trine_host::isolation() {
+        Ok(trine_host::IsolationKind::Container(runtime)) => good(
+            "isolation",
+            format!(
+                "Apps run as {} containers, because this box has no /dev/kvm. They share the host kernel.",
+                runtime.program()
+            ),
         ),
-        Ok(false) => bad(
-            "kvm",
-            "Check that the kvm group exists and /dev/kvm belongs to it with mode 660. Run `sudo udevadm trigger /dev/kvm`, or restart the box.",
-        ),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            bad("kvm", no_kvm(&read("/proc/cpuinfo")))
-        }
-        Err(e) => bad("kvm", format!("Could not check KVM permissions. {e}")),
+        Ok(trine_host::IsolationKind::Kvm) => match trine_host::kvm_permissions() {
+            Ok(true) => good(
+                "kvm",
+                "App runners have read and write permissions on /dev/kvm.",
+            ),
+            Ok(false) => bad(
+                "kvm",
+                "Check that the kvm group exists and /dev/kvm belongs to it with mode 660. Run `sudo udevadm trigger /dev/kvm`, or restart the box.",
+            ),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                bad("kvm", no_kvm(&read("/proc/cpuinfo")))
+            }
+            Err(e) => bad("kvm", format!("Could not check KVM permissions. {e}")),
+        },
+        Err(e) => bad("isolation", e),
     }
 }
 fn kernel(release: &str) -> Check {
@@ -118,6 +125,23 @@ fn find(tool: &str) -> Option<PathBuf> {
         .find(|file| file.is_file())
 }
 fn tools() -> Check {
+    if matches!(
+        trine_host::isolation(),
+        Ok(trine_host::IsolationKind::Container(_))
+    ) {
+        let runtime = match trine_host::isolation() {
+            Ok(trine_host::IsolationKind::Container(runtime)) => runtime.program(),
+            _ => "podman",
+        };
+        return if find(runtime).is_some() && find("nsenter").is_some() {
+            good("tools", format!("{runtime} and nsenter are installed."))
+        } else {
+            bad(
+                "tools",
+                format!("Missing {runtime} or nsenter. Install Podman and util-linux."),
+            )
+        };
+    }
     let needed = [
         ("mksquashfs", "squashfs-tools"),
         ("mkfs.ext4", "e2fsprogs"),
@@ -143,6 +167,23 @@ fn tools() -> Check {
 }
 
 pub fn services() -> Vec<Check> {
+    if !trine_core::paths::systemd() {
+        let paths = Paths::default();
+        let running = paths.pid().is_file()
+            && fs::read_to_string(paths.pid())
+                .ok()
+                .and_then(|t| t.trim().parse::<i32>().ok())
+                .is_some_and(|pid| unsafe { libc::kill(pid, 0) } == 0);
+        return ["engine", "web", "proxy", "door"]
+            .into_iter()
+            .map(|part| {
+                service(
+                    part,
+                    running && (part != "engine" || paths.engine().exists()),
+                )
+            })
+            .collect();
+    }
     let look = |part| {
         let state = said("systemctl", &["is-active", &format!("trine-{part}")]);
         service(part, state.as_deref() == Some("active"))

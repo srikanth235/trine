@@ -71,13 +71,7 @@ fn test_the_runner_group_instead_of_the_engine_user() {
 
 /// Whether apps can run here at all.
 pub fn can_run() -> Result {
-    if Path::new("/dev/kvm").exists() {
-        return Ok(());
-    }
-    Err(
-        "This box can't run apps, because /dev/kvm is missing. `trine doctor` says what to do."
-            .into(),
-    )
+    crate::isolation_ready()
 }
 /// Copies a file. Where the filesystem can, both share what is the same in them.
 pub fn copy(from: &Path, to: &Path) -> Result {

@@ -14,7 +14,8 @@ Trine has no chat and no agent of its own.
    can't, or what widens what an app can reach, the owner approves: where the agent's app asks them,
    or in the dashboard. All that the dashboard does can be asked for in the chat, except typing a secret.
 3. **Apps don't trust each other, and the box doesn't trust apps.** Each app is a microVM without a
-   network card. It reaches only what its file lists.
+   network card, or a container with no network of its own when the box can't make virtual machines.
+   It reaches only what its file lists.
 4. **Restarts and backups never need an AI.** Neither does undoing a change that didn't work. An
    agent is woken only for what those can't cure.
 5. **One file describes an app.** `app.toml` is all there is to installing one, and an agent can
@@ -332,7 +333,8 @@ writes more than about 15 of them a second for long, so that it can't push out w
 The guest is the same everywhere: `kernel/config`, and a few options for each processor in
 `kernel/config-x86_64` and `kernel/config-aarch64`. Images are those for the box's own processor.
 
-**Linux on x86-64**, with `/dev/kvm`.
+**Linux on x86-64**, with `/dev/kvm`. Without `/dev/kvm`, apps run as containers instead. See
+[containers](containers.md). Without systemd, `trine serve` starts the parts that systemd would.
 
 **Linux on 64-bit ARM**, which means a Raspberry Pi 4 or newer. Its own 64-bit system can run virtual
 machines as it is. Two things are different there. The 32-bit system runs on a 64-bit kernel, so the
