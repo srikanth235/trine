@@ -70,7 +70,9 @@ def change(action, *, backup_password=None, expected="done", owner=False, **args
         if backup_password is not None:
             key, = x["preview"]["asks"]
             answers[key] = backup_password
-        x = api("approve", id=x["id"], secrets=answers)
+        review = x["preview"]["review"]
+        x = api("approve", id=x["id"], secrets=answers, digest=review["digest"],
+                confirm_text=review["confirm_text"])
     deadline = time.monotonic() + 360
     while x["state"] == "running" and time.monotonic() < deadline:
         time.sleep(1)

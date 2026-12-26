@@ -137,7 +137,7 @@ fn no_client_can_confirm_wider_network_access_or_read_credentials() {
 fn an_owner_in_the_dashboard_sees_what_an_agent_asked_for() {
     let home = set_up();
     let asked = waiting(&home, show("notes", "session"));
-    let approved = change(home.owner(super::approve(asked.id, &[])));
+    let approved = change(home.owner(super::approve(&asked, &[])));
     assert_eq!(
         approved.told.unwrap().text,
         home.told(show("notes", "session"))

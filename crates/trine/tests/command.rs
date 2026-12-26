@@ -11,7 +11,7 @@ fn change(state: &str) -> Value {
         "action": {"do": "restart", "app": "notes"}, "reason": "It hangs",
         "preview": {"effects": ["Restarts notes."], "needs_approval": [], "undoable": false, "asks": {}},
         "before": null, "state": state, "steps": [{"at": 100, "text": "Stopped"}],
-        "created": 90, "finished": null, "undoes": null, "undone_by": null, "can_undo": false, "allows": null,
+        "created": 90, "finished": null, "undoes": null, "undone_by": null, "can_undo": false, "allows": null, "children": [],
     })
 }
 fn engine(answer: impl Fn(Value) -> Value + Send + 'static) -> (Folder, PathBuf) {
@@ -365,11 +365,16 @@ fn only_an_agent_that_asks_its_user_can_approve() {
             "propose" => {
                 let mut waiting = change("waiting");
                 waiting["allows"] = "Trine change 7: stop x.".into();
+                waiting["preview"]["review"] = json!({
+                    "risk_tier":"t1", "digest":"abc", "reasons":["Stop the app."],
+                    "private":false, "requires_totp":false
+                });
                 waiting
             }
             "approve" => {
                 assert_eq!(request["id"], 7);
                 assert_eq!(request["allows"], "Trine change 7: stop x.");
+                assert_eq!(request["digest"], "abc");
                 let mut done = change("done");
                 done["told"] = json!({"text": "hunter2"});
                 done
@@ -396,10 +401,11 @@ fn only_an_agent_that_asks_its_user_can_approve() {
     assert_eq!(approve["annotations"]["destructiveHint"], true);
     let allows = "Trine change 7: stop x.";
     // Some models send numbers as text.
-    let (error, text, data) = mcp.call("approve", json!({"id": "7", "allows": allows}));
+    let args = json!({"id": "7", "allows": allows, "digest": "abc"});
+    let (error, text, data) = mcp.call("approve", args);
     assert!(!error && data["state"] == "done");
-    let owner = text.split_once("For the owner alone").unwrap().1;
-    assert!(owner.contains("\n\nhunter2\n"), "{text}");
+    assert!(!text.contains("hunter2"));
+    assert!(!data.to_string().contains("hunter2"));
     let (_, text, _) = mcp.call("guide", json!({"topic": "overview"}));
     assert!(text.contains(include_str!("../../../skill/trine/SKILL.md")));
     let (_, text, _) = mcp.call("guide", json!({"topic": "app_files"}));
@@ -427,6 +433,7 @@ fn connecting_agents_asks_once_and_uses_their_own_commands() {
         match ask["request"]["op"].as_str().unwrap() {
             "status" if !*known => json!({"reply": "error", "code": "sign_in", "message": "Who?"}),
             "sign_in" => json!({"reply": "token", "token": "owner"}),
+            "owner_factor" => json!({"reply":"report","data":{"enabled":false}}),
             "let_in" => {
                 assert_eq!(ask["token"], "owner");
                 *known = true;
@@ -520,6 +527,7 @@ fn connecting_without_a_known_agent_still_lets_this_user_in() {
         match ask["request"]["op"].as_str().unwrap() {
             "status" if !*known => json!({"reply": "error", "code": "sign_in", "message": "Who?"}),
             "sign_in" => json!({"reply": "token", "token": "owner"}),
+            "owner_factor" => json!({"reply":"report","data":{"enabled":false}}),
             "let_in" => {
                 assert_eq!(ask["token"], "owner");
                 *known = true;

@@ -64,8 +64,21 @@ impl Tool {
             if field.get("description").is_some() {
                 clear.insert("description".into(), text(&field["description"]).into());
             }
-            if kind == "array" {
-                clear.insert("items".into(), json!({"type":"object"}));
+            if kind == "array" && name == "actions" {
+                clear.insert("minItems".into(), 1.into());
+                clear.insert("maxItems".into(), 8.into());
+                let step = json!({
+                    "type":"object",
+                    "properties":{
+                        "do":{"type":"string","enum":["apply","start","stop","restart","remove","undo"]},
+                        "app":{"type":"string"},
+                        "file":{"type":"string"},
+                        "id":{"type":"integer"}
+                    },
+                    "required":["do"],
+                    "additionalProperties":false
+                });
+                clear.insert("items".into(), step);
             }
             if let Some(default) = field.get("default") {
                 clear.insert("default".into(), default.clone());
@@ -126,6 +139,7 @@ impl Tool {
                 let kind = match kind {
                     "integer" => "a whole number",
                     "boolean" => "true or false",
+                    "array" => "an array of app changes",
                     _ => "text",
                 };
                 return Err(invalid(format!("`{name}` must be {kind}.")));

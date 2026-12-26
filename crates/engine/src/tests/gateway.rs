@@ -101,7 +101,7 @@ fn replacing_a_section_preserves_the_others_and_stale_approvals_are_refused() {
     ));
     assert_eq!(update.state, State::Done);
     assert_eq!(
-        error(home.owner(approve(pending.id, &[]))).0,
+        error(home.owner(approve(&pending, &[]))).0,
         Code::Conflict
     );
     let data = report(&home);

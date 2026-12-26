@@ -360,6 +360,6 @@ fn a_cloud_key_never_erases_and_never_shows_a_secret() {
     };
     let asked = ask(key, erase);
     assert_eq!((asked.state, &asked.allows), (State::Waiting, &None));
-    home.follow(home.owner(approve(asked.id, &[])));
+    home.follow(home.owner(approve(&asked, &[])));
     assert_eq!(place_of("claude@phone"), Some("phone"));
 }

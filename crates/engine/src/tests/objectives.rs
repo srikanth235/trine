@@ -75,7 +75,7 @@ fn the_owner_decides_privately_and_stale_approvals_cannot_restore_an_old_rule() 
     );
     let old = h.agent_does(objective("configured", Some(waiting.id)));
     let clear = h.owner_does(objective("clear", Some(waiting.id)));
-    assert_eq!(error(h.owner(approve(old.id, &[]))).0, Code::Conflict);
+    assert_eq!(error(h.owner(approve(&old, &[]))).0, Code::Conflict);
     let report = observed(&h);
     assert_eq!(report["version"], clear.id);
     assert_eq!(report["state"], "unset");

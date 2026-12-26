@@ -234,7 +234,7 @@ fn answer(id: Value, message: &Value) -> Value {
         "ping" => json!({}),
         "tools/list" => {
             let mut list = json!({});
-            list["tools"] = tools().map(described).collect();
+            list["tools"] = tools(params).map(described).collect();
             list
         }
         "skills/list" => json!({"skills": [*skill::ENTRY]}),
@@ -252,7 +252,7 @@ fn answer(id: Value, message: &Value) -> Value {
         }
         "tools/call" => {
             let name = params["name"].as_str().unwrap_or_default();
-            let Some(tool) = tools().find(|tool| tool.name == name) else {
+            let Some(tool) = tools(params).find(|tool| tool.name == name) else {
                 return error(id, -32602, &format!("Unknown tool: {name}"));
             };
             let given = match params.get("arguments") {
@@ -302,7 +302,7 @@ fn answer(id: Value, message: &Value) -> Value {
         _ => return error(id, -32601, &format!("Unknown method: {method}")),
     };
     // All but the answers of tools stay the same for as long as this program is installed.
-    if method != "tools/call" && method != "initialize" && method != "ping" {
+    if !matches!(method, "tools/call" | "tools/list" | "initialize" | "ping") {
         result["ttlMs"] = 3_600_000.into();
         result["cacheScope"] = "public".into();
     }
@@ -409,11 +409,12 @@ fn preview_tool() -> Tool {
         is_action: false,
     }
 }
-fn tools() -> impl Iterator<Item = &'static Tool> {
+fn tools(params: &Value) -> impl Iterator<Item = &'static Tool> {
+    let forms = elicitation::forms(params);
     let (asks, away) = (ASKS.load(Relaxed), AWAY.load(Relaxed));
     let all = TOOLS.iter().chain(MORE.iter());
     all.filter(move |tool| match tool.name.as_str() {
-        "approve" => asks && !elicitation::native(),
+        "approve" => asks && !forms,
         "join" => away,
         _ => true,
     })

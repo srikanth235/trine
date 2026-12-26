@@ -180,6 +180,7 @@ pub enum Request {
         confirm_text: Option<String>,
         /// Fingerprint returned by the current review.
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[schemars(extend("agents" = "must"))]
         digest: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[schemars(extend("private" = "private owner confirmation only"))]
@@ -270,7 +271,7 @@ fn few() -> u32 {
 /// described by its comment, and takes a `why` too. None holds a secret: those are in `secrets` of
 /// [`Request`].
 #[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq)]
-#[serde(tag = "do", rename_all = "snake_case")]
+#[serde(tag = "do", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Action {
     /// Set one installation's standing objectives. Preview and get private approval. Read objectives and guide operations first.
     #[schemars(extend("destructive"=true))]
@@ -462,7 +463,10 @@ pub enum Action {
     RestoreDrill { app: String, copy: String },
     /// One ordered review of up to eight app changes. Preview the plan first. Do not nest plans.
     #[schemars(extend("destructive" = true))]
-    Plan { actions: Vec<Action> },
+    Plan {
+        /// Ordered steps, one per app. Use do=apply with file, do=undo with id, or do=start, stop, restart or remove with app.
+        actions: Vec<Action>,
+    },
     /// Install or change an app from a complete app.toml, including unlisted projects. To grow a quota, increase disk in the current file. Preview first. Trine rolls back an unhealthy change.
     Apply {
         /// The whole text of an app.toml. What it leaves out is taken away

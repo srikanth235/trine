@@ -59,6 +59,11 @@ pub(super) fn native() -> bool {
     CAPS.load(Relaxed) & FORM != 0
 }
 
+pub(super) fn forms(params: &Value) -> bool {
+    let capabilities = &params["_meta"]["io.modelcontextprotocol/clientCapabilities"];
+    native() || caps(capabilities) & FORM != 0
+}
+
 fn ticket() -> Option<String> {
     let mut bytes = [0u8; 24];
     getrandom::fill(&mut bytes).ok()?;

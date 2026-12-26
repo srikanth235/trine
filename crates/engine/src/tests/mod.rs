@@ -258,15 +258,7 @@ impl Home {
         self.reviewed(Action::Undo { id })
     }
     fn approve(&self, id: u64, secrets: &[(&str, &str)]) -> Change {
-        let review = self.change(id).preview.review.unwrap();
-        self.follow(self.owner(Request::Approve {
-            id,
-            digest: Some(review.digest),
-            confirm_text: review.confirm_text,
-            allows: None,
-            owner_code: None,
-            secrets: typed(secrets),
-        }))
+        self.follow(self.owner(approve(&self.change(id), secrets)))
     }
     /// What the owner gets to see when they ask for a secret or a token.
     fn told(&self, action: Action) -> String {
@@ -334,12 +326,13 @@ fn typing(action: Action, secrets: &[(&str, &str)]) -> Request {
         secrets: typed(secrets),
     }
 }
-fn approve(id: u64, secrets: &[(&str, &str)]) -> Request {
+fn approve(change: &Change, secrets: &[(&str, &str)]) -> Request {
+    let review = change.preview.review.as_ref().unwrap();
     Request::Approve {
-        digest: None,
-        confirm_text: None,
+        digest: Some(review.digest.clone()),
+        confirm_text: review.confirm_text.clone(),
         owner_code: None,
-        id,
+        id: change.id,
         allows: None,
         secrets: typed(secrets),
     }
@@ -434,7 +427,7 @@ fn a_day_with_an_agent_through_the_socket() {
     assert!(!preview.needs_approval.is_empty());
     let pending = change(ask(agent, propose(apply(NOTES))));
     assert_eq!(pending.state, State::Waiting);
-    let mut installed = change(ask(&owner, approve(pending.id, &[])));
+    let mut installed = change(ask(&owner, approve(&pending, &[])));
     while !installed.state.is_final() {
         installed = change(ask(agent, Request::Change { id: installed.id }));
     }
@@ -563,10 +556,10 @@ fn the_owner_approves_reach_and_types_secrets() {
     assert!(waiting.preview.asks.contains_key("password"));
 
     let id = waiting.id;
-    assert_eq!(error(home.agent(approve(id, &[]))).0, Code::OwnerOnly);
+    assert_eq!(error(home.agent(approve(&waiting, &[]))).0, Code::OwnerOnly);
     let typed = &[("password", "known to the agent")];
-    assert_eq!(error(home.agent(approve(id, typed))).0, Code::OwnerOnly);
-    let (code, message) = error(home.owner(approve(id, &[])));
+    assert_eq!(error(home.agent(approve(&waiting, typed))).0, Code::OwnerOnly);
+    let (code, message) = error(home.owner(approve(&waiting, &[])));
     assert_eq!(code, Code::Invalid);
     assert!(message.contains("`password`"), "{message}");
     let done = home.approve(id, &[("password", "correct horse")]);

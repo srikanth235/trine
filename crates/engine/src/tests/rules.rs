@@ -94,7 +94,8 @@ fn an_approval_is_for_what_the_owner_saw() {
     let home = Home::new();
     home.reviewed(apply(NOTES));
     let networked = swap(NOTES, "[web]", "[network]\noutbound = [\"https\"]\n[web]");
-    let id = home.agent_does(apply(&networked)).id;
+    let requested = home.agent_does(apply(&networked));
+    let id = requested.id;
     // The owner changes the runtime while the proposal waits.
     let evil = swap(
         NOTES,
@@ -102,7 +103,7 @@ fn an_approval_is_for_what_the_owner_saw() {
         "[services.app]\ncommand = [\"evil\"]",
     );
     assert_eq!(home.owner_does(apply(&evil)).state, State::Done);
-    let again = change(home.owner(approve(id, &[])));
+    let again = change(home.owner(approve(&requested, &[])));
     assert_eq!(again.state, State::Waiting, "{again:#?}");
     assert!(text(&again).contains("Look at it again"));
     assert_eq!(again.before, Some(evil));
@@ -126,13 +127,13 @@ fn an_approval_to_erase_is_for_the_data_there_was() {
     });
     assert_eq!(erase.state, State::Waiting);
     home.agent_undoes(removed.id);
-    let (code, message) = error(home.owner(approve(erase.id, &[])));
+    let (code, message) = error(home.owner(approve(&erase, &[])));
     assert_eq!(code, Code::Invalid);
     assert!(message.contains("Remove `notes` first"), "{message}");
     home.visit("notes");
     home.reviewed(Action::Remove { app: app() });
     assert_eq!(
-        change(home.owner(approve(erase.id, &[]))).state,
+        change(home.owner(approve(&erase, &[]))).state,
         State::Waiting
     );
     assert_eq!(home.approve(erase.id, &[]).state, State::Done);
@@ -363,7 +364,7 @@ fn two_changes_to_one_app_dont_mix() {
     )));
     let pending = home.agent_does(apply(&swap(NOTES, ":1.0", ":1.1")));
     assert_eq!(pending.state, State::Waiting);
-    let first = home.owner(super::approve(pending.id, &[]));
+    let first = home.owner(super::approve(&pending, &[]));
     let (code, message) = error(home.agent(propose(Action::Remove { app: app() })));
     assert_eq!(code, Code::Busy);
     assert!(message.contains("Wait"), "{message}");

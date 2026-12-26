@@ -35,7 +35,7 @@ class Journey(unittest.TestCase):
         self.assertEqual(proposal["state"], "waiting")
         self.assertFalse(proposal.get("allows") or proposal.get("told"))
         self.call("approve", prompt=True, id=proposal["id"], allows="Prepare it.", fails=True)
-        owner = self.home.api({"op": "approve", "id": proposal["id"]})
+        owner = self.owner_decision(proposal)
         key = owner["told"]["text"]
         self.assertTrue(key)
         self.private("emergency", mode="drill")
@@ -132,6 +132,7 @@ class Journey(unittest.TestCase):
         rpc(id=1, method="initialize", params={"protocolVersion": "2025-11-25", "capabilities": caps})
         tools = rpc(id=2, method="tools/list", params={})["result"]["tools"]
         self.assertNotIn("approve", {tool["name"] for tool in tools})
+        self.assertNotIn("owner_factor", {tool["name"] for tool in tools})
 
         def ask(tool, action="accept", **content):
             args = {"app": "mealie", "why": "Exercise a native review."}
@@ -201,6 +202,8 @@ class Journey(unittest.TestCase):
         change = self.propose("pair", "Pair an owner's device.", name="laptop")
         review = change["preview"]["review"]
         self.assertTrue(review["requires_totp"])
+        with self.assertRaises(RuntimeError):
+            self.home.api({"op": "approve", "id": change["id"], "owner_code": recovery[0]})
         proof = {"op": "approve", "id": change["id"], "digest": review["digest"]}
         with self.assertRaises(RuntimeError):
             self.home.api({**proof, "owner_code": otp})
@@ -238,6 +241,7 @@ class Journey(unittest.TestCase):
         steps = [self.call("change", id=child) for child in result["children"]]
         self.assertEqual([step["state"] for step in steps], ["done", "rolled_back"])
         self.assertEqual(self.app("mealie")["file"], file)
+        self.call("preview", do="plan", actions=[{"do": "stop", "app": "actual", "extra": True}], fails=True)
         self.call("preview", do="plan", actions=[{"do": "plan", "actions": actions}], fails=True)
         self.call("preview", do="plan", actions=[{"do": "pair", "name": "pc"}], fails=True)
 
@@ -255,14 +259,18 @@ class Journey(unittest.TestCase):
         self.assertEqual(change["by"]["is"], "agent")
         return change
 
+    def owner_decision(self, change, secrets=None):
+        review = change["preview"]["review"]
+        return self.home.api({"op": "approve", "id": change["id"], "digest": review["digest"],
+                              "confirm_text": review["confirm_text"], "secrets": secrets or {}})
+
     def decide(self, change):
         self.assertEqual(change["state"], "waiting")
         self.assertFalse(change["preview"]["asks"])
         review = change["preview"]["review"]
         if review["private"] or not change.get("allows"):
             self.assertFalse(change.get("allows"))
-            self.home.api({"op": "approve", "id": change["id"], "digest": review["digest"],
-                           "confirm_text": review["confirm_text"]})
+            self.owner_decision(change)
             return self.call("wait", id=change["id"])
         self.assertIn(review["risk_tier"], ("t1", "t2"))
         return self.call("approve", prompt=True, id=change["id"], allows=change["allows"],
@@ -292,7 +300,7 @@ class Journey(unittest.TestCase):
         request = self.propose(tool, "Apply this protection.", **args)
         self.assertEqual(request["state"], "waiting")
         self.assertFalse(request.get("allows"))
-        change = self.home.settle(self.home.api({"op": "approve", "id": request["id"]}))
+        change = self.home.settle(self.owner_decision(request))
         self.assertEqual(change["state"], "done", change)
 
     def web(self, app, path="/", *, data=None, headers=None):
@@ -534,7 +542,7 @@ class Journey(unittest.TestCase):
         change = self.call("apply", **args)
         self.assertEqual(change["preview"]["effects"], preview["effects"])
         if change["state"] == "waiting":
-            change = self.home.settle(self.home.api({"op": "approve", "id": change["id"]}))
+            change = self.home.settle(self.owner_decision(change))
         self.assertEqual(change["state"], "done")
         self.assertEqual(self.call("apply", **args)["id"], change["id"])
         grown = self.app(app)
@@ -590,7 +598,7 @@ class Journey(unittest.TestCase):
         self.assertEqual(self.call("monitoring", before=1)["history"], [])
         target = self.propose("recovery_target", "Keep an eye on backups.", app=app, hours=24)
         self.assertEqual(target["preview"]["review"]["risk_tier"], "t2")
-        self.home.api({"op": "approve", "id": target["id"]})
+        self.owner_decision(target)
         self.assertEqual(self.call("recovery", app=app)["target_hours"], 24)
         proof = self.call("protection", app=app)["apps"][0]["recovery_check"]
         self.assertFalse(proof["within_target"])
@@ -608,7 +616,7 @@ class Journey(unittest.TestCase):
                               revision=revision, check="login")
         self.assertFalse(change.get("allows"))
         self.assertIn(change["id"], self.call("notifications")["waiting"])
-        self.home.api({"op": "approve", "id": change["id"]})
+        self.owner_decision(change)
         self.assertEqual(self.call("verify_app", app=app)["owner_confirmed"][0]["check"], "login")
         self.done("stop", "Take it offline.", app=app)
         self.assertEqual(self.call("verify_app", app=app)["owner_confirmed"], [])
@@ -683,10 +691,10 @@ class Journey(unittest.TestCase):
         change = self.propose("schedule", "Wait until tonight.", task="restart", app=app,
                               start=start, end=start+600)
         self.assertFalse(change.get("allows"))
-        self.home.api({"op": "approve", "id": change["id"]})
+        self.owner_decision(change)
         self.assertEqual(self.call("maintenance")["windows"][0]["state"], "scheduled")
         cancel = self.propose("schedule", "Cancel it.", task="cancel", window=change["id"])
-        self.home.api({"op": "approve", "id": cancel["id"]})
+        self.owner_decision(cancel)
         self.assertEqual(self.call("maintenance")["windows"][0]["state"], "cancelled")
 
     def test_patch_window_preserves_database_and_settings(self):
@@ -704,7 +712,7 @@ class Journey(unittest.TestCase):
         change = self.propose("schedule", "Patch the reader.", image=image, **args)
         self.assertTrue(jobs.feed_patch(change))
         self.assertFalse(self.call("maintenance")["windows"])
-        self.home.api({"op": "approve", "id": change["id"]})
+        self.owner_decision(change)
         deadline = time.monotonic() + 30
         while True:
             window = self.call("maintenance")["windows"][0]
@@ -810,7 +818,7 @@ class Journey(unittest.TestCase):
         self.assertEqual(self.app("immich")["file"], old)
         second = self.propose("apply", "Connect to mail now.", file=mail)
         password = "only-the-owner-enters-this"
-        self.home.api({"op": "approve", "id": second["id"], "secrets": {"mail": password}})
+        self.owner_decision(second, {"mail": password})
         self.assertEqual(self.call("wait", id=second["id"])["state"], "done")
         self.assertTrue(self.app("immich")["secrets"]["mail"])
         self.call("show_secret", app="immich", secret="mail", why="Show it.", fails=True)
@@ -829,7 +837,9 @@ class Journey(unittest.TestCase):
         backup = self.call("status")["backup"]
         pending = self.propose("show_backup_password", "I will save it offline.")
         self.assertFalse(pending.get("allows"))
-        password = self.home.api({"op": "approve", "id": pending["id"]})["told"]["text"]
+        with self.assertRaises(RuntimeError):
+            self.home.api({"op": "approve", "id": pending["id"]})
+        password = self.owner_decision(pending)["told"]["text"]
         self.assertNotIn("told", self.call("wait", id=pending["id"]))
         self.done("kept_backup_password", "I saved it.")
         inventory = self.call("recovery_kit")
@@ -842,7 +852,7 @@ class Journey(unittest.TestCase):
         request = self.propose("export_kit", "Save our recovery instructions privately.")
         self.assertEqual(request["state"], "waiting")
         self.assertFalse(request.get("allows"))
-        text = self.home.api({"op": "approve", "id": request["id"]})["told"]["text"]
+        text = self.owner_decision(request)["told"]["text"]
         self.assertIn(app, text)
         self.assertIn(backup["to"], text)
         self.assertIn("ext4", text)
@@ -856,7 +866,7 @@ class Journey(unittest.TestCase):
         restore = self.propose("restore_isolated", "Recover on a clean host.", to=backup["to"])
         self.assertFalse(restore.get("allows"))
         key, = restore["preview"]["asks"]
-        self.home.api({"op": "approve", "id": restore["id"], "secrets": {key: password}})
+        self.owner_decision(restore, {key: password})
         self.assertEqual(self.call("wait", id=restore["id"])["state"], "done")
         kit = self.call("recovery_kit")["apps"][app]
         self.assertTrue(kit["isolated"])
@@ -909,7 +919,7 @@ class Journey(unittest.TestCase):
         self.call("backup", why="Duplicate request.", fails=True)
         pending = self.propose("show_backup_password", "I want to save the password.")
         self.assertFalse(pending.get("allows"))
-        password = self.home.api({"op": "approve", "id": pending["id"]})["told"]["text"]
+        password = self.owner_decision(pending)["told"]["text"]
         self.assertNotIn("told", self.call("wait", id=pending["id"]))
         self.done("kept_backup_password", "I saved my password.")
         self.assertTrue(self.call("status")["backup"]["password_saved"])
@@ -920,7 +930,7 @@ class Journey(unittest.TestCase):
         self.assertEqual(restore["state"], "waiting")
         self.assertFalse(restore.get("allows"))
         key, = restore["preview"]["asks"]
-        self.home.api({"op": "approve", "id": restore["id"], "secrets": {key: password}})
+        self.owner_decision(restore, {key: password})
         self.assertEqual(self.call("wait", id=restore["id"])["state"], "done")
         self.app("actual")
         self.assertIn("<dd>4</dd>", self.home.page("actual"))

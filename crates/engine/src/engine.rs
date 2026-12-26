@@ -1492,10 +1492,7 @@ impl Engine {
             .review
             .as_ref()
             .ok_or_else(|| internal("Missing review.".into()))?;
-        let bound = review.requires_totp || review.confirm_text.is_some() || agent.is_some();
-        if proof.digest.as_ref().is_some_and(|d| d != &review.digest)
-            || (bound && proof.digest.is_none())
-        {
+        if proof.digest.as_ref() != Some(&review.digest) {
             return fail(Code::Conflict, "Review changed. Reload this change.");
         }
         if agent.is_some() && (review.private || review.risk_tier >= api::RiskTier::T3) {

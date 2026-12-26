@@ -182,7 +182,9 @@ class Box:
         request = {"op": "propose", "action": {"do": do, **action}, "reason": reason}
         change = self.settle(self.api(request, token))
         if change["state"] == "waiting":
-            change = self.settle(self.api({"op": "approve", "id": change["id"]}))
+            review = change["preview"]["review"]
+            change = self.settle(self.api({"op": "approve", "id": change["id"],
+                                           "digest": review["digest"], "confirm_text": review["confirm_text"]}))
         assert change["state"] == "done", change
         return change
 
@@ -382,8 +384,12 @@ def run(name, job, model, out, turn, relay_url, client, follow_up=False, interac
                     talk.append(f"(the owner found nothing to {kind})")
                 for change in waiting:
                     request = {"op": kind, "id": change["id"]}
-                    request.update({"secrets": {k: value for k in change["preview"]["asks"]}}
-                                   if kind == "approve" else {"why": value})
+                    if kind == "approve":
+                        review = change["preview"]["review"]
+                        request.update(digest=review["digest"], confirm_text=review["confirm_text"],
+                                       secrets={k: value for k in change["preview"]["asks"]})
+                    else:
+                        request["why"] = value
                     box.settle(box.api(request))
                 continue
             session, did, wrong, answer = turn(agent, env, value, model, job.get("web"), session,

@@ -397,7 +397,7 @@ fn only_one_backup_at_a_time_and_an_agent_once_an_hour() {
     home.reviewed(apply(NOTES));
     let pending = home.agent_does(Action::Backup);
     assert_eq!(pending.state, State::Waiting);
-    let first = home.owner(super::approve(pending.id, &[]));
+    let first = home.owner(super::approve(&pending, &[]));
     let (code, message) = error(home.owner(propose(Action::Backup)));
     assert_eq!(code, Code::Busy, "{message}");
     home.follow(first);

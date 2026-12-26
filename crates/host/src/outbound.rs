@@ -498,8 +498,9 @@ mod tests {
     }
     #[test]
     fn each_app_reaches_only_its_own_list() {
-        let dir = std::env::temp_dir().join(format!("trine-proxy-{}", std::process::id()));
-        let paths = Paths::inside(&dir);
+        // macOS may provide a TMPDIR too long for a nested Unix socket.
+        let dir = tempfile::tempdir_in("/tmp").unwrap();
+        let paths = Paths::inside(dir.path());
         fs::create_dir_all(folder(&paths)).unwrap();
         let web = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = web.local_addr().unwrap().port();
@@ -583,12 +584,13 @@ mod tests {
             "{\"ok\":true}\n220"
         );
         assert!(ask("one", "imap.trine.internal", 25, any).contains("may not"));
-        fs::remove_dir_all(dir).unwrap();
+        dir.close().unwrap();
     }
     #[test]
     fn approved_web_aliases_reach_the_shared_socket() {
-        let dir = std::env::temp_dir().join(format!("trine-alias-{}", std::process::id()));
-        let paths = Paths::inside(&dir);
+        // macOS may provide a TMPDIR too long for a nested Unix socket.
+        let dir = tempfile::tempdir_in("/tmp").unwrap();
+        let paths = Paths::inside(dir.path());
         fs::create_dir_all(folder(&paths)).unwrap();
         let alias = Alias {
             host: "pocket-id.localhost".into(),
@@ -674,6 +676,6 @@ mod tests {
             listed.contains("private") || listed.contains("no such name"),
             "{listed}"
         );
-        fs::remove_dir_all(dir).unwrap();
+        dir.close().unwrap();
     }
 }

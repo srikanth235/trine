@@ -77,7 +77,7 @@ fn only_private_approval_receives_the_key_and_rotation_survives_restart() {
     assert_eq!(change.state, State::Waiting);
     assert!(change.allows.is_none() && change.told.is_none());
     assert_eq!(
-        error(home.agent(approve(change.id, &[]))).0,
+        error(home.agent(approve(&change, &[]))).0,
         Code::OwnerOnly
     );
     assert_eq!(status(&home)["key_ready"], false);

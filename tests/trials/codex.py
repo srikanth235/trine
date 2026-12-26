@@ -105,7 +105,7 @@ class PairedCodex(unittest.TestCase):
         change = self.call("delegate", name="laptop", mode="read_only", why="Inspection only.")
         self.assertFalse(change.get("allows"))
         self.assertEqual(change["state"], "waiting")
-        self.box.api({"op": "approve", "id": change["id"]})
+        self.box.api({"op": "approve", "id": change["id"], "digest": change["preview"]["review"]["digest"]})
         self.assertEqual(self.call("permissions")["grants"][0]["mode"], "read_only")
         self.assertEqual(self.call("restart", app="mealie", why="Try it.")["code"], "owner_only")
         self.assertTrue(self.call("verify_app", app="mealie")["service_and_health_check_passed"])
@@ -130,7 +130,8 @@ class PairedCodex(unittest.TestCase):
             proposed = self.call(action, app="miniflux", why="Test owner review.", **fields)
             self.assertEqual(proposed["state"], "waiting")
             self.assertFalse(proposed.get("allows") or proposed.get("told"))
-            refused = self.call("approve", id=proposed["id"], allows="Test owner review.")
+            refused = self.call("approve", id=proposed["id"], allows="Test owner review.",
+                                digest=proposed["preview"]["review"]["digest"])
             self.assertEqual(refused["code"], "owner_only")
             self.box.api({"op": "reject", "id": proposed["id"], "why": "Keep it private."})
         self.box.change("pair", name="other")
