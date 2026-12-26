@@ -598,6 +598,50 @@ fn mcp_answers_nonsense_and_goes_on() {
     }
 }
 #[test]
+fn mcp_refuses_excess_and_duplicate_requests_without_losing_the_accepted_ones() {
+    let (release, gate) = std::sync::mpsc::channel();
+    let (_folder, socket) = engine(move |_| {
+        gate.recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap();
+        change("done")
+    });
+    let mut client = Mcp::start(trine(&socket, "t"), &[]);
+    for id in 1..=32 {
+        client.send(&json!({"jsonrpc":"2.0","id":id,"method":"tools/call",
+            "params":{"name":"change","arguments":{"id":7}}}));
+    }
+    client.send(&json!({"jsonrpc":"2.0","id":1,"method":"ping"}));
+    let duplicate = client.receive();
+    assert!(duplicate["id"].is_null());
+    assert_eq!(duplicate["error"]["code"], -32600);
+    client.send(&json!({"jsonrpc":"2.0","id":33,"method":"ping"}));
+    let busy = client.receive();
+    assert_eq!(busy["id"], 33);
+    assert_eq!(busy["error"]["code"], -32000);
+    let mut answered = vec![];
+    for _ in 1..=32 {
+        release.send(()).unwrap();
+        let answer = client.receive();
+        assert_eq!(answer["result"]["isError"], false);
+        answered.push(answer["id"].as_u64().unwrap());
+    }
+    answered.sort_unstable();
+    assert_eq!(answered, (1..=32).collect::<Vec<_>>());
+    assert_eq!(client.ask("ping", json!({}))["result"], json!({}));
+    client.end();
+}
+
+#[test]
+fn mcp_discards_a_whole_oversized_request_then_reads_the_next() {
+    let mut input = vec![b' '; 1024 * 1024 + 1];
+    input.extend_from_slice(format!("{PING}\n{PING}\n").as_bytes());
+    let answers = mcp_answers(&input);
+    assert_eq!(answers.len(), 2);
+    assert_eq!(answers[0]["error"]["code"], -32600);
+    assert_eq!(answers[1]["result"], json!({}));
+}
+
+#[test]
 fn mcp_only_cancels_what_is_under_way() {
     let cancel =
         json!({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 1}});

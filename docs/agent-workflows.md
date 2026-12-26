@@ -34,6 +34,11 @@ previews an apply. Preview creates no change. When a proposal is interrupted, lo
 `changes` or `status.waiting`, inspect `change` and follow it with `wait` before considering a retry.
 A rejected change ends that request.
 
+Each `trine mcp` session accepts up to 32 concurrent requests. Use a different ID for each
+outstanding request. If Trine returns JSON-RPC error `-32000` because it is busy, that request
+hasn't started. Wait for another call to finish before retrying. Keep each request under 1 MiB.
+Closing the input lets accepted calls finish.
+
 ### Where a person is needed
 
 - The owner sets up access and signs in privately. Browser sessions and refresh requests are
