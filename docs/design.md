@@ -124,9 +124,13 @@ operations. Maintenance uses its approved task and revision. A new private decis
 
 An MCP host advertising form elicitation receives `elicitation/create` with the engine’s summary
 and a checkbox or exact phrase. The 2026-07-28 flow uses `input_required` and a single-use retry
-bound to the tool and arguments. A retry with a different tool or arguments is refused and the
-original `requestState` stays usable until a matching retry, expiry, or process end. Declining or
-cancelling a prompt rejects the proposal. A timeout leaves it waiting. Check `change` before retrying.
+bound to the tool and arguments. A retry with a different tool, different arguments or a missing
+review response is refused. The original `requestState` stays usable until a matching retry, expiry
+or process end.
+
+Declining or cancelling a form rejects the proposal. Dismissing a private URL prompt leaves the
+change waiting at its dashboard link. A timeout also leaves it waiting. Check `change` before
+retrying.
 
 Without forms, an interactive host started with `--approve` can relay eligible decisions using the
 change ID, exact `allows`, review digest and any required `confirm_text`. Otherwise, follow the change

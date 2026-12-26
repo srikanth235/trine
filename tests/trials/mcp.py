@@ -143,9 +143,11 @@ class Journey(unittest.TestCase):
             self.assertEqual(reply["id"], 3)
             return prompt, reply["result"]
 
-        prompt, result = ask("stop", "decline")
-        self.assertEqual(prompt["requestedSchema"]["required"], ["confirm"])
-        self.assertEqual(result["structuredContent"]["state"], "rejected")
+        for tool, field in [("stop", "confirm"), ("remove", "confirm_text")]:
+            for action in ("decline", "cancel"):
+                prompt, result = ask(tool, action)
+                self.assertEqual(prompt["requestedSchema"]["required"], [field])
+                self.assertEqual(result["structuredContent"]["state"], "rejected")
         _, result = ask("stop", confirm=True)
         self.assertEqual(result["structuredContent"]["state"], "done")
         prompt, result = ask("remove", confirm_text="wrong")
@@ -158,8 +160,16 @@ class Journey(unittest.TestCase):
         self.assertNotIn("requestedSchema", prompt)
         self.assertNotIn("041829", json.dumps(result))
         self.assertEqual(result["structuredContent"]["state"], "waiting")
-        _, result = ask("erase", "cancel")
-        self.assertEqual(result["structuredContent"]["state"], "rejected")
+        for action in ("decline", "cancel"):
+            prompt, result = ask("erase", action)
+            change = result["structuredContent"]
+            self.assertEqual(prompt["mode"], "url")
+            self.assertEqual(change["state"], "waiting")
+            self.assertEqual(change["link"], prompt["url"])
+            self.assertIn(change["link"], change["next"])
+            current = self.home.api({"op": "change", "id": change["id"]})
+            self.assertEqual(current["state"], "waiting")
+        self.assertEqual(self.home.settle(self.owner_decision(current))["state"], "done")
 
     def test_input_required_is_single_use_and_bound_to_the_request(self):
         self.home.install("mealie")
@@ -177,9 +187,11 @@ class Journey(unittest.TestCase):
         self.assertTrue(rpc(id=2, method="tools/call", params=changed)["result"]["isError"])
         renamed = {**params, "name": "start"}
         self.assertTrue(rpc(id=3, method="tools/call", params=renamed)["result"]["isError"])
-        result = rpc(id=4, method="tools/call", params=params)["result"]
+        unrelated = {**params, "inputResponses": {"other": {"action": "accept"}}}
+        self.assertTrue(rpc(id=4, method="tools/call", params=unrelated)["result"]["isError"])
+        result = rpc(id=5, method="tools/call", params=params)["result"]
         self.assertEqual(result["structuredContent"]["state"], "done")
-        self.assertTrue(rpc(id=5, method="tools/call", params=params)["result"]["isError"])
+        self.assertTrue(rpc(id=6, method="tools/call", params=params)["result"]["isError"])
 
     def test_private_authenticator_and_recovery_survive_restart(self):
         import base64

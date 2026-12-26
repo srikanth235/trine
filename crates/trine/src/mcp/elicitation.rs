@@ -9,7 +9,7 @@ use std::{
     },
     time::{Duration, Instant},
 };
-use trine_core::api::{Request, State};
+use trine_core::api::{Change, Request, State};
 
 const FORM: u8 = 1;
 const URL: u8 = 2;
@@ -199,54 +199,118 @@ fn take(params: &Value) -> Result<Retry> {
 }
 
 pub(super) fn resume(params: &Value) -> Result<(Value, String)> {
+    let response = &params["inputResponses"]["review"];
+    if !matches!(
+        response["action"].as_str(),
+        Some("accept" | "decline" | "cancel")
+    ) {
+        return Err(invalid("Missing or invalid review response.".into()));
+    }
     let retry = take(params)?;
-    finish(retry.prompt, &params["inputResponses"]["review"])
+    finish(retry.prompt, response)
 }
 
 fn finish(prompt: Prompt, response: &Value) -> Result<(Value, String)> {
     let client = Client::agent()?;
-    let id = prompt.id;
-    let change = client.change(id)?;
-    if change.state != State::Waiting
-        || change
-            .preview
-            .review
-            .as_ref()
-            .is_none_or(|r| r.digest != prompt.digest)
-    {
+    let change = client.change(prompt.id)?;
+    let Some(request) = decision(prompt, &change, response) else {
         return follow(&client, change);
+    };
+    follow(&client, client.expect_change(request)?)
+}
+
+fn decision(prompt: Prompt, change: &Change, response: &Value) -> Option<Request> {
+    let review = change.preview.review.as_ref()?;
+    if change.state != State::Waiting || review.digest != prompt.digest {
+        return None;
     }
-    let review = change.preview.review.as_ref().unwrap();
-    let request = match response["action"].as_str() {
-        Some("decline" | "cancel") => Request::Reject {
+    let id = prompt.id;
+    match response["action"].as_str() {
+        Some("decline" | "cancel") if !prompt.private && !review.private => Some(Request::Reject {
             id,
             why: "Review dismissed by requesting client.".into(),
-        },
+        }),
         Some("accept")
             if !prompt.private
                 && !review.private
                 && change.allows.is_some()
                 && (review.confirm_text.is_some() || response["content"]["confirm"] == true) =>
         {
-            Request::Approve {
+            Some(Request::Approve {
                 id,
-                allows: change.allows,
+                allows: change.allows.clone(),
                 confirm_text: response["content"]["confirm_text"]
                     .as_str()
                     .map(String::from),
                 owner_code: None,
                 digest: Some(prompt.digest),
                 secrets: Default::default(),
-            }
+            })
         }
-        _ => return follow(&client, change),
-    };
-    follow(&client, client.expect_change(request)?)
+        _ => None,
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn waiting(tier: &str) -> Change {
+        let private = tier == "t3";
+        serde_json::from_value(json!({
+            "id": 7, "link": "https://home.example/changes/7",
+            "by": {"is": "agent", "name": "helper"},
+            "action": {"do": "stop", "app": "mealie"}, "reason": "Maintenance.",
+            "state": "waiting", "steps": [], "created": 1, "can_undo": false, "children": [],
+            "allows": (!private).then_some("Stop mealie"),
+            "preview": {
+                "effects": [], "needs_approval": [], "undoable": false, "asks": {},
+                "review": {
+                    "risk_tier": tier, "digest": "abc", "private": private, "reasons": [],
+                    "confirm_text": (tier == "t2").then_some("stop mealie"),
+                    "requires_totp": false
+                }
+            }
+        }))
+        .unwrap()
+    }
+
+    fn question(change: &Change) -> Prompt {
+        let params = json!({"_meta": {"io.modelcontextprotocol/clientCapabilities": {
+            "elicitation": {"form": {}, "url": {}}
+        }}});
+        prompt(&params, &json!(change), true).unwrap()
+    }
+
+    #[test]
+    fn dismissing_navigation_leaves_the_private_change_waiting() {
+        let change = waiting("t3");
+        for action in ["decline", "cancel"] {
+            let url = question(&change);
+            assert_eq!(url.request["params"]["mode"], "url");
+            assert_eq!(url.request["params"]["url"], change.link);
+            assert!(decision(url, &change, &json!({"action":action})).is_none());
+            assert_eq!(change.state, State::Waiting);
+        }
+    }
+
+    #[test]
+    fn dismissing_a_form_rejects_only_a_public_review() {
+        for tier in ["t1", "t2"] {
+            let change = waiting(tier);
+            for action in ["decline", "cancel"] {
+                let reply = json!({"action":action});
+                assert!(matches!(
+                    decision(question(&change), &change, &reply),
+                    Some(Request::Reject { id: 7, .. })
+                ));
+                let private = waiting("t3");
+                assert!(decision(question(&private), &change, &reply).is_none());
+                assert!(decision(question(&change), &private, &reply).is_none());
+            }
+        }
+    }
+
     #[test]
     fn never_offer_a_form_to_a_url_only_client() {
         assert_eq!(caps(&json!({})), 0);
@@ -286,6 +350,11 @@ mod tests {
             "arguments":{"app":"mealie","why":"Pause."},
             "requestState": key,
         });
+        // Neither an absent response nor an unrelated input should consume the ticket.
+        assert!(resume(&original).is_err());
+        let mut unrelated = original.clone();
+        unrelated["inputResponses"] = json!({"other":{"action":"accept"}});
+        assert!(resume(&unrelated).is_err());
         let retry = take(&original).expect("original retry");
         assert_eq!(retry.prompt.id, 7);
         assert!(take(&original).is_err());
