@@ -747,6 +747,14 @@ impl Engine {
             return self.plan_reconnect(&world, app, *revision, by, given);
         }
         let plan = policy::plan(&world, action, by, given)?;
+        // Preview and apply share the same admission check. The worker checks
+        // again after downloads and while allocating space, since free space changes.
+        if matches!(action, Action::Apply { .. } | Action::Start { .. })
+            && let Target::App(target) = &plan.target
+            && let Err(why) = self.host.admit(&target.manifest)
+        {
+            return fail(Code::Invalid, why);
+        }
         // A running backup may just be sending it there.
         if matches!(action, Action::Erase { backup: true, .. }) {
             free(busy, "")?;

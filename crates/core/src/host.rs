@@ -12,12 +12,33 @@ use std::collections::BTreeMap;
 
 pub type Result<T = ()> = std::result::Result<T, String>;
 
+/// Limits for one keeper log or standalone service log. Linux VM output
+/// goes to the volatile journal shared by Trine apps in a dedicated namespace.
+pub const APP_LOG_FILES: u64 = 2;
+pub const APP_LOG_FILE_BYTES: u64 = 4 << 20;
+pub const APP_LOG_RECORD_BYTES: u64 = 16 << 10;
+pub const APP_LOG_BURST_BYTES: u64 = 1 << 20;
+pub const APP_LOG_BYTES_PER_SECOND: u64 = 32 << 10;
+
 pub trait Host: Send + Sync + 'static {
     fn facts(&self) -> Result<Facts>;
 
     /// Downloads an image and makes it ready to run. Returns quickly when it is already here.
     /// Without a digest the registry says what the tag means now.
     fn fetch(&self, image: &Image, progress: &dyn Fn(&str)) -> Result<Fetched>;
+    /// Account for all distinct images in one deployment together, including shared services.
+    fn fetch_for(
+        &self,
+        image: &Image,
+        _charged: &mut BTreeMap<String, u64>,
+        progress: &dyn Fn(&str),
+    ) -> Result<Fetched> {
+        self.fetch(image, progress)
+    }
+    /// A real host checks the space still promised to other apps before changing anything.
+    fn admit(&self, _manifest: &Manifest) -> Result {
+        Ok(())
+    }
     /// Deletes every image that isn't in `keep`, by digest.
     fn keep_images(&self, keep: &[String]) -> Result;
 

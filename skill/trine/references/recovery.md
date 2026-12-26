@@ -4,11 +4,11 @@
 
 ## Choose the recovery point
 
-Identify the first bad write, affected apps and whether current data is accessible. Inspect `recovery`, `app`, `changes` and `recovery_kit`. Pick an exact copy ID from before the incident. Explain which later writes and settings a restore could lose. Check the current and saved `requested_disk_mib` against free space on the destination.
+Identify the first bad write, affected apps and whether current data is accessible. Inspect `recovery`, `app`, `changes` and `recovery_kit`. Pick an exact copy ID from before the incident. Explain which later writes and settings a restore could lose. Compare current and saved `requested_disk_mib` with `readiness.storage.available_mib` on the destination. Allow space for both the working data and staged conversion, plus local rollback copies. Never remove the last working copy to pass a capacity check.
 
 ## Check portability
 
-Read `readiness` on the destination. VM backups contain an ext4 app disk. Container backups contain a volume_tar archive of declared kept folders. `copy_format` describes new copies on this host. An older repository copy may come from a different runtime.
+Read `readiness` on the destination. VM backups contain an ext4 app disk. Container backups contain a `volume_tar` archive of declared kept folders. `copy_format` describes new copies on this host. An older repository copy may come from a different runtime.
 
 Trine recognizes both formats on fetch and converts as needed. Check `restore_formats`, CPU architecture, image availability, quota prerequisites and space for staged data plus the working copy. Discuss the change to a shared kernel before moving VM workloads to a container host. Preserve the original repository. If a mount, retained path or file is unsupported, report the failure and keep the source available. Never drop data to force a conversion.
 

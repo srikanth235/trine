@@ -1,14 +1,17 @@
 //! The images on this box: each a read-only squashfs, with what the image says about running it
 //! next to it. An image is there once that second file is.
 use crate::{
+    Runtime, containers,
     disks::failed,
     layers,
     registry::{self, Source},
-    run::missing,
+    run::{missing, run, run_any},
+    storage::{self, IMAGE_CACHE_MIB, IMAGE_LIMIT_MIB, MIB},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
+    collections::BTreeMap,
     fs, io,
     path::{Path, PathBuf},
     process::{Command, Stdio},
@@ -27,6 +30,13 @@ pub struct Stored {
     pub fetched: Fetched,
     /// What asks it to end.
     pub stop_signal: i32,
+    /// Full expanded cost, including layers hidden by newer layers.
+    #[serde(default)]
+    pub image_mib: u64,
+    /// Only an exact immutable reference absent before our pull is eligible
+    /// for removal. Never infer ownership from a tag, size or image id.
+    #[serde(default)]
+    managed: Option<String>,
 }
 pub struct Images {
     dir: PathBuf,
@@ -73,6 +83,8 @@ fn read(digest: String, settings: &Value) -> Stored {
                 .flat_map(|v| v.keys().cloned())
                 .collect(),
         },
+        image_mib: 0,
+        managed: None,
         stop_signal: signal(&text("StopSignal")),
     }
 }
@@ -113,13 +125,57 @@ impl Images {
         }
     }
     pub fn fetch(&self, image: &Image, progress: &dyn Fn(&str)) -> Result<Fetched> {
+        self.provision(image, None, &mut BTreeMap::new(), progress)
+    }
+
+    pub(crate) fn provision(
+        &self,
+        image: &Image,
+        runtime: Option<Runtime>,
+        charged: &mut BTreeMap<String, u64>,
+        progress: &dyn Fn(&str),
+    ) -> Result<Fetched> {
+        let _permit = storage::writer();
+        let state = self.dir.parent().ok_or("Missing image store parent.")?;
         let wanted = image.digest.as_ref().map(|d| d.to_ascii_lowercase());
+        let cached =
+            |digest: &str, charges: &mut BTreeMap<String, u64>| -> Result<Option<Fetched>> {
+                let Some(mut stored) = self.metadata(digest)? else {
+                    return Ok(None);
+                };
+                if stored.fetched.digest != digest {
+                    return Err("Unexpected cached image identity.".into());
+                }
+                let size = if let Some(runtime) = runtime {
+                    let reference = format!("{}@{digest}", image.source());
+                    let Some(size) = inspect_size(runtime, &reference)? else {
+                        return Ok(None);
+                    };
+                    size
+                } else {
+                    let file = self.file(digest)?;
+                    if !file.is_file() {
+                        return Ok(None);
+                    }
+                    file.metadata().map_err(failed(&file))?.len().div_ceil(MIB)
+                };
+                let size = size.max(stored.image_mib);
+                charge(charges, digest, size)?;
+                // Upgrade older metadata on a cache hit without downloading or
+                // taking ownership of an administrator's image.
+                if stored.image_mib == 0 && size > 0 {
+                    stored.image_mib = size;
+                    let part = Part::new(&self.dir)?;
+                    self.publish(&part, &stored)?;
+                }
+                Ok(Some(stored.fetched))
+            };
         if let Some(wanted) = &wanted {
-            // It may name an index, which leads to the image for this kind of computer.
-            let leads = fs::read_to_string(self.index(wanted)?);
-            let leads = leads.ok().filter(|l| registry::hex(l).is_ok());
-            if let Some(stored) = self.stored(leads.as_ref().unwrap_or(wanted))? {
-                return Ok(stored.fetched);
+            let leads = fs::read_to_string(self.index(wanted)?)
+                .ok()
+                .filter(|l| registry::hex(l).is_ok());
+            if let Some(hit) = cached(leads.as_ref().unwrap_or(wanted), charged)? {
+                return Ok(hit);
             }
         }
         let mut source = Source::new(image);
@@ -128,81 +184,127 @@ impl Images {
             let index = self.index(&wanted)?;
             fs::write(&index, &digest).map_err(failed(&index))?;
         }
-        if let Some(stored) = self.stored(&digest)? {
-            return Ok(stored.fetched);
+        if let Some(hit) = cached(&digest, charged)? {
+            return Ok(hit);
         }
 
-        let stored = read(digest.clone(), &source.settings(&contents.config)?);
+        let mut stored = read(digest.clone(), &source.settings(&contents.config)?);
         let name = format!("{}:{}", image.source(), image.tag);
         let part = Part::new(&self.dir)?;
-        let total: u64 = contents.layers.iter().map(|l| l.size).sum();
-        let (mut before, mut told) = (0, Instant::now());
-        let mut layers = vec![];
-        for (index, layer) in contents.layers.iter().enumerate() {
-            let path = part.0.join(index.to_string());
-            source.layer(layer, &path, &mut |done| {
-                if told.elapsed() > Duration::from_secs(1) {
-                    told = Instant::now();
-                    let mb = |bytes: u64| bytes / 1_000_000;
-                    progress(&format!(
-                        "Downloading {name}: {} of {} MB",
-                        mb(before + done),
-                        mb(total)
-                    ));
+        let total = download_size(&contents.layers)?;
+        let compressed = total.div_ceil(MIB);
+        let reference = format!("{}@{digest}", image.source());
+        let present = match runtime {
+            Some(rt) => inspect_size(rt, &reference)?,
+            None => None,
+        };
+        if let Some(size) = present {
+            // Pre-existing administrator images are counted, never collected.
+            stored.image_mib = size;
+            charge(charged, &digest, size)?;
+            storage::budget(state)?.require(16, "image metadata")?;
+        } else {
+            storage::budget(state)?.require(compressed + 16, "staging the image download")?;
+            let mut expanded = 0;
+            let mut entries = 0;
+            let (mut before, mut told) = (0, Instant::now());
+            let mut layers = vec![];
+            for (index, layer) in contents.layers.iter().enumerate() {
+                let path = part.0.join(index.to_string());
+                source.layer(layer, &path, &mut |done| {
+                    if told.elapsed() > Duration::from_secs(1) {
+                        told = Instant::now();
+                        progress(&format!(
+                            "Checking {name}: {} of {} MiB",
+                            (before + done) / MIB,
+                            compressed
+                        ));
+                    }
+                })?;
+                before += layer.size;
+                let (bytes, files) = layers::measure(&path, IMAGE_LIMIT_MIB * MIB - expanded)
+                    .map_err(|e| {
+                        format!(
+                            "Cannot admit {name} within the {IMAGE_LIMIT_MIB} MiB image limit: {e}"
+                        )
+                    })?;
+                expanded += bytes;
+                entries += files;
+                if runtime.is_some() {
+                    // The runtime will retrieve this exact checked digest itself.
+                    fs::remove_file(&path).map_err(failed(&path))?;
+                } else {
+                    layers.push(path);
                 }
-            })?;
-            before += layer.size;
-            layers.push(path);
+            }
+            let cost = expanded.div_ceil(MIB).max(compressed).max(1);
+            charge(charged, &digest, cost)?;
+            stored.image_mib = cost;
+            let inventory = inventory(&self.dir)?;
+            if inventory
+                .values()
+                .copied()
+                .fold(0u64, u64::saturating_add)
+                .saturating_sub(*inventory.get(&digest).unwrap_or(&0))
+                .saturating_add(cost)
+                > IMAGE_CACHE_MIB
+            {
+                return Err(format!(
+                    "The shared image budget is {IMAGE_CACHE_MIB} MiB. Check readiness and remove unused apps or choose a smaller image."
+                ));
+            }
+            progress(&format!("Preparing {name}"));
+            if let Some(rt) = runtime {
+                let root = runtime_root(rt)?;
+                // The daemon can stage compressed blobs and unpacked snapshots
+                // together. Some Docker installations use a separate containerd store.
+                let required = (cost + compressed) * 2 + 64;
+                for dir in [
+                    root.as_path(),
+                    Path::new("/var/lib/containerd"),
+                    Path::new("/var/tmp"),
+                ] {
+                    if dir != root && !dir.is_dir() {
+                        continue;
+                    }
+                    storage::budget_at(state, dir)?.require(required, "container image layers")?;
+                    storage::check_inodes(dir, entries)?;
+                }
+                containers::pull(rt, &image.source(), &digest, progress)?;
+                stored.managed = Some(reference);
+            } else {
+                storage::budget(state)?.require(cost + 64, "packing a VM image")?;
+                let packed = part.0.join("squashfs");
+                pack(&layers, &packed)?;
+                let file = self.file(&digest)?;
+                fs::File::open(&packed)
+                    .and_then(|f| f.sync_all())
+                    .map_err(failed(&packed))?;
+                fs::rename(&packed, &file).map_err(failed(&file))?;
+            }
         }
-        progress(&format!("Preparing {name}"));
-        let packed = part.0.join("squashfs");
-        pack(&layers, &packed)?;
+        self.publish(&part, &stored)?;
+        Ok(stored.fetched)
+    }
+    fn publish(&self, part: &Part, stored: &Stored) -> Result {
         let about = part.0.join("json");
         let text = serde_json::to_vec(&stored).expect("plain data is always valid JSON");
         fs::write(&about, text).map_err(failed(&about))?;
-        // The second name is what makes it count, so everything has to be on the disk before it.
-        let file = self.file(&digest)?;
-        for (from, to) in [
-            (&packed, file.clone()),
-            (&about, file.with_extension("json")),
-        ] {
-            fs::File::open(from)
-                .and_then(|f| f.sync_all())
-                .map_err(failed(from))?;
-            fs::rename(from, &to).map_err(failed(&to))?;
-        }
+        let path = self.file(&stored.fetched.digest)?.with_extension("json");
+        fs::File::open(&about)
+            .and_then(|f| f.sync_all())
+            .map_err(failed(&about))?;
+        fs::rename(&about, &path).map_err(failed(&path))?;
         fs::File::open(&self.dir)
             .and_then(|d| d.sync_all())
             .map_err(failed(&self.dir))?;
-        Ok(stored.fetched)
-    }
-    /// The image's settings, without packing its layers. Containers pull the layers themselves.
-    pub fn describe(&self, image: &Image, progress: &dyn Fn(&str)) -> Result<Fetched> {
-        let wanted = image.digest.as_ref().map(|d| d.to_ascii_lowercase());
-        if let Some(wanted) = &wanted {
-            let leads = fs::read_to_string(self.index(wanted)?);
-            let leads = leads.ok().filter(|l| registry::hex(l).is_ok());
-            if let Some(stored) = self.metadata(leads.as_ref().unwrap_or(wanted))? {
-                return Ok(stored.fetched);
-            }
-        }
-        let mut source = Source::new(image);
-        let (digest, contents) = source.manifest(wanted.as_ref().unwrap_or(&image.tag))?;
-        if let Some(wanted) = wanted.filter(|w| *w != digest) {
-            let index = self.index(&wanted)?;
-            fs::write(&index, &digest).map_err(failed(&index))?;
-        }
-        if let Some(stored) = self.metadata(&digest)? {
-            return Ok(stored.fetched);
-        }
-        progress(&format!("Reading {}:{}", image.source(), image.tag));
-        let stored = read(digest.clone(), &source.settings(&contents.config)?);
-        let path = self.file(&digest)?.with_extension("json");
-        let text = serde_json::to_vec(&stored).expect("plain data is always valid JSON");
-        fs::write(&path, text).map_err(failed(&path))?;
-        Ok(stored.fetched)
+        Ok(())
     }
     pub fn keep(&self, digests: &[String]) -> Result {
+        self.retain(digests, None)
+    }
+    pub(crate) fn retain(&self, digests: &[String], runtime: Option<Runtime>) -> Result {
+        let _permit = storage::writer();
         let keep: Vec<&str> = digests
             .iter()
             .map(|d| registry::hex(d))
@@ -223,6 +325,17 @@ impl Images {
                     continue;
                 }
                 if path.extension().is_some_and(|e| e == kind) && !keep.contains(&&*name) {
+                    if kind == "json"
+                        && let Some(rt) = runtime
+                        && name.len() == 64
+                    {
+                        let digest = format!("sha256:{name}");
+                        if let Some(stored) = self.metadata(&digest)?
+                            && let Some(reference) = stored.managed
+                        {
+                            untag_unused(rt, &reference, &digest)?;
+                        }
+                    }
                     fs::remove_file(&path).map_err(failed(&path))?;
                 }
             }
@@ -230,6 +343,135 @@ impl Images {
         Ok(())
     }
 }
+fn download_size(layers: &[registry::Piece]) -> Result<u64> {
+    if layers.len() > 256 {
+        return Err("An image can have at most 256 layers.".into());
+    }
+    layers.iter().try_fold(0u64, |sum, l| {
+        sum.checked_add(l.size)
+            .filter(|bytes| *bytes <= IMAGE_LIMIT_MIB * MIB)
+            .ok_or_else(|| format!("The image exceeds the {IMAGE_LIMIT_MIB} MiB download limit."))
+    })
+}
+
+fn charge(charged: &mut BTreeMap<String, u64>, digest: &str, size: u64) -> Result {
+    let cost = size.max(charged.get(digest).copied().unwrap_or(0));
+    let others: u64 = charged
+        .iter()
+        .filter(|(d, _)| *d != digest)
+        .map(|(_, v)| *v)
+        .sum();
+    if cost.saturating_add(others) > IMAGE_LIMIT_MIB {
+        return Err(format!(
+            "App images exceed the {IMAGE_LIMIT_MIB} MiB limit. Use smaller images or fewer services."
+        ));
+    }
+    charged.insert(digest.to_owned(), cost);
+    Ok(())
+}
+
+pub(crate) fn inventory(dir: &Path) -> Result<BTreeMap<String, u64>> {
+    let mut sizes = BTreeMap::new();
+    for entry in fs::read_dir(dir).map_err(failed(dir))? {
+        let path = entry.map_err(failed(dir))?.path();
+        if path.extension().is_none_or(|ext| ext != "json") {
+            continue;
+        }
+        let digest = format!(
+            "sha256:{}",
+            path.file_stem().unwrap_or_default().to_string_lossy()
+        );
+        registry::hex(&digest)?;
+        let body = fs::read(&path).map_err(failed(&path))?;
+        let item: Stored =
+            serde_json::from_slice(&body).map_err(|_| "Invalid cached image metadata.")?;
+        let file_size =
+            fs::metadata(path.with_extension("squashfs")).map_or(0, |m| m.len().div_ceil(MIB));
+        sizes.insert(digest, item.image_mib.max(file_size));
+    }
+    Ok(sizes)
+}
+
+fn inspect_size(runtime: Runtime, reference: &str) -> Result<Option<u64>> {
+    let (code, out, err) = run_any(
+        runtime.program(),
+        &["image", "inspect", "--format", "{{.Size}}", reference],
+    )?;
+    if code == Some(0) {
+        return out
+            .trim()
+            .parse::<u64>()
+            .map(|size| Some(size.div_ceil(MIB)))
+            .map_err(|_| "Cannot measure the runtime image.".into());
+    }
+    let error = err.to_ascii_lowercase();
+    if [
+        "no such image",
+        "no such object",
+        "image not known",
+        "not found",
+        "image unknown",
+        "does not exist",
+    ]
+    .iter()
+    .any(|s| error.contains(s))
+    {
+        return Ok(None);
+    }
+    Err("Cannot check the local image store. Verify that the runtime is available.".into())
+}
+
+pub(crate) fn runtime_root(runtime: Runtime) -> Result<PathBuf> {
+    let field = match runtime {
+        Runtime::Docker => "{{.DockerRootDir}}",
+        Runtime::Podman => "{{.Store.GraphRoot}}",
+    };
+    let root = PathBuf::from(run(runtime.program(), &["info", "--format", field])?.trim());
+    if !root.is_absolute() || !root.is_dir() {
+        return Err("The container runtime must use an accessible local image store.".into());
+    }
+    Ok(root)
+}
+
+fn untag_unused(runtime: Runtime, reference: &str, digest: &str) -> Result {
+    let Some((repo, id)) = reference.split_once('@') else {
+        return Err("Invalid managed image.".into());
+    };
+    if id != digest || Image::parse(&format!("{repo}:check@{digest}")).is_none() {
+        return Err("Unexpected managed image reference.".into());
+    }
+    // Never use a global prune, force deletion, an image ID or a mutable tag.
+    // A daemon must refuse removal if an external container still depends on it.
+    if inspect_size(runtime, reference)?.is_some() {
+        let program = runtime.program();
+        // Another administrator may have tagged a once-unreferenced image.
+        // Leave the runtime copy alone in that case, even if no app uses it.
+        let tags = run(
+            program,
+            &[
+                "image",
+                "inspect",
+                "--format",
+                "{{json .RepoTags}}",
+                reference,
+            ],
+        )?;
+        let tags: Option<Vec<String>> =
+            serde_json::from_str(&tags).map_err(|_| "Cannot verify image ownership.")?;
+        if tags.is_some_and(|tags| tags.iter().any(|tag| tag != reference)) {
+            return Ok(());
+        }
+        let used = run(
+            program,
+            &["ps", "-aq", "--filter", &format!("ancestor={reference}")],
+        )?;
+        if used.trim().is_empty() {
+            run(program, &["image", "rm", "--no-prune", reference])?;
+        }
+    }
+    Ok(())
+}
+
 /// A folder that goes away with whatever is still in it.
 struct Part(PathBuf);
 impl Part {
@@ -293,6 +535,40 @@ pub fn pack(layers: &[PathBuf], to: &Path) -> Result {
 mod tests {
     use super::*;
 
+    #[test]
+    fn one_expanded_budget_covers_all_services_without_double_charging() {
+        let mut costs = BTreeMap::new();
+        charge(&mut costs, "db", 512).unwrap();
+        charge(&mut costs, "db", 512).unwrap();
+        charge(&mut costs, "cache", IMAGE_LIMIT_MIB - 512).unwrap();
+        assert!(charge(&mut costs, "web", 1).is_err());
+        assert!(charge(&mut costs, "db", 513).is_err());
+        assert_eq!(costs.len(), 2);
+        assert_eq!(costs["db"], 512);
+    }
+    #[test]
+    fn registry_sizes_are_checked_before_writing_any_layers() {
+        let piece = |size| registry::Piece {
+            size,
+            digest: "unused".into(),
+        };
+        assert_eq!(download_size(&[piece(3), piece(5)]).unwrap(), 8);
+        assert!(download_size(&[piece(IMAGE_LIMIT_MIB * MIB), piece(1)]).is_err());
+        assert!(download_size(&[piece(1), piece(u64::MAX)]).is_err());
+        assert!(download_size(&vec![piece(1); 257]).is_err());
+    }
+    #[test]
+    fn only_matching_immutable_references_are_eligible_for_cleanup() {
+        let a = format!("sha256:{}", "a".repeat(64));
+        let b = format!("sha256:{}", "b".repeat(64));
+        for reference in [
+            "docker.io/my/db:latest",
+            &format!("docker.io/my/db@{b}"),
+            &format!("-x@{a}"),
+        ] {
+            assert!(untag_unused(Runtime::Docker, reference, &a).is_err());
+        }
+    }
     #[test]
     fn what_an_image_says_about_itself() {
         let settings = serde_json::json!({"config": {

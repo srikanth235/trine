@@ -5,7 +5,7 @@ use crate::client::{Client, private_text};
 use serde_json::json;
 use std::{
     env, fs,
-    io::{BufRead, BufReader},
+    io::{BufRead, BufReader, Read, Write},
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     process::{Command, Stdio},
@@ -98,22 +98,62 @@ fn start(
     let mut child = command
         .spawn()
         .map_err(|e| format!("`{program}` can't be run: {e}"))?;
-    let mut said = String::new();
-    if let Some(out) = child.stdout.take() {
-        for line in BufReader::new(out).split(b'\n') {
-            let Ok(line) = line else { break };
-            let line = String::from_utf8_lossy(&line).replace(secret, "[private]");
-            // The log gets all of it.
-            println!("{line}");
-            said.push_str(&line);
-            said.push('\n');
-            if said.len() > 16 * WORDS {
-                said = tail(&said, 8 * WORDS);
-            }
-        }
-    }
+    let said = child
+        .stdout
+        .take()
+        .map(|out| {
+            let mut output = std::io::stdout();
+            transcript(BufReader::new(out), secret, |line| {
+                let _ = writeln!(output, "{line}");
+            })
+        })
+        .unwrap_or_default();
     let status = child.wait().map_err(|e| format!("`{program}`: {e}"))?;
     Ok((status.success(), last_words(&said)))
+}
+// Drain unusually long lines as a unit. Splitting one into separate messages
+// could send a fragment of the wake token to a log or into the report.
+fn transcript(mut input: impl BufRead, secret: &str, mut log: impl FnMut(&str)) -> String {
+    const MAX: u64 = trine_core::host::APP_LOG_RECORD_BYTES;
+    let mut said = String::new();
+    let mut bytes = Vec::new();
+    loop {
+        bytes.clear();
+        let Ok(1..) = input.by_ref().take(MAX + 1).read_until(b'\n', &mut bytes) else {
+            break;
+        };
+        if bytes.last() == Some(&b'\n') {
+            bytes.pop();
+        } else if bytes.len() as u64 > MAX {
+            log("trine: omitted an oversized agent line");
+            if input.skip_until(b'\n').is_err() {
+                break;
+            }
+            continue;
+        }
+        let line = String::from_utf8_lossy(&bytes).replace(secret, "[private]");
+        log(&line);
+        said.push_str(&line);
+        said.push('\n');
+        if said.len() > 16 * WORDS {
+            said = tail(&said, 8 * WORDS);
+        }
+    }
+    said
+}
+#[cfg(test)]
+#[test]
+fn a_long_agent_line_never_exposes_a_partial_token() {
+    let mut input = vec![b'x'; trine_core::host::APP_LOG_RECORD_BYTES as usize - 4];
+    input.extend_from_slice(b"private-token\nnext private-token\n\nfinished");
+    let mut lines = Vec::new();
+    let summary = transcript(&input[..], "private-token", |line| {
+        lines.push(line.to_owned())
+    });
+    assert!(lines[0].contains("omitted"));
+    assert_eq!(lines[1], "next [private]");
+    assert_eq!(last_words(&summary), "finished");
+    assert!(!summary.contains("token"));
 }
 fn tail(text: &str, bytes: usize) -> String {
     let mut from = text.len().saturating_sub(bytes);

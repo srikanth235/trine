@@ -6,7 +6,9 @@
 
 Read `recovery`, `status.backup`, `readiness` and `recovery_kit`. Compare each active app's newest repository copy with the owner's acceptable data loss. Check skipped apps, failed runs, retention and the saved-password flag. A local copy shares the disk's fate.
 
-Check host free space, app `requested_disk_mib` and measured usage. A sparse disk can need its full quota while staging a restore. Include space for temporary conversion and the working app. VM hosts write ext4 copies and container hosts write volume_tar archives of kept folders. Trine can convert either on repository fetch. Use `restore_formats` on the actual destination and read `guide` topic `recovery` for a move.
+Read `readiness.storage.backup` for `kind`, `ready` and `reason`. A false result means stop and resolve the cause. For local storage compare `repository_free_mib`, `repository_reserve_mib` and `app_write_limit_mib` with the proposed backup. The per-app allowance leaves space for other apps and backup work. Remote free space can be unknown. Verify the remote quota and reachability independently. A local capacity check cannot prove successful delivery.
+
+Check host `storage.available_mib`, app `requested_disk_mib` and measured usage. A sparse disk can need its full quota while staging a restore. Include space for temporary conversion and the working app. VM hosts write ext4 copies and container hosts write `volume_tar` archives of kept folders. Trine can convert either on repository fetch. Use `restore_formats` on the actual destination and read `guide` topic `recovery` for a move.
 
 ## Act within the request
 

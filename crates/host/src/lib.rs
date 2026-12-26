@@ -14,6 +14,9 @@ mod keep_linux;
 #[cfg(any(target_os = "macos", target_os = "linux", test))]
 mod keeper;
 mod layers;
+pub mod logging;
+pub mod storage;
+pub use storage::HOST_RESERVE_MIB;
 mod machine;
 mod outbound;
 mod portable;
@@ -63,7 +66,7 @@ use trine_core::{
 use volumes::Volumes;
 
 pub use container_net::serve as container_net;
-pub use containers::keep as container;
+pub use containers::{RUNTIME_LOG_MIB, SCRATCH_MIB, SHM_MIB, keep as container};
 pub use isolation::{
     Isolation as IsolationKind, Runtime, can_run as isolation_ready, choose as isolation,
     standalone as standalone_isolation,
@@ -259,6 +262,12 @@ impl Machines {
             paths: paths.clone(),
         })
     }
+    fn runtime(&self) -> Option<Runtime> {
+        match self.isolation {
+            Isolation::Kvm => None,
+            Isolation::Container(runtime) => Some(runtime),
+        }
+    }
     fn restic<'a>(&'a self, to: &'a Repository) -> Restic<'a> {
         Restic {
             to,
@@ -318,19 +327,28 @@ impl Host for Machines {
         })
     }
     fn fetch(&self, image: &Image, progress: &dyn Fn(&str)) -> Result<Fetched> {
-        match self.isolation {
-            Isolation::Kvm => self.images.fetch(image, progress),
-            Isolation::Container(runtime) => {
-                let fetched = self.images.describe(image, progress)?;
-                containers::pull(runtime, &image.source(), &fetched.digest, progress)?;
-                Ok(fetched)
-            }
-        }
+        self.fetch_for(image, &mut Default::default(), progress)
+    }
+    fn fetch_for(
+        &self,
+        image: &Image,
+        charged: &mut std::collections::BTreeMap<String, u64>,
+        progress: &dyn Fn(&str),
+    ) -> Result<Fetched> {
+        self.images
+            .provision(image, self.runtime(), charged, progress)
     }
     fn keep_images(&self, keep: &[String]) -> Result {
-        self.images.keep(keep)
+        self.images.retain(keep, self.runtime())
     }
 
+    fn admit(&self, manifest: &Manifest) -> Result {
+        storage::admit(
+            &self.paths.state,
+            manifest,
+            matches!(self.isolation, Isolation::Container(_)),
+        )
+    }
     fn start(&self, launch: &Launch) -> Result {
         let app = launch.manifest.name.as_str();
         self.stopped(app)?;
@@ -354,7 +372,11 @@ impl Host for Machines {
             &self.disks.disk(app),
             &self.paths.programs,
         )?;
-        self.disks.ensure(app, launch.manifest.disk)?;
+        {
+            let _permit = storage::writer();
+            self.admit(&launch.manifest)?;
+            self.disks.ensure(app, launch.manifest.disk)?;
+        }
         if list.reach.is_empty() {
             outbound::close(&self.paths, app)?;
         } else {
@@ -428,8 +450,15 @@ impl Host for Machines {
         numbered(id)?;
         self.stopped(app)?;
         self.compatible(app)?;
+        let _permit = storage::writer();
         match self.isolation {
-            Isolation::Kvm => self.disks.copy(app, id),
+            Isolation::Kvm => {
+                let disk = self.disks.disk(app);
+                let size = disk.metadata().map_err(failed(&disk))?.len();
+                storage::budget(&self.paths.state)?
+                    .require(size.div_ceil(storage::MIB), "a VM copy")?;
+                self.disks.copy(app, id)
+            }
             Isolation::Container(_) => self.volumes.copy(app, id),
         }
     }
@@ -438,6 +467,9 @@ impl Host for Machines {
         numbered(id)?;
         self.stopped(app)?;
         self.compatible(app)?;
+        let _permit = storage::writer();
+        storage::budget(&self.paths.state)?
+            .require(manifest.disk.mib.into(), "a staged restore")?;
         match self.isolation {
             Isolation::Kvm => self.disks.restore(app, id),
             Isolation::Container(_) => self.volumes.restore(app, id, manifest.disk),
@@ -480,6 +512,7 @@ impl Host for Machines {
         record: &str,
         progress: &dyn Fn(&str),
     ) -> Result<String> {
+        let _permit = storage::writer();
         let copy = match disk {
             Some((app, id)) => {
                 named(app)?;
@@ -511,12 +544,22 @@ impl Host for Machines {
         let app = manifest.name.as_str();
         named(app)?;
         numbered(copy)?;
+        let _permit = storage::writer();
+        let size = u64::from(manifest.disk.mib);
+        storage::budget(&self.paths.state)?
+            .require(storage::archive_mib(size), "a downloaded backup")?;
         let dest = match self.isolation {
             Isolation::Kvm => self.disks.new_copy(app, copy)?,
             Isolation::Container(_) => self.volumes.new_copy(app, copy)?,
         };
-        self.restic(to).fetch(id, &dest)?;
-        let result = portable::normalize(&dest, manifest, self.isolation);
+        self.restic(to).fetch(id, &dest, manifest.disk.mib)?;
+        let result = (|| {
+            let source_vm = disks::check(&dest).is_ok();
+            if source_vm != matches!(self.isolation, Isolation::Kvm) {
+                storage::budget(&self.paths.state)?.require(2 * size + 1, "converting a backup")?;
+            }
+            portable::normalize(&dest, manifest, self.isolation)
+        })();
         if result.is_err() {
             let _ = fs::remove_file(dest);
         }
@@ -542,7 +585,11 @@ impl Machines {
     fn start_container(&self, launch: &Launch, runtime: isolation::Runtime) -> Result {
         let app = launch.manifest.name.as_str();
         let dial = outbound::socket(&self.paths, app);
-        self.volumes.ensure(app, launch.manifest.disk)?;
+        {
+            let _permit = storage::writer();
+            self.admit(&launch.manifest)?;
+            self.volumes.ensure(app, launch.manifest.disk)?;
+        }
         let mut plan = containers::plan(launch, &self.volumes, runtime)?;
         if plan.reach.is_empty() {
             outbound::close(&self.paths, app)?;

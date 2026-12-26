@@ -16,7 +16,10 @@ use std::{
     time::{Duration, Instant},
 };
 use trine_core::{config::Config, paths::Paths};
-use trine_host::Runtime;
+use trine_host::{
+    Runtime,
+    logging::{Capture, Log},
+};
 
 const USAGE: &str = "Usage: sudo trine serve [--data-dir FOLDER] [--run-dir FOLDER] [--stop]
   --data-dir  absolute path to the database, apps and copies
@@ -223,8 +226,8 @@ fn config(path: &Path) -> io::Result<()> {
 // A pid file is diagnostic only. Lock both locations, and exchange the stop
 // request on a private socket. Stale or forged PIDs can never signal a process.
 struct Control {
-    _data: File,
-    _pid: File,
+    _data: Held,
+    _pid: Held,
     listener: UnixListener,
     socket: PathBuf,
     pid: PathBuf,
@@ -235,11 +238,19 @@ impl Drop for Control {
         let _ = fs::remove_file(&self.pid);
     }
 }
-fn lock(path: &Path) -> io::Result<File> {
+// A concurrent fork can keep a descriptor alive until exec. Release the
+// lock explicitly, including on incomplete startup.
+struct Held(File);
+impl Drop for Held {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+fn lock(path: &Path) -> io::Result<Held> {
     let file = private_file(path)?;
     file.try_lock()
         .map_err(|_| io::Error::other(format!("Trine already runs here: {}", path.display())))?;
-    Ok(file)
+    Ok(Held(file))
 }
 fn unused(path: &Path) -> io::Result<bool> {
     match fs::symlink_metadata(path) {
@@ -272,8 +283,8 @@ impl Control {
         if unused(&socket)? {
             fs::remove_file(&socket)?;
         }
-        file.set_len(0)?;
-        writeln!(file, "{}", std::process::id())?;
+        file.0.set_len(0)?;
+        writeln!(file.0, "{}", std::process::id())?;
         let control = Self {
             _data: data,
             _pid: file,
@@ -332,6 +343,8 @@ struct Service {
     part: &'static str,
     account: Option<Account>,
     child: Child,
+    log: Log,
+    capture: Option<Capture>,
     started: Instant,
     failures: u32,
 }
@@ -341,11 +354,9 @@ fn spawn(
     runtime: Runtime,
     part: &'static str,
     account: Option<Account>,
-) -> Result<Child, String> {
+    log: &Log,
+) -> Result<(Child, Capture), String> {
     let program = std::env::current_exe().map_err(|e| format!("Trine's own program: {e}"))?;
-    let log = private_file(&paths.logs().join(format!("{part}.log")))
-        .map_err(|e| format!("The {part} log: {e}"))?;
-    let err = log.try_clone().map_err(|e| e.to_string())?;
     let mut command = Command::new(program);
     if let Some((uid, gid)) = account {
         // Dropping UID with CommandExt also clears supplementary groups.
@@ -381,8 +392,6 @@ fn spawn(
     command
         .arg(part)
         .stdin(Stdio::null())
-        .stdout(log)
-        .stderr(err)
         .env_remove("TRINE_KEY")
         .env_remove("TRINE_TOKEN")
         .env_remove("TRINE_TOKEN_FILE")
@@ -394,8 +403,8 @@ fn spawn(
         .env("TRINE_PROGRAMS", &paths.programs)
         .env("TRINE_APPS", &paths.apps)
         .env("TRINE_STANDALONE", "1")
-        .env("TRINE_ISOLATION", runtime.program())
-        .spawn()
+        .env("TRINE_ISOLATION", runtime.program());
+    log.spawn(command)
         .map_err(|e| format!("Couldn't start the {part}: {e}"))
 }
 
@@ -452,10 +461,15 @@ fn supervise(
         ("web", Some(web)),
         ("door", Some(door)),
     ] {
+        let log = Log::open(&paths.logs().join(format!("{part}.log")))
+            .map_err(|e| format!("The {part} log: {e}"))?;
+        let (child, capture) = spawn(paths, runtime, part, account, &log)?;
         children.0.push(Service {
             part,
             account,
-            child: spawn(paths, runtime, part, account)?,
+            child,
+            log,
+            capture: Some(capture),
             started: Instant::now(),
             failures: 0,
         });
@@ -470,6 +484,8 @@ fn supervise(
         for service in &mut children.0 {
             if let Some(status) = service.child.try_wait().map_err(|e| e.to_string())? {
                 running = false;
+                // Drain this run before a new one can write to the same log.
+                service.capture = None;
                 let lifetime = service.started.elapsed();
                 if lifetime < Duration::from_secs(1) {
                     continue;
@@ -487,7 +503,10 @@ fn supervise(
                         service.part
                     ));
                 }
-                service.child = spawn(paths, runtime, service.part, service.account)?;
+                let (child, capture) =
+                    spawn(paths, runtime, service.part, service.account, &service.log)?;
+                service.child = child;
+                service.capture = Some(capture);
                 service.started = Instant::now();
             }
         }
@@ -657,26 +676,38 @@ mod tests {
             assert!(Instant::now() < until);
             thread::sleep(Duration::from_millis(10));
         };
+        let inherited = control._data.0.try_clone().unwrap();
         drop(control);
         reply.write_all(b"done\n").unwrap();
         client.join().unwrap().unwrap();
         assert!(!paths.pid().exists());
         assert!(!paths.run.join("serve.sock").exists());
         Control::start(&paths).unwrap();
+        drop(inherited);
     }
 
     #[test]
     fn no_second_engine_or_clobbering_foreign_socket_files() {
         let (_dir, paths) = folders();
+        fn stale(listener: UnixListener) {
+            use std::os::fd::AsRawFd;
+            // A concurrent test may be between fork and exec. Shut down
+            // its temporary copy as well, so this really is a stale socket.
+            // SAFETY: the listener owns this descriptor during the call.
+            assert_eq!(
+                unsafe { libc::shutdown(listener.as_raw_fd(), libc::SHUT_RDWR) },
+                0
+            );
+        }
         let engine = UnixListener::bind(paths.engine()).unwrap();
         assert!(Control::start(&paths).is_err());
-        drop(engine);
+        stale(engine);
         let path = paths.run.join("serve.sock");
         fs::write(&path, "keep").unwrap();
         assert!(Control::start(&paths).is_err());
         assert_eq!(fs::read_to_string(&path).unwrap(), "keep");
         fs::remove_file(&path).unwrap();
-        drop(UnixListener::bind(&path).unwrap());
+        stale(UnixListener::bind(&path).unwrap());
         Control::start(&paths).unwrap();
     }
 }

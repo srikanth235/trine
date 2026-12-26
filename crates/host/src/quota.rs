@@ -4,6 +4,7 @@
 use crate::{
     disks::{failed, filesystem_size, private, repair},
     run::run,
+    storage::{MIB, archive_mib, budget},
     volumes::{pack, unpack},
 };
 use std::{
@@ -472,7 +473,10 @@ impl App {
             {
                 // The old layout was an ordinary directory. Reuse the backup
                 // path so links, permissions and numeric owners round-trip.
-                pack(&self.live.root, &adoption)?;
+                let size = u64::from(size.mib);
+                let available = budget(&self.base.join("../.."))?.available_mib;
+                let limit = archive_mib(size).min(available.saturating_sub(size));
+                pack(&self.live.root, &adoption, limit * MIB)?;
                 Some(adoption.as_path())
             } else {
                 from
@@ -516,10 +520,24 @@ pub(crate) fn copy(base: &Path, to: &Path) -> Result {
         if !present(&app.live.root)? {
             return Err("No kept data to copy.".into());
         }
-        return pack(&app.live.root, to);
+        return pack(
+            &app.live.root,
+            to,
+            budget(&app.base.join("../.."))?.available_mib * MIB,
+        );
     }
     app.live.attach()?;
-    let result = pack(&app.live.root, to);
+    let result = (|| {
+        let size = image_file(&app.live.image)?
+            .metadata()
+            .map_err(failed(&app.live.image))?
+            .len()
+            / MIB;
+        let limit = budget(&app.base.join("../.."))?
+            .available_mib
+            .min(archive_mib(size));
+        pack(&app.live.root, to, limit * MIB)
+    })();
     app.live.detach()?;
     result
 }

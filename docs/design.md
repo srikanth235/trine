@@ -245,6 +245,13 @@ secrets. A box that was off catches up. An app that can't be copied is left out 
 its older backups are kept. So are those of an app that wasn't healthy, whose data may be damaged.
 Otherwise 7 daily, 4 weekly and 6 monthly ones are kept. Once a week a part is read back.
 
+Before stopping an app, the engine checks the local backup disk and staging space.
+Smaller backups go first, with previously skipped apps retried after the others. If
+a copy might exceed its allowance, Trine asks restic to estimate the new data after
+deduplication. A failed capacity check leaves previous backups in place. The agent
+can inspect the current allowance and reason for a refusal in `readiness.storage.backup`.
+For remote repositories, check space and enforce quotas on the remote server.
+
 For retention against deletion through Trine, set `append_only = true` under `[backup]` or
 approve a time-limited `lock_backups` proposal. A time lock can be extended up to ten years
 from today. During protection Trine skips pruning, blocks repository erasure and verifies
@@ -330,8 +337,12 @@ There is no network card. Names that the app may reach get an address on the gue
 the guest forwards each connection over vsock to the proxy on the host. The proxy checks the name
 against the app's list, resolves it itself, and refuses private addresses.
 
-Logs are the console, so on Linux they are in the journal. The guest leaves lines out when a service
-writes more than about 15 of them a second for long, so that it can't push out what the others wrote.
+On packaged Linux hosts the VM console goes to the separate `trine` journal namespace.
+Its 64 MiB shared retention target applies to archived files. Active files can take
+the journal over the target. The journal lives in memory and is lost on reboot.
+The guest drops lines when a service sustains more than about 15 lines per second.
+On macOS the keeper rotates two 4 MiB files per app. See the [storage limits](containers.md#shared-storage)
+for container logs, image accounting and backup space.
 
 ## Which computers
 

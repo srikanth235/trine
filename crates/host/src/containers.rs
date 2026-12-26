@@ -10,7 +10,7 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs::{self, File},
     io::{self, Write},
     os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt},
@@ -29,6 +29,11 @@ use trine_core::{
 };
 
 const PATIENCE: Duration = Duration::from_secs(60);
+/// Per service. Temporary file limits are shared by its scratch mounts.
+pub const SCRATCH_MIB: u64 = 96;
+pub const SHM_MIB: u64 = 64;
+pub const RUNTIME_LOG_MIB: u64 = 4;
+const NETWORK_FILES: [&str; 3] = ["/etc/hosts", "/etc/hostname", "/etc/resolv.conf"];
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct Plan {
@@ -54,6 +59,10 @@ pub struct Service {
     pub cwd: String,
     pub user: String,
     pub data: Vec<String>,
+    /// Empty and unknown are different. An old plan without the image
+    /// metadata must be refreshed before the runtime can create containers.
+    #[serde(default)]
+    pub image_volumes: Option<Vec<String>>,
     pub ready: Option<u16>,
     pub stop_signal: i32,
 }
@@ -137,7 +146,7 @@ impl Scope {
         }
         let memory = format!("{}m", plan.memory_mib);
         let cpus = plan.cpus.to_string();
-        let mut args = vec![
+        let args = [
             "pod",
             "create",
             "--name",
@@ -153,14 +162,6 @@ impl Scope {
             "--share",
             "net",
         ];
-        let names = plan
-            .services
-            .iter()
-            .map(|s| format!("{}:127.0.0.1", s.name))
-            .collect::<Vec<_>>();
-        for name in &names {
-            args.extend(["--add-host", name]);
-        }
         run("podman", &args).map(drop)
     }
 }
@@ -242,6 +243,7 @@ pub fn plan(launch: &Launch, volumes: &Volumes, runtime: Runtime) -> Result<Plan
             cwd: image.cwd.clone(),
             user: image.user.clone(),
             data: service.data.clone(),
+            image_volumes: Some(image.volumes.clone()),
             ready: service.ready,
             stop_signal: 15,
         });
@@ -278,6 +280,10 @@ pub fn plan(launch: &Launch, volumes: &Volumes, runtime: Runtime) -> Result<Plan
     Ok(plan)
 }
 
+fn overlaps(a: &str, b: &str) -> bool {
+    Path::new(a).starts_with(b) || Path::new(b).starts_with(a)
+}
+
 // File mounts use colon-delimited -v and kept folders use comma-delimited
 // --mount. Check saved plans before forming any host-side file path.
 fn validate_mounts(plan: &Plan) -> Result {
@@ -288,11 +294,12 @@ fn validate_mounts(plan: &Plan) -> Result {
                 && relative
                     .split('/')
                     .all(|part| !matches!(part, "" | "." | ".."))
-                && name != "/etc/resolv.conf"
+                && !NETWORK_FILES.iter().any(|other| overlaps(name, other))
         })
     };
     for service in &plan.services {
         crate::named(&service.name)?;
+        scratch(plan, service)?;
         if !service
             .data
             .iter()
@@ -311,7 +318,7 @@ fn validate_mounts(plan: &Plan) -> Result {
                 .iter()
                 .any(|s| s.name == file.service && !s.data.contains(&file.path))
         {
-            return Err("A container file needs a known service and a distinct absolute path without colons. Trine supplies /etc/resolv.conf.".into());
+            return Err("A container file needs a known service and a distinct absolute path without colons. Trine supplies /etc/hosts, /etc/hostname and /etc/resolv.conf.".into());
         }
     }
     Ok(())
@@ -407,9 +414,24 @@ fn write_files(paths: &Paths, plan: &Plan) -> Result<PathBuf> {
         .mode(0o700)
         .create(&dir)
         .map_err(failed(&dir))?;
-    let resolv = dir.join("resolv.conf");
-    fs::write(&resolv, "nameserver 127.0.0.1\noptions ndots:0\n").map_err(failed(&resolv))?;
-    fs::set_permissions(&resolv, fs::Permissions::from_mode(0o644)).map_err(failed(&resolv))?;
+    // Runtime-created files are separate host binds and can remain writable
+    // even on a read-only root. Every service uses the same loopback names.
+    let mut hosts = format!(
+        "127.0.0.1 localhost {}\n::1 localhost ip6-localhost ip6-loopback\n",
+        plan.app
+    );
+    for service in &plan.services {
+        hosts.push_str(&format!("127.0.0.1 {}\n", service.name));
+    }
+    for (destination, contents) in NETWORK_FILES.into_iter().zip([
+        hosts,
+        format!("{}\n", plan.app),
+        "nameserver 127.0.0.1\noptions ndots:0\n".into(),
+    ]) {
+        let source = network_source(&dir, destination);
+        fs::write(&source, contents).map_err(failed(&source))?;
+        fs::set_permissions(&source, fs::Permissions::from_mode(0o644)).map_err(failed(&source))?;
+    }
     for service in &plan.services {
         if service.env.is_empty() {
             continue;
@@ -454,6 +476,67 @@ fn write_files(paths: &Paths, plan: &Plan) -> Result<PathBuf> {
     Ok(dir)
 }
 
+fn network_source(dir: &Path, destination: &str) -> PathBuf {
+    dir.join(format!(
+        "network.{}",
+        destination.trim_start_matches("/etc/")
+    ))
+}
+
+// Docker creates writable, anonymous host volumes even under a read-only
+// root. Cover each image declaration explicitly, including those the user
+// chose not to keep. Never shadow a kept tree or a supplied file.
+fn scratch<'a>(plan: &Plan, service: &'a Service) -> Result<BTreeSet<&'a str>> {
+    let image_volumes = service.image_volumes.as_deref().ok_or(
+        "The container plan predates disk limits. Restart the app to refresh its image metadata.",
+    )?;
+    let reserved = |path: &str| {
+        service.data.iter().any(|d| overlaps(path, d))
+            || plan
+                .files
+                .iter()
+                .any(|f| f.service == service.name && overlaps(path, &f.path))
+    };
+    let mut paths = BTreeSet::new();
+    for path in ["/run", "/tmp", "/var/tmp"] {
+        if !reserved(path) {
+            paths.insert(path);
+        }
+    }
+    for volume in image_volumes {
+        let path = volume.trim_end_matches('/');
+        if !path
+            .strip_prefix('/')
+            .is_some_and(|s| s.split('/').all(|part| !matches!(part, "" | "." | "..")))
+            || path.contains([':', ','])
+            || path.chars().any(char::is_control)
+            || ["/proc", "/sys", "/dev"]
+                .into_iter()
+                .chain(NETWORK_FILES)
+                .any(|other| overlaps(path, other))
+        {
+            return Err(format!(
+                "The image of {} declares an invalid or reserved volume.",
+                service.name
+            ));
+        }
+        if service.data.iter().any(|d| d == path) {
+            continue;
+        }
+        if reserved(path) {
+            return Err(format!(
+                "An image volume of {} overlaps a kept folder or a supplied file. Match its full path in data.",
+                service.name
+            ));
+        }
+        paths.insert(path);
+    }
+    if paths.len() as u64 > SCRATCH_MIB {
+        return Err(format!("Too many temporary volumes for {}.", service.name));
+    }
+    Ok(paths)
+}
+
 fn service_args(
     scope: &Scope,
     volumes: &Volumes,
@@ -474,6 +557,11 @@ fn service_args(
         plan.cpus.to_string(),
         "--restart".into(),
         "no".into(),
+        "--read-only".into(),
+        "--pull".into(),
+        "never".into(),
+        "--log-opt".into(),
+        format!("max-size={}", RUNTIME_LOG_MIB << 20),
         "--cap-drop".into(),
         "NET_ADMIN".into(),
         "--cap-drop".into(),
@@ -481,9 +569,28 @@ fn service_args(
     ];
     match scope.runtime {
         Runtime::Podman => {
-            args.extend(["--pod".into(), scope.name.clone()]);
+            // Podman 4.9 makes its default /dev/shm read-only when
+            // --read-only-tmpfs is disabled. PostgreSQL needs writable IPC.
+            args.extend([
+                "--pod".into(),
+                scope.name.clone(),
+                "--read-only-tmpfs=false".into(),
+                "--tmpfs".into(),
+                format!("/dev/shm:rw,nosuid,nodev,noexec,size={SHM_MIB}m,mode=1777"),
+                "--image-volume=ignore".into(),
+                "--log-driver".into(),
+                "k8s-file".into(),
+            ]);
         }
         Runtime::Docker => {
+            args.extend([
+                "--shm-size".into(),
+                format!("{SHM_MIB}m"),
+                "--log-driver".into(),
+                "json-file".into(),
+                "--log-opt".into(),
+                "max-file=1".into(),
+            ]);
             let first = plan.services.first().ok_or("No container service.")?;
             if service.name == first.name {
                 args.extend([
@@ -492,9 +599,6 @@ fn service_args(
                     "--hostname".into(),
                     plan.app.clone(),
                 ]);
-                for other in &plan.services {
-                    args.extend(["--add-host".into(), format!("{}:127.0.0.1", other.name)]);
-                }
             } else {
                 // Docker forbids hostname and host mapping options for a
                 // container joining an existing network namespace.
@@ -505,10 +609,22 @@ fn service_args(
             }
         }
     }
-    args.extend([
-        "-v".into(),
-        format!("{}:/etc/resolv.conf:ro", dir.join("resolv.conf").display()),
-    ]);
+    let temporary = scratch(plan, service)?;
+    let mib = SCRATCH_MIB / (temporary.len() as u64).max(1);
+    for path in temporary {
+        let mode = if path == "/run" { "0755" } else { "1777" };
+        args.extend([
+            "--tmpfs".into(),
+            format!("{path}:rw,nosuid,nodev,size={mib}m,mode={mode}"),
+        ]);
+    }
+    for destination in NETWORK_FILES {
+        let source = network_source(dir, destination);
+        args.extend([
+            "-v".into(),
+            format!("{}:{destination}:ro", source.display()),
+        ]);
+    }
     if !service.user.is_empty() {
         args.extend(["--user".into(), service.user.clone()]);
     }
@@ -576,13 +692,32 @@ fn run_service(
 fn forward_log(mut from: impl io::BufRead, service: &str) {
     use io::{BufRead, Read};
     let mut line = Vec::new();
-    while let Ok(1..) = from.by_ref().take(65536).read_until(b'\n', &mut line) {
+    // Lossy UTF-8 conversion can triple the output length. Leave space
+    // for the service label within the keeper's 16 KiB record limit.
+    while let Ok(1..) = from.by_ref().take(4096).read_until(b'\n', &mut line) {
         println!(
             "[{service}] {}",
             String::from_utf8_lossy(line.trim_ascii_end())
         );
         line.clear();
     }
+}
+
+// A service can exit before the follower attaches. Keep the same bounded,
+// attributed records even for the last two lines of an early failure.
+fn final_logs(program: &str, name: &str, service: &str) -> io::Result<()> {
+    let (reader, writer) = io::pipe()?;
+    let mut command = Command::new(program);
+    tied(&mut command);
+    let mut child = command
+        .args(["logs", "--tail", "2", name])
+        .stdin(Stdio::null())
+        .stdout(writer.try_clone()?)
+        .stderr(writer)
+        .spawn()?;
+    drop(command);
+    forward_log(io::BufReader::new(reader), service);
+    child.wait().map(drop)
 }
 
 // A killed runner cannot reap its own children. Don't let a helper or a
@@ -801,13 +936,7 @@ fn check(scope: &Scope, service: &Service) -> Result {
 fn stopped(scope: &Scope, service: &Service) -> String {
     let program = bin(scope.runtime);
     let name = scope.container(&service.name);
-    // A short-lived service can exit before the log follower attaches.
-    // Stream through the keeper's bounded log reader. A line written by a
-    // service may be arbitrarily long.
-    let _ = Command::new(program)
-        .args(["logs", "--tail", "2", &name])
-        .stdin(Stdio::null())
-        .status();
+    let _ = final_logs(program, &name, &service.name);
     let status = run(
         program,
         &[
@@ -994,6 +1123,7 @@ mod tests {
             cwd: "/srv".into(),
             user: "1001:1001".into(),
             data: vec![],
+            image_volumes: Some(vec![]),
             ready: None,
             stop_signal: 15,
         };
@@ -1050,6 +1180,13 @@ mod tests {
         let plan = sample(Runtime::Docker);
         let files = write_files(paths, &plan).unwrap();
         assert_eq!(files.metadata().unwrap().mode() & 0o077, 0);
+        let hosts = fs::read_to_string(network_source(&files, "/etc/hosts")).unwrap();
+        assert!(hosts.lines().any(|line| line == "127.0.0.1 db"));
+        assert!(hosts.lines().any(|line| line == "127.0.0.1 app"));
+        assert_eq!(
+            fs::read_to_string(network_source(&files, "/etc/hostname")).unwrap(),
+            "notes\n"
+        );
         assert_eq!(files.join("app.env").metadata().unwrap().mode() & 0o077, 0);
         assert_eq!(
             fs::read_to_string(files.join("app.env")).unwrap(),
@@ -1069,10 +1206,14 @@ mod tests {
                 assert_eq!(args[args.len() - 2..], [service.image.as_str(), "start"]);
                 assert!(flag("--env-file").is_some());
                 assert!(!args.join(" ").contains("fake value"));
+                for destination in NETWORK_FILES {
+                    let source = network_source(&files, destination);
+                    assert!(args.contains(&format!("{}:{destination}:ro", source.display())));
+                }
                 match runtime {
                     Runtime::Docker if service.name == "db" => {
                         assert_eq!(flag("--network"), Some("none"));
-                        assert_eq!(flag("--add-host"), Some("db:127.0.0.1"));
+                        assert!(flag("--add-host").is_none());
                     }
                     Runtime::Docker => {
                         let namespace = format!("container:{}", scope.container("db"));
@@ -1087,6 +1228,93 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn both_runtimes_confine_temporary_writes_and_native_logs() {
+        let place = Place::new("temporary");
+        let paths = &place.0;
+        let volumes = Volumes::new(&paths.state).unwrap();
+        let dir = settings(paths, "notes");
+        for runtime in [Runtime::Docker, Runtime::Podman] {
+            let mut plan = sample(runtime);
+            let db = &mut plan.services[0];
+            db.data.push("/var/lib/postgresql".into());
+            db.image_volumes = Some(vec![
+                "/var/lib/postgresql/".into(),
+                "/tmp".into(),
+                "/cache".into(),
+            ]);
+            let scope = Scope::new(paths, "notes", runtime);
+            let args = service_args(&scope, &volumes, &plan, &plan.services[0], &dir).unwrap();
+            let has = |key: &str, value: &str| args.windows(2).any(|pair| pair == [key, value]);
+            assert!(args.iter().any(|word| word == "--read-only"));
+            assert!(has("--pull", "never"));
+            assert!(has("--log-opt", "max-size=4194304"));
+            assert_eq!(
+                args.iter().filter(|s| *s == "--tmpfs").count(),
+                4 + usize::from(runtime == Runtime::Podman)
+            );
+            for path in ["/tmp", "/var/tmp", "/cache"] {
+                assert!(has(
+                    "--tmpfs",
+                    &format!("{path}:rw,nosuid,nodev,size=24m,mode=1777")
+                ));
+            }
+            assert!(has("--tmpfs", "/run:rw,nosuid,nodev,size=24m,mode=0755"));
+            let host = volumes.mount("notes", "db", "/var/lib/postgresql");
+            assert!(has(
+                "--mount",
+                &format!(
+                    "type=bind,source={},target=/var/lib/postgresql",
+                    host.display()
+                )
+            ));
+            match runtime {
+                Runtime::Docker => {
+                    assert!(has("--shm-size", "64m"));
+                    assert!(has("--log-driver", "json-file"));
+                    assert!(has("--log-opt", "max-file=1"));
+                }
+                Runtime::Podman => {
+                    assert!(has(
+                        "--tmpfs",
+                        "/dev/shm:rw,nosuid,nodev,noexec,size=64m,mode=1777"
+                    ));
+                    assert!(has("--log-driver", "k8s-file"));
+                    assert!(args.iter().any(|s| s == "--image-volume=ignore"));
+                    assert!(args.iter().any(|s| s == "--read-only-tmpfs=false"));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn temporary_mounts_never_hide_user_data_or_config() {
+        let mut plan = sample(Runtime::Docker);
+        plan.files[0].path = "/run/app/password".into();
+        plan.services[1].data = vec!["/tmp/keep".into()];
+        let mounts = scratch(&plan, &plan.services[1]).unwrap();
+        assert_eq!(mounts, BTreeSet::from(["/var/tmp"]));
+        for bad in [
+            "/tmp",
+            "/tmp/keep/child",
+            "/run/app",
+            "/etc/resolv.conf",
+            "/proc",
+            "/",
+            "/data:rw",
+            "/a/../b",
+            "relative",
+        ] {
+            plan.services[1].image_volumes = Some(vec![bad.into()]);
+            assert!(validate_mounts(&plan).is_err(), "{bad}");
+        }
+        plan.services[1].image_volumes =
+            Some((0..=SCRATCH_MIB).map(|i| format!("/cache{i}")).collect());
+        assert!(validate_mounts(&plan).is_err());
+        plan.services[1].image_volumes = None;
+        assert!(validate_mounts(&plan).is_err());
     }
 
     #[test]
@@ -1118,6 +1346,9 @@ mod tests {
         for path in [
             "",
             "/etc/resolv.conf",
+            "/etc/hosts",
+            "/etc/hostname",
+            "/etc",
             "config",
             "/a/../config",
             "/a:ro",

@@ -241,8 +241,22 @@ impl Engine {
                 });
             }
         }
-        if self.config.backup.is_none() {
+        let Some(target) = &self.config.backup else {
             return Ok(out);
+        };
+        if !self.simulated {
+            let space = trine_host::backup::space(&target.to, &self.paths.state);
+            if space["ready"] == false
+                && let Some(reason) = space["reason"].as_str()
+            {
+                out.push(Problem {
+                    app: None,
+                    text: format!(
+                        "Backup storage needs attention. {reason} Check readiness before retrying."
+                    ),
+                    since: now(),
+                });
+            }
         }
         let ledger = self.ledger()?;
         let days = |since: i64| (now() - since) / 86400;
@@ -353,29 +367,37 @@ impl Engine {
             self.host.back_up(&to, None, &record, &|_| {})?;
         }
 
-        let before = std::mem::take(&mut ledger.skipped);
+        ledger.skipped.retain(|name, _| apps.contains_key(name));
+        // Give small backups a chance even if a large one could consume
+        // nearly everything. Retry previous skips after the other apps.
+        let mut order: Vec<_> = apps.keys().collect();
+        order.sort_by_key(|name| {
+            let app = &apps[*name];
+            (
+                ledger.skipped.contains_key(*name),
+                app.used_mib.unwrap_or(app.manifest.disk.mib.into()),
+            )
+        });
         // Whose older backups may go. Not those of an app that may have damaged data.
         let mut prune = vec![None];
-        let mut away = None;
-        for name in apps.keys() {
+        for name in order {
             match guarded(|| self.back_up_app(id, &to, name)) {
-                Ok(true) => prune.push(Some(name.clone())),
-                Ok(false) => {}
+                Ok(sound) => {
+                    ledger.skipped.remove(name);
+                    if sound {
+                        prune.push(Some(name.clone()));
+                    }
+                }
                 Err(why) => {
                     let why = self.cut(&why);
                     self.note(id, &format!("{name} was left out: {why}"));
-                    let since = before.get(name).map_or_else(now, |s| s.since);
+                    let since = ledger.skipped.get(name).map_or_else(now, |s| s.since);
                     ledger.skipped.insert(name.clone(), Skipped { why, since });
+                    self.save_ledger(&ledger)?;
                     // Without a place to send it to, the others needn't stop for a copy.
-                    away = self.host.open_backup(&to).err();
-                    if away.is_some() {
-                        break;
-                    }
+                    self.host.open_backup(&to)?;
                 }
             }
-        }
-        if let Some(why) = away {
-            return Err(why);
         }
         self.save_ledger(&ledger)?;
         if !apps.is_empty() && ledger.skipped.len() == apps.len() {
@@ -425,24 +447,31 @@ impl Engine {
         let Some(app) = self.store.app(name)? else {
             return Ok(false);
         };
+        let record = serde_json::to_string(&app).map_err(|e| e.to_string())?;
+        self.drop_copy(name, COPY);
         let running = self.host.state(name)?;
-        let facts = self.host.facts()?;
-        let free = facts.disk.total_mib.saturating_sub(facts.disk.used_mib);
-        let size = running.vitals.as_ref().map_or_else(
-            || app.used_mib.unwrap_or(app.manifest.disk.mib.into()),
-            |v| {
+        let used = running
+            .vitals
+            .as_ref()
+            .map(|v| {
                 let used = v.disk_total_mib.saturating_sub(v.disk_free_mib);
                 used.min(app.manifest.disk.mib.into())
-            },
-        );
-        if size + SPARE_MIB > free {
-            return Err(format!(
-                "There isn't room on the box to copy it first: that takes up to {size} MiB, and {free} MiB are free."
-            ));
+            })
+            .or(app.used_mib);
+        if self.simulated {
+            let disk = self.host.facts()?.disk;
+            let free = disk.total_mib.saturating_sub(disk.used_mib);
+            let size = used.unwrap_or(app.manifest.disk.mib.into());
+            if size.saturating_add(SPARE_MIB) > free {
+                return Err(format!(
+                    "There isn't room on the box to copy it first: that takes up to {size} MiB, and {free} MiB are free."
+                ));
+            }
+        } else {
+            trine_host::backup::before_copy(&to.to, &self.paths.state, name, used)?;
         }
         let sound = !app.wanted || self.look(&app.manifest, &running).is_ok();
 
-        self.drop_copy(name, COPY);
         self.note(id, &format!("Copying {name}."));
         if running.up {
             self.forget_seen(name);
@@ -460,9 +489,11 @@ impl Engine {
             );
         }
         drop(held);
-        copied?;
+        if let Err(why) = copied {
+            self.drop_copy(name, COPY);
+            return Err(why);
+        }
 
-        let record = serde_json::to_string(&app).map_err(|e| e.to_string())?;
         self.note(id, &format!("Sending {name} to the backup."));
         let progress = self.progress(id, format!("Sending {name} to the backup"));
         let sent = guarded(|| {

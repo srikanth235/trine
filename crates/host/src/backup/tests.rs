@@ -79,7 +79,12 @@ fn a_disk_and_its_record_come_back_as_they_were() {
     assert_eq!(restic.record(&id).unwrap(), "{\"a\":1}");
 
     let back = folder.0.join("back");
-    restic.fetch(&id, &back).unwrap();
+    fs::write(&back, b"keep").unwrap();
+    let why = restic.fetch(&id, &back, 8).unwrap_err();
+    assert!(why.contains("restore limit"), "{why}");
+    assert_eq!(fs::read(&back).unwrap(), b"keep");
+    assert!(!back.with_extension("part").exists());
+    restic.fetch(&id, &back, 256).unwrap();
     assert!(fs::read(&back).unwrap() == fs::read(&disk).unwrap());
     let takes = |path: &Path| fs::metadata(path).unwrap().blocks() * 512;
     assert!(
@@ -89,6 +94,128 @@ fn a_disk_and_its_record_come_back_as_they_were() {
         takes(&back)
     );
     restic.check().unwrap();
+}
+
+#[test]
+fn the_last_space_is_kept_for_other_apps_and_for_the_disk_itself() {
+    let protected = REPOSITORY_RESERVE_MIB + WORK_MIB;
+    assert!(allowance(0, true).is_err());
+    assert!(allowance(protected, false).is_err());
+    assert_eq!(allowance(protected + 100, true).unwrap(), 75);
+    assert_eq!(allowance(protected + 4096, true).unwrap(), 4096 - 256);
+    assert_eq!(allowance(protected + 100, false).unwrap(), 100);
+    let dir = Folder::new();
+    let why = check_reserves(&[(dir.0.clone(), u64::MAX)]).unwrap_err();
+    assert!(why.contains("reserved disk space"), "{why}");
+}
+
+#[test]
+fn space_never_echoes_an_address_or_guesses_a_remote_quota() {
+    let folder = Folder::new();
+    let remote = "sftp://private@example.test/private";
+    let status = space(remote, &folder.0);
+    assert_eq!(status["kind"], "remote");
+    assert!(status["repository_free_mib"].is_null());
+    assert!(status["app_write_limit_mib"].is_null());
+    assert!(status["ready"].is_null());
+    assert!(!status.to_string().contains("private"));
+    let path = folder.0.join("private");
+    let local = path.to_str().unwrap();
+    let status = space(local, &folder.0);
+    assert_eq!(status["kind"], "local");
+    assert_eq!(status["ready"], false);
+    assert!(!status.to_string().contains("private"));
+    assert!(before_copy(local, &folder.0, "notes", None).is_err());
+    assert!(before_copy(remote, &folder.0, "notes", Some(u64::MAX)).is_err());
+    before_copy(remote, &folder.0, "notes", None).unwrap();
+}
+
+#[test]
+fn only_new_packed_data_counts_when_the_repository_is_tight() {
+    let folder = Folder::new();
+    let to = folder.repository();
+    let restic = Restic {
+        to: &to,
+        work: &folder.0.join("work"),
+        gentle: false,
+    };
+    let stale = restic.folder("stage").unwrap().join("old");
+    fs::write(&stale, b"left behind").unwrap();
+    restic.open(None).unwrap();
+    assert!(!stale.exists());
+    // Give the dry run 1 MiB of room without filling the test machine.
+    let free = REPOSITORY_RESERVE_MIB + WORK_MIB + 1;
+    let disk = folder.disk("disk", b"a stub in a sparse disk");
+    let args = ["backup", "--json", disk.to_str().unwrap()];
+    restic.admit_save(&args, 8 * MIB, free, true).unwrap();
+    let mut random = vec![0u8; 3 << 20];
+    fs::File::open("/dev/urandom")
+        .unwrap()
+        .read_exact(&mut random)
+        .unwrap();
+    fs::write(&disk, &random).unwrap();
+    let error = restic.admit_save(&args, 3 * MIB, free, true).unwrap_err();
+    assert!(error.contains("Only 1 MiB"), "{error}");
+    assert!(packs(&to.to).is_empty(), "no partial upload");
+    let snapshot = save(&restic, Some("notes"), Some(&disk), "{}");
+    restic.admit_save(&args, 3 * MIB, free, true).unwrap();
+    assert_eq!(restic.list().unwrap()[0].id, snapshot);
+    assert!(!restic.work.join("cache").exists());
+    assert_eq!(fs::read_dir(restic.work.join("tmp")).unwrap().count(), 0);
+}
+
+#[test]
+fn a_repository_inside_the_work_area_is_refused_before_cleanup() {
+    let folder = Folder::new();
+    let work = folder.0.join("work");
+    let repo = work.join("tmp/repo");
+    private(&repo).unwrap();
+    fs::write(repo.join("config"), "keep").unwrap();
+    let to = Repository {
+        to: repo.to_str().unwrap().into(),
+        ..folder.repository()
+    };
+    let restic = Restic {
+        to: &to,
+        work: &work,
+        gentle: false,
+    };
+    assert!(restic.open(None).is_err());
+    assert_eq!(fs::read(repo.join("config")).unwrap(), b"keep");
+}
+
+#[test]
+fn a_local_sftp_subsystem_can_save_and_fetch_without_a_persistent_cache() {
+    // Run OpenSSH's SFTP subsystem over pipes. No sshd, credentials or network.
+    let server = "/usr/lib/openssh/sftp-server";
+    if !Path::new(server).is_file() {
+        return;
+    }
+    let folder = Folder::new();
+    let mut to = folder.repository();
+    to.to = format!("sftp:127.0.0.1:{}", to.to);
+    let bin = folder.0.join("bin");
+    private(&bin).unwrap();
+    let executable = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+        .map(|dir| dir.join("restic"))
+        .find(|p| p.is_file())
+        .unwrap();
+    std::os::unix::fs::symlink(fs::canonicalize(executable).unwrap(), bin.join("restic")).unwrap();
+    fs::write(bin.join("ssh"), format!("#!/bin/sh\nexec {server}\n")).unwrap();
+    fs::set_permissions(bin.join("ssh"), fs::Permissions::from_mode(0o700)).unwrap();
+    to.env.insert("PATH".into(), bin.to_str().unwrap().into());
+    let restic = Restic {
+        to: &to,
+        work: &folder.0.join("work"),
+        gentle: false,
+    };
+    restic.open(Some(&folder.0)).unwrap();
+    let disk = folder.disk("disk", b"via sftp");
+    let id = save(&restic, Some("notes"), Some(&disk), "{}");
+    let back = folder.0.join("back");
+    restic.fetch(&id, &back, 8).unwrap();
+    assert!(fs::read(&back).unwrap() == fs::read(&disk).unwrap());
+    assert!(!restic.work.join("cache").exists());
 }
 
 #[test]
@@ -253,7 +380,7 @@ fn a_damaged_repository_fails_the_check_and_gives_no_disk() {
         gentle: true,
     };
     let back = folder.0.join("back");
-    assert!(fresh.fetch(&id, &back).is_err());
+    assert!(fresh.fetch(&id, &back, 8).is_err());
     assert!(!back.exists(), "no half a disk");
     let restic = Restic {
         to: &to,
@@ -341,6 +468,6 @@ fn a_disk_that_is_a_link_to_somewhere_on_the_box_is_refused() {
     let id = save(&restic, Some("notes"), Some(&link), "{}");
 
     let back = folder.0.join("back");
-    assert!(restic.fetch(&id, &back).is_err());
+    assert!(restic.fetch(&id, &back, 8).is_err());
     assert!(fs::symlink_metadata(&back).is_err());
 }

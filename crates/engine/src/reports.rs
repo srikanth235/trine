@@ -10,6 +10,7 @@ use trine_core::{
     api::{Action, Actor, Failure, Reply, Request, State, Usage},
     manifest::Image,
 };
+use trine_host::storage;
 
 fn free(u: Usage) -> u64 {
     u.total_mib.saturating_sub(u.used_mib)
@@ -202,14 +203,57 @@ impl Engine {
                 };
                 #[cfg(not(target_os = "linux"))]
                 let quota_error: Option<String> = None;
-                let inventory = apps
-                    .iter()
-                    .map(|(name, app)| {
-                        (name.clone(), self.with_storage(app, json!({
-                        "revision": app.last, "removed": app.removed, "wanted": app.wanted
-                    })))
+                let state = &self.paths.state;
+                let measured = (!self.simulated)
+                    .then(|| storage::budget(state).ok())
+                    .flatten();
+                let sizes = (!self.simulated)
+                    .then(|| storage::image_sizes(state).ok())
+                    .flatten();
+                let containers = shared_kernel == Some(true);
+                let files = containers || cfg!(target_os = "macos") && !self.simulated;
+                let runtime_available = match isolation {
+                    Some(trine_host::IsolationKind::Container(rt)) => {
+                        storage::runtime_available(state, rt).ok()
+                    }
+                    _ => None,
+                };
+                let inventory = apps.iter().map(|(name, app)| {
+                    let digests: std::collections::BTreeSet<_> = app.images.values().map(|v|&v.digest).collect();
+                    let image_mib = sizes.as_ref().and_then(|all| digests.iter()
+                        .try_fold(0u64,|size,key| size.checked_add(*all.get(*key)?)));
+                    let row = self.with_storage(app, json!({
+                        "revision": app.last, "removed": app.removed, "wanted": app.wanted,
+                        "images_mib": image_mib,
+                        "log_mib": files.then(|| storage::log_mib(state,name).ok()).flatten(),
+                        "local_copies_mib": (!self.simulated).then(|| storage::copies_mib(state,name).ok()).flatten()
+                    }));
+                    (name.clone(),row)
+                }).collect::<serde_json::Map<_, _>>();
+                let storage = if self.simulated {
+                    Value::Null
+                } else {
+                    json!({
+                        "host_reserve_mib":storage::HOST_RESERVE_MIB,
+                        "sparse_growth_mib":measured.map(|b| b.sparse_growth_mib),
+                        "log_allowance_mib":measured.map(|b| b.log_allowance_mib),
+                        "available_mib":measured.map(|b| b.available_mib),
+                        "image_limit_mib":storage::IMAGE_LIMIT_MIB,
+                        "image_cache_limit_mib":storage::IMAGE_CACHE_MIB,
+                        "image_cache_mib":sizes.as_ref().map(|m| m.values().sum::<u64>()),
+                        "image_accounting":"Expanded layers including hidden files. Shared digests count once per app and once in the cache.",
+                        "runtime_available_mib":runtime_available,
+                        "writable_root":!containers,
+                        "scratch_mib_per_service":containers.then_some(trine_host::SCRATCH_MIB),
+                        "shm_mib_per_service":containers.then_some(trine_host::SHM_MIB),
+                        "runtime_log_mib_per_service":containers.then_some(trine_host::RUNTIME_LOG_MIB),
+                        "log_mib_per_app":files.then_some((trine_core::host::APP_LOG_FILES * trine_core::host::APP_LOG_FILE_BYTES) >> 20),
+                        "log_backend":if files {"rotating_files"} else {"trine_journal"},
+                        "shared_journal_target_mib":(!files).then_some(64),
+                        "log_rate_bytes_per_second":files.then_some(trine_core::host::APP_LOG_BYTES_PER_SECOND),
+                        "backup":self.config.backup.as_ref().map(|b| trine_host::backup::space(&b.to,state)),
                     })
-                    .collect::<serde_json::Map<_, _>>();
+                };
                 let local_backup = self.config.backup.as_ref().filter(|b| {
                     !self.simulated && (b.to.starts_with('/') || b.to.starts_with("local:"))
                 });
@@ -230,6 +274,7 @@ impl Engine {
                     "systemd": !self.simulated && trine_core::paths::systemd(),
                     "shared_host_kernel": shared_kernel,
                     "apps":inventory,
+                    "storage":storage,
                     "memory": facts.memory,
                     "disk": facts.disk,
                     "free_memory_mib": free(facts.memory),
@@ -243,10 +288,16 @@ impl Engine {
                         "Repeat readiness on the real server before deployment or migration."
                     } else if quota_error.is_some() {
                         "Resolve quota_error before starting apps. Check Linux loop devices, mount privileges, util-linux and e2fsprogs with trine doctor."
+                    } else if measured.is_none_or(|space|space.available_mib < 256) {
+                        "Storage pressure. Check storage.available_mib, app images, logs and copies. Avoid new installs and growth until space is available."
+                    } else if containers && runtime_available.is_none_or(|m| m < 256) {
+                        "Check available space and service health on the container runtime filesystem before pulling images."
                     } else if same_disk == Some(true) {
                         "The local backup destination is on the system or app disk. Check the mount before backing up."
+                    } else if storage["backup"]["ready"] == false {
+                        "Check storage.backup.reason and reconnect or expand the backup disk before retrying. Keep the last good backup."
                     } else {
-                        "Compare free host space with requested growth and staging needs. Check each running app's usable capacity in monitoring."
+                        "Use storage.available_mib after reserves for growth and staging. Check the app's usable capacity in monitoring."
                     }
                 });
                 if let Value::Object(fields) = storage_policy(shared_kernel, quota_error.as_deref())

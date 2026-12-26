@@ -27,6 +27,8 @@ contents:
   - { src: "@OUT@/vmlinux", dst: /usr/lib/trine/vmlinux, file_info: { mode: 0644 } }
   - { src: "@OUT@/initramfs", dst: /usr/lib/trine/initramfs, file_info: { mode: 0644 } }
   - { src: packaging/systemd/*.service, dst: /usr/lib/systemd/system/ }
+  - { src: packaging/systemd/journald@trine.conf.d/50-trine.conf, dst: /usr/lib/systemd/journald@trine.conf.d/50-trine.conf, file_info: { mode: 0644 } }
+  - { src: packaging/systemd/systemd-journald@trine.service.d/50-trine.conf, dst: /usr/lib/systemd/system/systemd-journald@trine.service.d/50-trine.conf, file_info: { mode: 0644 } }
   - { src: packaging/sysusers.d/trine.conf, dst: /usr/lib/sysusers.d/trine.conf }
   - { src: packaging/tmpfiles.d/trine.conf, dst: /usr/lib/tmpfiles.d/trine.conf }
   - { src: packaging/needrestart.conf, dst: /etc/needrestart/conf.d/trine.conf, type: config }

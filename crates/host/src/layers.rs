@@ -330,6 +330,43 @@ fn open(path: &Path, left: u64) -> io::Result<Capped<Box<dyn Read>>> {
     Ok(Capped { from, left, next })
 }
 
+/// Measure every layer, including files hidden by later layers, before
+/// giving the digest to an external daemon. Account for sparse holes and
+/// a filesystem block per entry. Never extract registry files on the host.
+pub(crate) fn measure(path: &Path, bytes: u64) -> io::Result<(u64, u64)> {
+    let from = open(path, bytes)?;
+    let next = from.next.clone();
+    next.set(LONGEST_ABOUT);
+    let mut archive = Archive::new(from);
+    let mut overhead = 0u64;
+    let mut files = 0;
+    for entry in archive.entries()? {
+        let entry = entry?;
+        files += 1;
+        let stored = if entry.header().entry_type() == EntryType::GNUSparse {
+            entry.header().entry_size()?
+        } else {
+            entry.size()
+        };
+        next.set(stored.saturating_add(511 + LONGEST_ABOUT));
+        overhead = overhead
+            .saturating_add(4096)
+            .saturating_add(entry.size().saturating_sub(stored));
+        if overhead > bytes || stored > bytes {
+            return Err(too_big());
+        }
+    }
+    let mut reader = archive.into_inner();
+    // Include padding after tar's end marker in the expansion bound.
+    next.set(bytes);
+    io::copy(&mut reader, &mut io::sink())?;
+    let used = (bytes - reader.left)
+        .checked_add(overhead)
+        .filter(|v| *v <= bytes)
+        .ok_or_else(too_big)?;
+    Ok((used, files))
+}
+
 /// Writes the finished tree as a tar stream. `layers` are the layers' files, the lowest first.
 pub fn merge(layers: &[PathBuf], to: impl Write) -> io::Result<()> {
     let mut tree = Tree::default();
@@ -480,6 +517,23 @@ mod tests {
             });
         }
         Ok(lines)
+    }
+    #[test]
+    fn expansion_is_measured_before_a_container_pull_including_hidden_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("layer");
+        let mut tar = layer(&["d data", &format!("f data/log {}", "x".repeat(256 << 10))]);
+        // Additional padding must count even if it comes after the end marker.
+        tar.extend(vec![0; 8192]);
+        let mut gzip = flate2::write::GzEncoder::new(vec![], Default::default());
+        gzip.write_all(&tar).unwrap();
+        let packed = gzip.finish().unwrap();
+        assert!(packed.len() < 8192);
+        std::fs::write(&path, packed).unwrap();
+        let expected = tar.len() as u64 + 2 * 4096;
+        assert_eq!(measure(&path, expected).unwrap(), (expected, 2));
+        assert!(measure(&path, expected - 1).is_err());
+        assert!(measure(&path, 8192).is_err());
     }
     #[test]
     fn later_layers_win() {

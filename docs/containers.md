@@ -69,8 +69,11 @@ The manifest's `disk` setting caps the sum of an app's kept folders across its s
 Trine creates a sparse ext4 file on the host and mounts it with `nosuid,nodev` before
 starting services. Missing prerequisites prevent startup. Each app has a separate disk.
 Usable space is smaller than the configured limit because ext4 uses some for metadata.
-Images, writable container layers, logs, backups and staging consume additional host space.
-Sparse disks can run out of host space before reaching their individual limits.
+For capacity planning use `readiness.storage.available_mib`. Trine subtracts room for
+all existing sparse disks to grow to their limits, 40 MiB per app for logs and a
+512 MiB host reserve. A stopped app still needs that room. Preview checks new disk
+requests. The engine checks again during deployment and before allocating storage.
+A preview cannot predict the size of an image that has never been fetched.
 
 Use `readiness` and `monitoring` to compare `requested_disk_mib`, filesystem usage and
 host free space. To grow a disk, read `app`, edit only `disk` in its installed file, run
@@ -82,6 +85,33 @@ Before upgrading an older directory-based installation, stop the apps and keep a
 backup. On first start Trine stages the existing data on a new disk. Leave room for the
 original directory, an archive and the new disk. If the files do not fit, increase
 `disk` and try again. Never edit or mount Trine's disk files manually.
+
+## Shared storage
+
+After upgrading, restart each app in a maintenance window to adopt the new mounts and
+logging settings. Back up first. Check the service's required paths against its `data`
+list. Writes outside the following locations can fail with a read-only filesystem error.
+
+| Resource | What Trine does |
+| --- | --- |
+| Container root | Starts the service with a read-only root. Persistent writes go to the declared `data` folders. |
+| Temporary writes | Divides 96 MiB per service between temporary mounts such as `/run`, `/tmp`, `/var/tmp` and image volumes outside `data`. Each mount has its own ceiling. Shared memory gets another 64 MiB. These use memory and can disappear on restart. |
+| Images | Allows up to 8 GiB across the distinct images in one deployment and checks new downloads against a 16 GiB shared cache budget. A digest shared by two apps counts once in the cache. |
+| Logs | Sets a 4 MiB rotation threshold per container. Trine also keeps at most two 4 MiB files per app. It limits sustained capture to 32 KiB/s and marks dropped output. |
+| Copies and backups | Checks staging space before creating a copy. A local backup disk keeps a 512 MiB reserve plus 64 MiB for backup work. Trine leaves a quarter of the remainder, up to 256 MiB, for other apps on each app write. |
+
+Trine checks compressed and expanded image layers before asking the runtime to pull a
+new digest. This can download the layers twice. Existing runtime images use the runtime's
+size estimate. The image budget is a check before allocation. The runtime manages the
+actual storage and may share layers. Other programs can still consume host space.
+Trine never prunes the whole Docker or Podman store.
+
+When space is low, ask the agent for `status` and `readiness`. Compare the host,
+`storage.runtime_available_mib` and `storage.backup` to identify the affected disk.
+Look at each app's `images_mib`, `log_mib` (Trine files only) and `local_copies_mib`.
+A missing reading means usage is unknown. Check skipped backups in `recovery` and
+verify the retained copy before freeing any space. Remote backup quotas belong on the
+destination. See [backup handling](design.md#backups).
 
 ## Recover on a different runtime
 
@@ -123,6 +153,12 @@ service users and tests Miniflux with PostgreSQL through a paired MCP client. To
 exercise backups, supply `TRINE_TEST_BACKUP` with a new repository path on a separate test
 disk and install the project's restic version. `TRINE_TEST_RELAY` selects a specific iroh
 relay. The test uses a fresh temporary server, never the installed database.
+
+The test fills a service's temporary mount, checks a second app can write, floods
+the logs and tries an oversized disk request. To test backup refusal and recovery
+as well, use a dedicated, disposable 2 GiB mounted filesystem, place the new
+repository directly under its mount point and set `TRINE_TEST_BACKUP_PRESSURE=1`.
+This temporarily fills that test filesystem.
 
 For a cross-runtime integration check on disposable servers, use
 `tests/trials/portable.py kvm docker` or `tests/trials/portable.py podman kvm` with

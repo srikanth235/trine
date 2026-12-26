@@ -186,6 +186,15 @@ impl Engine {
                 text: format!("The box's disk is almost full: {free} MiB are free."),
                 since: now(),
             });
+        } else if !self.simulated
+            && let Ok(space) = trine_host::storage::budget(&self.paths.state)
+            && space.available_mib < 256
+        {
+            out.push(Problem {
+                app: None,
+                text: format!("Only {} MiB are available after app growth, logs and the host reserve. Check readiness before adding apps or making copies.", space.available_mib),
+                since: now(),
+            });
         }
         let seen = lock(&self.seen);
         for (name, app) in apps.iter().filter(|(_, app)| app.wanted && !app.removed) {

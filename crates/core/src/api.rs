@@ -53,7 +53,7 @@ pub struct Envelope {
 pub enum Request {
     /// The box, its apps with their health and address, what is wrong now, and changes that wait for the owner. Start here.
     Status,
-    /// Host capacity, app disk quotas and usage, runtime isolation, backup copy format and portable restore support. Distinguishes a simulation from hardware.
+    /// Host capacity after reserves, app disk quotas, image limits, scratch, logs, local copies, backup space, runtime isolation and portable restore support. Distinguishes a simulation from hardware.
     Readiness,
     /// Current identity, rights and expiry. Restrictions apply to the whole device or local account.
     Permissions,

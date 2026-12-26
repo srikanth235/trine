@@ -43,7 +43,8 @@ told() {
     echo "nobody was told about $1:"; problems; trine status
     return 1
 }
-journal() { du -sm /run/log/journal /var/log/journal 2>/dev/null | awk '{s+=$1} END {print s+0}'; }
+journal() { du -sm "/run/log/journal/$(cat /etc/machine-id).trine" | cut -f1; }
+flood_lines() { journalctl "$@" -b -q -o cat _SYSTEMD_UNIT=trine-app@flood.service | wc -l; }
 memory_of() { cat "/sys/fs/cgroup/system.slice/system-trine\\x2dapp.slice/trine-app@$1.service/memory.$2"; }
 quick() {
     local began ended
@@ -57,19 +58,33 @@ new_box
 install_app web.toml "$note"
 all_healthy 150 1
 
+step "only the Trine VM journal is volatile and bounded"
+test "$(systemctl show --value -p LogNamespace trine-app@web.service)" = trine
+test "$(systemctl show --value -p LogNamespace trine-engine.service)" = ""
+systemd-analyze cat-config systemd/journald@trine.conf >journal.conf
+for setting in Storage=volatile RuntimeMaxUse=64M RuntimeMaxFileSize=4M RuntimeKeepFree=128M; do
+    grep -qx "$setting" journal.conf
+done
+test ! -d "/var/log/journal/$(cat /etc/machine-id).trine"
+
 step "an app that floods its log"
 rude flood 'while :; do echo the same thing over and over and over and over and over and over; done'
 before=$(journal)
 install_app flood.toml
 all_healthy 150 2
 sleep 60
-echo "journal $before -> $(journal) MiB; $(journalctl -b -q -o cat _SYSTEMD_UNIT=trine-app@flood.service | wc -l) lines"
+lines=$(flood_lines --namespace=trine)
+echo "journal $before -> $(journal) MiB; $lines lines"
+test "$lines" -gt 0
+test "$(flood_lines)" -eq 0
+# journald vacuums archived files, never the active one. Allow a rotation.
+test "$(journal)" -le 72
 quick trine logs flood
 quick trine status
 trine logs flood --lines 3
 trine logs web --lines 200 | grep -q ticks
 trine logs flood --lines 500 | grep "left out" | tail -2
-test "$(journalctl -b -q -o cat _SYSTEMD_UNIT=trine-app@flood.service | wc -l)" -lt 20000
+test "$lines" -lt 20000
 answers web note.txt
 answers flood
 follow trine remove flood --why "Too loud" >/dev/null

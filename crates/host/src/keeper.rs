@@ -4,11 +4,15 @@
 //! One keeper runs for each app, apart from the engine, so an engine that ends leaves apps running.
 //! What it does stands in a file that it holds locked. So the file can't say that a keeper runs when
 //! none does, however that one ended.
-use crate::{State, disks::failed, log_line, now};
+use crate::{
+    State,
+    disks::failed,
+    logging::{self, Capture, Log},
+};
 use std::{
     collections::VecDeque,
     fs::{self, File},
-    io::{self, BufRead, BufReader, Read, Write},
+    io::{self, Write},
     os::{
         fd::AsRawFd,
         unix::{fs::FileExt, net::UnixStream},
@@ -16,7 +20,7 @@ use std::{
     path::{Path, PathBuf},
     process::{Child, Command},
     sync::mpsc::{Receiver, Sender},
-    thread::{self, JoinHandle},
+    thread,
     time::{Duration, Instant},
 };
 use trine_core::{
@@ -32,9 +36,6 @@ const WITHIN: Duration = Duration::from_secs(600);
 const PAUSE: Duration = Duration::from_secs(if cfg!(test) { 0 } else { 2 });
 /// At most 8 services with 10 seconds each.
 const PATIENCE: Duration = Duration::from_secs(100);
-/// An app's log is at most two files of this size.
-const LOG_SIZE: u64 = 4 << 20;
-const LOG_LINE: u64 = 1 << 16;
 
 // What the keeper's file says: one letter, so that nobody reads half of it.
 const UP: u8 = b'u';
@@ -67,75 +68,13 @@ pub fn clear(paths: &Paths, app: &str) {
     let _ = fs::remove_file(note(paths, app));
 }
 
-struct Log {
-    path: PathBuf,
-    file: File,
-    size: u64,
-}
-fn log(paths: &Paths, app: &str) -> PathBuf {
-    paths.state.join("logs").join(app)
-}
-fn older(log: &Path) -> PathBuf {
-    log.with_extension("old")
-}
-impl Log {
-    fn open(path: PathBuf) -> io::Result<Self> {
-        let file = File::options().append(true).create(true).open(&path)?;
-        let size = file.metadata()?.len();
-        Ok(Self { path, file, size })
-    }
-    fn add(&mut self, text: &[u8]) -> io::Result<()> {
-        if self.size >= LOG_SIZE {
-            fs::rename(&self.path, older(&self.path))?;
-            *self = Self::open(self.path.clone())?;
-        }
-        let mut line = format!("{} ", now()).into_bytes();
-        line.extend_from_slice(text.trim_ascii_end());
-        line.push(b'\n');
-        self.size += line.len() as u64;
-        self.file.write_all(&line)
-    }
-    /// Writes down what comes, until it ends.
-    fn follow(&mut self, from: impl Read) {
-        let mut from = BufReader::new(from);
-        let mut line = vec![];
-        while let Ok(1..) = from.by_ref().take(LOG_LINE).read_until(b'\n', &mut line) {
-            // A full disk is no reason to end the app. It fills the pipe if nobody reads.
-            let _ = self.add(&line);
-            line.clear();
-        }
-    }
-}
 /// The last lines, oldest first.
 pub fn logs(paths: &Paths, app: &str, lines: u32) -> Result<Vec<LogLine>> {
-    let path = log(paths, app);
-    let mut found = VecDeque::new();
-    for path in [older(&path), path] {
-        let file = match File::open(&path) {
-            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
-            file => file.map_err(failed(&path))?,
-        };
-        for line in BufReader::new(file).split(b'\n') {
-            let line = line.map_err(failed(&path))?;
-            let line = String::from_utf8_lossy(&line);
-            let Some((at, text)) = line.split_once(' ') else {
-                continue;
-            };
-            if found.len() == lines as usize {
-                found.pop_front();
-            }
-            found.push_back((at.parse().unwrap_or(0), text.to_string()));
-        }
-    }
-    Ok(found
-        .into_iter()
-        .map(|(at, text)| log_line(at, text))
-        .collect())
+    let path = paths.logs().join(app);
+    logging::logs(&path, lines).map_err(failed(&path))
 }
 pub fn forget(paths: &Paths, app: &str) {
-    let log = log(paths, app);
-    let _ = fs::remove_file(older(&log));
-    let _ = fs::remove_file(log);
+    logging::forget(&paths.logs().join(app));
 }
 
 /// What a keeper waits for.
@@ -147,7 +86,7 @@ pub enum Event {
 }
 struct Vm {
     child: Child,
-    log: JoinHandle<()>,
+    log: Capture,
 }
 // A concurrent fork can inherit the open file description until exec.
 // Unlock explicitly on every return, including failed startup and shutdown.
@@ -157,23 +96,25 @@ impl Drop for Held<'_> {
         let _ = self.0.unlock();
     }
 }
-fn start(mut command: Command, mut log: Log, tell: &Sender<Event>) -> io::Result<Vm> {
-    let (said, says) = io::pipe()?;
-    let child = command.stdout(says.try_clone()?).stderr(says).spawn()?;
-    // This has the writing ends too, and with them the reading one would never come to the end.
-    drop(command);
+fn start(command: Command, log: &Log, tell: &Sender<Event>) -> io::Result<Vm> {
+    let (mut child, capture) = log.spawn(command)?;
     let (tell, id) = (tell.clone(), child.id());
-    thread::spawn(move || {
-        // Leaves its number taken, so that `end` can't mean another process by it.
+    let waiter = thread::Builder::new().spawn(move || {
+        // Keep the PID reserved until the keeper reaps its own child.
         let how = libc::WEXITED | libc::WNOWAIT;
         while unsafe { libc::waitid(libc::P_PID, id, &mut std::mem::zeroed(), how) } != 0
             && io::Error::last_os_error().kind() == io::ErrorKind::Interrupted
         {}
         let _ = tell.send(Event::Ended);
     });
+    if let Err(e) = waiter {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(e);
+    }
     Ok(Vm {
         child,
-        log: thread::spawn(move || log.follow(said)),
+        log: capture,
     })
 }
 /// Runs the VM until someone stops it or it has crashed too often. `command` makes a new one each
@@ -196,28 +137,30 @@ pub fn keep(
     file.lock().map_err(failed(&path))?;
     let _held = Held(&file);
     let say = |what: u8| file.write_all_at(&[what], 0).map_err(failed(&path));
-    let add = |text: &str| {
-        let _ = Log::open(log(paths, app)).and_then(|mut log| log.add(text.as_bytes()));
-    };
+    let path = paths.logs().join(app);
+    let log = Log::open(&path).map_err(failed(&path))?;
     let mut starts: VecDeque<Instant> = VecDeque::new();
     loop {
         starts.push_back(Instant::now());
         let vm = command().and_then(|command| {
-            let log = Log::open(log(paths, app)).map_err(failed(&log(paths, app)))?;
-            start(command, log, &tell).map_err(|e| format!("The VM's program: {e}"))
+            start(command, &log, &tell).map_err(|e| format!("The app's program: {e}"))
         });
         match vm {
-            Err(e) => add(&e),
+            Err(e) => log.note(&e),
             Ok(mut vm) => {
-                say(UP)?;
-                let wanted = matches!(told.recv(), Ok(Event::Stop));
+                // A full disk can also prevent publishing state. Always stop
+                // and reap the runner before giving up the keeper lock.
+                let started = say(UP);
+                let wanted = started.is_err() || matches!(told.recv(), Ok(Event::Stop));
+                let mut state = started;
                 if wanted {
-                    say(ENDS)?;
+                    state = state.and_then(|()| say(ENDS));
                     end(&vm.child, sockets, &told);
                 }
-                let _ = (vm.child.wait(), vm.log.join());
+                let _ = vm.child.wait();
+                drop(vm.log);
                 if wanted {
-                    return Ok(());
+                    return state;
                 }
             }
         }
@@ -225,7 +168,7 @@ pub fn keep(
             starts.pop_front();
         }
         if starts.len() >= STARTS {
-            add("It ended too often, so it isn't started again.");
+            log.note("It ended too often, so it isn't started again.");
             return say(CRASHED);
         }
         say(WAITS)?;
@@ -256,7 +199,12 @@ fn end(vm: &Child, sockets: &Path, told: &Receiver<Event>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{os::unix::net::UnixListener, sync::mpsc};
+    use std::{
+        io::{BufRead, BufReader},
+        os::unix::net::UnixListener,
+        sync::mpsc,
+        thread::JoinHandle,
+    };
 
     struct Place(Paths);
     impl Place {
@@ -366,18 +314,21 @@ mod tests {
         assert_eq!(state(&place.0, "app").unwrap(), State::default());
     }
     #[test]
-    fn a_log_stays_small() {
+    fn logs_survive_a_new_keeper_and_erase_removes_both_generations() {
         let place = Place::new("log");
-        let path = log(&place.0, "app");
-        let mut log = Log::open(path.clone()).unwrap();
-        // One line that never ends is cut in pieces.
-        let endless = [b'x'; LOG_LINE as usize];
-        for _ in 0..3 * LOG_SIZE / LOG_LINE {
-            log.add(&endless).unwrap();
+        for line in ["echo '[web] first'", "echo '[db] next'"] {
+            let (_, kept) = place.keep(line);
+            kept.join().unwrap().unwrap();
         }
-        log.follow(&b"one\r\n\ntwo"[..]);
-        let size = |path: &Path| fs::metadata(path).unwrap().len();
-        assert!(size(&path) + size(&older(&path)) <= 2 * (LOG_SIZE + 2 * LOG_LINE));
-        assert_eq!(place.said(3), ["one", "", "two"]);
+        assert_eq!(place.said(100).len(), 2 * (STARTS + 1));
+        assert_eq!(place.said(100)[0], "first");
+        assert_eq!(place.said(2)[0], "next");
+        assert!(place.said(0).is_empty());
+        let old = place.0.logs().join("app.old");
+        fs::write(&old, b"1 older\n").unwrap();
+        assert_eq!(place.said(100)[0], "older");
+        forget(&place.0, "app");
+        assert!(place.said(100).is_empty());
+        assert!(!old.exists());
     }
 }

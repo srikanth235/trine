@@ -62,6 +62,12 @@ pub(crate) fn normalize(path: &Path, manifest: &Manifest, target: IsolationKind)
         (Err(_), Ok(())) => false,
         _ => return Err("Expected a complete VM disk or container data archive.".into()),
     };
+    if vm
+        && path.metadata().map_err(disks::failed(path))?.len()
+            > (u64::from(manifest.disk.mib) << 20)
+    {
+        return Err("The VM backup exceeds the app's declared disk limit.".into());
+    }
     if vm == matches!(target, IsolationKind::Kvm) {
         return Ok(false);
     }
@@ -193,7 +199,10 @@ fn header(meta: Option<&Metadata>) -> Header {
 
 fn to_archive(path: &Path, file: File, layout: &Layout) -> io::Result<()> {
     let disk = checked_disk(path, layout)?;
-    let mut archive = Builder::new(file);
+    let mut archive = Builder::new(crate::storage::Limited {
+        out: file,
+        left: crate::storage::archive_mib(layout.bytes >> 20) << 20,
+    });
     archive.append_data(&mut header(None), ".", io::empty())?;
     for parent in &layout.parents {
         archive.append_data(&mut header(None), parent, io::empty())?;

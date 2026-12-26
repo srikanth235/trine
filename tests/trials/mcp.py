@@ -402,6 +402,8 @@ class Journey(unittest.TestCase):
             self.assertEqual(row["free_disk_mib"], row["disk"]["total_mib"] - row["disk"]["used_mib"])
         self.done("stop", "Stop the test app.", app=app)
         stopped = self.call("readiness")["apps"][app]
+        for key in ("local_copies_mib", "log_mib", "images_mib"):
+            self.assertIsNone(stopped[key])
         self.assertEqual(stopped["requested_disk_mib"], 4096)
         self.assertIsNone(stopped["disk"])
         self.assertIsNone(stopped["free_disk_mib"])
@@ -420,6 +422,7 @@ class Journey(unittest.TestCase):
         self.assertEqual((self.home.dir / "state/dev-agent-token").stat().st_mode & 0o777, 0o600)
         readiness = self.call("readiness")
         self.assertTrue(readiness["simulated"])
+        self.assertIsNone(readiness["storage"])
         self.assertIsNone(readiness["kvm_device_accessible"])
         self.assertEqual(readiness["runtime"], "simulated")
         for field in ("shared_host_kernel", "disk_limit_enforced", "copy_format"):

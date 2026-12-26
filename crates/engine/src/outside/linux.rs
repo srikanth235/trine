@@ -13,14 +13,13 @@ use std::{
 };
 use trine_core::{paths::Paths, wake::Job};
 
-static RUNNING: Mutex<Option<Child>> = Mutex::new(None);
+use trine_host::logging::{Capture, Log};
 
-fn opened(path: &Path, log: bool) -> io::Result<File> {
+static RUNNING: Mutex<Option<(Child, Capture)>> = Mutex::new(None);
+
+fn opened_token(path: &Path) -> io::Result<File> {
     let file = OpenOptions::new()
-        .read(!log)
-        .append(log)
-        .create(log)
-        .mode(0o600)
+        .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .open(path)?;
     let meta = file.metadata()?;
@@ -39,10 +38,7 @@ fn start_here(user: &str, job: &str, token: &Path) -> Result<(), String> {
     let paths = Paths::default();
     // Only this one credential crosses the UID boundary. The agent never
     // gets access to the engine's state folder or its inherited environment.
-    let token = opened(token, false).map_err(|e| format!("The wake token: {e}"))?;
-    let log =
-        opened(&paths.logs().join("wake.log"), true).map_err(|e| format!("The wake log: {e}"))?;
-    let stderr = log.try_clone().map_err(|e| e.to_string())?;
+    let token = opened_token(token).map_err(|e| format!("The wake token: {e}"))?;
     let mut command = Command::new(trine()?);
     command
         .args(["woken", job, "--parent", &std::process::id().to_string()])
@@ -54,9 +50,7 @@ fn start_here(user: &str, job: &str, token: &Path) -> Result<(), String> {
         .current_dir("/")
         .gid(gid)
         .uid(uid)
-        .stdin(token)
-        .stdout(log)
-        .stderr(stderr);
+        .stdin(token);
     // SAFETY: only async-signal-safe operations between fork and exec. Rust
     // clears supplementary groups as part of dropping UID.
     unsafe {
@@ -69,12 +63,15 @@ fn start_here(user: &str, job: &str, token: &Path) -> Result<(), String> {
         });
     }
     let mut running = RUNNING.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(child) = &mut *running
+    if let Some((child, _)) = &mut *running
         && child.try_wait().map_err(|e| e.to_string())?.is_none()
     {
         return Err("The woken agent is still running.".into());
     }
-    *running = Some(command.spawn().map_err(|e| e.to_string())?);
+    *running = None;
+    let log =
+        Log::open(&paths.logs().join("wake.log")).map_err(|e| format!("The wake log: {e}"))?;
+    *running = Some(log.spawn(command).map_err(|e| e.to_string())?);
     Ok(())
 }
 
@@ -121,11 +118,14 @@ impl Outside for System {
     }
     fn running(&self) -> bool {
         if !trine_core::paths::systemd() {
-            return RUNNING.lock().ok().is_some_and(|mut child| {
-                child
-                    .as_mut()
-                    .is_some_and(|c| matches!(c.try_wait(), Ok(None)))
-            });
+            let mut running = RUNNING.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some((child, _)) = &mut *running {
+                if !matches!(child.try_wait(), Ok(Some(_))) {
+                    return true;
+                }
+                *running = None;
+            }
+            return false;
         }
         Command::new("systemctl")
             .args(["is-active", UNIT])

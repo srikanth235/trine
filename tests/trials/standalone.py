@@ -14,6 +14,7 @@ import socket
 import subprocess
 import tempfile
 import time
+import tomllib
 
 
 trine = os.environ["TRINE"]
@@ -53,9 +54,9 @@ def mcp(tool, **args):
     return reply["structuredContent"]
 
 
-def change(action, *, backup_password=None, **args):
+def change(action, *, backup_password=None, expected="done", owner=False, **args):
     reason = "Standalone integration test."
-    if action in ("pair", "show_secret", "show_backup_password"):
+    if owner or action in ("pair", "show_secret", "show_backup_password"):
         x = api("propose", action=dict(do=action, **args), reason=reason)
     else:
         mcp("preview", do=action, **args)
@@ -72,7 +73,7 @@ def change(action, *, backup_password=None, **args):
         time.sleep(1)
         x = api("change", id=x["id"])
     print(action, x["state"], flush=True)
-    if x["state"] != "done":
+    if x["state"] != expected:
         for step in x.get("steps", [])[-5:]:
             print(re.sub(r"[a-zA-Z0-9_-]{20,}", "[omitted]", step["text"][:300]), flush=True)
         raise RuntimeError(f"{action} did not finish successfully")
@@ -86,7 +87,94 @@ def categories(add=None):
                    {"title": add} if add else None, auth, "miniflux.")
 
 
-def disk_probe(mib):
+def container_name(app, service):
+    fingerprint = hashlib.sha256(os.fsencode(os.environ["TRINE_DATA_DIR"])).hexdigest()[:16]
+    return f"trine-{fingerprint}.{app}.{service}"
+
+
+def inspect_field(runtime, name, field):
+    # Never dump Config.Env. It contains database and administrator passwords.
+    out = subprocess.check_output([runtime, "inspect", "--format", "{{json ." + field + "}}", name],
+                                  text=True, timeout=15)
+    return json.loads(out)
+
+
+def runtime_probe(runtime, name, *, kept=None, extra_tmpfs=()):
+    assert runtime in ("docker", "podman")
+    assert inspect_field(runtime, name, "HostConfig.ReadonlyRootfs")
+    mounts = inspect_field(runtime, name, "Mounts") or []
+    assert not any(m["Type"] == "volume" for m in mounts), "Unexpected anonymous volume"
+    if kept:
+        bind, = [m for m in mounts if m["Destination"] == "/var/lib/postgresql"]
+        assert bind["Type"] == "bind" and Path(bind["Source"]).samefile(kept)
+    log = inspect_field(runtime, name, "HostConfig.LogConfig")
+    options = log.get("Config") or {}
+    if runtime == "docker":
+        assert log["Type"] == "json-file" and options.get("max-file") == "1"
+        assert options.get("max-size") == str(4 << 20)
+    else:
+        assert log["Type"] == "k8s-file"
+        # Podman formats the configured byte count in human-readable units.
+        cap = str(options.get("max-size") or log.get("Size", "")).lower().replace(" ", "")
+        assert cap in ("4194304", "4194304b", "4mib", "4mb", "4.194mb", "4.194304mb"), cap
+
+    # Check the live mounts, independent of how each CLI represents tmpfs.
+    pid = int(inspect_field(runtime, name, "State.Pid"))
+    assert pid > 1
+    proc = Path(f"/proc/{pid}")
+    table = {}
+    for row in (proc / "mountinfo").read_text().splitlines():
+        left, right = row.split(" - ", 1)
+        fields = left.split()
+        table[fields[4]] = right.split()[0], set(fields[5].split(","))
+    for target in ("/", "/etc/hosts", "/etc/hostname", "/etc/resolv.conf"):
+        assert "ro" in table[target][1], f"Writable container mount at {target}"
+    total = 0
+    for folder in ("/tmp", "/run", "/var/tmp", *extra_tmpfs, "/dev/shm"):
+        fs, flags = table[folder]
+        assert fs == "tmpfs" and "rw" in flags, (folder, fs, flags)
+        info = os.statvfs(proc / "root" / folder.lstrip("/"))
+        size = info.f_blocks * info.f_frsize
+        assert size > 0
+        if folder == "/dev/shm":
+            assert size <= 64 << 20
+        else:
+            total += size
+    assert total <= 96 << 20
+    print(f"Verified {name.rsplit('.', 1)[-1]} read-only root, bounded tmpfs and runtime logs.", flush=True)
+
+
+def scratch_probe(runtime, db, neighbor):
+    # Check the mount type and size above before attempting even this bounded write.
+    probe = ".trine-" + secrets.token_hex(12)
+    tmp = "/tmp/" + probe
+    root = "/" + probe
+    execute = [runtime, "exec", "--user", "0", db]
+    try:
+        subprocess.run([*execute, "sh", "-ec", """
+            export LC_ALL=C
+            if reason=$(touch "$1" 2>&1); then exit 1; fi
+            case "$reason" in *"Read-only file system"*) ;; *) exit 2 ;; esac
+            if reason=$(dd if=/dev/zero of="$2" bs=1048576 count=97 2>&1); then exit 3; fi
+            case "$reason" in *"No space left on device"*) ;; *) exit 4 ;; esac
+            test -s "$2"
+        """, "probe", root, tmp], timeout=30, check=True)
+        if neighbor:
+            other = container_name("scratch-neighbor", "worker")
+            runtime_probe(runtime, other, extra_tmpfs=("/var/lib/postgresql",))
+            subprocess.run([runtime, "exec", other, "sh", "-ec", """
+                printf independent > "$1"
+                test "$(cat "$1")" = independent
+                rm -f "$1"
+            """, "probe", tmp], check=True, timeout=15)
+            print("A second app can still write with PostgreSQL scratch full.", flush=True)
+    finally:
+        subprocess.run([*execute, "sh", "-ec", 'rm -f "$1"; if test -e "$2"; then rm "$2"; fi',
+                        "cleanup", tmp, root], check=True, timeout=15)
+    print("Verified EROFS at / and ENOSPC in /tmp from inside PostgreSQL.", flush=True)
+
+
+def disk_probe(mib, *, neighbor=False):
     data = Path(os.environ["TRINE_DATA_DIR"]) / "apps/miniflux/data"
     assert data.is_mount(), "Expected a dedicated mounted filesystem"
     info = os.statvfs(data)
@@ -103,11 +191,13 @@ def disk_probe(mib):
     state = mcp("readiness")
     assert state["apps"]["miniflux"]["requested_disk_mib"] == mib
     # Check the actual service sees the same block count as the host mount.
-    fingerprint = hashlib.sha256(os.fsencode(os.environ["TRINE_DATA_DIR"])).hexdigest()[:16]
-    db = f"trine-{fingerprint}.miniflux.db"
+    db = container_name("miniflux", "db")
     rows = subprocess.check_output([state["runtime"], "exec", db, "df", "-Pk", "/var/lib/postgresql"],
                                    text=True, timeout=15)
     assert int(rows.splitlines()[-1].split()[1]) == info.f_blocks * info.f_frsize // 1024
+    runtime_probe(state["runtime"], db, kept=data / "db/var/lib/postgresql")
+    runtime_probe(state["runtime"], container_name("miniflux", "app"))
+    scratch_probe(state["runtime"], db, neighbor)
     print(f"Verified {mib} MiB limit inside PostgreSQL and ENOSPC on its filesystem.", flush=True)
 
 
@@ -115,6 +205,111 @@ def install():
     file = mcp("catalog", name="miniflux")["file"].replace('disk = "4G"', 'disk = "512M"')
     change("apply", file=file)
     return file
+
+
+def check_host_pressure(file):
+    ready = mcp("readiness")
+    policy = ready["storage"]
+    assert policy["host_reserve_mib"] == 512
+    assert policy["sparse_growth_mib"] > 0 and policy["log_allowance_mib"] > 0
+    assert 0 < policy["available_mib"] < ready["free_disk_mib"]
+    assert policy["writable_root"] is False and policy["scratch_mib_per_service"] == 96
+    assert policy["runtime_log_mib_per_service"] == 4 and policy["log_mib_per_app"] == 8
+    assert policy["runtime_available_mib"] > 0
+    app = ready["apps"]["miniflux"]
+    neighbor = ready["apps"]["scratch-neighbor"]
+    assert 0 < neighbor["images_mib"] < app["images_mib"] <= policy["image_limit_mib"]
+    assert app["images_mib"] == policy["image_cache_mib"] <= policy["image_cache_limit_mib"]
+    assert app["log_mib"] <= 8 and neighbor["log_mib"] <= 8
+    # Exceed only the uncommitted space. The existing apps must keep running.
+    size = policy["available_mib"] + app["requested_disk_mib"] + 256
+    if size <= 2_097_152:
+        too_large = file.replace('disk = "512M"', f'disk = "{size}M"')
+        for action, fields in [("preview", {"do": "apply"}), ("apply", {"why": "Verify admission."})]:
+            try:
+                mcp(action, file=too_large, **fields)
+            except RuntimeError as error:
+                assert "reserve" in str(error), str(error)[:200]
+            else:
+                raise AssertionError(f"{action} accepted an overcommitted disk")
+        assert mcp("app", app="miniflux")["app"]["requested_disk_mib"] == 512
+        assert "Family records" in {c["title"] for c in categories()}
+        print("Rejected overcommit before stopping the app. Shared image counted once.", flush=True)
+
+
+def check_backup_pressure():
+    # Opt in only on an isolated small test filesystem. Never fill the
+    # server disk or a normal backup target.
+    folder = Path(backup).parent
+    assert folder.is_mount() and folder.stat().st_dev != Path("/").stat().st_dev
+    info = os.statvfs(folder)
+    assert info.f_frsize * info.f_blocks <= 3 << 30
+    initial = mcp("readiness")["storage"]["backup"]
+    assert initial["ready"] and initial["app_write_limit_mib"] > 0
+    leave = (initial["repository_reserve_mib"] - 16) << 20
+    with tempfile.TemporaryFile(dir=folder) as f:
+        os.posix_fallocate(f.fileno(), 0, info.f_frsize * info.f_bavail - leave)
+        low = mcp("readiness")["storage"]["backup"]
+        assert low["ready"] is False and low["reason"]
+        assert any("Backup storage needs attention" in issue["text"] for issue in mcp("status")["problems"])
+        result = change("backup", expected="failed")
+        assert not any("Stopping" in step["text"] for step in result["steps"])
+        assert "Family records" in {c["title"] for c in categories()}
+    assert mcp("readiness")["storage"]["backup"]["ready"]
+    print("Backup reserve refused a new write without stopping the source.", flush=True)
+
+
+# Wait until the collector has attached before emitting exactly 11 MiB
+# of synthetic 1024-byte lines. No credentials or app data are logged.
+LOG_WORKER = r"""
+echo trine-log-ready
+i=0
+while [ ! -f /tmp/trine-log-start ] && [ "$i" -lt 180 ]; do
+    sleep 1
+    i=$((i+1))
+done
+test -f /tmp/trine-log-start
+awk 'BEGIN { for (i=0; i<11264; i++) printf "trine-probe %1011d\n", i }'
+touch /tmp/trine-log-done
+exec sleep 600
+"""
+
+
+def log_probe(runtime):
+    worker = container_name("scratch-neighbor", "worker")
+    log = Path(os.environ["TRINE_DATA_DIR"]) / "logs/scratch-neighbor"
+
+    def contains(expected):
+        for path in (log, log.with_suffix(".old")):
+            try:
+                with path.open("rb") as file:
+                    data = file.read((4 << 20) + 1)
+            except FileNotFoundError:
+                continue
+            assert len(data) <= 4 << 20, "Overflowed Trine log file"
+            if expected in data:
+                return True
+        return False
+
+    def wait_for(ready, description):
+        deadline = time.monotonic() + 60
+        while not ready():
+            if time.monotonic() >= deadline:
+                raise AssertionError(description)
+            time.sleep(0.25)
+
+    wait_for(lambda: contains(b"[worker] trine-log-ready"), "No log follower")
+    pid = int(inspect_field(runtime, worker, "State.Pid"))
+    done = Path(f"/proc/{pid}/root/tmp/trine-log-done")
+    subprocess.run([runtime, "exec", worker, "touch", "/tmp/trine-log-start"],
+                   check=True, timeout=15)
+    wait_for(done.is_file, "Log worker did not drain the controlled burst")
+    wait_for(lambda: contains(b"trine: log rate limit reached"), "No log rate-limit event")
+    assert contains(b"[worker] trine-probe")
+    files = list(log.parent.glob("scratch-neighbor*"))
+    assert files and set(files) <= {log, log.with_suffix(".old")}
+    assert all(p.stat().st_size <= 4 << 20 for p in files)
+    print("Verified bounded Trine logs after an 11 MiB burst.", flush=True)
 
 
 def apps():
@@ -132,7 +327,25 @@ def apps():
     try:
         assert marker.read_text() == "older data"
         categories("Family records")
-        disk_probe(512)
+        # Reuse the cached database image with no kept paths. Its Dockerfile
+        # VOLUME must be temporary, and it must have its own scratch space.
+        image = tomllib.loads(file)["services"]["db"]["image"]
+        change("apply", file=f"""
+            name = "scratch-neighbor"
+            title = "Scratch isolation"
+            about = "Checks temporary storage isolation on this test host."
+            memory = "96M"
+            disk = "32M"
+            [services.worker]
+            image = {json.dumps(image)}
+            command = ["sh", "-ec", {json.dumps(LOG_WORKER)}]
+        """)
+        try:
+            log_probe(mcp("readiness")["runtime"])
+            disk_probe(512, neighbor=True)
+            check_host_pressure(file)
+        finally:
+            change("remove", app="scratch-neighbor")
         change("apply", file=file.replace('disk = "512M"', 'disk = "768M"'))
         disk_probe(768)
         try:
@@ -144,7 +357,12 @@ def apps():
         change("restart", app=name)
         assert "Family records" in {c["title"] for c in categories()}
         if backup:
-            change("backup")
+            pressure = os.environ.get("TRINE_TEST_BACKUP_PRESSURE") == "1"
+            # Preserve the one-agent-backup-per-hour policy. An independent
+            # owner creates the good snapshot before the agent hits pressure.
+            change("backup", owner=pressure)
+            if pressure:
+                check_backup_pressure()
             copies = mcp("app", app=name)["copies"]
             copy = next(c["id"] for c in copies if c["kept"] == "backup")
             change("restore_drill", app=name, copy=copy)

@@ -84,7 +84,7 @@ fn spawn_keeper(command: &mut Command) -> Result<thread::JoinHandle<()>> {
 }
 
 fn keeper_start(app: &str) -> Result {
-    use crate::disks::{failed, private};
+    use crate::disks::private;
     let runtime = keep_linux::runtime()?;
     let paths = paths::Paths::default();
     for dir in ["kept", "jobs"] {
@@ -93,19 +93,14 @@ fn keeper_start(app: &str) -> Result {
     private(&paths.state.join("logs"))?;
     stop_keeper(&paths, app)?;
     let program = std::env::current_exe().map_err(|e| format!("Trine's own program: {e}"))?;
-    let log = paths.state.join("logs").join("apps.log");
-    let out = fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&log)
-        .map_err(failed(&log))?;
-    let err = out.try_clone().map_err(failed(&log))?;
     let mut command = Command::new(program);
     command
         .args(["keep", app])
         .stdin(Stdio::null())
-        .stdout(out)
-        .stderr(err)
+        // The keeper captures runner output per app. Send its own startup
+        // diagnostics through the engine's bounded service log.
+        .stdout(Stdio::null())
+        .stderr(Stdio::inherit())
         .env("TRINE_DATA_DIR", &paths.state)
         .env("TRINE_RUN_DIR", &paths.run)
         .env("TRINE_ISOLATION", runtime.program());

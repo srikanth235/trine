@@ -33,7 +33,7 @@ fn whole(to: &Path, make: impl FnOnce(&Path) -> Result) -> Result {
     }
     made
 }
-pub(crate) fn pack(from: &Path, to: &Path) -> Result {
+pub(crate) fn pack(from: &Path, to: &Path, limit: u64) -> Result {
     let file = File::options()
         .write(true)
         .create_new(true)
@@ -41,7 +41,10 @@ pub(crate) fn pack(from: &Path, to: &Path) -> Result {
         .custom_flags(libc::O_NOFOLLOW)
         .open(to)
         .map_err(failed(to))?;
-    let mut tar = Builder::new(file);
+    let mut tar = Builder::new(crate::storage::Limited {
+        out: file,
+        left: limit,
+    });
     // A service may keep symlinks that point outside its volume. Archive the link itself.
     tar.follow_symlinks(false);
     tar.append_dir_all(".", from).map_err(failed(from))?;
@@ -214,7 +217,7 @@ impl Volumes {
             #[cfg(target_os = "linux")]
             return crate::quota::copy(&self.apps.join(app), part);
             #[cfg(not(target_os = "linux"))]
-            pack(&self.data(app), part)
+            pack(&self.data(app), part, u64::MAX)
         })
     }
     pub fn restore(&self, app: &str, id: &str, size: Size) -> Result {

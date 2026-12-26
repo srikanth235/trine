@@ -72,7 +72,9 @@ You need one of these:
   newer, or a current Fedora. Many rented servers have no virtualisation.
 - **A Linux box with Podman or Docker**, including a cloud VM without nested virtualisation.
   The [standalone server](docs/containers.md) runs with or without systemd. Containers share
-  the host kernel. Each app gets one hard limit for its persistent folders. Trine can restore
+  the host kernel. Each app gets one hard limit for its persistent folders. Trine also
+  [limits temporary writes and logs](docs/containers.md#shared-storage) and checks space
+  for images, staging and backups. Trine can restore
   encrypted backups between VM and container hosts. Linux microVMs require the packaged
   systemd services.
 - **A Raspberry Pi 4 or newer** with a 64-bit system: Raspberry Pi OS (64-bit), Debian or Ubuntu. Give it
@@ -125,6 +127,7 @@ are outside the VM model.
 - “My bookmarks app keeps restarting. Here’s the project link. Fix it and keep my bookmarks.”
 - “Set up my photos privately. How do I know they synced from my phone?”
 - “Back up everything and test that you can recover my recipes without replacing them.”
+- “Which app is using the space? Check the image cache, logs and backup disk before changing anything.”
 - “Check all my apps for updates. Tell me which ones need a database migration.”
 - “Uninstall my feed reader but keep the data. Tell me how I can bring it back.”
 

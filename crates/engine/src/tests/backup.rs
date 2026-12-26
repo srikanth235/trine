@@ -241,6 +241,35 @@ fn one_broken_app_doesnt_stop_the_others_and_keeps_its_older_backups() {
 }
 
 #[test]
+fn an_oversized_upload_waits_its_turn_next_time_and_keeps_the_last_good_backup() {
+    let dir = new_dir();
+    let host = Arc::new(Picky::new(&dir));
+    let home = Home::configured(dir.clone(), host.clone(), config(&dir.join("backup")));
+    home.agent_does(apply(NOTES));
+    home.agent_does(apply(OTHER));
+    home.backed_up();
+    let before = home.kept("notes", Kept::Backup);
+
+    host.over_capacity.store(true, Ordering::SeqCst);
+    home.backed_up();
+    let backup = home.state_of_backup();
+    assert!(backup.skipped["notes"].contains("reserved"));
+    assert!(backup.next.unwrap() > crate::now());
+    assert_eq!(home.kept("notes", Kept::Backup), before);
+    assert_eq!(*host.pruned.lock().unwrap(), [None, Some("other".into())]);
+    assert_eq!(home.kept("other", Kept::Backup).len(), 2);
+    assert!(!host.has_copy("notes", crate::backup::COPY));
+    home.wait_for("notes", Health::Healthy);
+
+    host.over_capacity.store(false, Ordering::SeqCst);
+    host.copied.lock().unwrap().clear();
+    home.backed_up();
+    assert_eq!(*host.copied.lock().unwrap(), ["other", "notes"]);
+    assert!(home.state_of_backup().skipped.is_empty());
+    assert_eq!(home.kept("notes", Kept::Backup).len(), 2);
+}
+
+#[test]
 fn a_place_that_goes_away_halfway_ends_the_backup() {
     let dir = new_dir();
     let host = Arc::new(Picky::new(&dir));
@@ -262,6 +291,7 @@ fn a_place_that_goes_away_halfway_ends_the_backup() {
     );
     let state = home.state_of_backup();
     assert_eq!(state.last_good, None);
+    assert!(state.skipped["notes"].contains("didn't get through"));
     assert!(
         state.next.unwrap() - crate::now() <= 4 * 3600,
         "it tries again soon"
@@ -582,6 +612,7 @@ fn an_app_that_has_no_backup_is_named_and_can_be_tried_again() {
 struct Picky {
     machine: Simulated,
     broken: std::sync::atomic::AtomicBool,
+    over_capacity: std::sync::atomic::AtomicBool,
     goes_away: std::sync::atomic::AtomicBool,
     copied: std::sync::Mutex<Vec<String>>,
     pruned: std::sync::Mutex<Vec<Option<String>>>,
@@ -591,6 +622,7 @@ impl Picky {
         Self {
             machine: Simulated::with_pace(&Paths::inside(dir), 0.0),
             broken: Default::default(),
+            over_capacity: Default::default(),
             goes_away: Default::default(),
             copied: Default::default(),
             pruned: Default::default(),
@@ -659,6 +691,10 @@ impl Host for Picky {
         record: &str,
         progress: &dyn Fn(&str),
     ) -> Result<String> {
+        if self.over_capacity.load(Ordering::SeqCst) && disk.is_some_and(|(app, _)| app == "notes")
+        {
+            return Err("This file would use space reserved for other backups.".into());
+        }
         if self.goes_away.load(Ordering::SeqCst) && disk.is_some() {
             return Err("It didn't get through.".into());
         }

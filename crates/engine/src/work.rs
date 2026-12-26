@@ -165,6 +165,9 @@ impl Engine {
     fn attempt(&self, id: u64, plan: &Plan, mut target: App) -> Result {
         let name = &plan.app;
         let current = self.store.app(name)?;
+        if target.wanted {
+            self.host.admit(&target.manifest)?;
+        }
         target.images = self.images_of(id, &target)?;
         for (secret, about) in &target.manifest.secrets {
             if let (false, Some(length)) = (target.secrets.contains_key(secret), about.generate) {
@@ -205,10 +208,6 @@ impl Engine {
             let was_healthy = current
                 .as_ref()
                 .is_some_and(|c| c.wanted && self.look(&c.manifest, &before).is_ok());
-            self.store.edit_change(id, |_, hidden| {
-                hidden.touched = true;
-                hidden.was_healthy = was_healthy;
-            })?;
             // While the app still runs.
             let mut older = plan.data.clone();
             if let (Some(snapshot), Some(_)) = (&plan.fetch, &plan.data) {
@@ -223,6 +222,23 @@ impl Engine {
                 }
                 older = Some(here);
             }
+            if !self.simulated && (save.is_some() || older.is_some()) {
+                let previous = current
+                    .as_ref()
+                    .map_or(0, |app| u64::from(app.manifest.disk.mib));
+                trine_host::storage::before_switch(
+                    &self.paths.state,
+                    &target.manifest,
+                    save.as_ref().map(|_| target.used_mib.unwrap_or(previous)),
+                    previous,
+                )?;
+            }
+            // Fetch and space checks leave the running app alone. Mark it
+            // touched only once rollback may actually have to restart it.
+            self.store.edit_change(id, |_, hidden| {
+                hidden.touched = true;
+                hidden.was_healthy = was_healthy;
+            })?;
             self.forget_seen(name);
             if before.up && !starting {
                 self.note(id, &format!("Stopping {name}."));
@@ -293,6 +309,7 @@ impl Engine {
     /// never depends on a registry.
     pub(crate) fn images_of(&self, id: u64, target: &App) -> Result<BTreeMap<String, Fetched>> {
         let mut images = BTreeMap::new();
+        let mut charged = BTreeMap::new();
         for (service, wants) in &target.manifest.services {
             let mut image = target
                 .image(service)
@@ -311,7 +328,7 @@ impl Engine {
                 self.note(id, &format!("Getting {label}."));
                 said.set(Some(Instant::now()));
             }
-            let fetched = self.host.fetch(&image, &|progress| {
+            let fetched = self.host.fetch_for(&image, &mut charged, &|progress| {
                 let last = said.get();
                 if last.is_none_or(|at| at.elapsed().as_millis() > 500) {
                     said.set(Some(Instant::now()));
@@ -355,6 +372,7 @@ impl Engine {
     ) -> Result {
         let facts = self.host.facts()?;
         if target.wanted {
+            self.host.admit(&target.manifest)?;
             let own = before.vitals.as_ref().map_or(0, |v| {
                 v.memory_total_kib.saturating_sub(v.memory_available_kib) / 1024
             });

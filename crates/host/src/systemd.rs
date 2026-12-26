@@ -1,8 +1,16 @@
 //! An app's systemd unit and its journal. Used when systemd runs the box.
 use crate::{State, disks::failed, log_line, registry::digest, run::run};
 use serde_json::Value;
-use std::{fs, path::PathBuf};
-use trine_core::{api::LogLine, host::Result};
+use std::{
+    fs,
+    io::Read,
+    path::PathBuf,
+    process::{Command, Stdio},
+};
+use trine_core::{
+    api::LogLine,
+    host::{APP_LOG_FILE_BYTES, APP_LOG_FILES, APP_LOG_RECORD_BYTES, Result},
+};
 
 fn name(app: &str) -> String {
     format!("trine-app@{app}.service")
@@ -60,22 +68,61 @@ pub fn stop(app: &str) -> Result {
     let _ = run("systemctl", &["reset-failed", &unit]);
     Ok(())
 }
+// Limit both record count and encoded output. --all is required for long
+// guest messages, but raw non-UTF8 fields can expand into large JSON arrays.
+const JOURNAL_BYTES: u64 = APP_LOG_FILE_BYTES * APP_LOG_FILES;
 pub fn logs(app: &str, lines: u32) -> Result<Vec<LogLine>> {
-    // journald itself writes which unit a line is from.
-    let unit = format!("_SYSTEMD_UNIT={}", name(app));
-    let lines = format!("--lines={lines}");
-    let said = run(
-        "journalctl",
-        &[
+    let lines = lines.min(crate::logging::MAX_LINES);
+    if lines == 0 {
+        return Ok(vec![]);
+    }
+    let mut child = Command::new("journalctl")
+        .args([
+            // An upgrade leaves existing VMs running with their previous
+            // stdout descriptors. Include their old journal until it ages out.
+            "--namespace=+trine",
             "--output=json",
+            "--output-fields=MESSAGE",
             "--all",
             "--quiet",
             "--no-pager",
-            &lines,
-            &unit,
-        ],
-    )?;
-    Ok(said.lines().filter_map(entry).collect())
+            "--reverse",
+            &format!("--lines={lines}"),
+            &format!("_SYSTEMD_UNIT={}", name(app)),
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| crate::run::missing("journalctl", e))?;
+    let mut bytes = Vec::new();
+    let read = child
+        .stdout
+        .take()
+        .expect("piped stdout")
+        .take(JOURNAL_BYTES + 1)
+        .read_to_end(&mut bytes);
+    let full = bytes.len() as u64 > JOURNAL_BYTES;
+    if full || read.is_err() {
+        let _ = child.kill();
+    }
+    let status = child.wait().map_err(|e| format!("journalctl: {e}"))?;
+    read.map_err(|e| format!("journalctl: {e}"))?;
+    if !full && !status.success() {
+        return Err(format!("journalctl failed ({status})."));
+    }
+    Ok(journal_lines(&bytes, lines))
+}
+
+fn journal_lines(bytes: &[u8], lines: u32) -> Vec<LogLine> {
+    let mut newest: Vec<_> = bytes
+        .split(|&b| b == b'\n')
+        .filter(|line| line.len() as u64 <= 6 * APP_LOG_RECORD_BYTES + 1024)
+        .filter_map(|line| entry(std::str::from_utf8(line).ok()?))
+        .take(lines as usize)
+        .collect();
+    newest.reverse();
+    newest
 }
 fn entry(line: &str) -> Option<LogLine> {
     let entry: Value = serde_json::from_str(line).ok()?;
@@ -92,6 +139,12 @@ fn entry(line: &str) -> Option<LogLine> {
         }
         _ => return None,
     };
+    if text.len() as u64 > APP_LOG_RECORD_BYTES {
+        return Some(log_line(
+            at / 1_000_000,
+            "trine: omitted an oversized log line".into(),
+        ));
+    }
     Some(log_line(at / 1_000_000, text))
 }
 /// Nothing is left of an app that was erased. The journal clears itself.
@@ -146,6 +199,26 @@ mod tests {
         assert_ne!(user(long), user(other));
         assert!(user(long).len() <= 31 && user(long).contains('_'));
     }
+    #[test]
+    fn the_newest_complete_journal_records_are_returned_in_time_order() {
+        let record =
+            |s: &str| format!(r#"{{"__REALTIME_TIMESTAMP":"1700000000123456","MESSAGE":"{s}"}}"#);
+        let too_big = "x".repeat(APP_LOG_RECORD_BYTES as usize + 1);
+        let recent = [
+            record("third"),
+            record(&too_big),
+            record("first"),
+            record("older"),
+        ]
+        .join("\n");
+        let result = super::journal_lines(recent.as_bytes(), 3);
+        assert_eq!(result.len(), 3);
+        assert_eq!(result[0].text, "first");
+        assert!(result[1].text.contains("omitted"));
+        assert_eq!(result[2].text, "third");
+        assert!(super::journal_lines(b"{incomplete", 1).is_empty());
+    }
+
     #[test]
     fn journal_lines() {
         let line = |message: &str| {

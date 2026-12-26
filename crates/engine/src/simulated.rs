@@ -420,7 +420,7 @@ impl Host for Simulated {
     ) -> Result<bool> {
         let app = manifest.name.as_str();
         let file = self.disk_file()?;
-        self.restic(to).fetch(id, &file)?;
+        self.restic(to).fetch(id, &file, manifest.disk.mib)?;
         let data = fs::read(&file)
             .map_err(|e| e.to_string())
             .and_then(|bytes| serde_json::from_slice(&bytes).map_err(|e| e.to_string()));
