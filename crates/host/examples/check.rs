@@ -69,12 +69,22 @@ fn pull(store: &Path, dir: &Path, files: &[&str]) -> Result {
             fs::write(&refs_file, text).map_err(|e| e.to_string())?;
         }
     }
-    let images = dir.join("state/images");
-    fs::create_dir_all(&images).map_err(|e| e.to_string())?;
-    for digest in needed.values() {
+    let offline = VmImages::new(dir.join("state/images"))?;
+    for (name, digest) in &needed {
         for kind in ["squashfs", "json"] {
-            let file = format!("{}.{kind}", digest.trim_start_matches("sha256:"));
-            let _ = fs::hard_link(store.join("state/images").join(&file), images.join(&file));
+            let file = host.file(digest)?.with_extension(kind);
+            let dest = offline.file(digest)?.with_extension(kind);
+            if !dest.exists() {
+                fs::hard_link(&file, &dest).map_err(|e| format!("{}: {e}", file.display()))?;
+            }
+        }
+        // The catalog pins the multi-platform index. The offline VM has only the
+        // platform image, so it needs the same lookup that a registry pull creates.
+        if let Some(index) = Image::parse(name).and_then(|image| image.digest)
+            && !index.eq_ignore_ascii_case(digest)
+        {
+            let file = offline.file(&index.to_ascii_lowercase())?;
+            fs::write(file.with_extension("index"), digest).map_err(|e| e.to_string())?;
         }
     }
     let text = serde_json::to_string(&needed).map_err(|e| e.to_string())?;
@@ -275,4 +285,32 @@ fn run(name: &str, old: Option<&str>) -> Result {
     on.host.stop(name)?;
     println!("ok: {name} passed");
     Ok(())
+}
+
+#[test]
+fn offline_install_resolves_the_catalog_index_to_the_cached_platform_image() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = dir.path().join("store");
+    let bundle = dir.path().join("bundle");
+    let images = VmImages::new(store.join("state/images")).unwrap();
+    let file = concat!(env!("CARGO_MANIFEST_DIR"), "/../../apps/vaultwarden.toml");
+    let name = read(file).unwrap().services["app"].image.clone();
+    let image = Image::parse(&name).unwrap();
+    let index = image.digest.as_ref().unwrap();
+    let digest = format!("sha256:{}", "a".repeat(64));
+    let refs = BTreeMap::from([(name, digest.clone())]);
+    fs::write(store.join(REFS), serde_json::to_vec(&refs).unwrap()).unwrap();
+    let data = images.file(&digest).unwrap();
+    fs::write(&data, "image").unwrap();
+    let metadata = serde_json::json!({
+        "digest": digest, "entrypoint": [], "command": [], "env": {}, "cwd": "/",
+        "user": "", "volumes": [], "stop_signal": 15, "image_mib": 1
+    });
+    fs::write(data.with_extension("json"), metadata.to_string()).unwrap();
+
+    pull(&store, &bundle, &[file]).unwrap();
+    let offline = VmImages::new(bundle.join("state/images")).unwrap();
+    let lookup = offline.file(index).unwrap().with_extension("index");
+    assert_eq!(fs::read_to_string(lookup).unwrap(), digest);
+    assert_eq!(offline.fetch(&image, &|_| {}).unwrap().digest, digest);
 }

@@ -35,8 +35,8 @@ if [ $# != 0 ]; then
     for change in "$@"; do
         service=${change%%=*}
         tag=${change#*=}
-        # Replaces the tag of the image in that service's table.
-        sed -i "/^\[services\.$service\]\$/,/^image = /s|^\(image = \"[^\"]*:\)[^\"]*\"|\1$tag\"|" "$dir/old.toml"
+        # Replace the tag and drop the current version's digest together.
+        sed -i "/^\[services\.$service\]\$/,/^image = /s|^\(image = \"[^\"@]*:\)[^\"]*\"|\1$tag\"|" "$dir/old.toml"
     done
     files+=("$dir/old.toml")
 fi

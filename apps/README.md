@@ -6,7 +6,8 @@ examples, in `skill/trine/references/app-files.md`.
 ## What we ask of a file
 
 - Start from the app's own container documentation for the version you name.
-- The official image with an exact tag that exists. Never `latest`.
+- Pin the official image by exact tag and digest. Use the multi-platform index for Linux
+  amd64 and arm64. Verify both platforms before updating the manifest and app guide.
 - Every folder that matters is in `data`. Nothing else is kept.
 - Nobody but the owner can make the first account. If the app gives it to whoever comes first, make it
   from the file, before the web page is up.

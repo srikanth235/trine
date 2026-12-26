@@ -111,10 +111,13 @@ reasons in `preview.review` alongside the effects and any additional policy warn
 | Tier | How to decide | Typical changes requested by an agent |
 | --- | --- | --- |
 | T0 | Automatic, recorded in history | Display text only. Restart a down or unhealthy app within the retry limit. |
-| T1 | Confirm once | Start, stop or restart an independent app. Install an isolated catalog app whose images carry the catalog digest, or a digest added to the catalog tag. Connect isolated apps over a low-risk internal link. Grow an app disk, change a probe, run a backup or restore drill, or test alerts. |
+| T1 | Confirm once | Start, stop or restart an independent app. Install an isolated catalog app with the exact image digests recorded in the catalog. Connect isolated apps over a low-risk internal link. Grow an app disk, change a probe, run a backup or restore drill, or test alerts. |
 | T2 | Type the exact phrase shown | Remove an app while keeping its data, switch to a different pinned catalog image, change CPU or memory, or set a backup age warning. |
 | T3 | Private owner review | Erase, restore, replace newer data, interrupt a shared service, install unverified software, change executable configuration or credentials, widen outbound access even to one host, or change sensitive links, exposure, gateway protection or containment. |
 | T3 | Private owner review | Pair or revoke devices, grant authority, schedule work, change policy, objectives, shared storage limits or backup protection, confirm checks, access recovery material or use emergency controls. |
+
+The image registry selects the digest when a reference includes both a tag and a digest.
+Adding a digest to a tag-only catalog entry therefore needs private owner review.
 
 Undo is evaluated against the state it would restore. A failed deployment still gets the worker’s
 automatic recovery. An unexpired, app-specific restart or operate grant covers eligible device

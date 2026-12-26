@@ -124,8 +124,7 @@ fn plans_reject_duplicate_targets_and_private_input_before_execution() {
     assert_eq!(error(home.agent(propose(private))).0, Code::OwnerOnly);
 }
 
-fn catalog_home(apps: PathBuf) -> Home {
-    let dir = new_dir();
+fn catalog_home(dir: PathBuf, apps: PathBuf) -> Home {
     let mut paths = Paths::inside(&dir);
     paths.apps = apps;
     let host = Arc::new(Simulated::with_pace(&paths, 0.0));
@@ -208,7 +207,7 @@ fn with_digest(file: &str, digest: &str) -> String {
 
 #[test]
 fn shipped_isolated_catalog_installs_are_routine() {
-    let home = catalog_home(shipped_apps());
+    let home = catalog_home(new_dir(), shipped_apps());
     for name in ["vaultwarden", "forgejo", "actual", "paperless"] {
         let file = shipped(name);
         for service in trine_core::manifest::Manifest::parse(&file)
@@ -230,7 +229,7 @@ fn shipped_isolated_catalog_installs_are_routine() {
 
 #[test]
 fn catalog_trust_keeps_untrusted_and_exposed_installs_private() {
-    let home = catalog_home(shipped_apps());
+    let home = catalog_home(new_dir(), shipped_apps());
     let vaultwarden = shipped("vaultwarden");
     assert_eq!(tier(&home, apply(NOTES)), RiskTier::T3);
     assert_eq!(
@@ -274,20 +273,23 @@ fn catalog_trust_keeps_untrusted_and_exposed_installs_private() {
 }
 
 #[test]
-fn a_tagged_catalog_entry_trusts_the_same_image_with_an_added_digest() {
+fn an_agent_supplied_digest_cannot_inherit_trust_from_a_catalog_tag() {
     let dir = new_dir();
     let apps = dir.join("catalog");
+    let home = catalog_home(dir, apps.clone());
     fs::create_dir_all(&apps).unwrap();
     let tagged = without_digests(&shipped("vaultwarden"));
     fs::write(apps.join("vaultwarden.toml"), &tagged).unwrap();
-    let home = catalog_home(apps);
-    assert_eq!(tier(&home, apply(&tagged)), RiskTier::T3);
     let pinned = with_digest(&tagged, &"b".repeat(64));
-    let reviewed = review(&home, apply(&pinned));
-    assert_eq!(reviewed.risk_tier, RiskTier::T1);
-    assert!(!reviewed.private);
-    let swapped = pinned.replace("docker.io/vaultwarden/server", "ghcr.io/example/server");
-    assert_eq!(tier(&home, apply(&swapped)), RiskTier::T3);
+    assert_eq!(tier(&home, apply(&tagged)), RiskTier::T3);
+    assert_eq!(tier(&home, apply(&pinned)), RiskTier::T3);
+
+    fs::write(apps.join("vaultwarden.toml"), &pinned).unwrap();
+    assert_eq!(tier(&home, apply(&pinned)), RiskTier::T1);
+    home.owner_does(apply(&pinned));
+    fs::write(apps.join("vaultwarden.toml"), &tagged).unwrap();
+    let changed = with_digest(&tagged, &"c".repeat(64));
+    assert_eq!(tier(&home, apply(&changed)), RiskTier::T3);
 }
 
 #[test]
