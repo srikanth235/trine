@@ -113,6 +113,18 @@ Check the service's required paths against its `data` list. Writes outside the f
 | Logs | Sets a 4 MiB rotation threshold per container. Trine also keeps at most two 4 MiB files per app. It limits sustained capture to 32 KiB/s and marks dropped output. |
 | Copies and backups | Checks staging space before creating a copy. A local backup disk keeps a 512 MiB reserve plus 64 MiB for backup work. Trine leaves a quarter of the remainder, up to 256 MiB, for other apps on each app write. |
 
+### When readiness shows an unknown size
+
+Concurrent checks share an active disk scan. The next check reads current capacity again.
+A container runtime query has a one-second deadline. If `runtime_available_mib` is null,
+verify the private runtime and retry before planning an install or a resize. A null count
+is unknown. Never count it as free space.
+
+To keep reports bounded, Trine skips the image total if the image directory has more
+than 16,384 entries or its metadata exceeds 64 MiB. It also skips a local copy total
+above 16,384 entries for that app. Storage admission still checks real capacity and
+full image metadata. The size limit on each metadata file is 16 MiB.
+
 ## Image storage and growth
 
 On Linux, Trine mounts `DATA/image-store.ext4` at `DATA/image-store`. This private ext4

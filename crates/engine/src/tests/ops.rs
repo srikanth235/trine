@@ -452,3 +452,54 @@ fn status_finds_all_configured_checks_by_installation() {
     assert!(!checks.gateway.contains(&2));
     assert!(checks.objective.is_empty());
 }
+
+#[test]
+fn readiness_reuses_only_configuration_and_sees_replacements_and_erasure() {
+    use crate::{engine::lock, watch::Seen};
+    use std::sync::Arc;
+    use trine_core::vm::Vitals;
+
+    let mut home = Home::new();
+    home.agent_does(apply(NOTES));
+    // No watcher on this connection. Each live observation below is deliberate.
+    home.engine = super::engine_in(&home.dir, home.engine.host.clone(), &home.config);
+    let store = &home.engine.store;
+    let read = || match home.agent(Request::Readiness) {
+        Reply::Report { data } => data,
+        other => panic!("{other:?}"),
+    };
+    let original = store.inventory().unwrap();
+    assert_eq!(original["notes"].disk_mib, 1024);
+    for free in [150, 93] {
+        let seen = Seen::healthy(Some(Vitals {
+            disk_total_mib: 980,
+            disk_free_mib: free,
+            ..Default::default()
+        }));
+        lock(&home.engine.seen).insert("notes".into(), seen);
+        let ready = read();
+        assert_eq!(ready["apps"]["notes"]["free_disk_mib"], free);
+        assert_eq!(ready["requested_memory_mib"], 256);
+        assert_eq!(ready["requested_disk_mib"], 1024);
+        assert!(Arc::ptr_eq(&original, &store.inventory().unwrap()));
+    }
+    let mut record = store.app("notes").unwrap().unwrap();
+    record.wanted = false;
+    record.manifest.disk.mib = 2048;
+    record.last += 1;
+    store.put_app("notes", &record).unwrap();
+    let ready = read();
+    assert_eq!(ready["apps"]["notes"]["revision"], record.last);
+    assert!(ready["apps"]["notes"]["disk"].is_null());
+    assert_eq!(ready["requested_memory_mib"], 0);
+    assert_eq!(ready["requested_disk_mib"], 2048);
+    assert!(!Arc::ptr_eq(&original, &store.inventory().unwrap()));
+
+    let second = super::Store::open(&home.engine.paths).unwrap();
+    second.forget_app("notes").unwrap();
+    assert_eq!(read()["apps"], serde_json::json!({}));
+    second.put_app("notes", &record).unwrap();
+    assert_eq!(read()["requested_disk_mib"], 2048);
+    store.forget_app("notes").unwrap();
+    assert_eq!(read()["requested_disk_mib"], 0);
+}

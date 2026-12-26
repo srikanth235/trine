@@ -428,6 +428,14 @@ pub fn verify(paths: &Paths, runtime: Runtime) -> Result {
     layout.probe(runtime)
 }
 
+/// The report has already verified the current image mount. Keep the live
+/// runtime query as well: a socket alone cannot attest the active graph.
+pub(crate) fn readiness_root(paths: &Paths, runtime: Runtime) -> Result<PathBuf> {
+    let layout = selected(paths, runtime)?;
+    layout.verify_config(runtime)?;
+    crate::images::readiness_root(runtime)
+}
+
 /// Check the keeper and each individual retry before it can issue even
 /// a cleanup command. Avoid starting a CLI before the app lock is held.
 pub fn verify_keeper(app: &str) -> Result {

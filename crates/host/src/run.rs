@@ -45,6 +45,15 @@ pub fn probe_any(program: &str, args: &[&str]) -> Result<(Option<i32>, String, S
     bounded(program, args, Duration::from_secs(5)).map(text)
 }
 
+/// Readiness combines multiple local checks. Leave time to deliver the
+/// other measurements even when one runtime or device query stalls.
+pub(crate) fn readiness_probe(program: &str, args: &[&str]) -> Result<String> {
+    checked(
+        program,
+        text(bounded(program, args, Duration::from_secs(1))?),
+    )
+}
+
 fn bounded(program: &str, args: &[&str], limit: Duration) -> Result<Output> {
     let deadline = Instant::now() + limit;
     let mut child = Command::new(program)
@@ -141,6 +150,14 @@ mod tests {
             (status, out.as_str(), err.as_str()),
             (Some(3), "answer", "why")
         );
+    }
+
+    #[test]
+    fn stalled_readiness_helpers_do_not_spend_the_longer_operation_deadline() {
+        let start = Instant::now();
+        let error = readiness_probe("sh", &["-c", "exec sleep 15"]).unwrap_err();
+        assert!(error.contains("timed out"), "{error}");
+        assert!(start.elapsed() < Duration::from_secs(5));
     }
 
     #[test]

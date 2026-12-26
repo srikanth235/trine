@@ -2,17 +2,21 @@
 //! so count the unallocated part of every sparse disk as already spoken for.
 use crate::{disks::failed, room};
 use std::{
+    collections::BTreeMap,
     fs, io,
     os::unix::fs::MetadataExt,
     path::Path,
     sync::{Mutex, MutexGuard},
 };
-use trine_core::{host::Result, manifest::Manifest};
+use trine_core::{api::Usage, host::Result, manifest::Manifest, paths::Paths};
 
 pub const HOST_RESERVE_MIB: u64 = 512;
 pub const IMAGE_LIMIT_MIB: u64 = 8 * 1024;
 pub const IMAGE_CACHE_MIB: u64 = 16 * 1024;
 pub(crate) const MIB: u64 = 1 << 20;
+// A report returns an unknown size instead of traversing an arbitrarily
+// large directory or presenting a partial total as complete.
+pub(crate) const REPORT_ENTRIES: usize = 16_384;
 
 // At most eight services per app, plus the keeper's current and rotated log.
 // Keep the allowance even for stopped apps, so a restart can still log.
@@ -98,45 +102,64 @@ pub fn budget(state: &Path) -> Result<Budget> {
     budget_at(state, state)
 }
 
-// Runtime layers can be on a separate filesystem. Charge outstanding disk
-// growth only once when data and runtime share a filesystem.
-pub(crate) fn budget_at(state: &Path, path: &Path) -> Result<Budget> {
-    let dev = path.metadata().map_err(failed(path))?.dev();
-    let apps = state.join("apps");
-    let mut count = 0u64;
-    // The sparse image filesystem is another promise on the host disk.
-    // Charge its unallocated blocks here, never against its own mount.
-    let mut growth = file(&state.join("image-store.ext4"))?
-        .filter(|m| m.dev() == dev)
-        .map_or(0, |m| m.len().saturating_sub(allocated(&m)));
-    match fs::read_dir(&apps) {
-        Ok(dirs) => {
-            for item in dirs {
-                let item = item.map_err(failed(&apps))?;
-                if !item.file_type().map_err(failed(&apps))?.is_dir() {
-                    continue;
-                }
-                let mut provisioned = false;
-                for name in ["disk", "volume.ext4"] {
-                    if let Some(m) = file(&item.path().join(name))? {
-                        provisioned = true;
-                        if m.dev() == dev {
-                            growth = growth.saturating_add(m.len().saturating_sub(allocated(&m)));
-                        }
-                    }
-                }
-                count += u64::from(provisioned);
-            }
-        }
-        Err(e) if e.kind() == io::ErrorKind::NotFound => (),
-        Err(e) => return Err(failed(&apps)(e)),
+// Readiness needs both the host and runtime budget. Gather the outstanding
+// charges once per report, keeping sparse promises on their backing device.
+// Every admission still starts with fresh measurements under its writer lock.
+#[derive(Default)]
+struct Charges {
+    growth: BTreeMap<u64, u64>,
+    apps: u64,
+}
+impl Charges {
+    fn add(&mut self, m: &fs::Metadata) {
+        let bytes = self.growth.entry(m.dev()).or_default();
+        *bytes = bytes.saturating_add(m.len().saturating_sub(allocated(m)));
     }
-    let usage = room(path).map_err(failed(path))?;
-    Ok(Budget::new(
-        usage.total_mib.saturating_sub(usage.used_mib),
-        growth.div_ceil(MIB),
-        count,
-    ))
+
+    fn read(state: &Path) -> Result<Self> {
+        let mut charges = Self::default();
+        // The sparse image filesystem is another promise on the host disk.
+        if let Some(m) = file(&state.join("image-store.ext4"))? {
+            charges.add(&m);
+        }
+        let apps = state.join("apps");
+        let dirs = match fs::read_dir(&apps) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(charges),
+            entries => entries.map_err(failed(&apps))?,
+        };
+        for item in dirs {
+            let item = item.map_err(failed(&apps))?;
+            if !item.file_type().map_err(failed(&apps))?.is_dir() {
+                continue;
+            }
+            let mut provisioned = false;
+            let path = item.path();
+            for name in ["disk", "volume.ext4"] {
+                if let Some(m) = file(&path.join(name))? {
+                    provisioned = true;
+                    charges.add(&m);
+                }
+            }
+            charges.apps += u64::from(provisioned);
+        }
+        Ok(charges)
+    }
+
+    fn on(&self, dev: u64, usage: Usage) -> Budget {
+        Budget::new(
+            usage.total_mib.saturating_sub(usage.used_mib),
+            self.growth.get(&dev).copied().unwrap_or(0).div_ceil(MIB),
+            self.apps,
+        )
+    }
+    fn at(&self, path: &Path) -> Result<Budget> {
+        let dev = path.metadata().map_err(failed(path))?.dev();
+        Ok(self.on(dev, room(path).map_err(failed(path))?))
+    }
+}
+
+pub(crate) fn budget_at(state: &Path, path: &Path) -> Result<Budget> {
+    Charges::read(state)?.at(path)
 }
 
 /// VM copies can use the whole logical disk, even if most blocks are holes
@@ -218,7 +241,7 @@ pub(crate) fn archive_mib(size: u64) -> u64 {
 /// Public disk accounting uses sizes only. Paths, image references, log
 /// content and repository credentials must never enter an agent report.
 pub fn image_sizes(state: &Path) -> Result<std::collections::BTreeMap<String, u64>> {
-    crate::images::inventory(&image_dir(state))
+    crate::images::reported_sizes(&image_dir(state))
 }
 pub fn runtime_available(state: &Path, rt: crate::Runtime) -> Result<u64> {
     Ok(budget_at(state, &crate::images::runtime_root(rt)?)?.available_mib)
@@ -226,10 +249,10 @@ pub fn runtime_available(state: &Path, rt: crate::Runtime) -> Result<u64> {
 pub fn log_mib(state: &Path, app: &str) -> Result<u64> {
     crate::named(app)?;
     let log = state.join("logs").join(app);
-    let mut bytes = 0;
+    let mut bytes = 0u64;
     for path in [&log, &log.with_extension("old")] {
         if let Some(m) = file(path)? {
-            bytes += m.len();
+            bytes = bytes.saturating_add(m.len());
         }
     }
     Ok(bytes.div_ceil(MIB))
@@ -237,15 +260,27 @@ pub fn log_mib(state: &Path, app: &str) -> Result<u64> {
 pub fn copies_mib(state: &Path, app: &str) -> Result<u64> {
     crate::named(app)?;
     let path = state.join("copies").join(app);
+    match path.symlink_metadata() {
+        Ok(m) if !m.is_dir() => return Err("Expected a local copies directory.".into()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(0),
+        Err(e) => return Err(failed(&path)(e)),
+        _ => (),
+    }
     let entries = match fs::read_dir(&path) {
         Ok(entries) => entries,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(0),
         Err(e) => return Err(failed(&path)(e)),
     };
     let mut bytes = 0u64;
-    for entry in entries {
-        if let Some(m) = file(&entry.map_err(failed(&path))?.path())? {
-            bytes = bytes.saturating_add(allocated(&m));
+    for (index, entry) in entries.enumerate() {
+        if index >= REPORT_ENTRIES {
+            return Err("Too many local copies for one readiness report.".into());
+        }
+        match entry.map_err(failed(&path))?.metadata() {
+            Ok(m) if m.is_file() => bytes = bytes.saturating_add(allocated(&m)),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(failed(&path)(e)),
+            _ => return Err("Expected a regular local copy.".into()),
         }
     }
     Ok(bytes.div_ceil(MIB))
@@ -266,23 +301,73 @@ pub(crate) fn verify_images(state: &Path) -> Result<u64> {
     Ok(limit)
 }
 
+#[derive(Clone, Debug)]
+pub struct Readiness {
+    pub budget: Option<Budget>,
+    pub runtime_available_mib: Option<u64>,
+    pub image_quota: serde_json::Value,
+}
+
+/// A single report shares measurements. No result survives the request.
+pub fn readiness(paths: &Paths, runtime: Option<crate::Runtime>) -> Readiness {
+    let charges = Charges::read(&paths.state).ok();
+    let budget = charges.as_ref().and_then(|c| c.at(&paths.state).ok());
+    let (image_quota, usage) = image_space(&paths.state);
+    let runtime_available_mib = (|| {
+        let (charges, runtime, usage) = (charges.as_ref()?, runtime?, usage?);
+        #[cfg(target_os = "linux")]
+        let root = crate::image_runtime::readiness_root(paths, runtime).ok()?;
+        #[cfg(not(target_os = "linux"))]
+        let root = crate::images::readiness_root(runtime).ok()?;
+        let device = graph_device(&paths.state, runtime, &root)?;
+        Some(charges.on(device, usage).available_mib)
+    })();
+    Readiness {
+        budget,
+        runtime_available_mib,
+        image_quota,
+    }
+}
+
+fn graph_device(state: &Path, runtime: crate::Runtime, root: &Path) -> Option<u64> {
+    let store = state.join("image-store");
+    if root != store.join(runtime.program()) {
+        return None;
+    }
+    let graph = root.symlink_metadata().ok()?;
+    if !graph.is_dir() || graph.dev() != store.symlink_metadata().ok()?.dev() {
+        return None;
+    }
+    Some(graph.dev())
+}
+
 /// Report the filesystem ceiling separately from the expanded layer estimate.
 pub fn image_quota(state: &Path) -> serde_json::Value {
+    image_space(state).0
+}
+
+fn image_space(state: &Path) -> (serde_json::Value, Option<Usage>) {
     #[cfg(target_os = "linux")]
     {
         if let Ok(limit) = verify_images(state)
             && let Ok(usage) = room(&state.join("image-store"))
         {
             let remaining = usage.total_mib.saturating_sub(usage.used_mib);
-            return serde_json::json!({
-                "enforced":true, "backend":"ext4", "limit_mib":limit, "usable_mib":usage.total_mib,
-                "used_mib":usage.used_mib, "free_mib":remaining, "growth_step_mib":128,
-                "ready":remaining > HOST_RESERVE_MIB, "scope":"VM images or private runtime, layers and staging"
-            });
+            return (
+                serde_json::json!({
+                    "enforced":true, "backend":"ext4", "limit_mib":limit, "usable_mib":usage.total_mib,
+                    "used_mib":usage.used_mib, "free_mib":remaining, "growth_step_mib":128,
+                    "ready":remaining > HOST_RESERVE_MIB, "scope":"VM images or private runtime, layers and staging"
+                }),
+                Some(usage),
+            );
         }
     }
     let _ = state;
-    serde_json::json!({"enforced":false,"backend":"admission","ready":!cfg!(target_os="linux")})
+    (
+        serde_json::json!({"enforced":false,"backend":"admission","ready":!cfg!(target_os="linux")}),
+        None,
+    )
 }
 
 #[cfg(target_os = "linux")]
@@ -358,6 +443,84 @@ pub fn grow_images(state: &Path, expected: u64, next: u64) -> Result {
 mod tests {
     use super::*;
     use std::io::Write;
+    #[test]
+    fn a_readiness_snapshot_charges_each_device_and_counts_logs_on_both() {
+        let charges = Charges {
+            growth: BTreeMap::from([(11, 12 * MIB + 1), (21, 3 * MIB)]),
+            apps: 2,
+        };
+        let usage = Usage {
+            total_mib: 4096,
+            used_mib: 1024,
+        };
+        let host = charges.on(11, usage);
+        let runtime = charges.on(21, usage);
+        assert_eq!(host.sparse_growth_mib, 13);
+        assert_eq!(runtime.sparse_growth_mib, 3);
+        assert_eq!(charges.on(31, usage).sparse_growth_mib, 0);
+        assert_eq!(host.log_allowance_mib, 2 * LOG_ALLOWANCE_MIB);
+        assert_eq!(runtime.log_allowance_mib, host.log_allowance_mib);
+        assert_eq!(runtime.available_mib, host.available_mib + 10);
+    }
+    #[test]
+    fn readiness_and_admission_refresh_growth_and_fail_closed_on_unknown_files() {
+        let root = tempfile::tempdir().unwrap();
+        let paths = Paths::inside(root.path());
+        let dir = paths.state.join("apps/one");
+        fs::create_dir_all(&dir).unwrap();
+        let disk = fs::File::create(dir.join("volume.ext4")).unwrap();
+        let measure = || readiness(&paths, Some(crate::Runtime::Docker));
+        disk.set_len(48 * MIB).unwrap();
+        let first = measure();
+        assert_eq!(first.budget.unwrap().sparse_growth_mib, 48);
+        assert_eq!(first.runtime_available_mib, None);
+        disk.set_len(96 * MIB).unwrap();
+        assert_eq!(budget(&paths.state).unwrap().sparse_growth_mib, 96);
+        assert_eq!(measure().budget.unwrap().sparse_growth_mib, 96);
+        std::os::unix::fs::symlink(dir.join("volume.ext4"), dir.join("disk")).unwrap();
+        assert!(measure().budget.is_none());
+        assert!(budget(&paths.state).is_err());
+    }
+    #[test]
+    fn runtime_space_requires_the_reported_root_on_the_private_device() {
+        let root = tempfile::tempdir().unwrap();
+        let state = root.path();
+        let docker = state.join("image-store/docker");
+        fs::create_dir_all(&docker).unwrap();
+        let graph = |path: &Path| graph_device(state, crate::Runtime::Docker, path);
+        assert_eq!(graph(&docker), Some(docker.metadata().unwrap().dev()));
+        assert!(graph(state).is_none());
+        fs::remove_dir(&docker).unwrap();
+        std::os::unix::fs::symlink(state, &docker).unwrap();
+        assert!(graph(&docker).is_none());
+    }
+    #[test]
+    fn log_and_copy_measurements_use_current_metadata_and_reject_links() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path();
+        assert_eq!(copies_mib(state, "notes").unwrap(), 0);
+        let copies = state.join("copies/notes");
+        fs::create_dir_all(&copies).unwrap();
+        let file = copies.join("1");
+        let copy = fs::File::create(&file).unwrap();
+        copy.set_len(64 * MIB).unwrap();
+        assert_eq!(
+            copies_mib(state, "notes").unwrap(),
+            allocated(&copy.metadata().unwrap()).div_ceil(MIB)
+        );
+        std::os::unix::fs::symlink(&file, copies.join("2")).unwrap();
+        assert!(copies_mib(state, "notes").is_err());
+        let logs = state.join("logs");
+        fs::create_dir(&logs).unwrap();
+        fs::File::create(logs.join("notes"))
+            .unwrap()
+            .set_len(MIB)
+            .unwrap();
+        fs::write(logs.join("notes.old"), "x").unwrap();
+        assert_eq!(log_mib(state, "notes").unwrap(), 2);
+        fs::remove_file(logs.join("notes.old")).unwrap();
+        assert_eq!(log_mib(state, "notes").unwrap(), 1);
+    }
     #[test]
     fn one_app_cannot_spend_space_promised_to_others() {
         let b = Budget::new(1536, 768, 2);

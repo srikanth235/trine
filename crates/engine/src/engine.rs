@@ -118,6 +118,7 @@ pub(crate) struct Engine {
     /// Held for reading while a change needs images that no record names yet.
     pub(crate) images: RwLock<()>,
     pub(crate) vault_status: VaultCache,
+    pub(crate) storage_checks: crate::reports::StorageChecks,
     pub(crate) outside: Arc<dyn Outside>,
     /// What `wake` remembers.
     pub(crate) memory: Mutex<Memory>,
@@ -208,6 +209,7 @@ impl Engine {
             seen: Mutex::default(),
             images: RwLock::default(),
             vault_status: VaultCache::default(),
+            storage_checks: Default::default(),
         })
     }
     /// Answers one request of the box's user `from`.
@@ -505,6 +507,7 @@ impl Engine {
             (false, false) => Health::Stopped,
             (false, true) => seen.health,
         };
+        let disk = seen.disk(app.wanted);
         let vitals = seen.vitals.filter(|_| app.wanted);
         api::App {
             revision: app.last,
@@ -524,13 +527,7 @@ impl Engine {
                 used_mib: v.memory_total_kib.saturating_sub(v.memory_available_kib) / 1024,
             }),
             requested_disk_mib: Some(manifest.disk.mib),
-            disk: vitals
-                .as_ref()
-                .filter(|v| v.disk_total_mib > 0)
-                .map(|v| api::Usage {
-                    total_mib: v.disk_total_mib,
-                    used_mib: v.disk_total_mib.saturating_sub(v.disk_free_mib),
-                }),
+            disk,
             change,
         }
     }

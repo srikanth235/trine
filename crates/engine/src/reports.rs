@@ -1,16 +1,45 @@
 //! Owner-facing observations. Only copy public fields. App records also hold credentials.
 use crate::{
     catalog,
-    engine::{Answer, Engine, internal, place},
+    engine::{Answer, Engine, internal, lock, place},
     now,
     record::App,
 };
 use serde_json::{Value, json};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 use trine_core::{
     api::{Action, Actor, Failure, Reply, Request, State, Usage},
     manifest::Image,
 };
-use trine_host::storage;
+use trine_host::{Runtime, storage};
+
+/// Coalesce overlapping checks of the same runtime. A completed reading is
+/// never used to answer a new request, even while a previous caller holds it.
+#[derive(Default)]
+pub(crate) struct StorageChecks(Mutex<Weak<Probe>>);
+
+struct Probe {
+    runtime: Option<Runtime>,
+    result: OnceLock<storage::Readiness>,
+}
+
+impl StorageChecks {
+    fn begin(&self, runtime: Option<Runtime>) -> Arc<Probe> {
+        let mut current = lock(&self.0);
+        if let Some(probe) = current.upgrade()
+            && probe.runtime == runtime
+            && probe.result.get().is_none()
+        {
+            return probe;
+        }
+        let probe = Arc::new(Probe {
+            runtime,
+            result: OnceLock::new(),
+        });
+        *current = Arc::downgrade(&probe);
+        probe
+    }
+}
 
 fn free(u: Usage) -> u64 {
     u.total_mib.saturating_sub(u.used_mib)
@@ -151,9 +180,21 @@ fn compare(data: &mut Value, record: &App, items: &[(trine_core::manifest::Manif
 impl Engine {
     /// Keep the configured ceiling separate from the latest observed free
     /// space. Stopped apps retain their quota but have no live measurement.
-    pub(crate) fn with_storage(&self, record: &App, mut row: Value) -> Value {
-        let disk = self.summary(record).disk;
-        row["requested_disk_mib"] = json!(record.manifest.disk.mib);
+    pub(crate) fn with_storage(&self, record: &App, row: Value) -> Value {
+        self.add_usage(
+            &record.manifest.name,
+            record.wanted,
+            record.manifest.disk.mib,
+            row,
+        )
+    }
+
+    fn add_usage(&self, name: &str, wanted: bool, limit: u32, mut row: Value) -> Value {
+        // A disk report doesn't need an app URL, a service list or the change lock.
+        let disk = lock(&self.seen)
+            .get(name)
+            .and_then(|seen| seen.disk(wanted));
+        row["requested_disk_mib"] = json!(limit);
         row["disk"] = json!(disk);
         row["free_disk_mib"] = json!(disk.map(free));
         row
@@ -169,13 +210,13 @@ impl Engine {
             Request::Protection { app } => self.protection(app.as_deref())?,
             Request::Readiness => {
                 let facts = self.host.facts().map_err(internal)?;
-                let apps = self.store.apps().map_err(internal)?;
+                let apps = self.store.inventory().map_err(internal)?;
                 let memory: u64 = apps
                     .values()
                     .filter(|a| a.wanted)
-                    .map(|a| u64::from(a.manifest.memory.mib))
+                    .map(|a| u64::from(a.memory_mib))
                     .sum();
-                let disk: u64 = apps.values().map(|a| u64::from(a.manifest.disk.mib)).sum();
+                let disk: u64 = apps.values().map(|a| u64::from(a.disk_mib)).sum();
                 #[cfg(target_os = "linux")]
                 let kvm = if self.simulated {
                     None
@@ -204,33 +245,36 @@ impl Engine {
                 #[cfg(not(target_os = "linux"))]
                 let quota_error: Option<String> = None;
                 let state = &self.paths.state;
-                let measured = (!self.simulated)
-                    .then(|| storage::budget(state).ok())
-                    .flatten();
+                let runtime = match isolation {
+                    Some(trine_host::IsolationKind::Container(rt)) => Some(rt),
+                    _ => None,
+                };
+                let space = (!self.simulated).then(|| {
+                    self.storage_checks
+                        .begin(runtime)
+                        .result
+                        .get_or_init(|| storage::readiness(&self.paths, runtime))
+                        .clone()
+                });
+                let measured = space.as_ref().and_then(|s| s.budget);
+                let runtime_available = space.as_ref().and_then(|s| s.runtime_available_mib);
                 let sizes = (!self.simulated)
                     .then(|| storage::image_sizes(state).ok())
                     .flatten();
                 let containers = shared_kernel == Some(true);
                 let files = containers || cfg!(target_os = "macos") && !self.simulated;
-                let runtime_available = match isolation {
-                    Some(trine_host::IsolationKind::Container(rt)) => {
-                        storage::runtime_available(state, rt).ok()
-                    }
-                    _ => None,
-                };
                 let inventory = apps.iter().map(|(name, app)| {
-                    let digests: std::collections::BTreeSet<_> = app.images.values().map(|v|&v.digest).collect();
-                    let image_mib = sizes.as_ref().and_then(|all| digests.iter()
-                        .try_fold(0u64,|size,key| size.checked_add(*all.get(*key)?)));
-                    let row = self.with_storage(app, json!({
-                        "revision": app.last, "removed": app.removed, "wanted": app.wanted,
+                    let image_mib = sizes.as_ref().and_then(|all| app.digests.iter()
+                        .try_fold(0u64,|size,key| size.checked_add(*all.get(key)?)));
+                    let row = self.add_usage(name,app.wanted,app.disk_mib, json!({
+                        "revision": app.revision, "removed": app.removed, "wanted": app.wanted,
                         "images_mib": image_mib,
                         "log_mib": files.then(|| storage::log_mib(state,name).ok()).flatten(),
                         "local_copies_mib": (!self.simulated).then(|| storage::copies_mib(state,name).ok()).flatten()
                     }));
                     (name.clone(),row)
                 }).collect::<serde_json::Map<_, _>>();
-                let images = (!self.simulated).then(|| storage::image_quota(state));
+                let images = space.map(|s| s.image_quota);
                 let storage = if self.simulated {
                     Value::Null
                 } else {
@@ -276,8 +320,7 @@ impl Engine {
                     "runtime": if self.simulated { "simulated" } else if cfg!(target_os = "macos") { "hypervisor.framework" } else { isolation.map_or("unknown", |i| i.name()) },
                     "systemd": !self.simulated && trine_core::paths::systemd(),
                     "shared_host_kernel": shared_kernel,
-                    "apps":inventory,
-                    "storage":storage,
+
                     "memory": facts.memory,
                     "disk": facts.disk,
                     "free_memory_mib": free(facts.memory),
@@ -305,6 +348,8 @@ impl Engine {
                         "Use storage.available_mib after reserves for growth and staging. Check the app's usable capacity in monitoring."
                     }
                 });
+                data["apps"] = Value::Object(inventory);
+                data["storage"] = storage;
                 if let Value::Object(fields) = storage_policy(shared_kernel, quota_error.as_deref())
                 {
                     data.as_object_mut().unwrap().extend(fields);
@@ -612,6 +657,22 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_overlapping_probes_of_the_same_runtime_share_work() {
+        let checks = StorageChecks::default();
+        let first = checks.begin(Some(Runtime::Docker));
+        let joined = checks.begin(Some(Runtime::Docker));
+        assert!(Arc::ptr_eq(&first, &joined));
+        first.result.get_or_init(|| storage::Readiness {
+            budget: None,
+            image_quota: Value::Null,
+            runtime_available_mib: None,
+        });
+        let next = checks.begin(Some(Runtime::Docker));
+        assert!(!Arc::ptr_eq(&first, &next));
+        assert!(!Arc::ptr_eq(&next, &checks.begin(Some(Runtime::Podman))));
+    }
 
     #[test]
     fn format_support_does_not_imply_a_successful_mount_or_restore() {

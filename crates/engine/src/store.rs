@@ -12,7 +12,10 @@ use std::{
     io,
     os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt},
     path::Path,
-    sync::{Arc, Mutex, MutexGuard},
+    sync::{
+        Arc, Mutex, MutexGuard,
+        atomic::{AtomicU64, Ordering},
+    },
     time::Duration,
 };
 use trine_core::{
@@ -69,8 +72,26 @@ pub(crate) struct Checks {
     pub recovery: BTreeSet<u64>,
 }
 
+/// Only the installed configuration needed for capacity reports. App secrets,
+/// observed disk usage and host measurements must never be cached here.
+pub(crate) struct Allocation {
+    pub revision: u64,
+    pub removed: bool,
+    pub wanted: bool,
+    pub memory_mib: u32,
+    pub disk_mib: u32,
+    pub digests: BTreeSet<String>,
+}
+type Inventory = BTreeMap<String, Allocation>;
+struct CachedInventory {
+    version: (u64, i64),
+    apps: Arc<Inventory>,
+}
+
 pub struct Store {
     db: Mutex<Connection>,
+    app_writes: Arc<AtomicU64>,
+    inventory: Mutex<Option<CachedInventory>>,
     /// Told of everything that is written.
     pub news: Arc<News>,
 }
@@ -217,10 +238,19 @@ impl Store {
         // because there is one connection.
         let news = Arc::new(News::default());
         let tell = news.clone();
-        db.update_hook(Some(move |_, _: &str, _: &str, _| tell.tell()))
-            .map_err(fail)?;
+        let app_writes = Arc::new(AtomicU64::new(0));
+        let generation = app_writes.clone();
+        db.update_hook(Some(move |_, _: &str, table: &str, _| {
+            if table == "app" {
+                generation.fetch_add(1, Ordering::Relaxed);
+            }
+            tell.tell();
+        }))
+        .map_err(fail)?;
         Ok(Self {
             db: Mutex::new(db),
+            app_writes,
+            inventory: Mutex::default(),
             news,
         })
     }
@@ -460,6 +490,50 @@ impl Store {
     }
 
     // Apps, their secrets and their copies.
+
+    /// Concurrent readers share a single rebuild. The hook covers our own
+    /// writes (even a rollback is safe), data_version covers other connections.
+    /// Read the stamp before the rows, so a racing write forces another refresh.
+    pub(crate) fn inventory(&self) -> Result<Arc<Inventory>> {
+        let mut cache = self.inventory.lock().unwrap_or_else(|e| e.into_inner());
+        let version = {
+            let db = self.db();
+            let external = db
+                .prepare_cached("pragma data_version")
+                .map_err(fail)?
+                .query_row([], |r| r.get(0))
+                .map_err(fail)?;
+            (self.app_writes.load(Ordering::Relaxed), external)
+        };
+        if let Some(entry) = cache.as_ref()
+            && entry.version == version
+        {
+            return Ok(entry.apps.clone());
+        }
+        let apps = Arc::new(
+            self.apps()?
+                .into_iter()
+                .map(|(name, app)| {
+                    (
+                        name,
+                        Allocation {
+                            revision: app.last,
+                            removed: app.removed,
+                            wanted: app.wanted,
+                            memory_mib: app.manifest.memory.mib,
+                            disk_mib: app.manifest.disk.mib,
+                            digests: app.images.into_values().map(|i| i.digest).collect(),
+                        },
+                    )
+                })
+                .collect::<Inventory>(),
+        );
+        *cache = Some(CachedInventory {
+            version,
+            apps: apps.clone(),
+        });
+        Ok(apps)
+    }
 
     pub fn apps(&self) -> Result<BTreeMap<String, App>> {
         self.all("select name, record from app", [], |r| {

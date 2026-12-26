@@ -61,7 +61,7 @@ pub fn ready() -> Result {
             ));
         }
     }
-    run("losetup", &["--find"]).map_err(|e| {
+    crate::run::readiness_probe("losetup", &["--find"]).map_err(|e| {
         format!("Container disks need a free Linux loop device. Check /dev/loop-control. {e}")
     })?;
     Ok(())

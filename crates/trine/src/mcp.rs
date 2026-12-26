@@ -88,11 +88,7 @@ pub fn serve(asks: bool) -> Result<ExitCode> {
                 break;
             }
             if line.strip_suffix(b"\n").unwrap_or(&line).len() > MAX_LINE {
-                send(&error(
-                    Value::Null,
-                    -32600,
-                    "A request cannot exceed 1 MiB.",
-                ));
+                send(error(Value::Null, -32600, "A request cannot exceed 1 MiB."));
                 if input.skip_until(b'\n').is_err() {
                     break;
                 }
@@ -102,12 +98,12 @@ pub fn serve(asks: bool) -> Result<ExitCode> {
                 continue;
             }
             let Ok(message) = serde_json::from_slice::<Value>(&line) else {
-                send(&error(Value::Null, -32700, "That isn't JSON."));
+                send(error(Value::Null, -32700, "That isn't JSON."));
                 continue;
             };
             if !message.is_object() {
                 let says = "Send one request on each line, as a JSON object.";
-                send(&error(Value::Null, -32600, says));
+                send(error(Value::Null, -32600, says));
                 continue;
             }
             let Some(id) = message.get("id").filter(|id| !id.is_null()).cloned() else {
@@ -123,7 +119,7 @@ pub fn serve(asks: bool) -> Result<ExitCode> {
             let mut active = calls.lock().unwrap();
             if active.contains_key(&key) {
                 drop(active);
-                send(&error(
+                send(error(
                     Value::Null,
                     -32600,
                     "That request ID is still in use.",
@@ -132,7 +128,7 @@ pub fn serve(asks: bool) -> Result<ExitCode> {
             }
             if active.len() == MAX_CALLS {
                 drop(active);
-                send(&error(
+                send(error(
                     id,
                     -32000,
                     "Trine is busy. Retry after another request finishes.",
@@ -146,7 +142,7 @@ pub fn serve(asks: bool) -> Result<ExitCode> {
                     .is_err()
                 {
                     drop(active);
-                    send(&error(
+                    send(error(
                         id,
                         -32000,
                         "Could not start a worker. Try again later.",
@@ -180,12 +176,14 @@ fn work(jobs: &Mutex<mpsc::Receiver<Job>>, calls: &Calls) {
                 )
             });
         if calls.lock().unwrap().remove(&key) == Some(true) {
-            send(&reply);
+            send(reply);
         }
     }
 }
-fn send(message: &Value) {
-    let mut line = serde_json::to_vec(message).expect("JSON value");
+fn send(message: Value) {
+    let mut line = serde_json::to_vec(&message).expect("JSON value");
+    // Release the report and its text before waiting for a slow reader.
+    drop(message);
     line.push(b'\n');
     let mut out = std::io::stdout().lock();
     let _ = out.write_all(&line).and_then(|()| out.flush());
@@ -207,7 +205,7 @@ fn answer(id: Value, message: &Value) -> Value {
         refusal["error"]["data"] = json!({"supported": [MODERN], "requested": version});
         return refusal;
     }
-    let me = json!({"name": "trine", "version": env!("CARGO_PKG_VERSION")});
+    let me = || json!({"name": "trine", "version": env!("CARGO_PKG_VERSION")});
     let mut result = match method {
         "initialize" => {
             let wanted = params["protocolVersion"].as_str().unwrap_or_default();
@@ -215,7 +213,7 @@ fn answer(id: Value, message: &Value) -> Value {
             json!({
                 "protocolVersion": version,
                 "capabilities": {"tools": {}, "resources": {}},
-                "serverInfo": me,
+                "serverInfo": me(),
                 "instructions": INSTRUCTIONS,
             })
         }
@@ -225,7 +223,11 @@ fn answer(id: Value, message: &Value) -> Value {
             "instructions": INSTRUCTIONS,
         }),
         "ping" => json!({}),
-        "tools/list" => json!({"tools": tools().map(described).collect::<Vec<_>>()}),
+        "tools/list" => {
+            let mut list = json!({});
+            list["tools"] = tools().map(described).collect();
+            list
+        }
         "skills/list" => json!({"skills": [*skill::ENTRY]}),
         "skills/get" if params["uri"] == skill::ENTRY["uri"] => json!({"skill": *skill::ENTRY}),
         "resources/list" => json!({"resources": skill::resources()}),
@@ -249,18 +251,20 @@ fn answer(id: Value, message: &Value) -> Value {
                 Some(Value::Object(args)) => args.clone(),
                 _ => return error(id, -32602, "Tool arguments must be an object."),
             };
-            match call(tool, given) {
-                Ok((data, text)) => json!({
-                    "content": [{"type": "text", "text": text}],
-                    "structuredContent": data,
-                    "isError": false,
-                }),
-                Err(failure) => json!({
-                    "content": [{"type": "text", "text": failure.message}],
-                    "structuredContent": Reply::Error(failure),
-                    "isError": true,
-                }),
-            }
+            let (data, text, failed) = match call(tool, given) {
+                Ok((data, text)) => (data, text, false),
+                Err(failure) => {
+                    let text = failure.message.clone();
+                    (json!(Reply::Error(failure)), text, true)
+                }
+            };
+            // json! serializes interpolated values into a new tree. Move both
+            // representations of a potentially large report into the envelope.
+            let mut result = json!({"content": [{"type": "text"}]});
+            result["content"][0]["text"] = text.into();
+            result["structuredContent"] = data;
+            result["isError"] = failed.into();
+            result
         }
         _ => return error(id, -32601, &format!("Unknown method: {method}")),
     };
@@ -271,9 +275,12 @@ fn answer(id: Value, message: &Value) -> Value {
     }
     if version.is_some() || method == "server/discover" {
         result["resultType"] = "complete".into();
-        result["_meta"] = json!({"io.modelcontextprotocol/serverInfo": me});
+        result["_meta"] = json!({"io.modelcontextprotocol/serverInfo": me()});
     }
-    json!({"jsonrpc": "2.0", "id": id, "result": result})
+    let mut response = json!({"jsonrpc": "2.0"});
+    response["id"] = id;
+    response["result"] = result;
+    response
 }
 
 /// Those that aren't in the API.
@@ -430,7 +437,8 @@ fn call(tool: &Tool, mut given: Map<String, Value>) -> Result<(Value, String)> {
     match tool.name.as_str() {
         "observer_status" | "observer_check" => {
             let data = crate::observer::report(tool.name == "observer_check")?;
-            return Ok((data.clone(), data.to_string()));
+            let text = data.to_string();
+            return Ok((data, text));
         }
         "guide" => return guide(given["topic"].as_str()),
         "github_project" => {
@@ -550,20 +558,29 @@ fn preview(client: &Client, mut given: Map<String, Value>) -> Result<(Value, Str
 }
 fn both(reply: Reply) -> Result<(Value, String)> {
     let text = show::reply(&reply).ok_or_else(unexpected)?;
+    if let Reply::Report { data } = reply {
+        return Ok((data, text));
+    }
+    if let Reply::Catalog { apps } = reply {
+        let mut data = json!({});
+        data["apps"] = apps
+            .into_iter()
+            .map(|a| {
+                let mut row = json!({});
+                row["name"] = a.manifest.name.into();
+                row["about"] = a.manifest.about.into();
+                row["installed"] = a.installed.into();
+                row
+            })
+            .collect();
+        return Ok((data, text));
+    }
     let mut data = json!(reply);
-    match &reply {
-        Reply::Report { data: report } => data = report.clone(),
+    match reply {
         // The same as `file`, which is what gets edited.
         Reply::App(_) => drop(data.as_object_mut().map(|d| d.remove("manifest"))),
         Reply::Status(_) => changes_in(&mut data["waiting"]),
         Reply::Changes { .. } => changes_in(&mut data["changes"]),
-        Reply::Catalog { apps } => {
-            data = apps
-                .iter()
-                .map(|a| json!({"name": a.manifest.name, "about": a.manifest.about, "installed": a.installed}))
-                .collect();
-            data = json!({"apps": data});
-        }
         _ => {}
     }
     Ok((data, text))

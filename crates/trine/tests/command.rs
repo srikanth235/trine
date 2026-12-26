@@ -253,6 +253,49 @@ fn mcp_speaks_with_old_and_new_clients() {
     mcp.end();
 }
 #[test]
+fn mcp_keeps_large_inventory_text_and_data_in_one_reply() {
+    let apps: Value = (0..1024)
+        .map(|n| {
+            let name = format!("app-{n}");
+            let details = json!({
+                "revision": n,
+                "disk": {"used_mib": n, "total_mib": 2048},
+                "images": ["abcdef".repeat(100)],
+                "note": "Quoted \"value\"\nSecond line 雪",
+                "log_mib": null,
+            });
+            (name, details)
+        })
+        .collect();
+    let report = json!({"apps": apps, "available_mib": u64::MAX});
+    let pretty = serde_json::to_string_pretty(&report).unwrap();
+    let engine_reply = json!({"reply": "report", "data": report});
+    let (_folder, socket) = engine(move |ask| {
+        assert_eq!(ask["request"]["op"], "readiness");
+        engine_reply.clone()
+    });
+    let mut mcp = Mcp::start(trine(&socket, "t"), &[]);
+    for modern in [false, true] {
+        let mut params = json!({"name":"readiness","arguments":{}});
+        if modern {
+            params["_meta"] = json!({"io.modelcontextprotocol/protocolVersion":"2026-07-28"});
+        }
+        let answer = mcp.ask("tools/call", params);
+        let result = &answer["result"];
+        assert_eq!(answer["jsonrpc"], "2.0");
+        assert_eq!(result["isError"], false);
+        assert_eq!(result["content"][0]["type"], "text");
+        assert!(result["content"][0]["text"] == pretty);
+        assert!(result["structuredContent"] == report);
+        assert_eq!(result.get("resultType").is_some(), modern);
+        assert_eq!(result.get("_meta").is_some(), modern);
+        assert!(result.get("ttlMs").is_none());
+    }
+    assert_eq!(mcp.ask("ping", json!({}))["result"], json!({}));
+    mcp.end();
+}
+
+#[test]
 fn mcp_brings_the_skill_along() {
     let (_folder, socket) = engine(|_| json!({"reply": "done"}));
     let mut mcp = Mcp::start(trine(&socket, "t"), &[]);

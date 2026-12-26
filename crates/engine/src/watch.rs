@@ -43,6 +43,16 @@ impl Default for Seen {
     }
 }
 impl Seen {
+    pub fn disk(&self, wanted: bool) -> Option<Usage> {
+        self.vitals
+            .as_ref()
+            .filter(|v| wanted && v.disk_total_mib > 0)
+            .map(|v| Usage {
+                total_mib: v.disk_total_mib,
+                used_mib: v.disk_total_mib.saturating_sub(v.disk_free_mib),
+            })
+    }
+
     pub fn healthy(vitals: Option<Vitals>) -> Self {
         Self {
             health: Health::Healthy,

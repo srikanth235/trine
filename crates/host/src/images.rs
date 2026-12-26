@@ -13,6 +13,8 @@ use serde_json::Value;
 use std::{
     collections::BTreeMap,
     fs, io,
+    io::Read,
+    os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
     process::{Command, Stdio},
     time::{Duration, Instant},
@@ -522,9 +524,40 @@ fn charge(charged: &mut BTreeMap<String, u64>, digest: &str, size: u64) -> Resul
     Ok(())
 }
 
+#[derive(Deserialize)]
+struct ImageSize<'a> {
+    digest: &'a str,
+    #[serde(default)]
+    image_mib: u64,
+}
+
+// A public size report needn't allocate the entrypoint, environment and
+// command of every installed image. Admission still validates complete
+// records and never uses partial results from a report.
+enum Inventory {
+    Admission,
+    Report { remaining: u64 },
+}
+
+pub(crate) fn reported_sizes(dir: &Path) -> Result<BTreeMap<String, u64>> {
+    scan(
+        dir,
+        Inventory::Report {
+            remaining: 64 * MIB,
+        },
+    )
+}
+
 pub(crate) fn inventory(dir: &Path) -> Result<BTreeMap<String, u64>> {
+    scan(dir, Inventory::Admission)
+}
+
+fn scan(dir: &Path, mut purpose: Inventory) -> Result<BTreeMap<String, u64>> {
     let mut sizes = BTreeMap::new();
-    for entry in fs::read_dir(dir).map_err(failed(dir))? {
+    for (index, entry) in fs::read_dir(dir).map_err(failed(dir))?.enumerate() {
+        if matches!(purpose, Inventory::Report { .. }) && index >= storage::REPORT_ENTRIES {
+            return Err("Too many image files for one readiness report.".into());
+        }
         let path = entry.map_err(failed(dir))?.path();
         if path.extension().is_none_or(|ext| ext != "json") {
             continue;
@@ -534,12 +567,55 @@ pub(crate) fn inventory(dir: &Path) -> Result<BTreeMap<String, u64>> {
             path.file_stem().unwrap_or_default().to_string_lossy()
         );
         registry::hex(&digest)?;
-        let body = fs::read(&path).map_err(failed(&path))?;
-        let item: Stored =
-            serde_json::from_slice(&body).map_err(|_| "Invalid cached image metadata.")?;
-        let file_size =
-            fs::metadata(path.with_extension("squashfs")).map_or(0, |m| m.len().div_ceil(MIB));
-        sizes.insert(digest, item.image_mib.max(file_size));
+        let data = fs::File::options()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(&path)
+            .map_err(failed(&path))?;
+        let meta = data.metadata().map_err(failed(&path))?;
+        const INVALID: &str = "Invalid cached image metadata.";
+        // The registry accepts at most 8 MiB of settings. Allow room for
+        // Trine's fields, but never follow links, block on a FIFO or allocate
+        // according to an untrusted length.
+        if !meta.is_file() || meta.len() > 16 * MIB {
+            return Err(INVALID.into());
+        }
+        if let Inventory::Report { remaining } = &mut purpose {
+            *remaining = remaining
+                .checked_sub(meta.len())
+                .ok_or("Image metadata exceeds the readiness report budget.")?;
+        }
+        let mut body = Vec::with_capacity(meta.len() as usize);
+        data.take(meta.len() + 1)
+            .read_to_end(&mut body)
+            .map_err(failed(&path))?;
+        if body.len() as u64 != meta.len() {
+            return Err(INVALID.into());
+        }
+        let size = match purpose {
+            Inventory::Admission => {
+                let item: Stored = serde_json::from_slice(&body).map_err(|_| INVALID)?;
+                if item.fetched.digest != digest {
+                    return Err(INVALID.into());
+                }
+                item.image_mib
+            }
+            Inventory::Report { .. } => {
+                let item: ImageSize<'_> = serde_json::from_slice(&body).map_err(|_| INVALID)?;
+                if item.digest != digest {
+                    return Err(INVALID.into());
+                }
+                item.image_mib
+            }
+        };
+        let packed = path.with_extension("squashfs");
+        let file_size = match packed.symlink_metadata() {
+            Ok(m) if m.is_file() => m.len().div_ceil(MIB),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => 0,
+            Err(e) => return Err(failed(&packed)(e)),
+            _ => return Err("Expected a regular VM image.".into()),
+        };
+        sizes.insert(digest, size.max(file_size));
     }
     Ok(sizes)
 }
@@ -574,11 +650,19 @@ fn inspect_size(runtime: Runtime, reference: &str) -> Result<Option<u64>> {
 }
 
 pub(crate) fn runtime_root(runtime: Runtime) -> Result<PathBuf> {
+    query_root(runtime, probe)
+}
+
+pub(crate) fn readiness_root(runtime: Runtime) -> Result<PathBuf> {
+    query_root(runtime, crate::run::readiness_probe)
+}
+
+fn query_root(runtime: Runtime, query: fn(&str, &[&str]) -> Result<String>) -> Result<PathBuf> {
     let field = match runtime {
         Runtime::Docker => "{{.DockerRootDir}}",
         Runtime::Podman => "{{.Store.GraphRoot}}",
     };
-    let root = PathBuf::from(probe(runtime.program(), &["info", "--format", field])?.trim());
+    let root = PathBuf::from(query(runtime.program(), &["info", "--format", field])?.trim());
     if !root.is_absolute() || !root.is_dir() {
         return Err("The container runtime must use an accessible local image store.".into());
     }
@@ -686,6 +770,53 @@ pub fn pack(layers: &[PathBuf], to: &Path) -> Result {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn size_reports_agree_with_admission_and_do_not_use_old_metadata() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path();
+        let digest = registry::digest(b"image");
+        let path = dir
+            .join(registry::hex(&digest).unwrap())
+            .with_extension("json");
+        let mut stored = read(
+            digest.clone(),
+            &serde_json::json!({"config":{"Env":["DATA=private"],"Cmd":["app"]}}),
+        );
+        for size in [10, 21] {
+            stored.image_mib = size;
+            fs::write(&path, serde_json::to_vec(&stored).unwrap()).unwrap();
+            let report = reported_sizes(dir).unwrap();
+            assert_eq!(report, inventory(dir).unwrap());
+            assert_eq!(report[&digest], size);
+        }
+        fs::File::create(path.with_extension("squashfs"))
+            .unwrap()
+            .set_len(25 * MIB + 1)
+            .unwrap();
+        assert_eq!(reported_sizes(dir).unwrap()[&digest], 26);
+        assert!(scan(dir, Inventory::Report { remaining: 1 }).is_err());
+        stored.fetched.digest = registry::digest(b"different");
+        fs::write(&path, serde_json::to_vec(&stored).unwrap()).unwrap();
+        assert!(reported_sizes(dir).is_err());
+        assert!(inventory(dir).is_err());
+    }
+    #[test]
+    fn image_reports_reject_oversized_metadata_and_links_without_reading_payloads() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path();
+        let path = dir.join("b".repeat(64)).with_extension("json");
+        fs::File::create(&path).unwrap().set_len(17 * MIB).unwrap();
+        assert!(reported_sizes(dir).is_err());
+        assert!(inventory(dir).is_err());
+        fs::remove_file(&path).unwrap();
+        let other = dir.join("other");
+        let stored = read(format!("sha256:{}", "b".repeat(64)), &serde_json::json!({}));
+        fs::write(&other, serde_json::to_vec(&stored).unwrap()).unwrap();
+        std::os::unix::fs::symlink(&other, &path).unwrap();
+        assert!(reported_sizes(dir).is_err());
+        assert!(inventory(dir).is_err());
+    }
 
     #[test]
     fn automatic_starts_request_the_recorded_platform_digest_and_reject_drift() {
