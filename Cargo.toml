@@ -1,0 +1,34 @@
+[workspace]
+members = ["crates/*"]
+# The runner needs a hypervisor library that not every computer builds, so it is built by name.
+default-members = ["crates/core", "crates/door", "crates/engine", "crates/guest", "crates/host", "crates/trine", "crates/web"]
+resolver = "3"
+
+[workspace.package]
+version = "0.3.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[workspace.dependencies]
+trine-core = { path = "crates/core", default-features = false }
+trine-door = { path = "crates/door" }
+trine-engine = { path = "crates/engine" }
+trine-host = { path = "crates/host" }
+trine-web = { path = "crates/web" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.9"
+schemars = { version = "1", features = ["preserve_order"] }
+libc = "0.2"
+ureq = { version = "3", default-features = false, features = ["rustls"] }
+
+# Passwords are hashed slowly on purpose. Without this a debug build takes seconds.
+[profile.dev.package.argon2]
+opt-level = 3
+[profile.dev.package.blake2]
+opt-level = 3
+
+[profile.release]
+strip = true
+lto = "thin"

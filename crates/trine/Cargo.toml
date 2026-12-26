@@ -1,0 +1,27 @@
+[package]
+name = "trine"
+description = "Runs your home server, with an agent doing the work"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+trine-core = { workspace = true, features = ["manifest"] }
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+schemars.workspace = true
+libc.workspace = true
+sha2 = "0.11"
+getrandom = "0.4.4"
+tempfile = "3"
+ureq.workspace = true
+trine-door.workspace = true
+trine-engine.workspace = true
+trine-host.workspace = true
+trine-web.workspace = true
+
+[dev-dependencies]
+iroh-relay = { version = "1.7", default-features = false, features = ["server", "tls-ring"] }
+tokio = { version = "1", features = ["rt-multi-thread"] }

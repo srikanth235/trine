@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- The only part that reads HTTP. It passes requests to the engine, which decides, and to the apps. -->
+<plist version="1.0"><dict>
+<key>Label</key><string>trine.web</string>
+<key>ProgramArguments</key><array><string>/usr/local/bin/trine</string><string>web</string></array>
+<key>UserName</key><string>_trineweb</string>
+<key>GroupName</key><string>_trineweb</string>
+<key>RunAtLoad</key><true/>
+<key>KeepAlive</key><true/>
+<key>ThrottleInterval</key><integer>2</integer>
+<key>SoftResourceLimits</key><dict><key>NumberOfFiles</key><integer>4096</integer></dict>
+<key>HardResourceLimits</key><dict><key>NumberOfFiles</key><integer>4096</integer></dict>
+<key>ProcessType</key><string>Interactive</string>
+<key>StandardOutPath</key><string>/var/log/trine/web.log</string>
+<key>StandardErrorPath</key><string>/var/log/trine/web.log</string>
+</dict></plist>

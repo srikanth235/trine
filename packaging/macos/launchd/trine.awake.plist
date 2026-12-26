@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Keeps the Mac awake while it is plugged in, because apps stop when it sleeps. The screen still goes off. -->
+<plist version="1.0"><dict>
+<key>Label</key><string>trine.awake</string>
+<key>ProgramArguments</key><array><string>/usr/bin/caffeinate</string><string>-s</string></array>
+<key>RunAtLoad</key><true/>
+<key>KeepAlive</key><true/>
+<key>ProcessType</key><string>Interactive</string>
+<key>StandardOutPath</key><string>/var/log/trine/awake.log</string>
+<key>StandardErrorPath</key><string>/var/log/trine/awake.log</string>
+</dict></plist>

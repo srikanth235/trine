@@ -1,0 +1,751 @@
+//! Backups: the nightly run, what status says about them, and bringing apps back onto a new box.
+//!
+//! An app is stopped only while its disk is copied on the box. The copy is what goes to the backup,
+//! with the app's record, which is all it takes to rebuild the app elsewhere.
+use crate::{
+    auth,
+    engine::{Engine, Held},
+    now,
+    record::App,
+    work::{SPARE_MIB, guarded},
+};
+use serde::{Deserialize, Serialize};
+use std::{
+    cell::Cell,
+    collections::BTreeMap,
+    sync::Arc,
+    time::{Duration, Instant},
+};
+use trine_core::{
+    api::{Actor, BackupState, Problem, State},
+    host::{Repository, Snapshot},
+};
+
+/// The copy of an app that is made for the backup and deleted after it.
+pub const COPY: &str = "backup";
+/// A backup older than this is overdue.
+const OVERDUE: i64 = 2 * 86400;
+const CHECK_EVERY: i64 = 7 * 86400;
+/// After a run that didn't work, another is tried this much later.
+const AGAIN: i64 = 4 * 3600;
+
+pub(crate) const LEDGER: &str = "backup";
+/// Leave time to check the apps before the first automatic backup stops them.
+pub(crate) const CATCH_UP_GRACE: i64 = 300;
+pub(crate) const PASSWORD: &str = "backup_password";
+const SAVED: &str = "backup_password_saved";
+
+type Result<T = ()> = std::result::Result<T, String>;
+
+/// What Trine remembers about the backup.
+#[derive(Serialize, Deserialize, Default, Clone)]
+pub struct Ledger {
+    /// Since when there is a backup to keep up.
+    pub since: i64,
+    pub next: i64,
+    pub last_good: Option<i64>,
+    /// Why the last run didn't work at all.
+    pub failed: Option<String>,
+    pub skipped: BTreeMap<String, Skipped>,
+    /// When part of the backup was last read back.
+    pub checked: i64,
+    /// Why that didn't work, and when.
+    pub damaged: Option<(String, i64)>,
+    /// Apps that a `restore-box` still has to bring back, by the change that installed each. They
+    /// stay on the backup's list until then.
+    pub owed: BTreeMap<String, u64>,
+}
+#[derive(Serialize, Deserialize, Clone)]
+pub struct Skipped {
+    pub why: String,
+    /// Since which run it has been left out.
+    pub since: i64,
+}
+/// What is stored for the box as a whole.
+#[derive(Serialize, Deserialize)]
+struct Box_ {
+    /// Each app, by the change that installed it.
+    apps: BTreeMap<String, u64>,
+}
+
+/// Some time between 01:00 and 05:00 on the night after `after`, local time.
+fn next_night(after: i64) -> Result<i64> {
+    let time = after as libc::time_t;
+    // SAFETY: `localtime_r` fills the zeroed structure from a value that lives through the call.
+    let local = unsafe {
+        let mut local: libc::tm = std::mem::zeroed();
+        libc::localtime_r(&time, &mut local);
+        local
+    };
+    let midnight = after
+        - i64::from(local.tm_hour) * 3600
+        - i64::from(local.tm_min) * 60
+        - i64::from(local.tm_sec);
+    let spread = u32::from_le_bytes(auth::random()?) % (4 * 3600);
+    Ok(midnight + 86400 + 3600 + i64::from(spread))
+}
+
+/// Six groups of four, without letters and digits that look alike, to be written down.
+fn new_password() -> Result<String> {
+    const LETTERS: &[u8; 32] = b"abcdefghijkmnpqrstuvwxyz23456789";
+    let bytes = auth::random::<24>()?;
+    let text: Vec<u8> = bytes.iter().map(|b| LETTERS[usize::from(b % 32)]).collect();
+    let groups: Vec<_> = text
+        .chunks(4)
+        .map(|g| String::from_utf8_lossy(g).into_owned())
+        .collect();
+    Ok(groups.join("-"))
+}
+
+/// An app's record from the backup, if it is one that Trine could have written for that app. Who has
+/// the password can write anything there.
+fn record_of(name: &str, text: &str) -> Result<App> {
+    let app: App =
+        serde_json::from_str(text).map_err(|e| format!("its record can't be read: {e}"))?;
+    let check = app.manifest.check();
+    if app.manifest.name != name || check.is_err() {
+        return Err("its record isn't one of this app".into());
+    }
+    Ok(app)
+}
+
+/// The address as others may see it.
+pub fn shown(to: &str) -> String {
+    match to.split_once("://") {
+        Some((scheme, rest)) => {
+            let host = rest.find('/').unwrap_or(rest.len());
+            let from = rest[..host].rfind('@').map_or(0, |at| at + 1);
+            format!("{scheme}://{}", &rest[from..])
+        }
+        None => to.into(),
+    }
+}
+
+impl Engine {
+    pub(crate) fn ledger(&self) -> Result<Ledger> {
+        let text = self.store.get(LEDGER)?;
+        Ok(text
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default())
+    }
+    /// Only one of a backup and a restore runs at a time, so nobody else writes it meanwhile.
+    pub(crate) fn save_ledger(&self, ledger: &Ledger) -> Result {
+        let text = serde_json::to_string(ledger).map_err(|e| e.to_string())?;
+        self.store.set(LEDGER, Some(&text))
+    }
+
+    /// Made the first time it is needed.
+    pub(crate) fn backup_password(&self) -> Result<String> {
+        if let Some(password) = self.store.get(PASSWORD)? {
+            return Ok(password);
+        }
+        let password = new_password()?;
+        self.store.set(PASSWORD, Some(&password))?;
+        Ok(password)
+    }
+    pub(crate) fn password_saved(&self) -> Result {
+        self.store.set(SAVED, Some("yes"))
+    }
+
+    /// The place `[backup]` names, with what opens it.
+    pub(crate) fn repository(&self) -> Result<Option<Repository>> {
+        let Some(backup) = &self.config.backup else {
+            return Ok(None);
+        };
+        let password = self.backup_password()?;
+        self.repository_at(&backup.to, password).map(Some)
+    }
+    pub(crate) fn repository_at(&self, to: &str, password: String) -> Result<Repository> {
+        let file = self
+            .config
+            .backup
+            .as_ref()
+            .and_then(|backup| backup.credentials.clone())
+            .unwrap_or_else(|| self.paths.config.with_file_name("backup.env"));
+        let mut repo = Repository {
+            to: to.into(),
+            password,
+            env: trine_host::backup::credentials(&file)?,
+        };
+        repo.env.remove("TRINE_VAULT");
+        if let Some(backup) = &self.config.backup
+            && backup.vault
+        {
+            if to != backup.to {
+                return Err(
+                    "Vault credentials can only be used with the owner's configured repository."
+                        .into(),
+                );
+            }
+            repo.env.insert("TRINE_VAULT".into(), "1".into());
+            trine_host::vault::validate_repository(&repo)?;
+        }
+        Ok(repo)
+    }
+
+    /// Writes down when it began, so that a backup that never works is overdue one day.
+    pub(crate) fn begin_backups(&self) -> Result {
+        if self.config.backup.is_none() {
+            return Ok(());
+        }
+        self.backup_password()?;
+        let mut ledger = self.ledger()?;
+        if ledger.since == 0 {
+            ledger.since = now();
+            ledger.next = ledger.since;
+            self.save_ledger(&ledger)?;
+        }
+        Ok(())
+    }
+
+    /// Starts the nightly backup when it is time. A box that was off catches up.
+    pub(crate) fn backup_if_due(self: &Arc<Self>) -> Result {
+        if self.config.backup.is_none()
+            || self.started.elapsed() < self.timing.catch_up
+            || self.ledger()?.next > now()
+        {
+            return Ok(());
+        }
+        // It fails when one runs already.
+        let _ = self.propose(
+            Actor::Trine,
+            &trine_core::api::Action::Backup,
+            "The nightly backup.",
+            &BTreeMap::new(),
+        );
+        Ok(())
+    }
+
+    pub(crate) fn backup_state(&self) -> Result<Option<BackupState>> {
+        let Some(backup) = &self.config.backup else {
+            return Ok(None);
+        };
+        let ledger = self.ledger()?;
+        Ok(Some(BackupState {
+            to: shown(&backup.to),
+            last_good: ledger.last_good,
+            next: (ledger.next > 0).then_some(ledger.next),
+            skipped: ledger
+                .skipped
+                .into_iter()
+                .map(|(app, skipped)| (app, skipped.why))
+                .collect(),
+            failed: ledger.failed,
+            password_saved: self.store.get(SAVED)?.is_some(),
+        }))
+    }
+
+    pub(crate) fn backup_problems(
+        &self,
+        apps: &BTreeMap<String, App>,
+        checks: &crate::store::Checks,
+    ) -> Result<Vec<Problem>> {
+        let mut out = vec![];
+        for (name, app) in apps
+            .iter()
+            .filter(|(_, app)| checks.recovery.contains(&app.born))
+        {
+            let Some((hours, set_at)) = self.store.recovery_target(app)? else {
+                continue;
+            };
+            let last = self
+                .in_backup(app)
+                .map_err(|e| e.message)?
+                .first()
+                .map(|c| c.at);
+            let deadline = last.map(|at| at.saturating_add(i64::from(hours) * 3600));
+            if deadline.is_none_or(|due| due < now()) {
+                out.push(Problem{
+                    app:Some(name.clone()),
+                    text:format!("There is no backup of {name} within your {hours}-hour target. Check the destination and back up now."),
+                    since:deadline.unwrap_or(set_at).max(set_at),
+                });
+            }
+        }
+        let Some(target) = &self.config.backup else {
+            return Ok(out);
+        };
+        if !self.simulated {
+            let space = self.backup_space(target, false);
+            if space["ready"] == false
+                && let Some(reason) = space["reason"].as_str()
+            {
+                out.push(Problem {
+                    app: None,
+                    text: format!(
+                        "Backup storage needs attention. {reason} Check readiness before retrying."
+                    ),
+                    since: now(),
+                });
+            }
+        }
+        let ledger = self.ledger()?;
+        let days = |since: i64| (now() - since) / 86400;
+        let good = ledger.last_good.unwrap_or(ledger.since);
+        if good > 0 && now() - good > OVERDUE {
+            let why = ledger.failed.as_deref().unwrap_or("");
+            out.push(Problem {
+                app: None,
+                text: format!(
+                    "Nothing was backed up for {} days. {why} Look at the backup disk or address, then run a backup.",
+                    days(good)
+                ),
+                since: good,
+            });
+        } else {
+            for (app, skipped) in &ledger.skipped {
+                if apps.contains_key(app) && now() - skipped.since > OVERDUE {
+                    out.push(Problem {
+                        app: Some(app.clone()),
+                        text: format!(
+                            "It wasn't backed up for {} days. {}",
+                            days(skipped.since),
+                            skipped.why
+                        ),
+                        since: skipped.since,
+                    });
+                }
+            }
+        }
+        if let Some((why, since)) = ledger.damaged {
+            out.push(Problem {
+                app: None,
+                text: format!(
+                    "The backup failed its check, so a restore from it may not work. {why} Run `restic check` on it, or start a new backup folder."
+                ),
+                since,
+            });
+        }
+        Ok(out)
+    }
+
+    /// Waits for whatever else is being done to the app.
+    fn lock_for(self: &Arc<Self>, app: &str, change: u64) -> Result<Held> {
+        let start = Instant::now();
+        loop {
+            if let Some(held) = self.try_hold(app, Some(change)) {
+                return Ok(held);
+            }
+            if start.elapsed() >= self.timing.lock_wait {
+                return Err("A change was being made to it.".into());
+            }
+            std::thread::sleep(self.timing.look);
+        }
+    }
+    /// Says how far something is in one step that is replaced, a few times a second at most.
+    fn progress<'a>(&'a self, id: u64, label: String) -> impl Fn(&str) + 'a {
+        let said = Cell::new(None::<Instant>);
+        move |progress: &str| {
+            let last = said.get();
+            if last.is_none_or(|at| at.elapsed() > Duration::from_millis(500)) {
+                said.set(Some(Instant::now()));
+                let step = self.step(&format!("{label}: {progress}"));
+                let _ = self.store.add_step(id, step, last.is_some());
+            }
+        }
+    }
+
+    /// Carries out a `backup` change and writes down how it went.
+    pub(crate) fn run_backup(self: &Arc<Self>, id: u64) {
+        let done = guarded(|| self.back_up_all(id));
+        let noted = (|| {
+            let mut ledger = self.ledger()?;
+            let next = next_night(now())?;
+            match &done {
+                Ok(_) => {
+                    ledger.last_good = Some(now());
+                    ledger.failed = None;
+                    ledger.next = next;
+                }
+                Err(why) => {
+                    ledger.failed = Some(self.cut(why));
+                    ledger.next = next.min(now() + AGAIN);
+                }
+            }
+            self.save_ledger(&ledger)
+        })();
+        if let Err(e) = noted {
+            eprintln!("Change {id}: {e}");
+        }
+        match done {
+            Ok(text) => self.end(id, State::Done, &text),
+            Err(why) => self.end(id, State::Failed, &why),
+        }
+    }
+
+    fn check_if_due(&self, id: u64, to: &Repository, ledger: &mut Ledger) -> Result {
+        if now() - ledger.checked < CHECK_EVERY && ledger.damaged.is_none() {
+            return Ok(());
+        }
+        self.note(id, "Reading a part of the backup back to check it.");
+        ledger.checked = now();
+        if let Err(why) = self.host.check_backup(to) {
+            let since = ledger
+                .damaged
+                .as_ref()
+                .map_or_else(now, |(_, since)| *since);
+            let why = self.cut(&why);
+            ledger.damaged = Some((why.clone(), since));
+            self.save_ledger(ledger)?;
+            return Err(format!(
+                "The backup check failed. Keeping all snapshots. {why}"
+            ));
+        }
+        ledger.damaged = None;
+        self.save_ledger(ledger)
+    }
+
+    fn back_up_all(self: &Arc<Self>, id: u64) -> Result<String> {
+        let to = self.repository()?.ok_or("Backups aren't set up.")?;
+        if trine_host::vault::enabled(&to) {
+            trine_host::vault::inspect(&to)?.allowance(false)?;
+        }
+        self.note(id, &format!("Opening {}.", shown(&to.to)));
+        self.host.open_backup(&to)?;
+        let apps = self.store.apps()?;
+        let mut ledger = self.ledger()?;
+        // Check existing history before writing or pruning. Otherwise restic
+        // can forget the very snapshot whose missing pack we need to report.
+        let first = ledger.last_good.is_none() && ledger.damaged.is_none();
+        if !first {
+            self.check_if_due(id, &to, &mut ledger)?;
+        }
+        let mut listed = ledger.owed.clone();
+        listed.extend(apps.iter().map(|(name, app)| (name.clone(), app.born)));
+        // An empty box would hide the apps of an earlier one from `restore-box`.
+        if !listed.is_empty() {
+            let record =
+                serde_json::to_string(&Box_ { apps: listed }).map_err(|e| e.to_string())?;
+            self.host.back_up(&to, None, &record, &|_| {})?;
+        }
+
+        ledger.skipped.retain(|name, _| apps.contains_key(name));
+        // Give small backups a chance even if a large one could consume
+        // nearly everything. Retry previous skips after the other apps.
+        let mut order: Vec<_> = apps.keys().collect();
+        order.sort_by_key(|name| {
+            let app = &apps[*name];
+            (
+                ledger.skipped.contains_key(*name),
+                app.used_mib.unwrap_or(app.manifest.disk.mib.into()),
+            )
+        });
+        // Whose older backups may go. Not those of an app that may have damaged data.
+        let mut prune = vec![None];
+        for name in order {
+            match guarded(|| self.back_up_app(id, &to, name)) {
+                Ok(sound) => {
+                    ledger.skipped.remove(name);
+                    if sound {
+                        prune.push(Some(name.clone()));
+                    }
+                }
+                Err(why) => {
+                    let why = self.cut(&why);
+                    self.note(id, &format!("{name} was left out: {why}"));
+                    let since = ledger.skipped.get(name).map_or_else(now, |s| s.since);
+                    ledger.skipped.insert(name.clone(), Skipped { why, since });
+                    self.save_ledger(&ledger)?;
+                    // Without a place to send it to, the others needn't stop for a copy.
+                    self.host.open_backup(&to)?;
+                }
+            }
+        }
+        self.save_ledger(&ledger)?;
+        if !apps.is_empty() && ledger.skipped.len() == apps.len() {
+            let why = ledger.skipped.values().next().map_or("", |s| &s.why);
+            return Err(format!("No app could be backed up. {why}"));
+        }
+
+        if first {
+            self.check_if_due(id, &to, &mut ledger)?;
+        }
+        if self.locked_backups()? {
+            self.note(id, "Backup lock active. Keeping all repository snapshots.");
+        } else {
+            self.note(id, "Letting go of old backups.");
+            if let Err(why) = self.host.prune_backups(&to, &prune) {
+                self.note(id, &format!("Old backups weren't removed: {why}"));
+            }
+        }
+        self.list_backups(&to)?;
+
+        let left_out: Vec<_> = ledger.skipped.keys().cloned().collect();
+        Ok(match (apps.len() - left_out.len(), left_out.is_empty()) {
+            (0, true) => "There is no app to back up yet. The place for backups works.".into(),
+            (1, true) => "Backed up the app.".into(),
+            (n, true) => format!("Backed up all {n} apps."),
+            (n, false) => format!(
+                "Backed up {n} of the apps. Left out: {}.",
+                left_out.join(", ")
+            ),
+        })
+    }
+
+    /// Says whether its older backups may be removed.
+    fn back_up_app(self: &Arc<Self>, id: u64, to: &Repository, name: &str) -> Result<bool> {
+        let held = self.lock_for(name, id)?;
+        let Some(app) = self.store.app(name)? else {
+            return Ok(false);
+        };
+        let record = serde_json::to_string(&app).map_err(|e| e.to_string())?;
+        self.drop_copy(name, COPY);
+        let running = self.host.state(name)?;
+        let used = running
+            .vitals
+            .as_ref()
+            .map(|v| {
+                let used = v.disk_total_mib.saturating_sub(v.disk_free_mib);
+                used.min(app.manifest.disk.mib.into())
+            })
+            .or(app.used_mib);
+        if self.simulated {
+            let disk = self.host.facts()?.disk;
+            let free = disk.total_mib.saturating_sub(disk.used_mib);
+            let size = used.unwrap_or(app.manifest.disk.mib.into());
+            if size.saturating_add(SPARE_MIB) > free {
+                return Err(format!(
+                    "There isn't room on the box to copy it first: that takes up to {size} MiB, and {free} MiB are free."
+                ));
+            }
+        } else {
+            if trine_host::vault::enabled(to) {
+                trine_host::vault::inspect(to)?.allowance(true)?;
+            }
+            trine_host::backup::before_copy(&to.to, &self.paths.state, name, used)?;
+        }
+        let sound = !app.wanted || self.look(&app.manifest, &running).is_ok();
+
+        self.note(id, &format!("Copying {name}."));
+        if running.up {
+            self.forget_seen(name);
+            self.host.stop(name)?;
+        }
+        let copied = guarded(|| self.host.copy(name, COPY));
+        // Whether or not the copy worked.
+        if running.up
+            && app.wanted
+            && let Err(why) = guarded(|| self.host.start(&self.launch(&app)?))
+        {
+            self.note(
+                id,
+                &format!("{name} didn't start again: {why} Trine keeps trying."),
+            );
+        }
+        drop(held);
+        if let Err(why) = copied {
+            self.drop_copy(name, COPY);
+            return Err(why);
+        }
+
+        self.note(id, &format!("Sending {name} to the backup."));
+        let progress = self.progress(id, format!("Sending {name} to the backup"));
+        let sent = guarded(|| {
+            self.host
+                .back_up(to, Some((name, COPY)), &record, &progress)
+        });
+        self.drop_copy(name, COPY);
+        let snapshot = sent?;
+        self.store.put_remote(&snapshot, name, now(), &record)?;
+        if self.locked_backups()? {
+            let _held = self.lock_for(name, id)?;
+            self.verify_snapshot(id, to, &snapshot, &app)?;
+            self.note(
+                id,
+                &format!("Read back {name} and discarded its test disk."),
+            );
+        }
+        Ok(sound)
+    }
+
+    /// Makes what Trine knows of the backup match what is in it.
+    fn list_backups(&self, to: &Repository) -> Result {
+        let found = self.host.backups(to)?;
+        let known = self.store.remote_ids()?;
+        if self.locked_backups()? && known.iter().any(|id| !found.iter().any(|s| s.id == *id)) {
+            return Err("A protected snapshot is missing. Check the repository and independent storage retention.".into());
+        }
+        for gone in known
+            .iter()
+            .filter(|id| !found.iter().any(|s| s.id == **id))
+        {
+            self.store.forget_remote(gone)?;
+        }
+        for snapshot in found.iter().filter(|s| !known.contains(&s.id)) {
+            if let Some(app) = &snapshot.app {
+                let record = self.host.backup_record(to, &snapshot.id)?;
+                // One that isn't right is not offered to restore from.
+                if record_of(app, &record).is_ok() {
+                    self.store
+                        .put_remote(&snapshot.id, app, snapshot.at, &record)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Brings back every app from a backup.
+    pub(crate) fn run_restore_box(self: &Arc<Self>, id: u64, to: &Repository) {
+        let done = guarded(|| self.restore_all(id, to));
+        match done {
+            Ok((true, text)) => self.end(id, State::Done, &text),
+            Ok((false, text)) => self.end(id, State::Failed, &text),
+            Err(why) => self.end(id, State::Failed, &why),
+        }
+    }
+
+    /// Says whether everything is back and healthy.
+    fn restore_all(self: &Arc<Self>, id: u64, to: &Repository) -> Result<(bool, String)> {
+        self.note(id, &format!("Looking in {}.", shown(&to.to)));
+        let mut found = self.host.backups(to)?;
+        found.sort_by_key(|s| std::cmp::Reverse(s.at));
+        let box_ = found
+            .iter()
+            .find(|s| s.app.is_none())
+            .ok_or("There is no backup of a Trine server there.")?;
+        let listed: Box_ = serde_json::from_str(&self.host.backup_record(to, &box_.id)?)
+            .map_err(|e| format!("The backup's list of apps can't be read: {e}"))?;
+
+        // It opened, so this is the password to go on with.
+        self.store.set(PASSWORD, Some(&to.password))?;
+        self.password_saved()?;
+        let present = self.store.apps()?;
+        let missing: BTreeMap<_, _> = listed
+            .apps
+            .into_iter()
+            .filter(|(name, born)| present.get(name).is_none_or(|app| app.born != *born))
+            .collect();
+        let mut ledger = self.ledger()?;
+        ledger.owed = missing.clone();
+        self.save_ledger(&ledger)?;
+
+        let mut back = vec![];
+        let mut lost = vec![];
+        for (name, born) in &missing {
+            if present.contains_key(name) {
+                lost.push(format!("{name}: there is another app with that name here"));
+                continue;
+            }
+            match self.newest_of(to, &found, name, *born) {
+                Ok((snapshot, app)) => back.push((name.clone(), snapshot, app)),
+                Err(why) => lost.push(format!("{name}: {why}")),
+            }
+        }
+        // An app that provides something comes before those that use it.
+        let mut ordered: Vec<(String, Snapshot, App)> = vec![];
+        while !back.is_empty() {
+            let next = back
+                .iter()
+                .position(|(_, _, app)| {
+                    app.links
+                        .values()
+                        .all(|link| !back.iter().any(|(name, ..)| *name == link.app))
+                })
+                .unwrap_or(0);
+            ordered.push(back.remove(next));
+        }
+        // So that new changes don't get the numbers these apps go by.
+        let highest = ordered.iter().map(|(_, _, app)| app.born.max(app.last));
+        self.store.reserve_changes(highest.max().unwrap_or(0))?;
+
+        let isolated = self.store.change(id)?.is_some_and(|(c, _)| {
+            matches!(c.action, trine_core::api::Action::RestoreIsolated { .. })
+        });
+        let mut unwell = vec![];
+        let mut brought = 0;
+        for (name, snapshot, app) in ordered {
+            match guarded(|| self.restore_app(id, to, &name, &snapshot, app, isolated)) {
+                Ok(healthy) => {
+                    brought += 1;
+                    ledger.owed.remove(&name);
+                    self.save_ledger(&ledger)?;
+                    if let Err(why) = healthy {
+                        unwell.push(format!("{name}: {why}"));
+                    }
+                }
+                Err(why) => lost.push(format!("{name}: {}", self.cut(&why))),
+            }
+        }
+        self.list_backups(to)?;
+
+        let mut text = format!("Brought back {brought} of {} apps.", missing.len());
+        if !unwell.is_empty() {
+            text.push_str(&format!(" Not healthy yet: {}.", unwell.join("; ")));
+        }
+        if !lost.is_empty() {
+            let retry = if isolated {
+                "Retry restore_isolated to recover the missing apps without reconnecting them."
+            } else {
+                "For these, run `trine restore-box PLACE --owner` again."
+            };
+            text.push_str(&format!(" Not brought back: {}. {retry}", lost.join("; ")));
+        }
+        Ok((unwell.is_empty() && lost.is_empty(), text))
+    }
+
+    /// The newest backup of the app that was installed by that change.
+    fn newest_of(
+        &self,
+        to: &Repository,
+        newest_first: &[Snapshot],
+        name: &str,
+        born: u64,
+    ) -> Result<(Snapshot, App)> {
+        for snapshot in newest_first
+            .iter()
+            .filter(|s| s.app.as_deref() == Some(name))
+        {
+            let record = self.host.backup_record(to, &snapshot.id)?;
+            if let Ok(app) = record_of(name, &record)
+                && app.born == born
+            {
+                return Ok((snapshot.clone(), app));
+            }
+        }
+        Err("there is no backup of its data".into())
+    }
+
+    /// An error leaves no trace of the app. Once it is here, the result says whether it is healthy.
+    fn restore_app(
+        self: &Arc<Self>,
+        id: u64,
+        to: &Repository,
+        name: &str,
+        snapshot: &Snapshot,
+        mut app: App,
+        isolated: bool,
+    ) -> Result<Result> {
+        let _held = self.lock_for(name, id)?;
+        app.images = self.images_of(id, &app)?;
+        self.note(id, &format!("Fetching the data of {name}."));
+        self.drop_copy(name, COPY);
+        let brought = self
+            .host
+            .fetch_back(to, &snapshot.id, &app.manifest, COPY)
+            .and_then(|converted| {
+                if converted {
+                    self.note(id, &format!("Converted {name}'s kept folders to the local storage format. The repository is unchanged."));
+                }
+                self.host.restore(&app.manifest, COPY)
+            });
+        self.drop_copy(name, COPY);
+        brought?;
+        app.last = id;
+        self.store.remember_secrets(name, &app)?;
+        // Removed apps retain their data without running. They cannot be
+        // checked or reconnected, so never block a replacement's backups on them.
+        if isolated && !app.removed {
+            self.stage_recovery(name, &mut app)?;
+        } else {
+            self.store.put_app(name, &app)?;
+        }
+        if !app.wanted || app.removed {
+            return Ok(Ok(()));
+        }
+        self.note(id, &format!("Starting {name}."));
+        Ok(self
+            .launch(&app)
+            .and_then(|launch| self.host.start(&launch))
+            .and_then(|()| self.wait_until_healthy(id, &app, false)))
+    }
+}

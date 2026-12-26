@@ -1,0 +1,32 @@
+# Trine's settings. Everyone on the box can read this file, so keep secrets out of it.
+# After a change: sudo systemctl restart trine-engine trine-web trine-door
+# Then check it:  trine doctor
+# Ways to reach Trine from other devices, and the risks of each: /usr/share/doc/trine/access.md
+
+# Where the dashboard and apps are served. 127.0.0.1 means this box only.
+#listen = "127.0.0.1:7474"
+
+# How people reach it, without a path. Apps are one name below, such as
+# http://miniflux.localhost:7474
+#url = "http://localhost:7474"
+
+# Your agent's app asks you before a change that needs you. To decide in the dashboard only, so that
+# not even a tricked agent can approve its own work:
+#approve = "dashboard"
+
+# Devices that you paired find this box through the public relays of the people who make iroh. A relay
+# sees who is connected and how much is sent, but can't read it. To use one of your own instead:
+#relay = "https://relay.example.org"
+
+# A nightly backup, to a folder on another disk or to any restic address. See `trine backup --help`.
+# Credentials for an address are NAME=value lines in /etc/trine/backup.env, readable by root only.
+# For sftp:, root on this box needs the SSH key and the server in its known_hosts.
+#[backup]
+#to = "/mnt/usb/trine"
+#append_only = true  # Skip pruning and verify new app snapshots. Plan for storage growth.
+
+# Start your agent when restarting doesn't cure a problem. Then try it:
+# trine test-wake. See `trine test-wake --help`.
+#[wake]
+#user = "ana"       # an ordinary user, signed in to the tool. Never root
+#run = "claude"     # or "opencode" or "pi"

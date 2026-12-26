@@ -1,0 +1,174 @@
+//! What the engine needs from the machine it runs on. `trine-host` does it with microVMs
+//! that systemd or launchd starts. `trine dev` does it with a simulation.
+//!
+//! Calls block. An error is a sentence that an agent or a person can act on.
+use crate::{
+    api::{Fault, LogLine, Usage},
+    manifest::{Image, Manifest},
+    vm::{Alias, Vitals},
+};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+pub type Result<T = ()> = std::result::Result<T, String>;
+
+/// Limits for one keeper log or standalone service log. Linux VM output
+/// goes to the volatile journal shared by Trine apps in a dedicated namespace.
+pub const APP_LOG_FILES: u64 = 2;
+pub const APP_LOG_FILE_BYTES: u64 = 4 << 20;
+pub const APP_LOG_RECORD_BYTES: u64 = 16 << 10;
+pub const APP_LOG_BURST_BYTES: u64 = 1 << 20;
+pub const APP_LOG_BYTES_PER_SECOND: u64 = 32 << 10;
+
+pub trait Host: Send + Sync + 'static {
+    fn facts(&self) -> Result<Facts>;
+
+    /// Downloads an image and makes it ready to run. Returns quickly when it is already here.
+    /// Without a digest the registry says what the tag means now.
+    fn fetch(&self, image: &Image, progress: &dyn Fn(&str)) -> Result<Fetched>;
+    /// Account for all distinct images in one deployment together, including shared services.
+    fn fetch_for(
+        &self,
+        image: &Image,
+        _charged: &mut BTreeMap<String, u64>,
+        progress: &dyn Fn(&str),
+    ) -> Result<Fetched> {
+        self.fetch(image, progress)
+    }
+    /// A real host checks the space still promised to other apps before changing anything.
+    fn admit(&self, _manifest: &Manifest) -> Result {
+        Ok(())
+    }
+    /// Deletes every image that isn't in `keep`, by digest.
+    fn keep_images(&self, keep: &[String]) -> Result;
+
+    /// Makes the app's disk if there is none, grows it if it is too small, and starts the VM.
+    /// Returns when the VM's process runs, before its services are ready.
+    fn start(&self, launch: &Launch) -> Result;
+    /// Stops the services in order. Fine when it isn't running.
+    fn stop(&self, app: &str) -> Result;
+    fn state(&self, app: &str) -> Result<Running>;
+    /// Whether a GET of `path` on the app's web port answers below 400.
+    fn answers(&self, app: &str, port: u16, path: &str) -> bool;
+    /// Oldest first. Only the last `lines`.
+    fn logs(&self, app: &str, lines: u32) -> Result<Vec<LogLine>>;
+
+    /// Copies the disk of a stopped app. A copy is complete or absent.
+    fn copy(&self, app: &str, id: &str) -> Result;
+    /// Replaces the disk of a stopped app by a copy. The copy stays. Makes the disk if there is
+    /// none.
+    fn restore(&self, manifest: &Manifest, id: &str) -> Result;
+    /// Whether this copy is still here.
+    fn has_copy(&self, app: &str, id: &str) -> bool;
+    fn delete_copy(&self, app: &str, id: &str) -> Result;
+    /// Deletes the app's disk and copies.
+    fn erase(&self, app: &str) -> Result;
+
+    // The backup, kept elsewhere. Only one of these runs at a time.
+
+    /// Gets the repository ready: makes it if there is none and removes stale locks. A folder that
+    /// isn't on another disk, such as an unplugged one, is an error.
+    fn open_backup(&self, to: &Repository) -> Result;
+    /// Stores one record, with the copy of an app's disk that goes with it. Gives its id.
+    fn back_up(
+        &self,
+        to: &Repository,
+        disk: Option<(&str, &str)>,
+        record: &str,
+        progress: &dyn Fn(&str),
+    ) -> Result<String>;
+    fn backups(&self, to: &Repository) -> Result<Vec<Snapshot>>;
+    /// The record that was stored with a backup.
+    fn backup_record(&self, to: &Repository, id: &str) -> Result<String>;
+    /// Fetches into an isolated copy, converting kept folders to the host format if needed.
+    /// Returns true when a format conversion took place. Never modifies the repository.
+    fn fetch_back(
+        &self,
+        to: &Repository,
+        id: &str,
+        manifest: &Manifest,
+        copy: &str,
+    ) -> Result<bool>;
+    /// Keeps 7 daily, 4 weekly and 6 monthly backups of each of these apps, and `None` the box's own
+    /// record. Those of other apps stay as they are.
+    fn prune_backups(&self, to: &Repository, apps: &[Option<String>]) -> Result;
+    /// Deletes every backup of an app of that name. That there is none is fine.
+    fn forget_backups(&self, to: &Repository, app: &str) -> Result;
+    /// Reads part of the backup back, to know that it is sound.
+    fn check_backup(&self, to: &Repository) -> Result;
+
+    /// Only the simulation can.
+    fn fault(&self, _app: &str, _fault: Fault) -> Result {
+        Err("Only `trine dev` can make things go wrong.".into())
+    }
+}
+#[derive(Debug, Clone, PartialEq)]
+pub struct Facts {
+    pub name: String,
+    pub memory: Usage,
+    /// Where apps are kept.
+    pub disk: Usage,
+}
+/// An image that is ready to run. The engine stores this, so that a start never depends on the
+/// registry and an undo gets exactly the image that worked.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct Fetched {
+    /// `sha256:…` of the manifest for this machine's architecture.
+    pub digest: String,
+    pub entrypoint: Vec<String>,
+    pub command: Vec<String>,
+    pub env: BTreeMap<String, String>,
+    pub cwd: String,
+    pub user: String,
+    /// Folders the image says hold data.
+    pub volumes: Vec<String>,
+}
+/// Where the backup is and what opens it. None of it goes on a command line.
+#[derive(Clone, PartialEq)]
+pub struct Repository {
+    /// A folder, or any other restic address.
+    pub to: String,
+    pub password: String,
+    /// Credentials for the address, as environment variables.
+    pub env: BTreeMap<String, String>,
+}
+impl std::fmt::Debug for Repository {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Repository")
+    }
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Snapshot {
+    pub id: String,
+    /// `None` for the box's own record.
+    pub app: Option<String>,
+    pub at: i64,
+}
+/// All it takes to start an app.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Launch {
+    pub manifest: Manifest,
+    /// By service.
+    pub images: BTreeMap<String, Fetched>,
+    pub secrets: BTreeMap<String, String>,
+    /// For `{{url}}`.
+    pub url: String,
+    /// Where each name in `uses` leads. Names that no app provides are left out.
+    pub uses: BTreeMap<String, Provided>,
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Provided {
+    pub app: String,
+    pub port: u16,
+    /// Public web address of the provider, when that app has a page.
+    pub alias: Option<Alias>,
+}
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Running {
+    /// The VM's process runs.
+    pub up: bool,
+    /// It ended by itself, and starting it again a few times didn't help.
+    pub crashed: bool,
+    /// What the VM says. Absent while it boots.
+    pub vitals: Option<Vitals>,
+}

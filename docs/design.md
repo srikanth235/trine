@@ -1,0 +1,396 @@
+# How Trine works
+
+Trine turns a Linux box or a Mac into a home server that an AI agent looks after. You chat with the
+agent you already use: Claude Code, Codex, Grok Build, OpenCode, Pi or another. It installs, updates, checks and
+repairs. Trine is what makes that safe, and what keeps apps running when no agent is around.
+
+Trine has no chat and no agent of its own.
+
+## The rules
+
+1. **Everything that alters the box is a change.** It is proposed, approved if it has to be, saved
+   against, applied, checked, and then kept or undone. It is on record with who did it and why.
+2. **The engine decides how much review a change needs.** A client can confirm eligible routine work.
+   The owner decides privately on new network access, credentials, destructive changes and authority.
+3. **Apps don't trust each other, and the box doesn't trust apps.** Each app is a microVM without a
+   network card, or a container with no network of its own when the box can't make virtual machines.
+   It reaches only what its file lists.
+4. **Restarts and backups never need an AI.** Neither does undoing a change that didn't work. An
+   agent is woken only for what those can't cure.
+5. **One file describes an app.** `app.toml` is all there is to installing one, and an agent can
+   write it.
+
+## The parts
+
+| Folder | What it is | Runs as |
+|---|---|---|
+| `crates/core` | The contracts: app file, API, `Host`, VM protocol | |
+| `crates/engine` | Changes, rules, history, supervision. The only thing that decides | root |
+| `crates/host` | The real `Host`: images, disks, starting apps, the outbound proxy | root, proxy unprivileged |
+| `crates/door` | Lets paired devices in from anywhere, over iroh, and is their way to the box | unprivileged |
+| `crates/web` | Serves the dashboard and app requests, enforces gateway policies and passes `/api` to the engine | unprivileged, with private web state |
+| `crates/trine` | The `trine` program: every subcommand, the MCP server, `trine dev` | whoever runs it |
+| `crates/runner` | One app's microVM, with libkrun | a throwaway user per app |
+| `crates/guest` | The first program in each VM: mounts, names, services | root in the VM |
+| `web` | The dashboard's pages | |
+| `skill` | What an agent reads to use Trine well | |
+| `apps` | App files Trine ships | |
+| `kernel`, `packaging`, `tests` | The guest kernel, packages, tests that boot VMs | |
+
+```
+agent ── trine (command or MCP) ─┐
+paired device ┄ iroh ┄ trine door┤
+                        │        ├─ engine.sock ─ engine ─ Host ─ trine-app@<app>.service ─ microVM
+owner ── browser ── trine web ───┘                                      │
+                        └────────── web/<app>.sock ─────────────────────┤
+                                       internet ── outbound proxy ──────┘
+```
+
+A person or an agent with root on the box can do anything; Trine's limits are for agents without it.
+
+## One list of what can be done
+
+`crates/core/src/api.rs` lists each thing that Trine can tell (`Request`) and each that it can do
+(`Action`), with one sentence about it and what it takes. All the rest comes from that list:
+
+- The engine accepts an `Action` from anyone who asks, and decides. The dashboard has no way of its own.
+- Each is an MCP tool, with that sentence and those arguments.
+- Each is a `trine` command, with that sentence as its help.
+- The dashboard's TypeScript types are made from it on each build, and so is what it calls a change.
+
+Every dashboard administration task should work through MCP. Check the
+[workflow](agent-workflows.md) as well as the generated names. Each private request says why
+next to it. For example, an owner types a password directly into the dashboard.
+
+How to use the tools well is the skill, and `trine mcp` brings it along, so it always fits the tools. Agents
+that load skills over MCP (Claude Code does) take it from there. The others have the tool `guide`.
+
+Nobody asks every second whether something changed. `News` answers when it did, and the dashboard and
+a command that follows a change wait on that.
+
+## Who is asking
+
+| Who | How the engine knows |
+|---|---|
+| The owner | A session, from signing in with the password |
+| An agent on the box | The user it runs as, which the kernel tells for each connection to `engine.sock`. The owner has let that user in |
+| An agent elsewhere | The key of the device it runs on, which the owner paired. See [From elsewhere](#from-elsewhere) |
+
+`trine connect-agents` asks the password, lets in the user who runs it, and adds `trine mcp --as NAME`
+to that user's agents. In the record they are `claude@ana` or
+`codex@ana`. The user is certain. The name before it is what the program says of itself, and earns it
+nothing: every program of a user who is let in may do what an agent may, and the limits on how much
+count for the user.
+
+This only holds on the engine's own socket. What comes over HTTP all arrives from the web server's
+user, so there only a session or a key counts. Root can't be let in as an agent.
+
+A user who can read the owner's browser or password is as good as the owner. So is one with `sudo`.
+Agents are best run as a user without either.
+
+## Web gateway
+
+The [gateway](gateway.md) runs as the web service user. Only this service submits
+traffic samples to the engine over the local socket. The engine sends back the approved
+rules and recent temporary limits, scoped to app installations. The web service checks
+new requests locally. Aggregate observations contain enforcement counts, status and
+policy versions. A manually blocked address is part of the owner's configuration.
+
+The gateway can read TLS keys, password verifiers, authenticator seeds and replay records.
+It cannot approve changes or read the engine database. Dashboard accounts, paired agents
+and app gateway users are separate identities. Keep access to the gateway's private state
+as narrow as access to the server itself. Back up web credentials and recovery information
+separately from app data.
+
+## What an agent may do
+
+Read status, logs and previews without a decision. For writes, the [engine](../crates/engine/src/approval.rs)
+compares the resulting app with its current revision, connections, permissions and data. Read the
+reasons in `preview.review` alongside the effects and any additional policy warnings.
+
+| Tier | How to decide | Typical changes requested by an agent |
+| --- | --- | --- |
+| T0 | Automatic, recorded in history | Display text only. Restart a down or unhealthy app within the retry limit. |
+| T1 | Confirm once | Start, stop or restart an independent app. Install an isolated catalog app with the exact image digests recorded in the catalog. Connect isolated apps over a low-risk internal link. Grow an app disk, change a probe, run a backup or restore drill, or test alerts. |
+| T2 | Type the exact phrase shown | Remove an app while keeping its data, switch to a different pinned catalog image, change CPU or memory, or set a backup age warning. |
+| T3 | Private owner review | Erase, restore, replace newer data, interrupt a shared service, install unverified software, change executable configuration or credentials, widen outbound access even to one host, or change sensitive links, exposure, gateway protection or containment. |
+| T3 | Private owner review | Pair or revoke devices, grant authority, schedule work, change policy, objectives, shared storage limits or backup protection, confirm checks, access recovery material or use emergency controls. |
+
+The image registry selects the digest when a reference includes both a tag and a digest.
+Adding a digest to a tag-only catalog entry therefore needs private owner review.
+
+Undo is evaluated against the state it would restore. A failed deployment still gets the worker’s
+automatic recovery. An unexpired, app-specific restart or operate grant covers eligible device
+operations. Maintenance uses its approved task and revision. A new private decision stops the job.
+
+### Approving in the chat
+
+An MCP host advertising form elicitation receives `elicitation/create` with the engine’s summary
+and a checkbox or exact phrase. The 2026-07-28 flow uses `input_required` and a single-use retry
+bound to the tool and arguments. A retry with a different tool, different arguments or a missing
+review response is refused. The original `requestState` stays usable until a matching retry, expiry
+or process end.
+
+Declining or cancelling a form rejects the proposal. Dismissing a private URL prompt leaves the
+change waiting at its dashboard link. A timeout also leaves it waiting. Check `change` before
+retrying.
+
+Without forms, an interactive host started with `--approve` can relay eligible decisions using the
+change ID, exact `allows`, review digest and any required `confirm_text`. Otherwise, follow the change
+link. The engine authenticates the requester, checks the review again and refuses stale confirmations.
+A client can simulate a click or type the phrase itself. Set `approve = "dashboard"` in
+`/etc/trine/config.toml` to require private decisions for all waiting changes.
+
+The [MCP elicitation specification](https://modelcontextprotocol.io/specification/2025-11-25/client/elicitation)
+prohibits requesting sensitive credentials in forms. Private requests can open an owner page through URL
+elicitation. Accepting the URL only opens the page. A form or agent socket cannot approve T3 or supply
+an owner credential. Only the authenticated owner receives a requested secret. Under **Agents → Owner authenticator** or with
+`trine owner totp setup` on the server, enroll a desktop or mobile authenticator and save the
+single-use recovery codes offline. The private setup response includes a manual key, a QR code
+and the same `otpauth://` URI labeled with the dashboard host. Keep all three private.
+Once enabled, T3 confirmation also requires a fresh six-digit
+code or recovery code. The time code proves possession. The engine checks which change and review
+the owner is confirming and records consumed time steps across restarts.
+
+To confirm from a trusted terminal on the server, run `trine approve ID`. Check the effects
+before answering. Enrolled owners enter the code at a hidden prompt. Trine computes RFC 6238
+codes locally in 30-second steps, allows one step of clock drift in either direction and rejects
+steps already consumed. Five failed checks trigger a delay that grows with further failures.
+A missing or blank code leaves the failure count unchanged.
+Run `trine owner totp disable` with the owner password and a fresh code to remove the factor.
+The seed stays in the engine’s private database. Save recovery codes separately from the server.
+
+### One review for several apps
+
+Use `preview` with `do=plan`, then submit `plan` with the same ordered `actions` and one `why`.
+Choose up to eight distinct apps with one apply, start, stop, restart, remove or undo each.
+Set up required credentials privately first. The highest tier governs the whole plan. For example,
+installing an identity provider with its internal service and connecting three apps needs one
+private review because the link carries identity traffic.
+
+Follow the parent with `wait` or `change`. Inspect `children` for individual outcomes. Failure stops
+later steps and preserves earlier successes. `plan_cancel` stops before the next step. After completion
+or interruption, `plan_rollback` proposes a new plan to undo eligible successes in reverse order.
+
+## From elsewhere
+
+Agents also run on the owner's laptop, or in a cloud session that they started from their phone. The box
+has no address there, and nothing on the home network should be opened. So both ends call out:
+[iroh](https://www.iroh.computer) lets two computers find each other by a public key, through a relay,
+and from then on directly where their networks allow it. The relay sees who is connected and how much is
+sent. All of it is encrypted between the two ends.
+
+1. The owner pairs a computer privately in the dashboard or with `trine pair laptop --owner`.
+   An agent can propose `pair`. The owner receives a single-use code valid for ten minutes.
+2. On the other computer, the owner runs `trine join CODE` to obtain a lasting key stored in
+   `~/.config/trine/key`. From then on `trine`, `trine mcp` and `trine connect` work there.
+3. A cloud session begins on a new computer each time, so for those the owner gets a lasting key at once.
+   It goes in the variable `TRINE_KEY` in the settings of their environment.
+
+Codex filters the environment of MCP processes. On a remote computer `trine connect-agents`
+uses Codex's app server to register Trine with the variable names `TRINE_KEY` and
+`XDG_CONFIG_HOME`. This supports both a fresh cloud session and a laptop with a non-default
+configuration directory. Codex reads the values when starting the MCP process. Trine keeps
+the key value out of the registration.
+
+`trine door` is the box's end. It is a part of its own without rights, because it reads what strangers
+send. It decides nothing:
+
+- What comes from a device goes to the engine with the device's token on it, whatever it says. The engine
+  takes a password or a code only without a token, so nobody can sign in through the door.
+- Only the door may tell the engine where the box is found, because the owner's codes contain that.
+- It calls nobody until a code is out or a device is paired, and stops when the last one is shut out. It
+  opens no port, and asks no router to.
+
+| | A paired computer | A cloud session |
+|---|---|---|
+| What its agents may do | Within the device grant and review rules | Within the same rules. Private decisions require a separate owner connection |
+| The dashboard and the apps | `trine connect` brings them to its browser. The owner signs in as always | No |
+| Who can use its key | Whatever runs as that user | Whoever can read the environment's settings, or runs in a session there |
+
+`trine shut-out NAME` ends all of it at once, also what is connected.
+
+The public relays are those of iroh's makers. They are free, come without a promise, and
+pass on about 50 KB a second. That is plenty for an agent, and little for pages. `relay` in
+`/etc/trine/config.toml` names one of the owner's own, and then nothing of anyone else's is used.
+
+## A change
+
+1. The app's lock is taken. One change at a time for each app.
+2. Images are fetched first, while the app still runs.
+3. For anything that touches a running version or its data: stop, copy the disk, continue.
+4. The new version starts. It is healthy when every service runs, every `ready` port accepts, and
+   the web page's health path answers. It has 3 minutes, or longer when the reason is a big start.
+5. If it isn't healthy, the previous file, images and data come back and are checked too.
+
+If the engine is killed at any point, it finishes or undoes what it was doing when it starts again.
+
+Of the copies that changes made, the 5 newest are kept for each app, and for a week also the first
+of each day (UTC). So a run of changes can't push out the data from before that day. What an app
+saved earlier on the same day can still be lost that way, and after a week so can the rest: copies
+are not a backup.
+
+Erasing a removed app deletes its data and copies on the box. What the backup has of it stays until
+the owner approves an erase with `--backup`, which also works for an app that was erased before.
+
+## Backups
+
+`[backup]` in `/etc/trine/config.toml` names a place: a folder on another disk, or any restic
+address. Credentials for it are `NAME=value` lines in `/etc/trine/backup.env`, which only root
+reads. Agents can't change either.
+
+```toml
+[backup]
+to = "/mnt/usb/trine"
+```
+
+A folder has to be on another disk than the apps and the system. An unplugged disk leaves an empty
+folder behind, so this is how Trine tells.
+
+Each night, between 01:00 and 05:00, each app in turn is stopped, its disk is copied on the box, and
+it is started again. The copy goes to the backup with the app's record: its file, image digests and
+secrets. A box that was off catches up. An app that can't be copied is left out and said so, and
+its older backups are kept. So are those of an app that wasn't healthy, whose data may be damaged.
+Otherwise 7 daily, 4 weekly and 6 monthly ones are kept. Trine checks the first backup
+and reads back part of the repository each week. When due, this check runs before
+adding to existing history or pruning it. Failure preserves the snapshots, reports
+the problem and leaves the last successful backup time unchanged.
+
+Before stopping an app, the engine checks the local backup disk and staging space.
+Smaller backups go first, with previously skipped apps retried after the others. If
+a copy might exceed its allowance, Trine asks restic to estimate the new data after
+deduplication. A failed capacity check leaves previous backups in place. The agent
+can inspect the current allowance and reason for a refusal in `readiness.storage.backup`.
+With [a Trine vault](backup-vault.md), the destination reserves space for every upload
+and enforces the owner's ceiling even if two writes race. Trine checks the available
+allowance before starting a backup. Other remote destinations need their own quotas.
+
+Linux hosts have a separate [image filesystem](containers.md#image-storage-and-growth).
+Its unallocated growth counts against host capacity, even while images are absent.
+The engine can request growth through a restricted helper. The helper checks the current
+mount, size and free space again. Only the owner can approve shared storage changes.
+
+For retention against deletion through Trine, set `append_only = true` under `[backup]` or
+approve a time-limited `lock_backups` proposal. A time lock can be extended up to ten years
+from today. During protection Trine skips pruning, blocks repository erasure and verifies
+each new app snapshot by restoring it to a separate temporary location without booting it.
+Check `recovery` for `verified_at`, missing copies and skipped apps. Plan for storage growth,
+temporary space and bandwidth. This covers repository snapshots. Local undo copies still age
+out. Use independent storage permissions or retention for protection against direct deletion
+by a server administrator. Replacement hosts need their own controls.
+
+Status has a problem when nothing, or one app, wasn't backed up for two days, or the check failed.
+
+A place that doesn't answer is said in the change while Trine tries again: for 20 seconds when it opens
+the backup, for 5 minutes while an app is sent. Then the backup ends there, without stopping the other
+apps for a copy that has nowhere to go, and starts again within 4 hours.
+
+Trine makes the password of the backup. The dashboard shows it to the owner and asks them to keep it
+elsewhere until they say they did. Without it nothing can be read back.
+
+A copy in the backup is restored like one on the box. On a new box, `trine restore-box PLACE --owner`
+asks for the passwords and brings every app back, with those that provide something first.
+What was paired, the history of changes and the owner's password aren't in the backup.
+
+Restic runs with the lowest priority. The password reaches it through a pipe.
+
+## When restarting doesn't help
+
+Trine restarts apps by itself, without AI. When that isn't enough, it can start the owner's own
+agent on the box. This is off until the owner turns it on in `/etc/trine/config.toml`, which only root
+can change:
+
+```toml
+[wake]
+user = "ana"      # an ordinary user, signed in to the tool. Never root
+run = "claude"    # or "opencode", "pi", or command = ["program", "argument"]
+```
+
+`trine test-wake` tries it. `trine dev --wake` has a pretend agent.
+
+**When.** An app has been down or unwell for 3 minutes, or a change ended `failed`. Never for an app
+that someone stopped, during a change, or while a change about it waits for the owner. A problem is
+over once its app has been well for 5 minutes, so an app that comes and goes stays one problem.
+
+**How much.** One run at a time. Two for one problem, half an hour apart, and the second only if
+something was changed since the first. Six in a day. A run ends after 15 minutes.
+
+**How it runs.** `systemd-run` starts `trine woken` as `trine-wake.service`, as that user, with their
+own HOME so that the tool's sign-in works, with limits on memory, CPU and time, without a way to
+`sudo`, and with its output in the journal. It is the agent `wake`, with no more rights than any
+agent. Its token is made for each run, handed over as a systemd credential, and dead afterwards.
+
+On standalone Linux, the engine opens the credential before dropping to the configured user's
+UID and GID. The child uses a clean environment with the selected engine socket and a private
+working directory. It cannot gain privileges. It has the same time limit and engine grants.
+Systemd's per-job CPU, memory and task limits apply only on packaged VM hosts.
+
+| `run` | How Trine starts it |
+|---|---|
+| `claude` | `claude -p` with `--tools ""`, `--strict-mcp-config` with `trine mcp`, `--allowedTools mcp__trine`, `--permission-mode dontAsk` |
+| `opencode` | `opencode run --agent trine-wake`, in version 1 with `--pure` and in 2 with `--standalone`: an agent that denies everything but `trine_*` |
+| `pi` | `pi -p --no-extensions --tools 'mcp__trine__*'`, with an extension that adds `trine mcp` |
+| `command` | The program as written, with the prompt as its last argument. What it may do is its own affair |
+
+The first three get Trine's tools and nothing else: no shell, no files. So whatever an app writes in
+its log, the woken agent can do no more with it than Trine allows. The prompt is Trine's fixed text
+with the app's name, what is wrong and the change's number, never a log line or a reason that someone
+wrote. The Trine skill comes with it.
+
+**What the owner sees.** Every run is on record: when, why, how it ended, the changes it made, and
+its closing words, shown as the agent's and not Trine's. They are in the dashboard and in
+`trine status`.
+
+Trine sends no messages. That would take a service of someone else's, and the owner sees all of it where
+they look anyway: the dashboard, and their agent's answer to "How is my server doing?".
+
+## An app's VM
+
+Images are ordinary container images. Their layers are merged, without ever being unpacked on the
+host, into one read-only squashfs. In the VM each service gets its image with a fresh writable
+layer, and only the folders in `data` are kept. Services share one loopback, and find each other by
+name.
+
+There is no network card. Names that the app may reach get an address on the guest's loopback, where
+the guest forwards each connection over vsock to the proxy on the host. The proxy checks the name
+against the app's list, resolves it itself, and refuses private addresses. An approved `uses` link
+also answers the provider's public web name, and sends that traffic to the same shared socket.
+
+On packaged Linux hosts the VM console goes to the separate `trine` journal namespace.
+Its 64 MiB shared retention target applies to archived files. Active files can take
+the journal over the target. The journal lives in memory and is lost on reboot.
+The guest drops lines when a service sustains more than about 15 lines per second.
+On macOS the keeper rotates two 4 MiB files per app. See the [storage limits](containers.md#shared-storage)
+for container logs, image accounting and backup space.
+
+## Which computers
+
+The guest is the same everywhere: `kernel/config`, and a few options for each processor in
+`kernel/config-x86_64` and `kernel/config-aarch64`. Images are those for the box's own processor.
+
+**Linux on x86-64** uses the packaged systemd services and `/dev/kvm` for microVMs.
+The [standalone supervisor](containers.md) supports Podman and Docker on hosts with or without
+systemd. Its apps share the kernel. The host refuses to start an app over another runtime's
+storage format. An agent can inspect the selected runtime and storage limits with `readiness`.
+
+**Linux on 64-bit ARM**, which means a Raspberry Pi 4 or newer. Its own 64-bit system can run virtual
+machines as it is. Two things are different there. The 32-bit system runs on a 64-bit kernel, so the
+installer looks at the system and not only at the kernel. And the Pi starts with memory limits turned
+off: `trine doctor` says how to turn them on. An app's VM never has more than its own memory, but
+without them nothing stops a VM that misbehaves.
+
+**A Mac** with Apple silicon and macOS 15 or newer. Nothing of this has run on a real one yet. What
+systemd does on Linux, two others do there, in `crates/host/src/launchd.rs` and `keeper.rs`:
+
+| | Linux | Mac |
+|---|---|---|
+| Trine's own parts | systemd units | launchd jobs: `trine.engine`, `trine.web`, `trine.proxy`, `trine.door` |
+| An app | The unit `trine-app@NAME` | The job `trine.app.NAME`, which runs `trine keep NAME` as root. That starts the VM, starts it again when it ends, and keeps its log |
+| The VM's user | One that exists while the app runs | A number that no other app has while it runs |
+| What the VM may touch | The unit's sandbox | It gets its files already open, and `sandbox-exec` keeps it from all others but its own sockets |
+| Makes VMs with | KVM | Hypervisor.framework |
+| The data | `/var/lib/trine` | `/var/db/trine` |
+| What Trine says | The journal | `/var/log/trine` |
+
+A Mac stops apps while it sleeps. `trine.awake` keeps it awake while it is plugged in, though not when
+its lid is closed. With FileVault on, nothing runs after a restart until someone signs in.

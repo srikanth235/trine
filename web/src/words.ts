@@ -1,0 +1,61 @@
+import type { Actor, Change, Health, Status, Usage } from "./api";
+
+export const healthWord: Record<Health, { word: string; tone: "ok" | "off" | "warn" }> = {
+  healthy: { word: "Healthy", tone: "ok" },
+  starting: { word: "Starting", tone: "off" },
+  unwell: { word: "Not answering", tone: "warn" },
+  down: { word: "Down", tone: "warn" },
+  stopped: { word: "Stopped", tone: "off" },
+  removed: { word: "Removed", tone: "off" },
+};
+export const size = (mib: number) => (mib < 1000 ? Math.round(mib) + " MB" : (mib / 1024).toFixed(mib < 10240 ? 1 : 0).replace(".0", "") + " GB");
+export const share = (u: Usage) => (u.total_mib ? Math.min(100, Math.round((u.used_mib * 100) / u.total_mib)) : 0);
+/** `512M` and `2G`, as an app file writes them. */
+export const written = (text: string) => text.replace(/M$/, " MB").replace(/G$/, " GB");
+
+const clock = (d: Date) => d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+/** A moment as a person would say it. Takes Unix seconds. */
+export function when(at: number) {
+  const d = new Date(at * 1000);
+  const now = new Date();
+  const minutes = Math.round((now.getTime() - d.getTime()) / 60000);
+  if (minutes >= 0 && minutes < 1) return "just now";
+  if (minutes > 0 && minutes < 60) return minutes + " min ago";
+  const days = Math.round((new Date(now).setHours(0, 0, 0, 0) - new Date(d).setHours(0, 0, 0, 0)) / 86400000);
+  const day =
+    { [-1]: "tomorrow", 0: "today", 1: "yesterday" }[days] ??
+    d.toLocaleDateString("en-GB", { day: "numeric", month: "short", ...(d.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }) });
+  return day + " at " + clock(d);
+}
+export const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+export const count = (n: number, one: string, many = one + "s") =>
+  (n === 1 ? "one" : n < 10 ? ["no", "", "two", "three", "four", "five", "six", "seven", "eight", "nine"][n] : String(n)) + " " + (n === 1 ? one : many);
+export const list = (names: string[]) => (names.length < 2 ? names.join("") : names.slice(0, -1).join(", ") + " and " + names.at(-1));
+
+/** Shows characters that hide or reorder text, so that a file or a reason reads as it is. */
+export const plainly = (text: string) =>
+  text.replace(
+    /[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u2028-\u202e\u2060-\u206f\u3164\ufe00-\ufe0f\ufeff\uffa0]|[\u{e0000}-\u{e0fff}]/gu,
+    (c) => "⟨U+" + c.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0") + "⟩",
+  );
+
+export const who = (by: Actor) => (by.is === "agent" ? by.name : by.is === "owner" ? "You" : "Trine");
+
+export function titleOf(app: string | null, status: Status) {
+  return status.apps.find((a) => a.name === app)?.called ?? app ?? "the server";
+}
+export const stateWord: Record<Change["state"], string> = {
+  waiting: "Waiting for you",
+  running: "In progress",
+  done: "Done",
+  rolled_back: "Didn’t work, put back as it was",
+  failed: "Failed",
+  rejected: "Rejected",
+};
+export function outcome(c: Change) {
+  const text = c.title;
+  if (c.state === "rolled_back") return text + ". It didn’t work, so everything is as it was before.";
+  if (c.state === "failed" && !c.app) return text + ". It didn’t work. Its steps say why.";
+  if (c.state === "failed") return text + ". It didn’t work, and putting things back didn’t either.";
+  return text + ".";
+}

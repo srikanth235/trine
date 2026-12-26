@@ -1,0 +1,23 @@
+[package]
+name = "trine-door"
+description = "Lets paired devices in from anywhere, over iroh"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+trine-core = { workspace = true, features = ["manifest"] }
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.11"
+getrandom = "0.4.4"
+tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "time", "sync", "macros"] }
+# Without `portmapper`: Trine asks no router to open anything.
+iroh = { version = "1.7", default-features = false, features = ["tls-ring"] }
+noq-proto = { version = "1.7", default-features = false }
+rustls-native-certs = "0.8.5"
+
+[dev-dependencies]
+iroh-relay = { version = "1.7", default-features = false, features = ["server", "tls-ring"] }
+trine-engine.workspace = true

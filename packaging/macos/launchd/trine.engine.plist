@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- The part that decides and does. It runs as root. Restarting it leaves apps running: each has a job of its own. -->
+<plist version="1.0"><dict>
+<key>Label</key><string>trine.engine</string>
+<key>ProgramArguments</key><array><string>/usr/local/bin/trine</string><string>engine</string></array>
+<key>RunAtLoad</key><true/>
+<key>KeepAlive</key><true/>
+<key>ThrottleInterval</key><integer>2</integer>
+<!-- What came with Trine goes first. -->
+<key>EnvironmentVariables</key><dict><key>PATH</key><string>/usr/local/lib/trine:/usr/bin:/bin:/usr/sbin:/sbin</string></dict>
+<key>SoftResourceLimits</key><dict><key>NumberOfFiles</key><integer>4096</integer></dict>
+<key>HardResourceLimits</key><dict><key>NumberOfFiles</key><integer>4096</integer></dict>
+<key>ProcessType</key><string>Interactive</string>
+<key>StandardOutPath</key><string>/var/log/trine/engine.log</string>
+<key>StandardErrorPath</key><string>/var/log/trine/engine.log</string>
+</dict></plist>

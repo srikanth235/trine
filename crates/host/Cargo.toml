@@ -1,0 +1,21 @@
+[package]
+name = "trine-host"
+description = "Runs apps as microVMs or containers"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+trine-core = { workspace = true, features = ["manifest"] }
+serde.workspace = true
+serde_json.workspace = true
+data-encoding = "2"
+libc.workspace = true
+ureq = { workspace = true, features = ["platform-verifier"] }
+sha2 = "0.11"
+tar = { version = "0.4.45", default-features = false }
+tempfile = "3"
+ext4-view = { version = "1", features = ["std"] }
+flate2 = "1.1"
+zstd = { version = "0.14", default-features = false }

@@ -1,0 +1,25 @@
+name: Contributing
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+  push:
+    branches: [main]
+permissions:
+  contents: read
+
+jobs:
+  contributors:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check PR title
+        if: github.event_name == 'pull_request'
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+        run: .githooks/commit-msg --title "$TITLE"
+      - run: .githooks/pre-commit --all
+      - run: tests/hooks.sh
+      - run: python3 tests/skills.py

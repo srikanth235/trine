@@ -1,0 +1,48 @@
+name = "mealie"
+title = "Mealie"
+about = "Recipes, meal plans and shopping lists."
+website = "https://mealie.io"
+first_use = "Sign in as changeme@example.com with the password under Secrets on the app's page. Then change the email address in your profile. Nobody can sign up without an invitation."
+memory = "1G"
+disk = "5G"
+
+[web]
+port = 9000
+health = "/api/app/about"
+
+# Recipes are imported from any recipe site.
+[network]
+outbound = ["https"]
+
+[secrets]
+admin = { generate = 24, about = "Password of the first account" }
+
+[services.app]
+image = "ghcr.io/mealie-recipes/mealie:v3.33.0@sha256:43e341f29ce3929e90ba3492e6f72046793bb18833d81138b0b0149903882392"
+data = ["/app/data"]
+
+[services.app.env]
+BASE_URL = "{{url}}"
+ALLOW_SIGNUP = "false"
+ADMIN_PASSWORD = "{{secret.admin}}"
+PYTHONPATH = "/trine"
+
+# Mealie always makes its first account with the password "MyPassword" and has no setting for it.
+# Python loads this file first, and it puts the secret in that password's place.
+# If a new version moves it, Mealie doesn't start.
+[services.app.files]
+"/trine/sitecustomize.py" = """
+import os
+import sys
+
+if sys.prefix == "/opt/mealie":
+    try:
+        from mealie.core.settings.settings import AppSettings
+
+        password = AppSettings.__private_attributes__["_DEFAULT_PASSWORD"]
+        assert password.default == "MyPassword"
+        password.default = os.environ["ADMIN_PASSWORD"]
+    except BaseException as e:
+        print("Trine can't set the first password:", repr(e), flush=True)
+        os._exit(1)
+"""

@@ -1,0 +1,10 @@
+# Resize only the fixed local image filesystem. Approval and admission live in the engine.
+[Unit]
+Description=Grow the Trine image filesystem
+After=trine-images.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/trine prepare-images --apply
+UMask=0077
+NoNewPrivileges=yes

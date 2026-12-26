@@ -1,0 +1,95 @@
+name = "immich"
+title = "Immich"
+about = "Your photos and videos, with search and face recognition."
+website = "https://immich.app"
+first_use = "Sign in as admin@immich.localhost. The password is under Secrets on the app's page. The first face and text searches wait while models download."
+memory = "4G"
+disk = "50G"
+cpus = 2
+
+[web]
+port = 2283
+health = "/api/server/ping"
+
+# The search and face models download from Hugging Face the first time they are used.
+# Nothing is sent there.
+[network]
+outbound = ["huggingface.co:443", "us.aws.cdn.hf.co:443"]
+
+[secrets]
+database = { generate = 32 }
+admin = { generate = 24, about = "Password for admin@immich.localhost" }
+
+[services.app]
+image = "ghcr.io/immich-app/immich-server:v4.0.1@sha256:f77527b0defb6cb2a031913d654664096258383d80888cae77c15661b9593907"
+command = ["exec bash /trine/start.sh"]
+data = ["/data"]
+after = ["database", "redis"]
+
+[services.app.env]
+DB_HOSTNAME = "database"
+DB_USERNAME = "postgres"
+DB_PASSWORD = "{{secret.database}}"
+DB_DATABASE_NAME = "immich"
+REDIS_HOSTNAME = "redis"
+IMMICH_MACHINE_LEARNING_URL = "http://machine-learning:3003"
+ADMIN_PASSWORD = "{{secret.admin}}"
+
+# Immich makes whoever signs up first the admin. This signs up on a port that nothing
+# outside reaches, before the web page is up.
+[services.app.files]
+"/trine/start.sh" = """
+set -e
+if [ ! -e /data/.trine-admin ]; then
+    IMMICH_PORT=2284 start.sh &
+    node /trine/admin.mjs
+    kill $!
+    wait $! || true
+    touch /data/.trine-admin
+fi
+exec start.sh
+"""
+"/trine/admin.mjs" = """
+const api = 'http://127.0.0.1:2284/api';
+const email = 'admin@immich.localhost';
+for (let tries = 0; ; tries++) {
+  try {
+    const config = await (await fetch(api + '/server/config')).json();
+    if (!config.isInitialized) {
+      const done = await fetch(api + '/auth/admin-sign-up', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ email, password: process.env.ADMIN_PASSWORD, name: 'Admin' }),
+      });
+      if (!done.ok) throw new Error(await done.text());
+    }
+    break;
+  } catch (error) {
+    if (tries > 900) throw error;
+    await new Promise((wake) => setTimeout(wake, 1000));
+  }
+}
+"""
+
+# The models it downloads are kept, so they are fetched once.
+[services.machine-learning]
+image = "ghcr.io/immich-app/immich-machine-learning:v4.0.1@sha256:0d8d2f2fcb6da353f4b1ed033300f96748b4a22153bea0d7c47f95053637ccc5"
+data = ["/cache"]
+
+[services.machine-learning.env]
+HF_HUB_DISABLE_XET = "1"
+
+[services.redis]
+image = "docker.io/valkey/valkey:9.2.2-alpine@sha256:63acba13b60aa26caba528dd1db935fc635607daf043cd49f76162187059784c"
+ready = 6379
+
+[services.database]
+image = "ghcr.io/immich-app/postgres:19-vectorchord1.5.0@sha256:a1c18549fff597b92a7b7dbe25aac3f0a284195b2ca49d89a5fb15a1a226e0c3"
+data = ["/var/lib/postgresql"]
+ready = 5432
+
+[services.database.env]
+POSTGRES_USER = "postgres"
+POSTGRES_PASSWORD = "{{secret.database}}"
+POSTGRES_DB = "immich"
+POSTGRES_INITDB_ARGS = "--data-checksums"

@@ -1,0 +1,35 @@
+[package]
+name = "trine-web"
+description = "Serves the dashboard and the apps over HTTP"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+trine-core = { workspace = true, features = ["manifest"] }
+serde.workspace = true
+serde_json.workspace = true
+tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "time", "sync", "fs", "macros"] }
+hyper = { version = "1", features = ["http1", "server", "client"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+http-body-util = "0.1"
+socket2 = { version = "0.6", features = ["all"] }
+getrandom = "0.4"
+percent-encoding = "2"
+argon2 = { version = "0.6.0", default-features = false, features = ["alloc"] }
+totp-rs = { version = "5.7", default-features = false }
+libc.workspace = true
+data-encoding = "2"
+form_urlencoded = "1"
+subtle = "2"
+tokio-rustls-acme = "0.11"
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring","tls12"] }
+futures-util = "0.3"
+ipnet = "2"
+maxminddb = "0.28"
+httpdate = "1"
+
+[dev-dependencies]
+rcgen = "0.14"
+tempfile = "3"

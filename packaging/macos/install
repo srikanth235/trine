@@ -1,0 +1,85 @@
+#!/bin/sh
+# Puts Trine in its place on a Mac and starts it, also over an older one. `install.sh` runs this, as
+# root, from the folder it unpacked. Apps that run are left running.
+#
+# It has not run on a real Mac yet.
+set -eu
+cd "$(dirname "$0")"
+
+# The parts of Trine that face others and need no rights. macOS keeps 200 to 400 for its own.
+user() {
+    if dscl . -read "/Users/$1" UniqueID >/dev/null 2>&1; then return; fi
+    id=450
+    while { dscl . -list /Users UniqueID; dscl . -list /Groups PrimaryGroupID; } |
+        awk '{ print $NF }' | grep -qx "$id"; do
+        id=$((id + 1))
+    done
+    dscl . -create "/Groups/$1"
+    dscl . -create "/Groups/$1" PrimaryGroupID "$id"
+    dscl . -create "/Groups/$1" Password '*'
+    dscl . -create "/Users/$1"
+    dscl . -create "/Users/$1" UniqueID "$id"
+    dscl . -create "/Users/$1" PrimaryGroupID "$id"
+    dscl . -create "/Users/$1" RealName "$2"
+    dscl . -create "/Users/$1" UserShell /usr/bin/false
+    dscl . -create "/Users/$1" NFSHomeDirectory /var/empty
+    dscl . -create "/Users/$1" Password '*'
+    dscl . -create "/Users/$1" IsHidden 1
+}
+user _trineweb "Trine web server"
+user _trineproxy "Trine outbound proxy"
+user _trinedoor "Trine door for paired devices"
+
+# Only programs that say so may make virtual machines, and a program says it with its signature.
+codesign --force --sign - --entitlements trine.entitlements files/lib/trine/trine-runner
+# What came over the internet with a browser is marked, and wouldn't start.
+xattr -dr com.apple.quarantine files 2>/dev/null || :
+chown -R root:wheel files
+
+# A program that runs can't be written over, only replaced: macOS would stop it.
+place() {
+    mkdir -p "$(dirname "$2")"
+    rm -rf "$2.new" "$2.old"
+    cp -R "$1" "$2.new"
+    if [ -e "$2" ]; then mv "$2" "$2.old"; fi
+    mv "$2.new" "$2"
+    rm -rf "$2.old"
+}
+place files/bin/trine /usr/local/bin/trine
+place files/lib/trine /usr/local/lib/trine
+place files/share/trine /usr/local/share/trine
+mkdir -p /etc/trine
+if [ ! -e /etc/trine/config.toml ]; then
+    install -m 644 config.toml /etc/trine/config.toml
+fi
+
+mkdir -p -m 700 /var/db/trine
+chmod 700 /var/db/trine
+# Only the web service reads TLS keys and records used authenticator codes.
+mkdir -p -m 700 /var/db/trine-web
+chown _trineweb:_trineweb /var/db/trine-web
+chmod 700 /var/db/trine-web
+# What makes this Mac this server to paired devices. Only the door reads it.
+mkdir -p -m 700 /var/db/trine-door
+chown _trinedoor:_trinedoor /var/db/trine-door
+mkdir -p /var/log/trine
+for part in engine apps awake web:_trineweb proxy:_trineproxy door:_trinedoor; do
+    log=/var/log/trine/${part%%:*}.log
+    touch "$log"
+    chmod 640 "$log"
+    case $part in *:*) chown "${part#*:}" "$log" ;; esac
+done
+# The disks of apps change all the time and are big. Trine has backups of its own.
+tmutil addexclusion -p /var/db/trine 2>/dev/null || :
+
+for job in engine web proxy door awake; do
+    file=/Library/LaunchDaemons/trine.$job.plist
+    launchctl bootout "system/trine.$job" 2>/dev/null || :
+    # It comes back before the job is really gone.
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+        launchctl print "system/trine.$job" >/dev/null 2>&1 || break
+        sleep 1
+    done
+    install -m 644 -o root -g wheel "launchd/trine.$job.plist" "$file"
+    launchctl bootstrap system "$file"
+done

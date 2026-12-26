@@ -1,0 +1,77 @@
+# Builds the packages for a tag like v0.1.0 and attaches them to its GitHub release, which it makes if
+# nobody has. Pull requests can build and check packages without publishing a release.
+name: Release
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths: ["docs/releases/*.md", "packaging/**", "kernel/**", "install.sh", ".github/workflows/release.yml"]
+permissions:
+  contents: write
+jobs:
+  packages:
+    # The oldest system the packages must run on, for its glibc.
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check that the tag is the version
+        if: github.ref_type == 'tag'
+        run: grep -qx "version = \"${GITHUB_REF_NAME#v}\"" Cargo.toml
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache: false
+      - run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq flex bison bc libelf-dev gcc-aarch64-linux-gnu
+      - run: packaging/build.sh
+      - run: MACHINE=aarch64 packaging/build.sh
+      - run: packaging/macos/build.sh
+      - run: (cd build/packages && sha256sum -c SHA256SUMS && ls -l)
+      - name: Verify package versions and prepare a candidate for review
+        id: candidate
+        env:
+          LOCAL_PR: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([+-][A-Za-z0-9.-]+)?$ ]]
+          test "$(node -p 'require("./web/package.json").version')" = "$version"
+          test "$(build/packages/trine-linux-x86_64 --version)" = "trine $version"
+          for deb in build/packages/*.deb; do
+            test "$(dpkg-deb -f "$deb" Version)" = "$version"
+          done
+          notes="docs/releases/v$version.md"
+          if [ "$LOCAL_PR" = true ] && [ -f "$notes" ]; then
+            file="trine-v$version-candidate.tar"
+            tar -cf "$file" install.sh "$notes" -C build/packages SHA256SUMS \
+              trine-amd64.deb trine-arm64.deb trine-x86_64.rpm trine-aarch64.rpm \
+              trine-linux-x86_64 trine-linux-aarch64 trine-macos-arm64 trine-macos-arm64.tar.gz
+            echo "file=$file" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Keep the candidate for seven days
+        if: steps.candidate.outputs.file != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: ${{ steps.candidate.outputs.file }}
+          archive: false
+          retention-days: 7
+          if-no-files-found: error
+      - name: Publish
+        if: github.event_name == 'push' && github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          notes="docs/releases/$GITHUB_REF_NAME.md"
+          args=(--generate-notes)
+          if [ -f "$notes" ]; then args=(--notes-file "$notes"); fi
+          gh release view "$GITHUB_REF_NAME" >/dev/null ||
+            gh release create "$GITHUB_REF_NAME" --verify-tag "${args[@]}"
+          gh release upload "$GITHUB_REF_NAME" --clobber install.sh build/packages/*

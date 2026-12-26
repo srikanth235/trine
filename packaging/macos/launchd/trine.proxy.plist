@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- The way out for apps. It checks each connection against the app's own list. The engine makes the folder it needs. -->
+<plist version="1.0"><dict>
+<key>Label</key><string>trine.proxy</string>
+<key>ProgramArguments</key><array><string>/usr/local/bin/trine</string><string>proxy</string></array>
+<key>UserName</key><string>_trineproxy</string>
+<key>GroupName</key><string>_trineproxy</string>
+<key>KeepAlive</key><dict><key>PathState</key><dict><key>/var/run/trine/proxy</key><true/></dict></dict>
+<key>ThrottleInterval</key><integer>2</integer>
+<key>SoftResourceLimits</key><dict><key>NumberOfFiles</key><integer>65536</integer></dict>
+<key>HardResourceLimits</key><dict><key>NumberOfFiles</key><integer>65536</integer></dict>
+<key>ProcessType</key><string>Interactive</string>
+<key>StandardOutPath</key><string>/var/log/trine/proxy.log</string>
+<key>StandardErrorPath</key><string>/var/log/trine/proxy.log</string>
+</dict></plist>

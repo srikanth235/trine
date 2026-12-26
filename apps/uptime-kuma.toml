@@ -1,0 +1,64 @@
+name = "uptime-kuma"
+title = "Uptime Kuma"
+about = "Watches websites and services, and says when one is down."
+website = "https://uptimekuma.org"
+first_use = "Sign in as admin. The password is under Secrets on the app's page. It can watch public https sites; ping and addresses in your home network don't work."
+memory = "512M"
+disk = "4G"
+
+[web]
+port = 3001
+health = "/"
+
+# It watches sites and sends notifications over https. Other ports and your home network
+# stay closed.
+[network]
+outbound = ["https"]
+
+[secrets]
+admin = { generate = 24, about = "Password for the user admin" }
+
+[services.app]
+image = "ghcr.io/louislam/uptime-kuma:2.5.13-slim@sha256:4028be66c425621731407e992343d486f7b74e4e28956de032ce85552285beaa"
+command = ["sh", "/trine/start.sh"]
+data = ["/app/data"]
+
+[services.app.env]
+UPTIME_KUMA_DB_TYPE = "sqlite"
+ADMIN_PASSWORD = "{{secret.admin}}"
+
+# Kuma gives the first account to whoever opens it. This makes it on a port that nothing
+# outside reaches, before the web page is up.
+[services.app.files]
+"/trine/start.sh" = """
+set -e
+if [ ! -e /app/data/.trine-admin ]; then
+    UPTIME_KUMA_PORT=3999 node server/server.js &
+    node /trine/admin.js
+    kill $!
+    wait $! || true
+    touch /app/data/.trine-admin
+fi
+exec node server/server.js
+"""
+"/trine/admin.js" = """
+const started = Date.now();
+function attempt() {
+  const socket = new WebSocket('ws://127.0.0.1:3999/socket.io/?EIO=4&transport=websocket');
+  const again = () => {
+    if (Date.now() - started > 600000) process.exit(1);
+    setTimeout(attempt, 1000);
+  };
+  socket.onerror = again;
+  socket.onmessage = ({ data }) => {
+    if (data === '2') socket.send('3');
+    else if (data.startsWith('0')) socket.send('40');
+    // Kuma listens to nothing until it has sent this.
+    else if (data.startsWith('42["loginRequired"')) socket.send('420["needSetup"]');
+    else if (data === '430[false]') process.exit(0);
+    else if (data === '430[true]') socket.send('421' + JSON.stringify(['setup', 'admin', process.env.ADMIN_PASSWORD]));
+    else if (data.startsWith('431')) process.exit(JSON.parse(data.slice(3))[0].ok ? 0 : 1);
+  };
+}
+attempt();
+"""

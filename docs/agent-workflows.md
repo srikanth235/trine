@@ -1,0 +1,262 @@
+# Running a personal cloud through an agent
+
+An owner should be able to say “Install my feed reader, keep it private and tell me how to
+sign in” and later ask a different agent “What changed yesterday?” The server holds the history
+and enforces the rules. The dashboard gives the owner another way to see and control the work.
+
+Design each administration task for MCP first. A client should be able to discover the operation,
+explain its effects, carry it out with the required consent and verify the result. Keep the same
+[engine rules](design.md#what-an-agent-may-do) across clients. The agent never needs host root
+access to operate Trine.
+
+## What works today
+
+After the owner [connects an agent](../README.md#connect-an-agent), start with `status`. Clients
+without skill support can call `guide` with topic `index` for all guides, `overview` for the main
+workflow, `app_files` for authoring and `fixing` for a repair.
+
+| What the owner asks | What the agent does over MCP | How to check the outcome |
+| --- | --- | --- |
+| “What kind of server is this?” | Call `readiness` and `guide` with topic `readiness`. Report the selected runtime, isolation, free disk and copy format. | On a [container host](containers.md), explain the shared kernel and check free space before a restore. A simulated result says nothing about hardware. |
+| “Can you run this GitHub project?” | Read `projects`. Inspect the release and deployment files with `github_project`, check each image, write the file and preview it. | Explain compatibility and risk. Stop at preview for a feasibility question. |
+| “Install a feed reader.” | Use a matching `catalog` file or write one from upstream deployment docs. Preview it and explain outbound access. Call `apply` with the file and a reason. | Check `app`, give the address and first sign-in steps. A healthy server alone cannot prove the owner can sign in. |
+| “Send mail through my provider.” | Declare a typed secret, preview the reach and submit once. Give the owner the change link for private input. | Resume with `wait`. Check the secret's presence and configuration. Report delivery separately if unverified. |
+| “Fix the recipes page.” | Read `status`, `app`, `logs` and `changes`. Let an automatic restart finish. Preview only the repair the evidence supports. | Recheck health and recent logs. Report a rolled-back update as an unsuccessful update even if service returned. |
+| “Undo yesterday’s update.” | Find the app's latest eligible change. Read `change`, then call `preview` with `{"do":"undo","id":7}` for change 7. Explain which later writes would be lost. | Call `undo` if requested. Verify version, data and reach. For a specific saved copy use `restore` with its copy ID. |
+| “Change the image or remote backup limit.” | Read `readiness.storage.image_quota` or [`storage.backup`](backup-vault.md). Call `preview` with `do=storage_quota`, `store=images` or `vault`, the observed `expected_mib` and proposed `limit_mib`. Submit `storage_quota` with a reason. | Wait for private owner approval, check `change` and re-read capacity. Images grow in 128 MiB steps on Linux. A vault can also shrink within the server's allowed range. |
+| “Which disk is full?” | Read `status`, `readiness.storage` and `readiness.apps`. Compare the app filesystem, scratch limits, image cache, captured logs, local copies and backup destination. | Explain the [affected limit](containers.md#shared-storage). Check `recovery` for skips and retain the last good copy. Verify both free space and app health after a repair. |
+| “Could I recover after losing this disk?” | Inspect `status.backup`, skipped apps and each app's copies. Run `backup` if needed. Only record `kept_backup_password` on the owner's word. | Check the last good copy for each app. Use `restore_drill` to test reading a copy in isolation. Use `restore_box` for the complete recovery rehearsal on a fresh server. |
+| “Let my laptop in. I lost the old one.” | Check `agents`, propose `pair` and have the owner run `trine join CODE` privately on the new computer. Propose `shut_out` for the lost device. | Check the resulting list and the new client's identity. A revoked device must lose access on its next request. |
+| “Take this app down.” | Distinguish `stop`, `remove` with retained data and permanent `erase`. Ask which copies to keep when the intent is unclear. | Verify the retained or removed state and what remains in the backup. Never infer permission to erase backups from removal. |
+
+Preview takes the action name as `do` and its usual fields without `why`. Passing just `file`
+previews an apply. Preview creates no change. When a proposal is interrupted, look for its ID in
+`changes` or `status.waiting`, inspect `change` and follow it with `wait` before considering a retry.
+A rejected change ends that request.
+
+Each `trine mcp` session accepts up to 32 concurrent requests. Use a different ID for each
+outstanding request. If Trine returns JSON-RPC error `-32000` because it is busy, that request
+hasn't started. Wait for another call to finish before retrying. Keep each request under 1 MiB.
+Closing the input lets accepted calls finish.
+
+### Where a person is needed
+
+- The owner sets up access and signs in privately. Browser sessions and refresh requests are
+  specific to the dashboard. Agents authenticate through the socket or pairing.
+- Check [the tier and required decision](design.md#what-an-agent-may-do) in `preview.review`.
+  Use `--approve` only when the host asks on every eligible call. A client can simulate a click or a phrase.
+- Owners enter and view secrets privately. Never request or relay passwords, pairing codes or authenticator
+  codes in chat. A woken agent cannot approve a change.
+- When sharing a localhost link, say where to open it. Use the server itself or run
+  `trine connect` on a computer paired with a code. A cloud key lets an agent reach the
+  server but cannot open a dashboard for the owner's browser.
+
+### How we check this
+
+[Browser flows](../web/flows.mjs) compare the operations and fields they exercise with the
+advertised MCP tools. [Scripted journeys](../tests/trials/mcp.py) drive the real MCP process
+against simulated servers and verify outcomes, including recovery through restic. The
+[pairing tests](../crates/trine/tests/paired.rs) run a local relay. The
+[Codex client test](../tests/trials/codex.py) checks MCP registration and execution. Use
+[signed-in trials](../CONTRIBUTING.md#agent-trials) to check the model's own choices, including
+owner prompts and paired access. [App checks](../apps/checks) cover the actual images.
+Each answers a different question.
+
+## Owner requests and operating guides
+
+Ask for the outcome in everyday language. An agent can use the [setup guide](../skill/trine-setup/SKILL.md)
+before it can reach the box. Once connected, `guide` with topic `index` lists each operator guide and
+each catalog app. Read `app_miniflux`, for example, when testing a feed reader. Each app guide names
+the exact catalog images, startup dependencies, storage and outbound destinations. Match those to
+the installed file before using the advice.
+
+| What the owner wants | Guide topic | What a useful answer establishes |
+| --- | --- | --- |
+| “Will my old laptop work for this?” | `readiness` | Platform, virtualization, RAM, disk headroom, and whether sleep or power loss will interrupt service. |
+| “Connect my new computer.” | `connectivity` | The authenticated server and agent identity, a working call through the intended connection, and how to revoke it. |
+| “Let someone check on things while I'm away.” | `delegation` | What the device can read, the app it may restart, and when that permission ends. |
+| “Install an app and keep it private.” | `deployment` | Storage, network access, the private address, first sign-in and a way back. |
+| “The page loads. Will my phone actually sync?” | `verification` | Separate server health, device reachability, login and a real round trip of a disposable item. |
+| “Move my photos here.” | `migration` | Source versions, a supported export, a small rehearsal, counts and an agreed point to switch or go back. |
+| “Share recipes with my family.” | `networking` | The access path and app-level invitations. Keep family accounts separate from server administration. |
+| “I lost a device or password.” | `secrets` | Revoke lost access, use private recovery and rotate credentials at both ends of each integration. |
+| “Back it up and tell me if we miss a night.” | `backups` | A fresh repository copy per app, an age target, skipped apps and private custody of the recovery password. |
+| “I deleted something. Can I get it back?” | `recovery` | The right point in time, later writes at risk and whether to undo, restore an app or rebuild a server. |
+| “Is anything exposed?” | `security` | Device grants, network reach, image sources and which vendor advisories still need checking. |
+| “Keep my recipe app private. Is it still protected?” | `gateway` | Confirm access rules, login controls, observed versions and a working private route. |
+| “Is this a flood? Keep my other apps working.” | `protection` | Recent pressure, possible causes, a targeted response, its effect on other users and when it ends. |
+| “Why is it slow, and when will space run out?” | `monitoring` | Measured host and guest usage over time, gaps in observations and practical headroom. |
+| “My recipes disappeared.” | `incidents` | What failed, when it began, which repairs already ran and whether the original task works again. |
+| “Keep everything up to date.” | `updates` | Catalog differences, migration risks, backup coverage, an ordered change plan and a stop after any rollback. |
+| “Did the last agent finish that?” | `coordination` | The original request and change, current revision, pending approvals and what can be resumed safely. |
+| “Do that after everyone goes to bed.” | `maintenance` | Approved work, time zone, exact start window, whether the work ran, and the resulting change ID. |
+| “Uninstall it for now.” | `retirement` | Which apps depend on it, what data and copies remain, how to undo it and which deletions need separate consent. |
+
+## Operating through MCP
+
+**Projects outside the catalog.** The [projects guide](../skill/trine/references/projects.md)
+works without an app-specific guide. `github_project` makes unauthenticated reads from
+`api.github.com` on the MCP client. `check_image` asks the server for its architecture, then
+reads public registry metadata on the client. Both need outbound access there. Keep
+credentials and server data out of these queries. Neither tool installs or runs repository
+code. A custom file goes through the same preview, approval, verification and rollback as
+a catalog install. Use the installed file for subsequent repairs.
+
+**How to avoid duplicate work.** Read the app's `revision` before editing. A restart preserves the
+revision so the preceding change can still be undone. On a change tool, supply `expected_revision`
+for an app (zero for a new install) and a unique `request_id` of 1–96 letters, digits, dots, dashes
+or underscores. Omit both on preview. Retry the identical action, reason and revision with the same
+ID. Trine records the original change and retry key together. The same authenticated place can
+retrieve that change across clients. It cannot replay a one-time secret. A changed request or stale
+revision requires a new review. An approval also checks the revision.
+
+**Permission boundaries.** `permissions` reports the authenticated identity and grants. `delegate`
+uses a place from `agents`. All clients using that device key or OS account share its grant.
+`read_only` permits inspecting all apps, change records and redacted logs. `restart` permits
+restarting one app. `operate` also permits starting and stopping it. Both return to read-only
+at `expires` (UTC Unix seconds). `normal` restores the usual
+agent policy. Restricting access cancels pending work from the place. Already running work
+can finish. Use `shut_out` to end access. Changing grants, scheduling, confirming a task,
+setting backup age alerts and testing a restore require the owner's private decision.
+
+**Checking the host.** On Linux, `readiness` checks whether the app runners have permission to
+use the KVM device. Boot an app to verify that virtualization works. For a local repository,
+`backup_on_server_disk` flags a destination on the system or app filesystem, including a
+missing backup mount that would put writes there. A separate filesystem can still share a
+physical disk. Both checks return `null` in simulation.
+
+**What a check proves.** `verify_app` checks the recorded services and configured HTTP health
+route. After the owner performs an app-specific test, `confirm_check` records their private
+confirmation for that revision. `recovery` inventories repository copies, including removed apps.
+For a named app it shows the twelve newest points and their latest completed drills. A
+`restore_drill` fetches the selected copy to separate storage, compares the saved app record,
+checks that data was recovered and discards the test copy. It never boots the test data or
+changes live routing. A register of successful reads cannot prove that a family photo opens.
+
+**How unattended work runs.** `update_plan` compares installed images with the bundled catalog.
+It highlights repository changes, major versions and storage changes. Read upstream release
+notes and review changes against the local file. `dependencies` lists startup order and links.
+`security_review` reports recorded digests and reach. It cannot certify image provenance or
+tell whether a digest has a published vulnerability.
+
+`schedule` accepts `start` and `end` in UTC Unix seconds. Each approval permits one start within a
+window of at most 24 hours. The task may finish later. Overlapping windows are refused.
+
+| Task | Other arguments | What happens |
+| --- | --- | --- |
+| `restart` | `app` | Restarts one wanted app at its approved revision. |
+| `backup` | None | Copies the whole box, briefly stopping each app. The nightly backup continues. |
+| `update` | `app`, `image` | Requires a backup of this revision. Only an exact newer main catalog patch on the same major and minor release is eligible. The engine preserves settings and other services. |
+| `cancel` | `window` | Cancels one pending schedule by its change ID. Omit start and end. |
+
+The engine checks the grant, window and revision again and records the child change atomically
+with consuming the window. It skips stale or missed work. Check `maintenance` for the outcome.
+`monitoring` records health, disk and memory every five minutes (three seconds in simulation),
+keeps up to 2,016 samples for at most a week and returns 48 at a time. Use `before` to page back.
+`recovery_target` sets the maximum age of an app's backup in hours. Zero clears the alert.
+`notifications` returns problems, waiting approvals, failures among the last 100 changes and
+maintenance results. For automatic delivery, see [alerts](alerts.md). A backup age alert
+never changes the backup schedule.
+
+## Standing instructions and recovery
+
+Read `guide` with topic [operations](../skill/trine/references/operations.md). These actions
+use the ordinary preview and private owner decision path. Verify outcomes using a new agent
+session whenever possible.
+
+| Owner request | MCP workflow | What to verify |
+| --- | --- | --- |
+| “Who can use my photos? Are they safe?” | `objectives`, `gateway`, `objective` | Check the installed revision, named users, fresh enforcement, maximum backup age and last successful drill. |
+| “Recover on a new server.” | `recovery_kit`, `export_kit`, `restore_isolated`, `confirm_check`, `reconnect` | Have the owner open a known original before reconnecting that revision. See [replacement recovery](operations.md). |
+| “Maintain this app for a month.” | `maintenance`, `recurring`, `change` | Check actual child results and the next opening or stop reason. A permitted task still needs a [bounded plan](recurring.md). |
+| “Tell me when it breaks.” | `notifications`, `alerts`, `observer_status`, `observer_check` | Verify local receipt, acknowledgment and recovery. The observer tools run on the paired second computer. |
+| “I lost my phone.” | `agents`, `emergency_status`, `emergency` | Check the exact device, revoked access, cancelled decisions and remaining work. Keep [owner recovery](emergency.md) private. |
+
+## Protection through MCP
+
+Start with `guide` topic [protection](../skill/trine/references/protection.md) and the
+`protection` report. The report includes the server clock, backup policy and app rules.
+Use `preview` and explain the scope and recovery path. Changes to these controls require
+private owner approval. Recheck the recorded change and the effective rule afterward.
+
+| Owner request | Agent workflow |
+| --- | --- |
+| “Pause my agents.” | `agent_guard` with `review` requires private approval of every change. `frozen` blocks agent writes except proposals for a new guard. `revoke` also disconnects agents and invalidates pairing codes. A guard change cancels waiting agent proposals and pending agent schedules. Running work may finish. `normal` restores ordinary grants. |
+| “Stop that app reaching more places.” | `firewall` with `locked` prevents expanding destinations and service links. `allowlist` forbids unrestricted HTTPS. `offline` requires no outbound or shared services. First narrow a conflicting file. `manifest` removes the ceiling. These checks apply to restore and undo as well as file changes. |
+| “I think an app was compromised.” | Inspect `security_review`, `changes`, `traffic` and `recovery`. `quarantine` stops the app and prevents restart until the owner approves a new firewall policy. It preserves data. Review a recovery point and rotate affected credentials before returning the app to service. |
+| “Close access for tonight.” | `web_access` with `closed` blocks new requests until a separate change. `configured` restores the existing route. `temporary` opens that route until `until`, then closes it. Existing streams continue. There is no new login, invitation, router rule or public link. |
+| “Can anyone delete my backup?” | Read `protection.backups` and `recovery`. Preview `lock_backups` with an absolute expiry. A lock covers every repository snapshot, including new ones. Check space and read-back results. The owner cannot shorten a lock through Trine. Direct access to the repository remains a separate risk. |
+| “Keep tags from moving under me.” | `image_policy` with `pinned` requires a digest for new or changed images, including fetching a tag again. `review` also requires private owner approval of image changes. Existing images keep running. `standard` restores ordinary approval rules. |
+
+### Web gateway
+
+For a request such as “Put my family photos behind a second login and limit sign-in attempts,”
+read `guide` with topic [gateway](../skill/trine/references/gateway.md), then `gateway`.
+Use `web_policy` to propose one section, `block_ip` for temporary source blocks and `https`
+for the additional listener. Check the owner's route and client needs before proposing any
+restriction. The owner approves each change privately. Check both `gateway` and `protection`
+afterwards. [Gateway operations](gateway.md) covers evidence, prerequisites, automatic
+limits and diagnostics. The [request filter](request-filter.md), [HTTPS](https.md) and
+[identity](identity.md) guides explain the controls in detail.
+
+A healthy guest can still be inaccessible. If an owner reports HTTP 503, compare the
+gateway's observed versions and required files with the approved policy. Report missing
+data and help restore it. Get a fresh decision before weakening a rule to reopen access.
+Use `protection` for the backup target and the last drill on the latest copy. Check
+`recovery` for more detail. Rehearsing the owner's actual task is a separate step.
+
+### Recognizing overload
+
+`traffic` shows the latest sample, rules, alerts and up to 30 completed windows in memory.
+Filter by app for its counts. The web service exchanges counters and rules about once a second
+over the local engine socket. It counts distinct peers up to 512 per window. A reverse proxy
+can hide many clients behind one address. Request paths, headers, bodies and IP addresses
+stay out of the report. VM outbound counters start over when the proxy restarts.
+
+Trine flags a possible flood at 1,000 requests in a ten-second window, or at 100 requests
+when slow responses and server errors together reach 25% of requests. They can overlap.
+A peak of 360 concurrent connections also triggers a server alert. `status` and
+`notifications` carry the alert for five minutes. Look at recent windows, sample freshness,
+health and `monitoring` before suggesting action. Its disk trend extrapolates one to four
+hours of observed net growth. Replacements and size changes break the estimate.
+
+With a [host agent](design.md#when-restarting-doesnt-help) configured, the owner can enable
+`traffic_watch` per app. Three consecutive high-pressure windows can trigger a read-only
+investigation. A traffic run can incur model charges and share observations with the model
+provider. Trine allows one such run per hour across the server within the six-run daily budget.
+The investigation token can report findings and cannot approve or apply changes. Disable
+the watch with `enabled=false`. Ordinary local measurement continues.
+
+For relief, propose `rate_limit` with an app, a shared `per_second` budget and an expiry
+within 24 hours. Use the server's UTC Unix seconds. Extra requests get HTTP 429. Set both
+numbers to zero to clear the limit. Confirm that another app remains reachable. A local
+limit cannot relieve a saturated upstream link. Counts alone cannot prove a DDoS attack.
+
+### Checking an image before deployment
+
+`github_project` reports available publisher, fork, archive, license and last push metadata on
+the initial release lookup. `inspect_image` runs on the MCP computer. Install trusted
+[Trivy](https://trivy.dev/) and [Cosign](https://docs.sigstore.dev/cosign/system_config/installation/)
+binaries on its PATH for the checks you need. No scanner is installed by Trine. Allow space
+for layer downloads and the Trivy database under the client's cache directory. A first scan
+may need a database download before it can finish within the tool timeout.
+
+Use a public `registry/repository:tag` on Docker Hub, GHCR, Quay or GitLab.com. Pass a digest
+with the tag for an installed version. `inventory` reads packages and `advisories` checks
+known vulnerabilities. Follow `next_offset` in pages of 50. `signature` checks the expected
+GitHub Actions workflow identity and issuer with Cosign, including the signed index when
+the tag resolves to one. Obtain the exact workflow and ref from a trusted release process.
+Compare the selected platform digest with the deployment. An absent scanner, unsupported
+signer or failed check is inconclusive. No image is started by this tool.
+
+## Where an agent still needs help
+
+- The owner installs the host software, pairs devices and enters private credentials.
+- App-specific sign-in, imports, exports and data checks may require the app's own client.
+  Test a migration on a separate target before switching real users. A Compose file carries
+  service configuration alone.
+- A phone outside the home network needs a working route. Use an independent observer for
+  whole-host outages and an external notification channel for alerts while the box is offline.
+- For a total loss use `restore_isolated` with private owner input. The original `restore_box`
+  path may resume external jobs immediately. Re-establish account access, device grants and
+  backup configuration separately.

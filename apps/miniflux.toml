@@ -1,0 +1,41 @@
+name = "miniflux"
+title = "Miniflux"
+about = "A quiet feed reader."
+website = "https://miniflux.app"
+first_use = "Sign in as admin. The password is under Secrets on the app's page."
+memory = "512M"
+disk = "4G"
+
+[web]
+port = 8080
+health = "/healthcheck"
+
+# Feeds are fetched from any site. Only https: a feed with a plain http address won't load.
+[network]
+outbound = ["https"]
+
+[secrets]
+database = { generate = 32 }
+admin = { generate = 20, about = "Password for the user admin" }
+
+[services.app]
+image = "docker.io/miniflux/miniflux:2.3.6@sha256:80e9be0525e4aa9f73af94eeead7aa95bbbde719539ca0622ff9c344c6c7e4bf"
+after = ["db"]
+
+[services.app.env]
+DATABASE_URL = "postgres://miniflux:{{secret.database}}@db/miniflux?sslmode=disable"
+BASE_URL = "{{url}}"
+RUN_MIGRATIONS = "1"
+CREATE_ADMIN = "1"
+ADMIN_USERNAME = "admin"
+ADMIN_PASSWORD = "{{secret.admin}}"
+
+[services.db]
+image = "docker.io/library/postgres:18.7@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579"
+data = ["/var/lib/postgresql"]
+ready = 5432
+
+[services.db.env]
+POSTGRES_USER = "miniflux"
+POSTGRES_PASSWORD = "{{secret.database}}"
+POSTGRES_DB = "miniflux"
