@@ -197,11 +197,15 @@ class Journey(unittest.TestCase):
         import base64
         import hmac
         import struct
+        from urllib.parse import parse_qs, urlsplit
 
         def factor(mode, code=""):
             return self.home.api({"op": "owner_factor", "mode": mode, "password": "trine", "code": code})
 
         setup = factor("setup")["data"]
+        uri = urlsplit(setup["uri"])
+        self.assertEqual((uri.scheme, uri.netloc), ("otpauth", "totp"))
+        self.assertEqual(parse_qs(uri.query)["secret"], [setup["key"]])
         seed = base64.b32decode(setup["key"])
         step = int(time.time()) // 30
         digest = hmac.digest(seed, struct.pack(">Q", step), "sha1")
@@ -216,6 +220,10 @@ class Journey(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             self.home.api({"op": "approve", "id": change["id"], "owner_code": recovery[0]})
         proof = {"op": "approve", "id": change["id"], "digest": review["digest"]}
+        for extra in [{}, {"owner_code": ""}] * 3:
+            with self.assertRaisesRegex(RuntimeError, "Enter a 6-digit authenticator code"):
+                self.home.api({**proof, **extra})
+        self.assertEqual(factor("status")["data"]["retry"], 0)
         with self.assertRaises(RuntimeError):
             self.home.api({**proof, "owner_code": otp})
         with self.assertRaises(RuntimeError):
@@ -230,7 +238,7 @@ class Journey(unittest.TestCase):
         factor("disable", recovery[1])
         self.assertFalse(factor("status")["data"]["enabled"])
         records = json.dumps([self.call("changes"), self.call("change", id=change["id"])])
-        for secret in [setup["key"], owner["told"]["text"], *recovery]:
+        for secret in [setup["key"], setup["uri"], owner["told"]["text"], *recovery]:
             self.assertNotIn(secret, records)
 
     def test_plan_has_one_review_and_stops_on_failed_migration(self):

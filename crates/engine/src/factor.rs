@@ -24,6 +24,17 @@ struct Factor {
     recovery: Vec<String>,
 }
 
+fn enrollment_uri(server: &str, key: &str) -> Result<String, Failure> {
+    let server = url::Url::parse(server).map_err(|_| internal("Invalid dashboard URL.".into()))?;
+    let host = server
+        .host_str()
+        .ok_or_else(|| internal("Dashboard URL has no host.".into()))?;
+    let label: String = url::form_urlencoded::byte_serialize(host.as_bytes()).collect();
+    Ok(format!(
+        "otpauth://totp/Trine:{label}?secret={key}&issuer=Trine&digits=6&period=30&algorithm=SHA1"
+    ))
+}
+
 fn step(seed: &[u8; 20], code: &str, at: i64, used: u64) -> Option<u64> {
     if code.len() != 6 || !code.bytes().all(|b| b.is_ascii_digit()) {
         return None;
@@ -94,6 +105,14 @@ impl Engine {
     }
 
     fn verify_factor(&self, f: &mut Factor, code: &str, enrolling: bool) -> Result<(), Failure> {
+        if code.trim().is_empty() {
+            let message = if enrolling {
+                "Enter the 6-digit code from your authenticator."
+            } else {
+                "Enter a 6-digit authenticator code or recovery code."
+            };
+            return fail(Code::Invalid, message);
+        }
         // Commit consumption before starting any work. An interrupted approval
         // can require a fresh code but cannot make a consumed step valid again.
         if !f.validate(code, now(), enrolling) {
@@ -110,8 +129,8 @@ impl Engine {
         self.save_factor(f)
     }
 
-    pub(crate) fn verify_owner_code(&self, code: &str) -> Result<(), Failure> {
-        self.verify_factor(&mut self.factor()?, code, false)
+    pub(crate) fn verify_owner_code(&self, code: Option<&str>) -> Result<(), Failure> {
+        self.verify_factor(&mut self.factor()?, code.unwrap_or_default(), false)
     }
 
     pub(crate) fn owner_factor(&self, mode: &str, password: &str, code: &str, from: u32) -> Answer {
@@ -132,16 +151,7 @@ impl Engine {
             "setup" if f.seed.is_none() => {
                 let seed = auth::random::<20>().map_err(internal)?;
                 let key = BASE32_NOPAD.encode(&seed);
-                let label = self
-                    .config
-                    .url
-                    .chars()
-                    .filter(|c| c.is_ascii_alphanumeric() || *c == '.')
-                    .take(60)
-                    .collect::<String>();
-                let uri = format!(
-                    "otpauth://totp/Trine:{label}?secret={key}&issuer=Trine&digits=6&period=30&algorithm=SHA1"
-                );
+                let uri = enrollment_uri(&self.config.url, &key)?;
                 let qr = QrCode::encode_text(&uri, QrCodeEcc::Medium)
                     .map_err(|_| internal("Cannot create enrollment code.".into()))?;
                 let rows: Vec<String> = (-4..qr.size() + 4)
@@ -154,7 +164,7 @@ impl Engine {
                 f.pending = Some((seed, now() + 600));
                 self.save_factor(&f)?;
                 Ok(Reply::Report {
-                    data: json!({"key":key,"qr":rows}),
+                    data: json!({"key":key,"uri":uri,"qr":rows}),
                 })
             }
             "enable" if f.seed.is_none() => {
@@ -186,6 +196,85 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tests::Home;
+    use trine_core::api::{Action, Request, State};
+
+    #[test]
+    fn setup_returns_the_enrollment_uri_with_the_manual_key() {
+        let home = Home::new();
+        auth::set_password(&home.engine.store, "test").unwrap();
+        let reply = home.engine.owner_factor("setup", "test", "", 1).unwrap();
+        let Reply::Report { data } = reply else {
+            panic!("expected enrollment details");
+        };
+        let key = data["key"].as_str().unwrap();
+        assert_eq!(BASE32_NOPAD.decode(key.as_bytes()).unwrap().len(), 20);
+        assert_eq!(
+            data["uri"],
+            format!(
+                "otpauth://totp/Trine:localhost?secret={key}&issuer=Trine&digits=6&period=30&algorithm=SHA1"
+            )
+        );
+        assert!(!data["qr"].as_array().unwrap().is_empty());
+    }
+
+    #[test]
+    fn account_label_uses_only_the_encoded_host() {
+        for (server, label) in [
+            ("http://localhost:17474", "localhost"),
+            ("https://my-server.local:443", "my-server.local"),
+            ("http://[::1]:7474", "%5B%3A%3A1%5D"),
+        ] {
+            let uri = enrollment_uri(server, "TEST").unwrap();
+            assert!(uri.starts_with(&format!("otpauth://totp/Trine:{label}?")));
+        }
+    }
+
+    #[test]
+    fn missing_owner_codes_leave_the_change_waiting_and_preserve_the_retry_budget() {
+        let home = Home::new();
+        home.engine
+            .save_factor(&Factor {
+                seed: Some([1; 20]),
+                failures: 4,
+                recovery: vec![auth::hash("recovery")],
+                ..Default::default()
+            })
+            .unwrap();
+        let change = home.agent_does(Action::ImagePolicy {
+            mode: "pinned".into(),
+        });
+        let approve = |code: Option<&str>| {
+            home.owner(Request::Approve {
+                id: change.id,
+                digest: Some(change.preview.review.as_ref().unwrap().digest.clone()),
+                owner_code: code.map(String::from),
+                allows: None,
+                confirm_text: None,
+                secrets: Default::default(),
+            })
+        };
+        for code in [None, Some(""), Some("  ")] {
+            let Reply::Error(error) = approve(code) else {
+                panic!("approval requires a code");
+            };
+            assert_eq!(error.code, Code::Invalid);
+            assert_eq!(
+                error.message,
+                "Enter a 6-digit authenticator code or recovery code."
+            );
+            let factor = home.engine.factor().unwrap();
+            assert_eq!((factor.failures, factor.retry), (4, 0));
+        }
+        let Reply::Change(current) = home.owner(Request::Change { id: change.id }) else {
+            panic!("missing change");
+        };
+        assert_eq!(current.state, State::Waiting);
+        let Reply::Change(done) = approve(Some("recovery")) else {
+            panic!("a valid recovery code should still work");
+        };
+        assert_eq!(done.state, State::Done);
+    }
 
     #[test]
     fn accepts_adjacent_steps_once_and_locks_after_five_failures() {

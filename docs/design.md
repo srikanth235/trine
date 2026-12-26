@@ -143,7 +143,9 @@ prohibits requesting sensitive credentials in forms. Private requests can open a
 elicitation. Accepting the URL only opens the page. A form or agent socket cannot approve T3 or supply
 an owner credential. Only the authenticated owner receives a requested secret. Under **Agents → Owner authenticator** or with
 `trine owner totp setup` on the server, enroll a desktop or mobile authenticator and save the
-single-use recovery codes offline. Once enabled, T3 confirmation also requires a fresh six-digit
+single-use recovery codes offline. The private setup response includes a manual key, a QR code
+and the same `otpauth://` URI labeled with the dashboard host. Keep all three private.
+Once enabled, T3 confirmation also requires a fresh six-digit
 code or recovery code. The time code proves possession. The engine checks which change and review
 the owner is confirming and records consumed time steps across restarts.
 
@@ -151,6 +153,7 @@ To confirm from a trusted terminal on the server, run `trine approve ID`. Check 
 before answering. Enrolled owners enter the code at a hidden prompt. Trine computes RFC 6238
 codes locally in 30-second steps, allows one step of clock drift in either direction and rejects
 steps already consumed. Five failed checks trigger a delay that grows with further failures.
+A missing or blank code leaves the failure count unchanged.
 Run `trine owner totp disable` with the owner password and a fresh code to remove the factor.
 The seed stays in the engine’s private database. Save recovery codes separately from the server.
 

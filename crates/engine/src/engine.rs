@@ -402,7 +402,7 @@ impl Engine {
             ),
             Request::LetIn { owner_code } => {
                 if self.factor_enabled()? {
-                    self.verify_owner_code(owner_code.as_deref().unwrap_or_default())?;
+                    self.verify_owner_code(owner_code.as_deref())?;
                 }
                 self.let_in(from)
             }
@@ -1522,7 +1522,7 @@ impl Engine {
             return fail(Code::Invalid, format!("Type in the secret `{name}` too."));
         }
         if review.requires_totp {
-            self.verify_owner_code(proof.owner_code.as_deref().unwrap_or_default())?;
+            self.verify_owner_code(proof.owner_code.as_deref())?;
         }
         let step = match agent {
             Some(agent) => self.step(&format!(
