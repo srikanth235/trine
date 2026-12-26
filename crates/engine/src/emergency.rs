@@ -95,7 +95,8 @@ impl Engine {
         }
         let save = || -> Result<Option<String>, Failure> {
             self.authorize(by, Some(action))?;
-            let plan = self.plan_operation(action, by)?;
+            let mut plan = self.plan_operation(action, by)?;
+            self.classify(&mut plan, by, &self.store.apps().map_err(internal)?)?;
             if approved.preview != plan.preview {
                 return fail(
                     Code::Conflict,

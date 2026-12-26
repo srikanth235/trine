@@ -69,10 +69,15 @@ impl Owner {
             secrets.insert(name.clone(), self.terminal.ask_hidden(&question)?);
         }
         let allows = None;
+        let review = change.preview.review.as_ref();
+        let confirm_text = review.and_then(|r| r.confirm_text.as_ref())
+            .map(|phrase| self.terminal.ask(&format!("Type {phrase} to confirm: "))).transpose()?;
+        let owner_code = review.is_some_and(|r| r.requires_totp)
+            .then(||self.terminal.ask_hidden("Authenticator or recovery code: ")).transpose()?;
         let approve = Request::Approve {
-            digest: None,
-            confirm_text: None,
-            owner_code: None,
+            digest: review.map(|r|r.digest.clone()),
+            confirm_text,
+            owner_code,
             id,
             allows,
             secrets,
@@ -87,6 +92,47 @@ impl Owner {
         }
         Ok(change)
     }
+}
+
+pub fn factor(words: &[String]) -> Result {
+    let [kind, mode] = words else {
+        return Err(Problem::Usage("Use trine owner totp setup or disable.".into()));
+    };
+    if kind != "totp" || !matches!(mode.as_str(),"setup"|"disable") {
+        return Err(Problem::Usage("Use trine owner totp setup or disable.".into()));
+    }
+    let mut terminal = Terminal::open()?;
+    let client = Client::here()?;
+    let password = terminal.ask_hidden("Your Trine password: ")?;
+    let Reply::Token {token} = client.send(Request::SignIn{password:password.clone()})? else {
+        return Err(unexpected().into());
+    };
+    let mut owner = Owner {client:client.with(token), terminal};
+    let request = |mode:&str,code:String|Request::OwnerFactor{mode:mode.into(),password:password.clone(),code};
+    if mode == "setup" {
+        let Reply::Report {data} = owner.client.send(request("setup",String::new()))? else {
+            return Err(unexpected().into());
+        };
+        owner.terminal.say("Keep the next key private. Scan or use manual entry (SHA1, 6 digits, 30 seconds).\n");
+        for row in data["qr"].as_array().ok_or_else(unexpected)? {
+            owner.terminal.say(&format!("{}\n",row.as_str().ok_or_else(unexpected)?.replace('0',"██").replace('1',"  ")));
+        }
+        owner.terminal.say(&format!("{}\n",data["key"].as_str().ok_or_else(unexpected)?));
+    }
+    let code = owner.terminal.ask_hidden("Authenticator code (or recovery code to disable): ")?;
+    if mode == "disable" {
+        owner.client.send(request("disable",code))?;
+        owner.terminal.say("Authenticator disabled.\n");
+    } else {
+        let Reply::Report{data} = owner.client.send(request("enable",code))? else {
+            return Err(unexpected().into());
+        };
+        owner.terminal.say("Enabled. Save these single-use codes privately.\n");
+        for value in data["recovery"].as_array().ok_or_else(unexpected)? {
+            owner.terminal.say(&format!("{}\n",value.as_str().ok_or_else(unexpected)?));
+        }
+    }
+    Ok(ExitCode::SUCCESS)
 }
 
 pub fn setup_code() -> Result {

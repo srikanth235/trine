@@ -38,7 +38,7 @@ export async function ask<K extends Kind>(kind: K, request: Request): Promise<An
   }
 }
 async function once<K extends Kind>(kind: K, request: Request): Promise<Answer<K>> {
-  const token = "password" in request ? null : session.get();
+  const token = request.op === "sign_in" || request.op === "set_up" ? null : session.get();
   const lost = (message: string) => {
     on.answer(false);
     return new Unreachable(message);

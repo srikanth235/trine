@@ -140,6 +140,7 @@ output, give it this command.
             "Puts the skill in the folder where Claude Code, Grok Build, OpenCode or Pi reads skills, for the user who
 runs this. An older copy is replaced. Start the agent again afterwards.",
         ),
+        command(Part::Here,"owner","totp setup|disable","Configure private offline owner authentication.","Use a trusted terminal. Save the recovery codes separately."),
         command(Part::Here,"recover-owner","[drill]","Use the emergency recovery key privately on this server.","Run as root. A drill verifies the key without resetting access."),
         command(Part::Connect,"observe","[once|test|status|disable|acknowledge ID]","Watch a paired server from this computer.","A private 'trine observe test' arms this paired device and local receiver. Run independently of the server. Read guide operations first."),
         command(Part::Here,"enroll","NAME","Set a gateway user's password and authenticator on this server.","Run as root at a private terminal. Re-enrolling replaces that user's credentials. Never share the seed with an agent."),

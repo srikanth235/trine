@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { Action, Reply } from "../api";
+import { OwnerFactor } from "../OwnerFactor";
 import { glyphs } from "../art";
 import { Told, type ToldText } from "../secret";
 import { useAsk, useTrine } from "../state";
@@ -36,6 +37,7 @@ export function Agents() {
           <p>They look after your apps, and ask you before anything that reaches further or can’t be undone.</p>
         </div>
       </section>
+      <OwnerFactor />
       {made && <Told {...made} done={() => setMade(null)} />}
       {error && (
         <p>

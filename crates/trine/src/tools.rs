@@ -64,6 +64,9 @@ impl Tool {
             if field.get("description").is_some() {
                 clear.insert("description".into(), text(&field["description"]).into());
             }
+            if kind == "array" {
+                clear.insert("items".into(), json!({"type":"object"}));
+            }
             if let Some(default) = field.get("default") {
                 clear.insert("default".into(), default.clone());
             }
@@ -110,11 +113,13 @@ impl Tool {
             let value = match (kind, value.as_str()) {
                 ("integer", Some(text)) => text.trim().parse::<u64>().map_or(value, Into::into),
                 ("boolean", Some(text)) => text.parse::<bool>().map_or(value, Into::into),
+                ("array", Some(text)) => serde_json::from_str(text).unwrap_or(value),
                 _ => value,
             };
             let right = match kind {
                 "integer" => value.is_u64(),
                 "boolean" => value.is_boolean(),
+                "array" => value.is_array(),
                 _ => value.is_string(),
             };
             if !right {

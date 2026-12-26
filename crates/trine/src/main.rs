@@ -123,6 +123,7 @@ fn run(command: &'static Command, rest: &[String]) -> ExitCode {
                     Ok(ExitCode::SUCCESS)
                 }
                 "observe" => observer::run(&args.words),
+                "owner" => owner::factor(&args.words),
                 "recover-owner" => match args.words.as_slice() {
                     [] => emergency::recover(false),
                     [v] if v == "drill" => emergency::recover(true),

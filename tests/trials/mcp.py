@@ -115,7 +115,15 @@ class Journey(unittest.TestCase):
     def decide(self, change):
         self.assertEqual(change["state"], "waiting")
         self.assertFalse(change["preview"]["asks"])
-        return self.call("approve", prompt=True, id=change["id"], allows=change["allows"])
+        review = change["preview"]["review"]
+        if review["private"] or not change.get("allows"):
+            self.assertFalse(change.get("allows"))
+            self.home.api({"op": "approve", "id": change["id"], "digest": review["digest"],
+                           "confirm_text": review["confirm_text"]})
+            return self.call("wait", id=change["id"])
+        self.assertIn(review["risk_tier"], ("t1", "t2"))
+        return self.call("approve", prompt=True, id=change["id"], allows=change["allows"],
+                         digest=review["digest"], confirm_text=review["confirm_text"])
 
     def done(self, tool, why, **args):
         change = self.propose(tool, why, **args)
@@ -438,7 +446,7 @@ class Journey(unittest.TestCase):
         self.assertIn(app, self.call("monitoring", app=app)["live"]["apps"])
         self.assertEqual(self.call("monitoring", before=1)["history"], [])
         target = self.propose("recovery_target", "Keep an eye on backups.", app=app, hours=24)
-        self.assertFalse(target.get("allows"))
+        self.assertEqual(target["preview"]["review"]["risk_tier"], "t2")
         self.home.api({"op": "approve", "id": target["id"]})
         self.assertEqual(self.call("recovery", app=app)["target_hours"], 24)
         proof = self.call("protection", app=app)["apps"][0]["recovery_check"]
@@ -487,7 +495,7 @@ class Journey(unittest.TestCase):
         self.assertTrue(self.call("verify_app", app=app)["service_and_health_check_passed"])
         self.home.fault(app, "bad_update")
         update = self.propose("apply", "Update bookmarks.", file=repaired.replace("1.47.0", "1.47.1"))
-        self.assertEqual(update["state"], "rolled_back")
+        self.assertEqual(self.decide(update)["state"], "rolled_back")
         self.assertEqual(self.app(app)["file"], repaired)
         # The two failed visits during the outage couldn't add anything.
         self.assertIn("<dt>Entries</dt><dd>3</dd>", self.home.page(app))
@@ -499,7 +507,7 @@ class Journey(unittest.TestCase):
         self.install("actual")
         revision = self.app("actual")["app"]["revision"]
         args = dict(app="actual", why="Stop once.", request_id="once", expected_revision=revision)
-        first = self.call("stop", **args)
+        first = self.decide(self.call("stop", **args))
         self.assertEqual(first["state"], "done")
         self.assertEqual(first["id"], self.call("stop", **args)["id"])
         self.call("start", fails=True, **args)
@@ -521,8 +529,8 @@ class Journey(unittest.TestCase):
         self.assertIsNone(kit["apps"][app]["last_successful_drill"])
         self.call("preview", do="restore_drill", app=app, copy="other", fails=True)
         change = self.propose("restore_drill", "Test a copy.", app=app, copy=copy)
-        self.assertFalse(change.get("allows"))
-        self.home.api({"op": "approve", "id": change["id"]})
+        self.assertEqual(change["preview"]["review"]["risk_tier"], "t1")
+        self.decide(change)
         self.assertEqual(self.call("wait", id=change["id"])["state"], "done")
         self.assertEqual(self.app(app)["app"]["revision"], before)
         point = self.call("recovery", app=app)["newest_first"][0]
@@ -574,7 +582,8 @@ class Journey(unittest.TestCase):
         self.install("actual")
         self.assertIn("<dd>1</dd>", self.home.page("actual"))
         shown = self.done("show_secret", "Show my generated login.", app="actual", secret="admin")
-        self.assertTrue(shown["told"]["text"])
+        self.assertFalse(shown.get("told"))
+        self.assertEqual(shown["preview"]["review"]["risk_tier"], "t3")
         self.assertFalse(self.call("change", id=shown["id"]).get("told"))
         self.done("stop", "Pause budgeting.", app="actual")
         self.assertEqual(self.call("app", app="actual")["app"]["health"], "stopped")
@@ -630,6 +639,7 @@ class Journey(unittest.TestCase):
         self.home.visit("mealie", 2)
         self.home.fault("mealie", "bad_update")
         change = self.propose("apply", "Update recipes.", file=file.replace("v3.4.0", "v3.5.0"))
+        change = self.decide(change)
         self.assertEqual(change["state"], "rolled_back")
         self.assertIn("Ask the owner before trying another change", change["next"])
         self.assertEqual(self.app("mealie")["file"], file)

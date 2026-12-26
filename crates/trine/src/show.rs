@@ -478,6 +478,12 @@ pub fn preview(p: &Preview) -> String {
     out
 }
 fn approval(out: &mut String, p: &Preview) {
+    if let Some(review) = &p.review {
+        let _ = writeln!(out, "Review {:?} · {}", review.risk_tier, clean(&review.reasons.join(" ")));
+        if let Some(grant) = &review.delegated_by {
+            let _ = writeln!(out, "Authorized by {}", clean(grant));
+        }
+    }
     list(
         out,
         "The owner (\"you\" below) has to approve, because",
@@ -516,7 +522,7 @@ pub fn change(c: &Change) -> String {
         let _ = writeln!(out, "Change {id} undid it.");
     }
     if c.can_undo {
-        out.push_str("It can be undone.\n");
+        let _ = writeln!(out, "It can be undone. Preview first with trine undo {} --preview.", c.id);
     }
     out
 }

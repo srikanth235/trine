@@ -84,7 +84,7 @@ function Decide({ change: c, approved }: Deciding) {
         )}
         <Reason change={c} />
       </div>
-      <Decision change={c} approved={approved} />
+      <Decision key={c.preview.review?.digest} change={c} approved={approved} />
     </div>
   );
 }
@@ -115,7 +115,11 @@ function Decision({ change: c, approved }: Deciding) {
   const [values, setValues] = useState<Record<string, string>>({});
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
-  const ready = asks.every(([name]) => values[name]);
+  const review = c.preview.review;
+  const phrase = review?.confirm_text;
+  const [confirmation, type] = useState("");
+  const [code, enter] = useState("");
+  const ready = asks.every(([name]) => values[name]) && (!phrase || confirmation === phrase) && (!review?.requires_totp || !!code);
   return (
     <form
       className="decision"
@@ -126,7 +130,15 @@ function Decision({ change: c, approved }: Deciding) {
         setSending(true);
         setError("");
         try {
-          const now = await ask("change", { op: "approve", id: c.id, secrets: Object.fromEntries(asks.map(([name]) => [name, values[name]])) });
+          enter("");
+          const now = await ask("change", {
+            op: "approve",
+            id: c.id,
+            digest: review?.digest,
+            confirm_text: phrase ? confirmation : undefined,
+            owner_code: code || undefined,
+            secrets: Object.fromEntries(asks.map(([name]) => [name, values[name]])),
+          });
           approved(now);
           void refresh();
           if (now.state === "waiting") {
@@ -140,6 +152,17 @@ function Decision({ change: c, approved }: Deciding) {
       }}
     >
       <h2>Your decision</h2>
+      {review && <p>{review.risk_tier.toUpperCase()} · {review.reasons.join(" ")}</p>}
+      {phrase && (
+        <Field label={<>Type <code>{phrase}</code> to confirm</>}>
+          <Input autoComplete="off" required value={confirmation} onChange={(e) => type(e.target.value)} />
+        </Field>
+      )}
+      {review?.requires_totp && (
+        <Field label="Owner authenticator or single-use recovery code">
+          <Input type="password" autoComplete="one-time-code" required value={code} onChange={(e) => enter(e.target.value)} />
+        </Field>
+      )}
       {asks.length > 0 && (
         <p className="mute">
           {asks.length === 1 ? "It needs a value that only you have." : "It needs values that only you have."} Agents never see what you type here. Never enter

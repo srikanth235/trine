@@ -1,7 +1,8 @@
 //! `trine mcp`: all that an agent can ask and do as MCP tools, over standard input and output.
 //!
 //! Clients up to protocol 2025-11-25 open with `initialize`. Later ones send their version with
-//! each request instead. Both work here: nothing is remembered between requests.
+//! each request instead. Pending responses are scoped to this stdio connection.
+mod elicitation;
 use crate::{
     advice,
     client::{Client, Home, Result, unexpected},
@@ -106,15 +107,22 @@ pub fn serve(asks: bool) -> Result<ExitCode> {
                 send(error(Value::Null, -32600, says));
                 continue;
             }
+            if elicitation::receive(&message) {
+                continue;
+            }
             let Some(id) = message.get("id").filter(|id| !id.is_null()).cloned() else {
                 if message["method"] == "notifications/cancelled" {
                     let id = message["params"]["requestId"].to_string();
+                    elicitation::cancel(&id);
                     if let Some(wanted) = calls.lock().unwrap().get_mut(&id) {
                         *wanted = false;
                     }
                 }
                 continue;
             };
+            if message["method"] == "initialize" {
+                elicitation::initialize(&message["params"]);
+            }
             let key = id.to_string();
             let mut active = calls.lock().unwrap();
             if active.contains_key(&key) {
@@ -157,6 +165,7 @@ pub fn serve(asks: bool) -> Result<ExitCode> {
                 break;
             }
         }
+        elicitation::close();
     });
     Ok(ExitCode::SUCCESS)
 }
@@ -251,7 +260,26 @@ fn answer(id: Value, message: &Value) -> Value {
                 Some(Value::Object(args)) => args.clone(),
                 _ => return error(id, -32602, "Tool arguments must be an object."),
             };
-            let (data, text, failed) = match call(tool, given) {
+            let called = if version.is_some() && (params.get("inputResponses").is_some() || params.get("requestState").is_some()) {
+                elicitation::resume(params)
+            } else {
+                let proposed = call(tool, given);
+                if tool.is_action && let Ok((data,_)) = &proposed && data["state"] == "waiting"
+                    && let Some(prompt) = elicitation::prompt(params, data,version.is_some()) {
+                    if version.is_some() {
+                        if let Some(mut input) = elicitation::begin(params, prompt) {
+                            input["_meta"] = json!({"io.modelcontextprotocol/serverInfo": me()});
+                            return json!({"jsonrpc":"2.0", "id":id,"result":input});
+                        }
+                        proposed
+                    } else {
+                        elicitation::ask(&id, prompt)
+                    }
+                } else {
+                    proposed
+                }
+            };
+            let (data, text, failed) = match called {
                 Ok((data, text)) => (data, text, false),
                 Err(failure) => {
                     let text = failure.message.clone();
@@ -380,7 +408,7 @@ fn tools() -> impl Iterator<Item = &'static Tool> {
     let (asks, away) = (ASKS.load(Relaxed), AWAY.load(Relaxed));
     let all = TOOLS.iter().chain(MORE.iter());
     all.filter(move |tool| match tool.name.as_str() {
-        "approve" => asks,
+        "approve" => asks && !elicitation::native(),
         "join" => away,
         _ => true,
     })
@@ -592,7 +620,7 @@ fn follow(client: &Client, change: Change) -> Result<(Value, String)> {
     Ok((data, text))
 }
 fn with_next(client: &Client, change: Change) -> (Value, String) {
-    let asks = ASKS.load(Relaxed);
+    let asks = ASKS.load(Relaxed) && !elicitation::native();
     let mut next = next(client, &change, Way::Tools { asks });
     // Pairing the agent doesn't give the owner's browser a route to localhost.
     if AWAY.load(Relaxed)
