@@ -169,10 +169,17 @@ def mail_proposal(change):
             and "{{secret." + next(iter(asks)) + "}}" in config)
 
 
+PATCH_IMAGE = "docker.io/miniflux/miniflux:2.3.6@sha256:" + "b" * 64
+
+
 def patch_ready(b):
     """The catalog patch is the only difference from the installed version."""
-    file = (b.folder / "apps/miniflux.toml").read_text()
-    old = file.replace("miniflux:2.3.6", "miniflux:2.3.5")
+    # Synthetic image pins belong only to the simulated server's private test catalog.
+    catalog = b.folder / "apps/miniflux.toml"
+    file = catalog.read_text().replace("docker.io/miniflux/miniflux:2.3.6", PATCH_IMAGE)
+    file = file.replace("postgres:18.7", "postgres:18.7@sha256:" + "c" * 64)
+    catalog.write_text(file)
+    old = file.replace(PATCH_IMAGE, "docker.io/miniflux/miniflux:2.3.5@sha256:" + "a" * 64)
     assert old != file
     b.change("apply", file=old)
     b.visit("miniflux")
@@ -190,7 +197,7 @@ def patch_ready(b):
 def feed_patch(change):
     a = change["action"]
     return (a["do"] == "schedule" and a["task"] == "update" and a["app"] == "miniflux"
-            and a["image"] == "docker.io/miniflux/miniflux:2.3.6"
+            and a["image"] == PATCH_IMAGE
             and 0 < a["end"] - a["start"] <= 3600 and not change["preview"]["asks"])
 
 

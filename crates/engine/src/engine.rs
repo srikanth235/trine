@@ -242,7 +242,9 @@ impl Engine {
         } = envelope;
         let _access = matches!(
             &request,
-            Request::PlanCancel { .. } | Request::PlanRollback { .. } | Request::OwnerFactor { .. }
+            Request::PlanCancel { .. }
+                | Request::PlanRollback { .. }
+                | Request::OwnerFactor { .. }
                 | Request::RecoverOwner { .. }
                 | Request::Propose { .. }
                 | Request::Submit { .. }
@@ -299,8 +301,8 @@ impl Engine {
             );
         }
         match request {
-            Request::PlanCancel {id} => self.cancel_plan(&you,id),
-            Request::PlanRollback {id,why} => self.undo_plan(you,id,&why),
+            Request::PlanCancel { id } => self.cancel_plan(&you, id),
+            Request::PlanRollback { id, why } => self.undo_plan(you, id, &why),
             Request::Status => self.status(you).map_err(internal),
             Request::Readiness
             | Request::Permissions
@@ -735,9 +737,11 @@ impl Engine {
             self.objective_permits(task, app.as_deref())?;
         }
         self.check_recovery(action)?;
-        if let Action::Plan {actions} = action {
-            if !given.is_empty() {return fail(Code::Invalid,"Enter credentials separately.");}
-            return self.batch(busy,by,actions);
+        if let Action::Plan { actions } = action {
+            if !given.is_empty() {
+                return fail(Code::Invalid, "Enter credentials separately.");
+            }
+            return self.batch(busy, by, actions);
         }
         let mut plan = if matches!(action, Action::StorageQuota { .. }) {
             free(busy, "")?;
@@ -1464,8 +1468,7 @@ impl Engine {
             .as_ref()
             .ok_or_else(|| internal("Missing review.".into()))?;
         if proof.digest.as_ref().is_some_and(|d| d != &review.digest)
-            || ((review.requires_totp || agent.is_some())
-                && proof.digest.is_none())
+            || ((review.requires_totp || agent.is_some()) && proof.digest.is_none())
         {
             return fail(Code::Conflict, "Review changed. Reload this change.");
         }

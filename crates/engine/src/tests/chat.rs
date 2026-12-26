@@ -12,7 +12,7 @@ fn waiting(home: &Home, action: Action) -> Change {
 }
 fn in_chat(home: &Home, id: u64, allows: &str) -> Reply {
     home.agent(Request::Approve {
-        digest: home.change(id).preview.review.map(|r|r.digest),
+        digest: home.change(id).preview.review.map(|r| r.digest),
         confirm_text: None,
         owner_code: None,
         id,
@@ -27,48 +27,62 @@ fn set_up() -> Home {
 }
 
 fn remove() -> Action {
-    Action::Remove { app: "notes".into() }
+    Action::Remove {
+        app: "notes".into(),
+    }
 }
 
-fn confirm(home:&Home, c:&Change, phrase:&str)->Reply{
-    home.agent(Request::Approve{
-        id:c.id,
-        allows:c.allows.clone(),
-        digest:c.preview.review.as_ref().map(|r|r.digest.clone()),
-        confirm_text:Some(phrase.into()),
-        secrets:Default::default(),
-        owner_code:None
+fn confirm(home: &Home, c: &Change, phrase: &str) -> Reply {
+    home.agent(Request::Approve {
+        id: c.id,
+        allows: c.allows.clone(),
+        digest: c.preview.review.as_ref().map(|r| r.digest.clone()),
+        confirm_text: Some(phrase.into()),
+        secrets: Default::default(),
+        owner_code: None,
     })
 }
 
 #[test]
 fn a_destructive_change_needs_the_exact_review_and_phrase() {
-    let home=set_up();
-    let c=waiting(&home,remove());
-    let words=c.allows.as_deref().unwrap();
+    let home = set_up();
+    let c = waiting(&home, remove());
+    let words = c.allows.as_deref().unwrap();
     assert!(words.starts_with("Trine change 2:"));
     assert!(!words.contains("A test."));
-    assert_eq!(error(in_chat(&home,c.id,words)).0,Code::Invalid);
-    assert_eq!(error(confirm(&home,&c,"remove Notes")).0,Code::Invalid);
-    let mut edited=c.clone();
-    edited.allows=Some("A small fix.".into());
-    assert_eq!(error(confirm(&home,&edited,"remove notes")).0,Code::Invalid);
-    edited=c.clone();
-    edited.preview.review.as_mut().unwrap().digest="stale".into();
-    assert_eq!(error(confirm(&home,&edited,"remove notes")).0,Code::Conflict);
-    assert_eq!(home.follow(confirm(&home,&c,"remove notes")).state,State::Done);
-    assert_eq!(error(confirm(&home,&c,"remove notes")).0,Code::Invalid);
+    assert_eq!(error(in_chat(&home, c.id, words)).0, Code::Invalid);
+    assert_eq!(error(confirm(&home, &c, "remove Notes")).0, Code::Invalid);
+    let mut edited = c.clone();
+    edited.allows = Some("A small fix.".into());
+    assert_eq!(
+        error(confirm(&home, &edited, "remove notes")).0,
+        Code::Invalid
+    );
+    edited = c.clone();
+    edited.preview.review.as_mut().unwrap().digest = "stale".into();
+    assert_eq!(
+        error(confirm(&home, &edited, "remove notes")).0,
+        Code::Conflict
+    );
+    assert_eq!(
+        home.follow(confirm(&home, &c, "remove notes")).state,
+        State::Done
+    );
+    assert_eq!(error(confirm(&home, &c, "remove notes")).0, Code::Invalid);
 }
 
 #[test]
 fn changed_revision_requires_another_decision() {
-    let home=set_up();
-    let c=waiting(&home,remove());
+    let home = set_up();
+    let c = waiting(&home, remove());
     home.owner_does(apply(&swap(NOTES, ":1.0", ":2.0")));
-    let still=home.follow(confirm(&home,&c,"remove notes"));
-    assert_eq!(still.state,State::Waiting);
-    assert_ne!(c.preview.review,still.preview.review);
-    assert_eq!(home.follow(confirm(&home,&still,"remove notes")).state,State::Done);
+    let still = home.follow(confirm(&home, &c, "remove notes"));
+    assert_eq!(still.state, State::Waiting);
+    assert_ne!(c.preview.review, still.preview.review);
+    assert_eq!(
+        home.follow(confirm(&home, &still, "remove notes")).state,
+        State::Done
+    );
 }
 
 #[test]
@@ -101,18 +115,21 @@ fn erasing_says_that_it_is_for_good() {
     let backup = false;
     let erase = waiting(&home, Action::Erase { app, backup });
     assert!(erase.allows.is_none());
-    assert_eq!(error(in_chat(&home,erase.id,"erase notes")).0,Code::OwnerOnly);
-    assert_eq!(home.approve(erase.id,&[]).state,State::Done);
+    assert_eq!(
+        error(in_chat(&home, erase.id, "erase notes")).0,
+        Code::OwnerOnly
+    );
+    assert_eq!(home.approve(erase.id, &[]).state, State::Done);
 }
 
 #[test]
 fn no_client_can_confirm_wider_network_access_or_read_credentials() {
-    let home=set_up();
-    for action in [online("example.com"),show("notes","session")] {
-        let c=waiting(&home,action);
-        assert_eq!(c.allows,None);
-        assert_eq!(error(in_chat(&home,c.id,"approve")).0,Code::OwnerOnly);
-        assert_eq!(home.change(c.id).state,State::Waiting);
+    let home = set_up();
+    for action in [online("example.com"), show("notes", "session")] {
+        let c = waiting(&home, action);
+        assert_eq!(c.allows, None);
+        assert_eq!(error(in_chat(&home, c.id, "approve")).0, Code::OwnerOnly);
+        assert_eq!(home.change(c.id).state, State::Waiting);
     }
 }
 

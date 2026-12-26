@@ -70,6 +70,27 @@ impl Server {
         assert_eq!(code, exit, "{args:?}\n{out}{err}");
         out
     }
+    fn approve(&self, id: &str) {
+        let change = self.json(&["change", id, "--json"]);
+        let mut command = trine(&self.paths.engine(), &self.access.agent_token);
+        command.args(["approve", id]);
+        let mut answers = vec![("password: ", self.access.password.as_str()), ("[y/N] ", "y")];
+        if let Some(text) = change["preview"]["review"]["confirm_text"].as_str() {
+            answers.push(("to confirm: ", text));
+        }
+        let (exit, screen) = in_terminal(command, &answers);
+        assert!(matches!(exit, 0 | 4), "{screen}");
+    }
+    fn reviewed(&self, exit: i32, args: &[&str]) -> String {
+        let (code, out, err) = self.run(args);
+        if code != 3 {
+            assert_eq!(code, exit, "{args:?}\n{out}{err}");
+            return out;
+        }
+        let id = self.json(&["changes", "--json"])["changes"][0]["id"].to_string();
+        self.approve(&id);
+        self.wants(exit, &["wait", &id])
+    }
     fn json(&self, args: &[&str]) -> Value {
         serde_json::from_str(&self.run(args).1).unwrap()
     }
@@ -90,7 +111,7 @@ impl Server {
     }
     fn install(&self) {
         let file = self.folder.write("new.toml", NOTES);
-        let out = self.wants(0, &["apply", &file, "--why", "The owner wants notes"]);
+        let out = self.reviewed(0, &["apply", &file, "--why", "The owner wants notes"]);
         assert!(out.contains("notes is healthy at http://notes.localhost:7474."));
         assert!(out.contains("Tell the owner: Sign in as admin."), "{out}");
     }
@@ -109,10 +130,10 @@ fn from_the_catalog_to_a_working_app_and_away_again() {
     let db = a.wants(0, &["logs", "notes", "--service", "db"]);
     assert!(db.contains("db: ") && !db.contains("app: "), "{db}");
 
-    a.wants(0, &["remove", "notes", "--why", "No longer used"]);
-    a.wants(0, &["undo", "2", "--why", "Used after all"]);
+    a.reviewed(0, &["remove", "notes", "--why", "No longer used"]);
+    a.reviewed(0, &["undo", "2", "--why", "Used after all"]);
     assert!(a.wants(0, &["status"]).contains("notes  healthy"));
-    a.wants(0, &["remove", "notes", "--why", "No longer used"]);
+    a.reviewed(0, &["remove", "notes", "--why", "No longer used"]);
     let out = a.wants(3, &["erase", "notes", "--why", "Asked for the space"]);
     assert!(out.contains("can't be undone") && out.contains("trine wait 5"));
 }
@@ -123,8 +144,8 @@ fn a_broken_update_goes_back_by_itself() {
     a.break_it("bad_update");
     let file = a.edited("notes:1.2", "notes:1.3");
     let preview = a.wants(0, &["apply", &file, "--preview"]);
-    assert!(preview.contains("from version 1.2 to 1.3") && preview.contains("needs no approval"));
-    let out = a.wants(4, &["apply", &file, "--why", "Update to 1.3"]);
+    assert!(preview.contains("from version 1.2 to 1.3") && preview.contains("Review T3"));
+    let out = a.reviewed(4, &["apply", &file, "--why", "Update to 1.3"]);
     assert!(
         out.contains("as it was before the change: healthy") && out.contains("trine logs notes")
     );
@@ -143,7 +164,7 @@ fn out_of_memory_is_seen_and_more_memory_fixes_it() {
     assert!(a.wants(0, &["status"]).contains("Problems"));
     assert!(a.wants(0, &["logs", "notes"]).contains("Out of memory"));
     let file = a.edited("256M", "512M");
-    a.wants(0, &["apply", &file, "--why", "It runs out of memory"]);
+    a.reviewed(0, &["apply", &file, "--why", "It runs out of memory"]);
     let status = a.wants(0, &["status"]);
     assert!(
         status.contains("healthy") && !status.contains("Problems"),
@@ -155,16 +176,16 @@ fn damaged_data_comes_back_from_a_copy_and_a_change_can_be_undone() {
     let a = Server::start();
     a.install();
     let file = a.edited("notes:1.2", "notes:1.3");
-    a.wants(0, &["apply", &file, "--why", "Update to 1.3"]);
-    a.wants(0, &["undo", "2", "--why", "The owner liked 1.2 better"]);
+    a.reviewed(0, &["apply", &file, "--why", "Update to 1.3"]);
+    a.reviewed(0, &["undo", "2", "--why", "The owner liked 1.2 better"]);
     assert!(a.wants(0, &["status"]).contains("healthy  1.2"));
 
     a.break_it("damaged_data");
-    a.wants(4, &["restart", "notes", "--why", "It hangs"]);
+    a.reviewed(4, &["restart", "notes", "--why", "It hangs"]);
     assert!(a.wants(0, &["logs", "notes"]).contains("checksum mismatch"));
     let copy = a.json(&["app", "notes", "--json"])["copies"][0]["id"].clone();
     let copy = copy.as_str().unwrap();
-    a.wants(
+    a.reviewed(
         0,
         &["restore", "notes", copy, "--why", "Its data is damaged"],
     );
@@ -228,12 +249,15 @@ fn the_same_over_mcp() {
     let (_, file, entry) = mcp.call("catalog", json!({"name": "notes"}));
     assert_eq!(entry["file"], NOTES);
     let (_, text, _) = mcp.call("preview", json!({"file": file}));
-    assert!(text.contains("needs no approval"), "{text}");
+    assert!(text.contains("Review T3"), "{text}");
     let (error, text, data) = mcp.call("apply", json!({"file": file, "why": "Wanted"}));
+    assert!(!error && data["state"] == "waiting", "{text}");
+    a.approve("1");
+    let (error, text, data) = mcp.call("wait", json!({"id": 1}));
     assert!(!error && data["state"] == "done", "{text}");
     assert!(text.contains("Tell the owner: Sign in as admin."), "{text}");
     assert!(
-        text.contains("/apps/notes") && text.contains("show_secret"),
+        text.contains("/apps/notes") && text.contains("Secrets are available"),
         "{text}"
     );
     assert!(data.get("told").is_none_or(Value::is_null));
@@ -244,6 +268,9 @@ fn the_same_over_mcp() {
     let (_, _, data) = mcp.call("app", json!({"app": "notes"}));
     assert!(data["file"] == file && data.get("manifest").is_none());
     let (_, text, _) = mcp.call("remove", json!({"app": "notes", "why": "Asked"}));
+    assert!(text.contains("wait"), "{text}");
+    a.approve("2");
+    let (_, text, _) = mcp.call("wait", json!({"id": 2}));
     assert!(text.contains("is done"), "{text}");
     let (error, text, data) = mcp.call("preview", json!({"do":"undo", "id":"2"}));
     assert!(!error && data["reply"] == "preview", "{text}");

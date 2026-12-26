@@ -286,7 +286,10 @@ impl Engine {
         {
             delegated = Some(format!("{mode} grant for {name} until {until}"));
         }
-        if tier == T3 && matches!(plan.action, Action::Apply { .. }) && let Target::App(app) = &mut plan.target {
+        if tier == T3
+            && matches!(plan.action, Action::Apply { .. })
+            && let Target::App(app) = &mut plan.target
+        {
             app.unseen = false;
         }
         let private = tier == T3 || self.config.approve == Approve::Dashboard;

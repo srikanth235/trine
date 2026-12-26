@@ -323,7 +323,9 @@ fn a_pending_decision_delays_start_at_most_twice() {
 }
 
 fn release(version: &str) -> String {
-    NOTES.replace("notes:1.0", &format!("notes:{version}"))
+    let digest = version.as_bytes().last().unwrap();
+    let hash = format!("{digest:02x}").repeat(32);
+    NOTES.replace("notes:1.0", &format!("notes:{version}@sha256:{hash}"))
 }
 fn catalog(h: &Home, body: String) {
     fs::write(h.engine.paths.apps.join("notes.toml"), body).unwrap();

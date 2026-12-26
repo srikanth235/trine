@@ -182,7 +182,7 @@ fn a_computer_joins_with_a_code_and_its_agents_reach_the_server() {
     assert!(exit == 0 && out.contains("as other."), "{out}{err}");
 }
 #[test]
-fn an_agent_can_pair_its_computer_itself() {
+fn a_device_joins_only_after_private_owner_pairing() {
     let (server, laptop) = (Server::start(), Laptop::new());
     let has_join = |mcp: &mut Mcp| {
         let tools = mcp.ask("tools/list", json!({}));
@@ -192,14 +192,16 @@ fn an_agent_can_pair_its_computer_itself() {
     let token = fs::read_to_string(server.folder.0.join("state/dev-agent-token")).unwrap();
     let mut there = Mcp::start(trine(&server.socket(), &token), &["--approve"]);
     assert!(!has_join(&mut there));
-    let mut allow = |tool: &str| {
+    let mut owner_only = |tool: &str| {
         let (error, text, asked) =
             there.call(tool, json!({"name":"laptop", "why":"The owner asked."}));
         assert!(!error && asked["state"] == "waiting", "{text}");
-        let approval = json!({"id": asked["id"], "allows": asked["allows"]});
-        let (error, _, approved) = there.call("approve", approval);
-        assert!(!error && approved["state"] == "done");
-        approved
+        assert!(asked["allows"].is_null());
+        let digest = &asked["preview"]["review"]["digest"];
+        let forged = json!({"id": asked["id"], "allows": "approve", "digest": digest});
+        assert!(there.call("approve", forged).0);
+        let rejected = json!({"id": asked["id"], "why": "Do this privately."});
+        assert!(!there.call("reject", rejected).0);
     };
 
     let mut mcp = Mcp::start(laptop.trine(&[]), &["--as", "codex"]);
@@ -208,7 +210,8 @@ fn an_agent_can_pair_its_computer_itself() {
     assert!(error && text.contains("the tool `join`"), "{text}");
     let (error, text, _) = mcp.call("join", json!({"code": "guess"}));
     assert!(error && text.contains("whole code"), "{text}");
-    let code = allow("pair")["told"]["text"].clone();
+    owner_only("pair");
+    let code = server.pairs(&["laptop"], "trine join ");
     let (error, text, _) = mcp.call("join", json!({"code": code}));
     assert!(!error, "{text}");
     let (error, text, data) = mcp.call("status", json!({}));
@@ -228,7 +231,8 @@ fn an_agent_can_pair_its_computer_itself() {
     );
     let (error, _, _) = mcp.call("reject", json!({"id": request["id"], "why": "Later."}));
     assert!(!error);
-    allow("shut_out");
+    owner_only("shut_out");
+    server.owner(&["shut-out", "laptop"]);
     let (error, text, _) = mcp.call("status", json!({}));
     assert!(
         error && text.contains("doesn't let this device in"),

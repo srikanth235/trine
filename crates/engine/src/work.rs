@@ -103,10 +103,17 @@ impl Engine {
     pub(crate) fn carry_out(self: Arc<Self>, held: Held, id: u64, plan: Plan) {
         let app = plan.app.clone();
         if let Target::Batch(previews, versions) = &plan.target {
-            let result = guarded(|| self.run_batch(id, previews, versions.clone()).map_err(|e|e.message));
+            let result = guarded(|| {
+                self.run_batch(id, previews, versions.clone())
+                    .map_err(|e| e.message)
+            });
             match result {
-                Err(message) => self.end(id,State::Failed,&format!("Stopped the plan. Earlier successful changes remain. {message}")),
-                Ok(()) => self.end(id,State::Done,"Completed all plan steps."),
+                Err(message) => self.end(
+                    id,
+                    State::Failed,
+                    &format!("Stopped the plan. Earlier successful changes remain. {message}"),
+                ),
+                Ok(()) => self.end(id, State::Done, "Completed all plan steps."),
             }
             return;
         }

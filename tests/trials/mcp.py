@@ -550,7 +550,7 @@ class Journey(unittest.TestCase):
         jobs.patch_ready(self.home)
         app = "miniflux"
         before = self.app(app)["file"]
-        image = "docker.io/miniflux/miniflux:2.3.6"
+        image = jobs.PATCH_IMAGE
         plan = self.call("update_plan", app=app)
         self.assertEqual(plan["migration_warnings"], [])
         self.assertEqual(plan["image_differences"][0]["candidate"], image)
@@ -570,7 +570,7 @@ class Journey(unittest.TestCase):
             time.sleep(0.3)
         self.assertTrue(window["change"], window)
         self.assertEqual(self.call("wait", id=window["change"])["state"], "done")
-        self.assertEqual(self.app(app)["file"], before.replace("miniflux:2.3.5", "miniflux:2.3.6"))
+        self.assertEqual(self.app(app)["file"], before.replace("docker.io/miniflux/miniflux:2.3.5@sha256:" + "a" * 64, image))
         self.assertEqual(self.call("maintenance")["windows"][0]["state"], "done")
 
     def test_catalog_login_and_removal(self):
