@@ -243,7 +243,10 @@ Each night, between 01:00 and 05:00, each app in turn is stopped, its disk is co
 it is started again. The copy goes to the backup with the app's record: its file, image digests and
 secrets. A box that was off catches up. An app that can't be copied is left out and said so, and
 its older backups are kept. So are those of an app that wasn't healthy, whose data may be damaged.
-Otherwise 7 daily, 4 weekly and 6 monthly ones are kept. Once a week a part is read back.
+Otherwise 7 daily, 4 weekly and 6 monthly ones are kept. Trine checks the first backup
+and reads back part of the repository each week. When due, this check runs before
+adding to existing history or pruning it. Failure preserves the snapshots, reports
+the problem and leaves the last successful backup time unchanged.
 
 Before stopping an app, the engine checks the local backup disk and staging space.
 Smaller backups go first, with previously skipped apps retried after the others. If

@@ -352,12 +352,40 @@ impl Engine {
         }
     }
 
+    fn check_if_due(&self, id: u64, to: &Repository, ledger: &mut Ledger) -> Result {
+        if now() - ledger.checked < CHECK_EVERY && ledger.damaged.is_none() {
+            return Ok(());
+        }
+        self.note(id, "Reading a part of the backup back to check it.");
+        ledger.checked = now();
+        if let Err(why) = self.host.check_backup(to) {
+            let since = ledger
+                .damaged
+                .as_ref()
+                .map_or_else(now, |(_, since)| *since);
+            let why = self.cut(&why);
+            ledger.damaged = Some((why.clone(), since));
+            self.save_ledger(ledger)?;
+            return Err(format!(
+                "The backup check failed. Keeping all snapshots. {why}"
+            ));
+        }
+        ledger.damaged = None;
+        self.save_ledger(ledger)
+    }
+
     fn back_up_all(self: &Arc<Self>, id: u64) -> Result<String> {
         let to = self.repository()?.ok_or("Backups aren't set up.")?;
         self.note(id, &format!("Opening {}.", shown(&to.to)));
         self.host.open_backup(&to)?;
         let apps = self.store.apps()?;
         let mut ledger = self.ledger()?;
+        // Check existing history before writing or pruning. Otherwise restic
+        // can forget the very snapshot whose missing pack we need to report.
+        let first = ledger.last_good.is_none() && ledger.damaged.is_none();
+        if !first {
+            self.check_if_due(id, &to, &mut ledger)?;
+        }
         let mut listed = ledger.owed.clone();
         listed.extend(apps.iter().map(|(name, app)| (name.clone(), app.born)));
         // An empty box would hide the apps of an earlier one from `restore-box`.
@@ -405,6 +433,9 @@ impl Engine {
             return Err(format!("No app could be backed up. {why}"));
         }
 
+        if first {
+            self.check_if_due(id, &to, &mut ledger)?;
+        }
         if self.locked_backups()? {
             self.note(id, "Backup lock active. Keeping all repository snapshots.");
         } else {
@@ -414,20 +445,6 @@ impl Engine {
             }
         }
         self.list_backups(&to)?;
-        if now() - ledger.checked >= CHECK_EVERY || ledger.damaged.is_some() {
-            self.note(id, "Reading a part of the backup back to check it.");
-            ledger.checked = now();
-            match self.host.check_backup(&to) {
-                Ok(()) => ledger.damaged = None,
-                Err(why) => {
-                    let why = self.cut(&why);
-                    self.note(id, &format!("The check failed: {why}"));
-                    let since = ledger.damaged.map_or_else(now, |(_, since)| since);
-                    ledger.damaged = Some((why, since));
-                }
-            }
-            self.save_ledger(&ledger)?;
-        }
 
         let left_out: Vec<_> = ledger.skipped.keys().cloned().collect();
         Ok(match (apps.len() - left_out.len(), left_out.is_empty()) {

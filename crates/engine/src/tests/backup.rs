@@ -354,7 +354,18 @@ fn a_changed_password_stops_the_backup_and_a_damaged_one_is_said() {
         .set("backup_password", Some(&password))
         .unwrap();
 
-    // Lose a part of the repository.
+    // Lose a part of the repository. Keep the original snapshot metadata
+    // intact so the owner can investigate and recover what remains.
+    let snapshots = || {
+        let mut names = fs::read_dir(home.dir.join("backup/snapshots"))
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect::<Vec<_>>();
+        names.sort();
+        names
+    };
+    let before = snapshots();
+    assert!(!before.is_empty());
     let data = home.dir.join("backup/data");
     let pack = fs::read_dir(&data)
         .unwrap()
@@ -366,7 +377,10 @@ fn a_changed_password_stops_the_backup_and_a_damaged_one_is_said() {
     let mut ledger = home.engine.ledger().unwrap();
     ledger.checked = 0;
     home.engine.save_ledger(&ledger).unwrap();
-    home.back_up();
+    let run = home.back_up();
+    assert_eq!(run.state, State::Failed, "{run:#?}");
+    assert_eq!(home.engine.ledger().unwrap().last_good, ledger.last_good);
+    assert_eq!(snapshots(), before);
     let problems = home.problems();
     assert!(
         problems
