@@ -39,10 +39,24 @@ new_box() {
 }
 images() { cp images/* /var/lib/trine/image-store/images/; }
 
+# Only the fixture owner can sign in. Never pass its session to the agent process.
+review_fixture() {
+    local id=$1 proof secrets=${fixture_secrets:-}
+    if [ -z "$secrets" ]; then secrets='{}'; fi
+    shift
+    sign_in
+    proof=$(trine change "$id" --json | python3 /share/decision.py "$secrets" "$@") || return 1
+    ask "$proof" >/dev/null
+}
+
 # Follows the newest change to its end. Gives the exit code of `trine wait`.
 follow() {
     local code=0
     "$@" || code=$?
+    if [ "$code" = 3 ]; then
+        review_fixture "$(newest)" "${@:2}" || return 1
+        code=5
+    fi
     while [ "$code" = 5 ]; do
         code=0
         trine wait "$(newest)" >/dev/null || code=$?
@@ -55,14 +69,9 @@ steps() { trine change "$1" --json | json '"\n".join(s["text"] for s in j["steps
 # Applies a file, approving as the owner when it has to be. Secrets are JSON.
 install_app() {
     images
-    local code=0 id
+    local code=0 fixture_secrets=${2:-}
     follow trine apply "$1" --why "For the test" >apply.out || code=$?
-    if [ "$code" = 3 ]; then
-        id=$(newest)
-        sign_in
-        ask "{\"op\":\"approve\",\"id\":$id,\"secrets\":${2:-{\}}}" >/dev/null
-        follow trine wait "$id" >apply.out || { cat apply.out; return 1; }
-    elif [ "$code" != 0 ]; then
+    if [ "$code" != 0 ]; then
         cat apply.out
         return "$code"
     fi

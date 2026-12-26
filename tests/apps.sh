@@ -18,7 +18,7 @@ prepare() {
     shift
     if [ ! -f "$dir/pulled/refs.json" ]; then "$apps" pull "$dir/pulled" "$@"; fi
     cp build/vmlinux build/initramfs "$target/release/trine-runner" packaging/prepare-app "$apps" \
-        "$target/release/trine" tests/engine.py "$dir/"
+        "$target/release/trine" tests/engine.py tests/machine/decision.py "$dir/"
     cp -R packaging/systemd/. "$dir/"
     cp packaging/sysusers.d/trine.conf "$dir/users.conf"
     cp packaging/tmpfiles.d/trine.conf "$dir/folders.conf"

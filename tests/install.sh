@@ -37,7 +37,7 @@ fi
 if [ ! -f "$dir/pulled/refs.json" ]; then
     "${example[@]}" apps pull "$dir/pulled" "$image"
 fi
-# One of the apps in the catalog, as the package has it. This one needs no approval.
+# One of the apps in the catalog, as the package has it. The test owner reviews the digest.
 "${example[@]}" check pull "build/check/store${PI:+-pi}" "$dir/shipped" apps/vaultwarden.toml
 # What a paired device and the box find each other by.
 relay=(--release -p trine-door --example relay) built=release
@@ -47,7 +47,7 @@ fi
 cargo build -q "${relay[@]}"
 cp "${CARGO_TARGET_DIR:-target}/$built/examples/relay" "$dir/"
 packages=${PACKAGES:-build/packages}
-cp install.sh "$packages/trine-$arch.deb" "$packages/trine-$machine.rpm" "$dir/"
+cp install.sh tests/machine/decision.py "$packages/trine-$arch.deb" "$packages/trine-$machine.rpm" "$dir/"
 cp "${INSTALL_FIRST:-/dev/null}" "$dir/first"
 older=${UPGRADE_FROM:-$packages}
 cp "$older/trine-$arch.deb" "$dir/older.deb"
@@ -113,6 +113,13 @@ healthy() {
 follow() {
     local code=0
     "$@" || code=$?
+    if [ "$code" = 3 ]; then
+        local id proof
+        id=$(trine changes --limit 1 --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["changes"][0]["id"])')
+        proof=$(trine change "$id" --json | python3 /share/decision.py '{}' "${@:2}") || return 1
+        ask "$proof" >/dev/null || return 1
+        code=5
+    fi
     while [ "$code" = 5 ]; do
         code=0
         trine wait "$(trine changes --limit 1 --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["changes"][0]["id"])')" || code=$?

@@ -1,6 +1,8 @@
 """The whole of Trine on a real box, used the way an agent uses it. `tests/apps.sh engine` runs this."""
 import json, os, socket, subprocess, sys, time
 
+from decision import decision
+
 NAME = "notes"
 FILE = """
 name = "notes"
@@ -50,6 +52,19 @@ def ask(token="", **request):
 def trine(*args):
     run = subprocess.run(["trine", *args], capture_output=True, text=True, user=NOBODY)
     print("  $ trine", *args, "\n   ", (run.stdout + run.stderr).strip().replace("\n", "\n    "), flush=True)
+    # A separate authenticated owner verifies the expected fixture action. The
+    # process running as the agent never gets the password or approval token.
+    if run.returncode == 3 or ("--no-wait" in args and run.returncode == 0):
+        change_id = ask(op="changes", limit=1)["changes"][0]["id"]
+        change = ask(op="change", id=change_id)
+        if change["state"] == "waiting":
+            result = ask(owner, **decision(change, args, {}))
+            if result.get("state") not in ("running", "done", "rolled_back", "failed"):
+                raise RuntimeError("The fixture owner could not confirm the expected change")
+        if "--no-wait" not in args:
+            if args[0] == "wait":
+                raise RuntimeError("The reviewed change still needs a decision")
+            return trine("wait", str(change_id))
     return run.returncode
 
 

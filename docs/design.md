@@ -133,13 +133,21 @@ link. The engine authenticates the requester, checks the review again and refuse
 A client can simulate a click or type the phrase itself. Set `approve = "dashboard"` in
 `/etc/trine/config.toml` to require private decisions for all waiting changes.
 
-Private requests can open an owner page through URL elicitation. Accepting the URL only opens
-the page. Neither a form nor the agent socket can approve T3 or supply a credential. Only the
-authenticated owner receives a requested secret. Under **Agents → Owner authenticator** or with
+The [MCP elicitation specification](https://modelcontextprotocol.io/specification/2025-11-25/client/elicitation)
+prohibits requesting sensitive credentials in forms. Private requests can open an owner page through URL
+elicitation. Accepting the URL only opens the page. A form or agent socket cannot approve T3 or supply
+an owner credential. Only the authenticated owner receives a requested secret. Under **Agents → Owner authenticator** or with
 `trine owner totp setup` on the server, enroll a desktop or mobile authenticator and save the
 single-use recovery codes offline. Once enabled, T3 confirmation also requires a fresh six-digit
 code or recovery code. The time code proves possession. The engine checks which change and review
 the owner is confirming and records consumed time steps across restarts.
+
+To confirm from a trusted terminal on the server, run `trine approve ID`. Check the effects
+before answering. Enrolled owners enter the code at a hidden prompt. Trine computes RFC 6238
+codes locally in 30-second steps, allows one step of clock drift in either direction and rejects
+steps already consumed. Five failed checks trigger a delay that grows with further failures.
+Run `trine owner totp disable` with the owner password and a fresh code to remove the factor.
+The seed stays in the engine’s private database. Save recovery codes separately from the server.
 
 ### One review for several apps
 

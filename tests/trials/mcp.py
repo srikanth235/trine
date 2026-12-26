@@ -724,6 +724,24 @@ class Journey(unittest.TestCase):
         self.assertEqual(self.app(app)["file"], before.replace("docker.io/miniflux/miniflux:2.3.5@sha256:" + "a" * 64, image))
         self.assertEqual(self.call("maintenance")["windows"][0]["state"], "done")
 
+    def test_catalog_trust_requires_the_exact_pinned_file(self):
+        self.assertTrue(self.call("status")["simulated"])
+        path = self.home.folder / "apps/actual.toml"
+        file = path.read_text()
+        self.assertEqual(self.call("preview", file=file)["review"]["risk_tier"], "t3")
+        image = next(line for line in file.splitlines() if line.startswith("image = "))
+        pinned = file.replace(image, image[:-1] + "@sha256:" + "a" * 64 + '"', 1)
+        self.assertEqual(self.call("preview", file=pinned)["review"]["risk_tier"], "t3")
+        path.write_text(pinned)
+        self.assertEqual(self.call("preview", file=pinned)["review"]["risk_tier"], "t1")
+        self.done("apply", "Install the isolated catalog app.", file=pinned)
+        update = pinned.replace("a" * 64, "b" * 64)
+        path.write_text(update)
+        self.assertEqual(self.call("preview", file=update)["review"]["risk_tier"], "t2")
+        changed = update.replace('command = ["sh"', 'command = ["bash"', 1)
+        self.assertNotEqual(changed, update)
+        self.assertEqual(self.call("preview", file=changed)["review"]["risk_tier"], "t3")
+
     def test_catalog_login_and_removal(self):
         tools = {t["name"] for t in self.rpc("tools/list", {})["tools"]}
         self.assertNotIn("approve", tools)

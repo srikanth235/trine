@@ -157,6 +157,8 @@ done
 for _ in $(seq 60); do systemctl is-active --quiet trine-wake || break; sleep 2; done
 woken
 woken | grep -q "I am ana"
+# The unattended agent proposed a command change. The fixture owner reviews it separately.
+review_fixture "$(newest)" apply /home/ana/broken.toml
 all_healthy 90 2
 no eval 'problems | grep "^broken:"'
 trine status

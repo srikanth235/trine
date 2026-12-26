@@ -1,6 +1,8 @@
 """Check live trial handling without a model, CLI or account."""
 import json
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -21,6 +23,24 @@ def call(name, *, server="trine", error=False):
          "rawOutput": {"type": "MCP", "server_name": server,
                        "output": {"Error": "invalid"} if error else {"OkayOutput": "ok"}}},
     ]
+
+
+class MachineOwner(unittest.TestCase):
+    def test_owner_confirms_only_the_expected_vm_fixture(self):
+        program = Path(__file__).resolve().parents[1] / "machine" / "decision.py"
+        proposal = {"state": "waiting", "by": {"is": "agent"}, "id": 12,
+                    "action": {"do": "remove", "app": "notes"},
+                    "preview": {"asks": {}, "review": {"digest": "abc", "confirm_text": "remove notes"}}}
+
+        def run(app):
+            return subprocess.run([sys.executable, program, "{}", "remove", app],
+                                  text=True, input=json.dumps(proposal), capture_output=True, timeout=10)
+
+        result = run("notes")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout),
+                         {"op": "approve", "id": 12, "digest": "abc", "confirm_text": "remove notes", "secrets": {}})
+        self.assertNotEqual(run("another").returncode, 0)
 
 
 class ClaudeTurn(unittest.TestCase):
