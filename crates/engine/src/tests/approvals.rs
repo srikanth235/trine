@@ -70,7 +70,10 @@ fn a_combined_edit_cannot_hide_a_larger_impact_behind_an_internal_link() {
 #[test]
 fn a_plan_resolves_the_new_provider_then_journals_each_step() {
     let home = Home::new();
-    let provider = format!("{}\n[network.provides]\noidc = 8080\n", isolated("identity"));
+    let provider = format!(
+        "{}\n[network.provides]\noidc = 8080\n",
+        isolated("identity")
+    );
     let client = format!("{}\n[network]\nuses = [\"oidc\"]\n", isolated("reader"));
     let actions = vec![apply(&provider), apply(&client)];
     let waiting = home.agent_does(Action::Plan { actions });
