@@ -5,7 +5,7 @@ use crate::{
     disks::failed,
     layers,
     registry::{self, Source},
-    run::{missing, run, run_any},
+    run::{missing, probe, probe_any, run},
     storage::{self, IMAGE_CACHE_MIB, IMAGE_LIMIT_MIB, MIB},
 };
 use serde::{Deserialize, Serialize};
@@ -545,7 +545,7 @@ pub(crate) fn inventory(dir: &Path) -> Result<BTreeMap<String, u64>> {
 }
 
 fn inspect_size(runtime: Runtime, reference: &str) -> Result<Option<u64>> {
-    let (code, out, err) = run_any(
+    let (code, out, err) = probe_any(
         runtime.program(),
         &["image", "inspect", "--format", "{{.Size}}", reference],
     )?;
@@ -578,7 +578,7 @@ pub(crate) fn runtime_root(runtime: Runtime) -> Result<PathBuf> {
         Runtime::Docker => "{{.DockerRootDir}}",
         Runtime::Podman => "{{.Store.GraphRoot}}",
     };
-    let root = PathBuf::from(run(runtime.program(), &["info", "--format", field])?.trim());
+    let root = PathBuf::from(probe(runtime.program(), &["info", "--format", field])?.trim());
     if !root.is_absolute() || !root.is_dir() {
         return Err("The container runtime must use an accessible local image store.".into());
     }
@@ -598,7 +598,7 @@ fn untag_unused(runtime: Runtime, reference: &str, digest: &str) -> Result {
         let program = runtime.program();
         // Another administrator may have tagged a once-unreferenced image.
         // Leave the runtime copy alone in that case, even if no app uses it.
-        let tags = run(
+        let tags = probe(
             program,
             &[
                 "image",
@@ -613,7 +613,7 @@ fn untag_unused(runtime: Runtime, reference: &str, digest: &str) -> Result {
         if tags.is_some_and(|tags| tags.iter().any(|tag| tag != reference)) {
             return Ok(());
         }
-        let used = run(
+        let used = probe(
             program,
             &["ps", "-aq", "--filter", &format!("ancestor={reference}")],
         )?;

@@ -1,5 +1,11 @@
 //! An app's systemd unit and its journal. Used when systemd runs the box.
-use crate::{State, disks::failed, log_line, registry::digest, run::run};
+use crate::{
+    State,
+    disks::failed,
+    log_line,
+    registry::digest,
+    run::{probe, run},
+};
 use serde_json::Value;
 use std::{
     fs,
@@ -29,7 +35,7 @@ fn read(said: &str) -> State {
     }
 }
 pub fn state(app: &str) -> Result<State> {
-    run(
+    probe(
         "systemctl",
         &["show", "--property=ActiveState,SubState", &name(app)],
     )
