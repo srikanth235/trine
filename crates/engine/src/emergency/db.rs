@@ -168,6 +168,7 @@ pub(super) fn use_key(
     };
     db.execute("delete from setting where name in ('emergency_key','emergency_prepared','emergency_checked')",[])?;
     put(db, "password", password)?;
+    db.execute("delete from setting where name = 'owner_factor'", [])?;
     lockdown(db, None, true).map(Some)
 }
 

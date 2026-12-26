@@ -312,6 +312,9 @@ fn a_cloud_key_never_erases_and_never_shows_a_secret() {
         home.device(
             token,
             Request::Approve {
+                digest: None,
+                confirm_text: None,
+                owner_code: None,
                 id,
                 allows,
                 secrets,

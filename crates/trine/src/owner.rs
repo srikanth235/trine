@@ -70,6 +70,9 @@ impl Owner {
         }
         let allows = None;
         let approve = Request::Approve {
+            digest: None,
+            confirm_text: None,
+            owner_code: None,
             id,
             allows,
             secrets,

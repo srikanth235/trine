@@ -144,6 +144,13 @@ struct Ready {
 }
 /// What the owner typed, by the names that the change asks for.
 type Typed = BTreeMap<String, String>;
+
+struct Proof {
+    allows: Option<String>,
+    confirm_text: Option<String>,
+    owner_code: Option<String>,
+    digest: Option<String>,
+}
 impl Drop for Held {
     fn drop(&mut self) {
         lock(&self.engine.busy).remove(&self.app);
@@ -233,7 +240,7 @@ impl Engine {
         } = envelope;
         let _access = matches!(
             &request,
-            Request::RecoverOwner { .. }
+            Request::OwnerFactor { .. } | Request::RecoverOwner { .. }
                 | Request::Propose { .. }
                 | Request::Submit { .. }
                 | Request::Approve { .. }
@@ -274,7 +281,7 @@ impl Engine {
         };
         let owners = matches!(
             request,
-            Request::LetIn | Request::SignOut | Request::WakeTest
+            Request::OwnerFactor { .. } | Request::LetIn | Request::SignOut | Request::WakeTest
         );
         if owners && you != Actor::Owner {
             return fail(Code::OwnerOnly, "Only the owner can do this. Ask them to.");
@@ -345,11 +352,9 @@ impl Engine {
                 reason,
                 secrets,
             } => self.submit(you, &action, &reason, &secrets, (None, None), quota),
-            Request::Approve {
-                id,
-                allows,
-                secrets,
-            } => self.approve(&you, id, allows.as_deref(), &secrets, quota),
+            Request::OwnerFactor {mode,password,code} => self.owner_factor(&mode,&password,&code,from),
+            Request::Approve { id, allows, confirm_text, owner_code, digest, secrets } =>
+                self.approve(&you, id, Proof { allows, confirm_text, owner_code, digest }, &secrets, quota),
             Request::Reject { id, why } => self.reject(&you, id, &why),
             Request::News { since } => Ok(Reply::News {
                 since: self.store.news.wait(since, NEWS),
@@ -712,6 +717,7 @@ impl Engine {
         };
         self.enforce(&mut plan, by)?;
         self.check_staging(&plan)?;
+        self.classify(&mut plan, by, &self.store.apps().map_err(internal)?)?;
         Ok(plan)
     }
     fn unchecked_plan(
@@ -935,7 +941,7 @@ impl Engine {
             app.last
         ))
     }
-    fn recent(&self, app: &str) -> Result<u32, Failure> {
+    pub(crate) fn recent(&self, app: &str) -> Result<u32, Failure> {
         self.store
             .count_by_agents(app, now() - 3600)
             .map_err(internal)
@@ -986,7 +992,13 @@ impl Engine {
         } else {
             None
         };
-        let plan = self.plan(&busy, action, &you, given, quota)?;
+        let empty = Typed::new();
+        let supplied = if you == Actor::Owner && !given.is_empty() && self.factor_enabled()? {
+            &empty
+        } else {
+            given
+        };
+        let plan = self.plan(&busy, action, &you, supplied, quota)?;
         self.check_revision(&plan.app, expected_revision)?;
         let reason = Redactor::new(given.values().map(String::as_str)).cut(&clean(reason, 300));
         let (id, ready) = self.record(
@@ -1057,6 +1069,16 @@ impl Engine {
         let revision = self.window_revision(window, action)?;
         self.check_revision(window.app.as_deref().unwrap_or_default(), revision)?;
         let mut plan = self.plan(&busy, action, &window.by, &Typed::new(), None)?;
+        if let Some(review) = &mut plan.preview.review {
+            if review.risk_tier == api::RiskTier::T3 {
+                return fail(Code::OwnerOnly,"This maintenance task now requires owner approval.");
+            }
+            // A window already binds its task and revision. Do not discard independent policy warnings.
+            if plan.preview.needs_approval == review.reasons {
+                plan.preview.needs_approval.clear();
+            }
+            review.delegated_by = Some(format!("Maintenance change {}",window.id));
+        }
         let approved_drill = matches!(&window.action,Action::Recurring{task,..} if task=="drill")
             && matches!(action, Action::RestoreDrill { .. })
             && plan.preview.needs_approval.as_slice() == [DRILL_WARNING];
@@ -1293,7 +1315,7 @@ impl Engine {
         self: &Arc<Self>,
         you: &Actor,
         id: u64,
-        allows: Option<&str>,
+        proof: Proof,
         given: &Typed,
         quota: Option<Reading>,
     ) -> Answer {
@@ -1309,10 +1331,15 @@ impl Engine {
             change.app.as_deref().unwrap_or_default(),
             hidden.expected_revision,
         )?;
+        if now().saturating_sub(change.created) > crate::approval::TTL {
+            return fail(Code::Conflict, "This review expired. Preview a fresh change.");
+        }
         if agent.is_some() {
+            if you != &change.by || proof.owner_code.is_some() {
+                return fail(Code::OwnerOnly, "Only the requesting client or owner can decide.");
+            }
             let right = self
-                .allows(&change)
-                .filter(|_| !self.is_too_far(you, &change.action));
+                .allows(&change);
             let Some(right) = right else {
                 let how = match change.preview.asks.is_empty() {
                     true => "The owner decides it",
@@ -1326,7 +1353,7 @@ impl Engine {
                     ),
                 );
             };
-            if !allows.is_some_and(|allows| chat::same(allows, &right)) {
+            if !proof.allows.as_deref().is_some_and(|allows| chat::same(allows, &right)) {
                 return fail(
                     Code::Invalid,
                     format!(
@@ -1363,7 +1390,8 @@ impl Engine {
         let current = self.store.app(&plan.app).map_err(internal)?;
         let other = matches!(plan.target, Target::Erased)
             && last(hidden.before.as_ref()) != last(current.as_ref());
-        let grew = other
+        let changed_review = new.review != shown.review;
+        let grew = changed_review || other
             || new.effects.iter().any(|e| !shown.effects.contains(e))
             || new.needs_approval.iter().any(|n| {
                 !shown.needs_approval.contains(n) && !n.starts_with("Agents changed this app")
@@ -1386,6 +1414,17 @@ impl Engine {
             drop(busy);
             return self.change(id);
         }
+        let review = plan.preview.review.as_ref().ok_or_else(|| internal("Missing review.".into()))?;
+        if proof.digest.as_ref().is_some_and(|d| d != &review.digest)
+            || ((review.requires_totp || (agent.is_some() && review.confirm_text.is_some())) && proof.digest.is_none()) {
+            return fail(Code::Conflict, "Review changed. Reload this change.");
+        }
+        if agent.is_some() && (review.private || review.risk_tier >= api::RiskTier::T3) {
+            return fail(Code::OwnerOnly,"Only the owner can approve this change.");
+        }
+        if (agent.is_some() || proof.digest.is_some()) && review.confirm_text != proof.confirm_text {
+            return fail(Code::Invalid, "Type the exact confirmation phrase.");
+        }
         for (name, value) in given {
             if !plan.preview.asks.contains_key(name) {
                 return fail(
@@ -1406,11 +1445,16 @@ impl Engine {
         if let Some(name) = missing {
             return fail(Code::Invalid, format!("Type in the secret `{name}` too."));
         }
-        let step = agent
-            .map(|agent| self.step(&format!("{agent} says the owner approved it in the chat.")));
+        if review.requires_totp {
+            self.verify_owner_code(proof.owner_code.as_deref().unwrap_or_default())?;
+        }
+        let step = match agent {
+            Some(agent) => self.step(&format!("{agent} confirmed the reviewed change in the client.")),
+            None => self.step("The owner approved the reviewed change privately."),
+        };
         self.store
             .edit_change(id, |change, hidden| {
-                change.steps.extend(step);
+                change.steps.push(step);
                 change.state = State::Running;
                 change.preview = plan.preview.clone();
                 hidden.before = current;
@@ -1427,7 +1471,7 @@ impl Engine {
         let who = match you {
             Actor::Owner => "The owner",
             // What waits is for the owner to see, and not for an agent that nobody watches.
-            _ if !matches!(change.by, Actor::Agent { .. }) => {
+            _ if *you != change.by => {
                 return fail(Code::OwnerOnly, "Only the owner can turn this down.");
             }
             _ => chat::asker(you)?,

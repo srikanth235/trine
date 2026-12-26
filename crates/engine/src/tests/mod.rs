@@ -317,6 +317,9 @@ fn typing(action: Action, secrets: &[(&str, &str)]) -> Request {
 }
 fn approve(id: u64, secrets: &[(&str, &str)]) -> Request {
     Request::Approve {
+        digest: None,
+        confirm_text: None,
+        owner_code: None,
         id,
         allows: None,
         secrets: typed(secrets),

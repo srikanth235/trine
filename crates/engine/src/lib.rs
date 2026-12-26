@@ -27,7 +27,9 @@ use std::{
 use trine_core::{config::Config, host::Host, paths::Paths};
 
 pub mod alerts;
+mod approval;
 mod at_once;
+mod factor;
 mod auth;
 mod backup;
 mod catalog;

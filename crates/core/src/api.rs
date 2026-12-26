@@ -166,7 +166,7 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
         secrets: BTreeMap<String, String>,
     },
-    /// Goes ahead with a change that waits for the owner. Calling it asks them: they see `allows` and say yes or no. Only when an answer told you to call this, and once, unless they ask again.
+    /// Confirm one eligible change in an interactive client. Never supply an owner credential. Only when the engine offers this specific review.
     #[schemars(extend("destructive" = true))]
     Approve {
         /// The change's number
@@ -175,10 +175,27 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[schemars(extend("agents" = "must"))]
         allows: Option<String>,
+        /// Exact phrase for a typed review.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        confirm_text: Option<String>,
+        /// Fingerprint returned by the current review.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        digest: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[schemars(extend("private" = "private owner confirmation only"))]
+        owner_code: Option<String>,
         /// Values that the owner types. Nobody else may send any.
         #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
         #[schemars(extend("private" = "the owner types these in the dashboard"))]
         secrets: BTreeMap<String, String>,
+    },
+    #[schemars(extend("private" = "private owner settings"))]
+    OwnerFactor {
+        mode: String,
+        #[serde(default)]
+        password: String,
+        #[serde(default)]
+        code: String,
     },
     /// Turns down a change that waits for the owner, when they don't want it. Then nothing of it happens.
     #[schemars(extend("destructive" = false))]
@@ -434,6 +451,9 @@ pub enum Action {
     },
     /// Only on request to rehearse recovery. Fetch a repository copy, including format conversion when needed, into temporary storage. Verify its record and discard the copy without booting. Use recovery for inclusion alone.
     RestoreDrill { app: String, copy: String },
+    /// One ordered review of up to eight app changes. Preview the plan first. Do not nest plans.
+    #[schemars(extend("destructive" = true))]
+    Plan { actions: Vec<Action> },
     /// Install or change an app from a complete app.toml, including unlisted projects. To grow a quota, increase disk in the current file. Preview first. Trine rolls back an unhealthy change.
     Apply {
         /// The whole text of an app.toml. What it leaves out is taken away
@@ -547,6 +567,7 @@ impl Action {
             | Self::LockBackups { .. }
             | Self::ImagePolicy { .. }
             | Self::StorageQuota { .. }
+            | Self::Plan { .. }
             | Self::Apply { .. }
             | Self::Undo { .. }
             | Self::Backup
@@ -682,6 +703,10 @@ impl Action {
             Self::RestoreDrill { .. } => (
                 ["Test", "Testing", "Tested"],
                 format!("recovery of {}", app()),
+            ),
+            Self::Plan { actions } => (
+                ["Run", "Running", "Ran"],
+                format!("a plan of {} changes", actions.len()),
             ),
             Self::Apply { .. } => (["Change", "Changing", "Changed"], app()),
             Self::Start { .. } => (["Start", "Starting", "Started"], app()),
@@ -953,9 +978,31 @@ pub enum Actor {
     Trine,
 }
 
+/// The engine computes the minimum review for the resulting state.
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "snake_case")]
+pub enum RiskTier {
+    T0,
+    T1,
+    T2,
+    T3,
+}
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+pub struct Review {
+    pub risk_tier: RiskTier,
+    pub reasons: Vec<String>,
+    pub digest: String,
+    pub confirm_text: Option<String>,
+    pub private: bool,
+    pub requires_totp: bool,
+    pub delegated_by: Option<String>,
+}
 /// What a change would do and whether the owner decides.
 #[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 pub struct Preview {
+    /// Absent on old records. Recompute these before approval.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review: Option<Review>,
     /// Each effect in a short sentence.
     pub effects: Vec<String>,
     /// Why the owner has to approve. Empty when an agent may go ahead.

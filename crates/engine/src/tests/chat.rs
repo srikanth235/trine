@@ -12,6 +12,9 @@ fn waiting(home: &Home, action: Action) -> Change {
 }
 fn in_chat(home: &Home, id: u64, allows: &str) -> Reply {
     home.agent(Request::Approve {
+        digest: None,
+        confirm_text: None,
+        owner_code: None,
         id,
         allows: Some(allows.into()),
         secrets: Default::default(),

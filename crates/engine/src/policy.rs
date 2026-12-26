@@ -193,6 +193,7 @@ pub fn plan(
         fetch: world.copy.and_then(|copy| copy.from.clone()),
         data,
         preview: Preview {
+                review: None,
             effects,
             needs_approval: needs,
             undoable: undoable(action),
@@ -264,6 +265,7 @@ pub fn plan_undo(world: &World, past: &Past, by: &Actor) -> Result<Plan> {
         fetch: None,
         undoes: Some(past.id),
         preview: Preview {
+                review: None,
             effects,
             needs_approval: needs,
             undoable: true,
@@ -759,6 +761,7 @@ fn erasing(
         fetch: None,
         undoes: None,
         preview: Preview {
+                review: None,
             needs_approval: if *by == Actor::Owner {
                 vec![]
             } else {
@@ -782,6 +785,7 @@ pub fn plain(action: &Action, target: Target, by: &Actor, effect: &str, needs: &
         fetch: None,
         undoes: None,
         preview: Preview {
+                review: None,
             effects: vec![effect.into()],
             needs_approval: needs.iter().map(|need| (*need).into()).collect(),
             undoable: false,
