@@ -19,7 +19,7 @@ outbound = ["https"]
 admin = { generate = 24, about = "Password for the user admin" }
 
 [services.app]
-image = "ghcr.io/louislam/uptime-kuma:2.5.13-slim"
+image = "ghcr.io/louislam/uptime-kuma:2.5.13-slim@sha256:4028be66c425621731407e992343d486f7b74e4e28956de032ce85552285beaa"
 command = ["sh", "/trine/start.sh"]
 data = ["/app/data"]
 

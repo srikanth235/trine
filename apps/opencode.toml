@@ -18,7 +18,7 @@ outbound = ["https"]
 server = { generate = 24, about = "Password to open OpenCode" }
 
 [services.app]
-image = "ghcr.io/anomalyco/opencode:2.6.7"
+image = "ghcr.io/anomalyco/opencode:2.6.7@sha256:4904d08514cf5013bff093dbeafdd683bfb0ab32ac491aa68346b27516db2da0"
 command = ["serve", "--hostname", "0.0.0.0", "--port", "4096"]
 data = ["/root"]
 

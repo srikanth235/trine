@@ -111,7 +111,7 @@ reasons in `preview.review` alongside the effects and any additional policy warn
 | Tier | How to decide | Typical changes requested by an agent |
 | --- | --- | --- |
 | T0 | Automatic, recorded in history | Display text only. Restart a down or unhealthy app within the retry limit. |
-| T1 | Confirm once | Start, stop or restart an independent app. Install an isolated digest-pinned catalog app. Connect isolated apps over a low-risk internal link. Grow an app disk, change a probe, run a backup or restore drill, or test alerts. |
+| T1 | Confirm once | Start, stop or restart an independent app. Install an isolated catalog app whose images carry the catalog digest, or a digest added to the catalog tag. Connect isolated apps over a low-risk internal link. Grow an app disk, change a probe, run a backup or restore drill, or test alerts. |
 | T2 | Type the exact phrase shown | Remove an app while keeping its data, switch to a different pinned catalog image, change CPU or memory, or set a backup age warning. |
 | T3 | Private owner review | Erase, restore, replace newer data, interrupt a shared service, install unverified software, change executable configuration or credentials, widen outbound access even to one host, or change sensitive links, exposure, gateway protection or containment. |
 | T3 | Private owner review | Pair or revoke devices, grant authority, schedule work, change policy, objectives, shared storage limits or backup protection, confirm checks, access recovery material or use emergency controls. |
@@ -124,8 +124,9 @@ operations. Maintenance uses its approved task and revision. A new private decis
 
 An MCP host advertising form elicitation receives `elicitation/create` with the engine’s summary
 and a checkbox or exact phrase. The 2026-07-28 flow uses `input_required` and a single-use retry
-bound to the tool and arguments. Declining or cancelling a prompt rejects the proposal. A timeout
-leaves it waiting. Check `change` before retrying.
+bound to the tool and arguments. A retry with a different tool or arguments is refused and the
+original `requestState` stays usable until a matching retry, expiry, or process end. Declining or
+cancelling a prompt rejects the proposal. A timeout leaves it waiting. Check `change` before retrying.
 
 Without forms, an interactive host started with `--approve` can relay eligible decisions using the
 change ID, exact `allows`, review digest and any required `confirm_text`. Otherwise, follow the change

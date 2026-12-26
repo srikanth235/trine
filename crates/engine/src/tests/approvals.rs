@@ -1,6 +1,13 @@
 //! Exercise the final engine review over the same request path used by agents.
-use super::{Home, NOTES, apply, error, online, propose, swap};
-use trine_core::api::{Action, Code, Reply, Request, RiskTier, State};
+use super::{Home, NOTES, apply, error, new_dir, online, propose, quick, swap};
+use crate::{auth, engine::Engine, simulated::Simulated, store::Store};
+use std::{fs, path::PathBuf, sync::Arc};
+use trine_core::{
+    api::{Action, Code, Reply, Request, Review, RiskTier, State},
+    config::Config,
+    manifest::Image,
+    paths::Paths,
+};
 
 fn tier(home: &Home, action: Action) -> RiskTier {
     let Reply::Preview(preview) = home.agent(Request::Preview { action }) else {
@@ -115,4 +122,189 @@ fn plans_reject_duplicate_targets_and_private_input_before_execution() {
         actions: vec![apply(&secret)],
     };
     assert_eq!(error(home.agent(propose(private))).0, Code::OwnerOnly);
+}
+
+fn catalog_home(apps: PathBuf) -> Home {
+    let dir = new_dir();
+    let mut paths = Paths::inside(&dir);
+    paths.apps = apps;
+    let host = Arc::new(Simulated::with_pace(&paths, 0.0));
+    let engine = Engine::new(
+        Store::open(&paths).unwrap(),
+        &paths,
+        &Config::default(),
+        host,
+        Arc::<super::wake::Fake>::default(),
+        true,
+        quick(),
+    );
+    let owner = auth::new_session(&engine.store).unwrap();
+    let agent = auth::new_token().unwrap();
+    engine
+        .store
+        .put_agent("helper", &auth::hash(&agent))
+        .unwrap();
+    engine.wake().unwrap();
+    Home {
+        dir,
+        engine,
+        owner,
+        agent,
+        config: Config::default(),
+    }
+}
+
+fn shipped_apps() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../apps")
+}
+
+fn shipped(name: &str) -> String {
+    fs::read_to_string(shipped_apps().join(format!("{name}.toml"))).unwrap()
+}
+
+fn review(home: &Home, action: Action) -> Review {
+    let Reply::Preview(preview) = home.agent(Request::Preview { action }) else {
+        panic!("expected a preview");
+    };
+    let review = preview.review.unwrap();
+    assert!(!review.reasons.is_empty());
+    assert_eq!(review.private, review.risk_tier == RiskTier::T3);
+    review
+}
+
+fn without_digests(file: &str) -> String {
+    file.lines()
+        .map(|line| {
+            let Some(rest) = line.strip_prefix("image = \"") else {
+                return line.to_string();
+            };
+            let image = rest.trim_end_matches('"');
+            match image.split_once("@sha256:") {
+                Some((tagged, _)) => format!("image = \"{tagged}\""),
+                None => line.to_string(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n"
+}
+
+fn with_digest(file: &str, digest: &str) -> String {
+    file.lines()
+        .map(|line| {
+            let Some(rest) = line.strip_prefix("image = \"") else {
+                return line.to_string();
+            };
+            let image = rest.trim_end_matches('"');
+            let tagged = image
+                .split_once("@sha256:")
+                .map_or(image, |(tagged, _)| tagged);
+            format!("image = \"{tagged}@sha256:{digest}\"")
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n"
+}
+
+#[test]
+fn shipped_isolated_catalog_installs_are_routine() {
+    let home = catalog_home(shipped_apps());
+    for name in ["vaultwarden", "forgejo", "actual", "paperless"] {
+        let file = shipped(name);
+        for service in trine_core::manifest::Manifest::parse(&file)
+            .unwrap()
+            .services
+            .values()
+        {
+            assert!(
+                Image::parse(&service.image).is_some_and(|image| image.digest.is_some()),
+                "{name}"
+            );
+        }
+        let reviewed = review(&home, apply(&file));
+        assert_eq!(reviewed.risk_tier, RiskTier::T1, "{name}");
+        assert!(!reviewed.private, "{name}");
+        assert!(reviewed.confirm_text.is_none(), "{name}");
+    }
+}
+
+#[test]
+fn catalog_trust_keeps_untrusted_and_exposed_installs_private() {
+    let home = catalog_home(shipped_apps());
+    let vaultwarden = shipped("vaultwarden");
+    assert_eq!(tier(&home, apply(NOTES)), RiskTier::T3);
+    assert_eq!(
+        tier(&home, apply(&without_digests(&vaultwarden))),
+        RiskTier::T3
+    );
+    assert_eq!(
+        tier(
+            &home,
+            apply(&vaultwarden.replace(
+                "docker.io/vaultwarden/server",
+                "docker.io/example/vaultwarden"
+            ))
+        ),
+        RiskTier::T3
+    );
+    assert_eq!(
+        tier(&home, apply(&with_digest(&vaultwarden, &"a".repeat(64)))),
+        RiskTier::T3
+    );
+    let outbound = format!("{vaultwarden}\n[network]\noutbound = [\"https\"]\n");
+    let reviewed = review(&home, apply(&outbound));
+    assert_eq!(reviewed.risk_tier, RiskTier::T3);
+    assert!(reviewed.private);
+    for name in ["miniflux", "mealie", "immich", "opencode", "uptime-kuma"] {
+        let reviewed = review(&home, apply(&shipped(name)));
+        assert_eq!(reviewed.risk_tier, RiskTier::T3, "{name}");
+        assert!(reviewed.private, "{name}");
+    }
+    home.owner_does(apply(&vaultwarden));
+    let access = review(
+        &home,
+        Action::WebAccess {
+            app: "vaultwarden".into(),
+            mode: "closed".into(),
+            until: None,
+        },
+    );
+    assert_eq!(access.risk_tier, RiskTier::T3);
+    assert!(access.private);
+}
+
+#[test]
+fn a_tagged_catalog_entry_trusts_the_same_image_with_an_added_digest() {
+    let dir = new_dir();
+    let apps = dir.join("catalog");
+    fs::create_dir_all(&apps).unwrap();
+    let tagged = without_digests(&shipped("vaultwarden"));
+    fs::write(apps.join("vaultwarden.toml"), &tagged).unwrap();
+    let home = catalog_home(apps);
+    assert_eq!(tier(&home, apply(&tagged)), RiskTier::T3);
+    let pinned = with_digest(&tagged, &"b".repeat(64));
+    let reviewed = review(&home, apply(&pinned));
+    assert_eq!(reviewed.risk_tier, RiskTier::T1);
+    assert!(!reviewed.private);
+    let swapped = pinned.replace("docker.io/vaultwarden/server", "ghcr.io/example/server");
+    assert_eq!(tier(&home, apply(&swapped)), RiskTier::T3);
+}
+
+#[test]
+fn shipped_catalog_files_carry_multiarch_digests() {
+    let apps = shipped_apps();
+    for entry in fs::read_dir(&apps).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_none_or(|ext| ext != "toml") {
+            continue;
+        }
+        let manifest =
+            trine_core::manifest::Manifest::parse(&fs::read_to_string(&path).unwrap()).unwrap();
+        for service in manifest.services.values() {
+            let image = Image::parse(&service.image).expect(&service.image);
+            let digest = image.digest.expect(&service.image);
+            assert_eq!(digest.len(), 71, "{}", path.display());
+            assert!(digest.starts_with("sha256:"), "{}", path.display());
+        }
+    }
 }

@@ -6,7 +6,7 @@ Compare `catalog` for `mealie` with the installed `app` file before using these 
 
 | Service | Image | Starts after | Persistent paths |
 | --- | --- | --- | --- |
-| app | `ghcr.io/mealie-recipes/mealie:v3.33.0` | — | `/app/data` |
+| app | `ghcr.io/mealie-recipes/mealie:v3.33.0@sha256:43e341f29ce3929e90ba3492e6f72046793bb18833d81138b0b0149903882392` | — | `/app/data` |
 
 The app may reach `https`.
 

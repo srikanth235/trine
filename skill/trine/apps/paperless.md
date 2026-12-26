@@ -6,9 +6,9 @@ Compare `catalog` for `paperless` with the installed `app` file before using the
 
 | Service | Image | Starts after | Persistent paths |
 | --- | --- | --- | --- |
-| app | `ghcr.io/paperless-ngx/paperless-ngx:3.6.3` | `db`, `broker` | `/usr/src/paperless/data`, `/usr/src/paperless/media` |
-| db | `docker.io/library/postgres:18.7` | — | `/var/lib/postgresql` |
-| broker | `docker.io/valkey/valkey:9.2.2-alpine` | — | `/data` |
+| app | `ghcr.io/paperless-ngx/paperless-ngx:3.6.3@sha256:51992fd0d2b070a52c55b389025ee13d80991f05828f3c07b360e15d6a58b517` | `db`, `broker` | `/usr/src/paperless/data`, `/usr/src/paperless/media` |
+| db | `docker.io/library/postgres:18.7@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579` | — | `/var/lib/postgresql` |
+| broker | `docker.io/valkey/valkey:9.2.2-alpine@sha256:63acba13b60aa26caba528dd1db935fc635607daf043cd49f76162187059784c` | — | `/data` |
 
 The app has no outbound network access.
 

@@ -6,7 +6,7 @@ Compare `catalog` for `uptime-kuma` with the installed `app` file before using t
 
 | Service | Image | Starts after | Persistent paths |
 | --- | --- | --- | --- |
-| app | `ghcr.io/louislam/uptime-kuma:2.5.13-slim` | — | `/app/data` |
+| app | `ghcr.io/louislam/uptime-kuma:2.5.13-slim@sha256:4028be66c425621731407e992343d486f7b74e4e28956de032ce85552285beaa` | — | `/app/data` |
 
 The app may reach `https`.
 

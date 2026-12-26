@@ -185,16 +185,21 @@ pub(super) fn begin(params: &Value, prompt: Prompt) -> Option<Value> {
     Some(result)
 }
 
-pub(super) fn resume(params: &Value) -> Result<(Value, String)> {
+fn take(params: &Value) -> Result<Retry> {
     let stale = || invalid("Unknown or expired review. Read the change before retrying.".into());
     let key = params["requestState"].as_str().ok_or_else(stale)?;
-    let retry = RETRIES.lock().unwrap().remove(key).ok_or_else(stale)?;
-    if retry.issued.elapsed() >= Duration::from_secs(300)
-        || retry.name != params["name"]
-        || retry.arguments != params["arguments"]
-    {
-        return Err(stale());
+    let mut retries = RETRIES.lock().unwrap();
+    retries.retain(|_, retry| retry.issued.elapsed() < Duration::from_secs(300));
+    match retries.get(key) {
+        Some(retry) if retry.name == params["name"] && retry.arguments == params["arguments"] => {
+            retries.remove(key).ok_or_else(stale)
+        }
+        _ => Err(stale()),
     }
+}
+
+pub(super) fn resume(params: &Value) -> Result<(Value, String)> {
+    let retry = take(params)?;
     finish(retry.prompt, &params["inputResponses"]["review"])
 }
 
@@ -251,5 +256,38 @@ mod tests {
             caps(&json!({"elicitation":{"url":{},"form":{}}})),
             URL | FORM
         );
+    }
+
+    #[test]
+    fn mismatched_retry_keeps_request_state_for_the_original_call() {
+        let prompt = Prompt {
+            id: 7,
+            digest: "abc".into(),
+            private: false,
+            request: json!({}),
+        };
+        let params = json!({"name":"stop","arguments":{"app":"mealie","why":"Pause."}});
+        let started = begin(&params, prompt).expect("review ticket");
+        let key = started["requestState"].as_str().unwrap().to_string();
+        let mismatched = json!({
+            "name":"stop",
+            "arguments":{"app":"other","why":"Pause."},
+            "requestState": key,
+        });
+        assert!(take(&mismatched).is_err());
+        let renamed = json!({
+            "name":"start",
+            "arguments":{"app":"mealie","why":"Pause."},
+            "requestState": key,
+        });
+        assert!(take(&renamed).is_err());
+        let original = json!({
+            "name":"stop",
+            "arguments":{"app":"mealie","why":"Pause."},
+            "requestState": key,
+        });
+        let retry = take(&original).expect("original retry");
+        assert_eq!(retry.prompt.id, 7);
+        assert!(take(&original).is_err());
     }
 }

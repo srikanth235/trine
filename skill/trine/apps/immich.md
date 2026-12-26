@@ -6,10 +6,10 @@ Compare `catalog` for `immich` with the installed `app` file before using these 
 
 | Service | Image | Starts after | Persistent paths |
 | --- | --- | --- | --- |
-| app | `ghcr.io/immich-app/immich-server:v4.0.1` | `database`, `redis` | `/data` |
-| machine-learning | `ghcr.io/immich-app/immich-machine-learning:v4.0.1` | — | `/cache` |
-| redis | `docker.io/valkey/valkey:9.2.2-alpine` | — | — |
-| database | `ghcr.io/immich-app/postgres:19-vectorchord1.5.0` | — | `/var/lib/postgresql` |
+| app | `ghcr.io/immich-app/immich-server:v4.0.1@sha256:f77527b0defb6cb2a031913d654664096258383d80888cae77c15661b9593907` | `database`, `redis` | `/data` |
+| machine-learning | `ghcr.io/immich-app/immich-machine-learning:v4.0.1@sha256:0d8d2f2fcb6da353f4b1ed033300f96748b4a22153bea0d7c47f95053637ccc5` | — | `/cache` |
+| redis | `docker.io/valkey/valkey:9.2.2-alpine@sha256:63acba13b60aa26caba528dd1db935fc635607daf043cd49f76162187059784c` | — | — |
+| database | `ghcr.io/immich-app/postgres:19-vectorchord1.5.0@sha256:a1c18549fff597b92a7b7dbe25aac3f0a284195b2ca49d89a5fb15a1a226e0c3` | — | `/var/lib/postgresql` |
 
 The app may reach `huggingface.co:443`, `us.aws.cdn.hf.co:443`.
 

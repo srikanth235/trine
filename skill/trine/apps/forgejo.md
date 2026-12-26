@@ -6,7 +6,7 @@ Compare `catalog` for `forgejo` with the installed `app` file before using these
 
 | Service | Image | Starts after | Persistent paths |
 | --- | --- | --- | --- |
-| app | `data.forgejo.org/forgejo/forgejo:17.0.4-rootless` | — | `/var/lib/gitea` |
+| app | `data.forgejo.org/forgejo/forgejo:17.0.4-rootless@sha256:c983feb402213102f5e07dc75df515722ec6f43dc4bef2416cee34d49a699cf7` | — | `/var/lib/gitea` |
 
 The app has no outbound network access.
 

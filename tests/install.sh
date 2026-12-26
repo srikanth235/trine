@@ -214,10 +214,9 @@ echo "app process $pid"
 step "install an app from the catalog"
 cp /share/shipped/state/images/* /var/lib/trine/image-store/images/
 trine catalog
-# There is no internet here, so its image is named by its digest.
-digest=$(sed 's/.*"\(sha256:[0-9a-f]*\)".*/\1/' /share/shipped/refs.json)
-trine catalog vaultwarden | sed "s/^\(image = \"[^\"]*\)\"/\1@$digest\"/" >vaultwarden.toml
-grep "$digest" vaultwarden.toml
+# There is no internet here. The catalog file already names the image by digest.
+trine catalog vaultwarden >vaultwarden.toml
+grep -q '@sha256:' vaultwarden.toml
 follow trine apply vaultwarden.toml --why "To keep passwords"
 curl -fsS --max-time 20 -H "Host: vaultwarden.localhost:7474" http://127.0.0.1:7474/ | grep "Vaultwarden Web</title>"
 follow trine remove vaultwarden --why "The box is small"

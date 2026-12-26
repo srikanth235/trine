@@ -17,7 +17,7 @@ admin = { generate = 24, about = "Password for the user owner" }
 key = { generate = 64, about = "Encrypts what Forgejo stores. Never change it" }
 
 [services.app]
-image = "data.forgejo.org/forgejo/forgejo:17.0.4-rootless"
+image = "data.forgejo.org/forgejo/forgejo:17.0.4-rootless@sha256:c983feb402213102f5e07dc75df515722ec6f43dc4bef2416cee34d49a699cf7"
 command = ["sh", "/trine/start.sh"]
 data = ["/var/lib/gitea"]
 

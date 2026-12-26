@@ -176,8 +176,13 @@ def patch_ready(b):
     """The catalog patch is the only difference from the installed version."""
     # Synthetic image pins belong only to the simulated server's private test catalog.
     catalog = b.folder / "apps/miniflux.toml"
-    file = catalog.read_text().replace("docker.io/miniflux/miniflux:2.3.6", PATCH_IMAGE)
-    file = file.replace("postgres:18.7", "postgres:18.7@sha256:" + "c" * 64)
+    file = catalog.read_text()
+    file = file.replace(
+        next(line.split('"', 2)[1] for line in file.splitlines() if "miniflux/miniflux:" in line),
+        PATCH_IMAGE,
+    )
+    postgres = next(line.split('"', 2)[1] for line in file.splitlines() if "library/postgres:" in line)
+    file = file.replace(postgres, "docker.io/library/postgres:18.7@sha256:" + "c" * 64)
     catalog.write_text(file)
     old = file.replace(PATCH_IMAGE, "docker.io/miniflux/miniflux:2.3.5@sha256:" + "a" * 64)
     assert old != file

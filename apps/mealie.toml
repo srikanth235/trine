@@ -18,7 +18,7 @@ outbound = ["https"]
 admin = { generate = 24, about = "Password of the first account" }
 
 [services.app]
-image = "ghcr.io/mealie-recipes/mealie:v3.33.0"
+image = "ghcr.io/mealie-recipes/mealie:v3.33.0@sha256:43e341f29ce3929e90ba3492e6f72046793bb18833d81138b0b0149903882392"
 data = ["/app/data"]
 
 [services.app.env]

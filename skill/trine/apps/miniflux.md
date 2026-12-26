@@ -6,8 +6,8 @@ Compare `catalog` for `miniflux` with the installed `app` file before using thes
 
 | Service | Image | Starts after | Persistent paths |
 | --- | --- | --- | --- |
-| app | `docker.io/miniflux/miniflux:2.3.6` | `db` | — |
-| db | `docker.io/library/postgres:18.7` | — | `/var/lib/postgresql` |
+| app | `docker.io/miniflux/miniflux:2.3.6@sha256:80e9be0525e4aa9f73af94eeead7aa95bbbde719539ca0622ff9c344c6c7e4bf` | `db` | — |
+| db | `docker.io/library/postgres:18.7@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579` | — | `/var/lib/postgresql` |
 
 The app may reach `https`.
 

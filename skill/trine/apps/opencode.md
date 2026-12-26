@@ -6,7 +6,7 @@ Compare `catalog` for `opencode` with the installed `app` file before using thes
 
 | Service | Image | Starts after | Persistent paths |
 | --- | --- | --- | --- |
-| app | `ghcr.io/anomalyco/opencode:2.6.7` | — | `/root` |
+| app | `ghcr.io/anomalyco/opencode:2.6.7@sha256:4904d08514cf5013bff093dbeafdd683bfb0ab32ac491aa68346b27516db2da0` | — | `/root` |
 
 The app may reach `https`.
 

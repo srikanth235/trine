@@ -6,7 +6,7 @@ Compare `catalog` for `actual` with the installed `app` file before using these 
 
 | Service | Image | Starts after | Persistent paths |
 | --- | --- | --- | --- |
-| app | `ghcr.io/actualbudget/actual:26.12.0` | — | `/data` |
+| app | `ghcr.io/actualbudget/actual:26.12.0@sha256:8d54b6672b0f006b24280899baa16feb84f68b4e79b14040aaaed4227ebe3316` | — | `/data` |
 
 The app has no outbound network access.
 

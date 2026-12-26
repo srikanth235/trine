@@ -21,6 +21,42 @@ fn pinned(m: &Manifest) -> bool {
         .all(|s| Image::parse(&s.image).is_some_and(|i| i.digest.is_some()))
 }
 
+/// A catalog tag may gain a digest. A digest the catalog already recorded must stay.
+fn catalog_image(catalog: &str, proposed: &str) -> bool {
+    let (Some(catalog), Some(proposed)) = (Image::parse(catalog), Image::parse(proposed)) else {
+        return catalog == proposed;
+    };
+    catalog.registry == proposed.registry
+        && catalog.repository == proposed.repository
+        && catalog.tag == proposed.tag
+        && catalog
+            .digest
+            .as_ref()
+            .is_none_or(|digest| proposed.digest.as_ref() == Some(digest))
+}
+
+fn catalog_manifest(catalog: &Manifest, proposed: &Manifest) -> bool {
+    if catalog == proposed {
+        return true;
+    }
+    if catalog.services.len() != proposed.services.len() {
+        return false;
+    }
+    let mut left = catalog.clone();
+    let mut right = proposed.clone();
+    for (name, service) in &catalog.services {
+        let Some(other) = proposed.services.get(name) else {
+            return false;
+        };
+        if !catalog_image(&service.image, &other.image) {
+            return false;
+        }
+        left.services.get_mut(name).unwrap().image.clear();
+        right.services.get_mut(name).unwrap().image.clear();
+    }
+    left == right
+}
+
 fn sensitive(name: &str) -> bool {
     let name = name.to_ascii_lowercase();
     [
@@ -163,7 +199,7 @@ impl Engine {
                 let trusted = needs_trust
                     && catalog::read(&self.paths.apps)
                         .iter()
-                        .any(|(m, _)| m == &target.manifest);
+                        .any(|(m, _)| catalog_manifest(m, &target.manifest));
                 application(old, target, apps, trusted)
             }
             Action::Restart { .. }

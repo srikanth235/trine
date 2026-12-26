@@ -6,7 +6,7 @@ Compare `catalog` for `vaultwarden` with the installed `app` file before using t
 
 | Service | Image | Starts after | Persistent paths |
 | --- | --- | --- | --- |
-| app | `docker.io/vaultwarden/server:1.38.0` | — | `/data` |
+| app | `docker.io/vaultwarden/server:1.38.0@sha256:56a42f2a8c00a9cdc4ba9e4bcbbe752799d2fa602544b380aa487ca1013ff950` | — | `/data` |
 
 The app has no outbound network access.
 

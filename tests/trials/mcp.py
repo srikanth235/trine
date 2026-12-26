@@ -175,12 +175,11 @@ class Journey(unittest.TestCase):
                       inputResponses={"review": {"action": "accept", "content": {"confirm": True}}})
         changed = {**params, "arguments": {**args, "app": "another"}}
         self.assertTrue(rpc(id=2, method="tools/call", params=changed)["result"]["isError"])
-        self.assertTrue(rpc(id=3, method="tools/call", params=params)["result"]["isError"])
-        request = rpc(id=4, method="tools/call", params={"name": "stop", "arguments": args, "_meta": meta})
-        params.update(requestState=request["result"]["requestState"])
-        result = rpc(id=5, method="tools/call", params=params)["result"]
+        renamed = {**params, "name": "start"}
+        self.assertTrue(rpc(id=3, method="tools/call", params=renamed)["result"]["isError"])
+        result = rpc(id=4, method="tools/call", params=params)["result"]
         self.assertEqual(result["structuredContent"]["state"], "done")
-        self.assertTrue(rpc(id=6, method="tools/call", params=params)["result"]["isError"])
+        self.assertTrue(rpc(id=5, method="tools/call", params=params)["result"]["isError"])
 
     def test_private_authenticator_and_recovery_survive_restart(self):
         import base64
@@ -728,14 +727,32 @@ class Journey(unittest.TestCase):
         self.assertTrue(self.call("status")["simulated"])
         path = self.home.folder / "apps/actual.toml"
         file = path.read_text()
-        self.assertEqual(self.call("preview", file=file)["review"]["risk_tier"], "t3")
+        self.assertIn("@sha256:", file)
+        preview = self.call("preview", file=file)["review"]
+        self.assertEqual(preview["risk_tier"], "t1")
+        self.assertFalse(preview["private"])
+        for name in ("vaultwarden", "forgejo"):
+            catalog = self.call("catalog", name=name)["file"]
+            reviewed = self.call("preview", file=catalog)["review"]
+            self.assertEqual(reviewed["risk_tier"], "t1", name)
+            self.assertFalse(reviewed["private"], name)
+        miniflux = self.call("catalog", name="miniflux")["file"]
+        exposed = self.call("preview", file=miniflux)["review"]
+        self.assertEqual(exposed["risk_tier"], "t3")
+        self.assertTrue(exposed["private"])
         image = next(line for line in file.splitlines() if line.startswith("image = "))
-        pinned = file.replace(image, image[:-1] + "@sha256:" + "a" * 64 + '"', 1)
-        self.assertEqual(self.call("preview", file=pinned)["review"]["risk_tier"], "t3")
-        path.write_text(pinned)
-        self.assertEqual(self.call("preview", file=pinned)["review"]["risk_tier"], "t1")
-        self.done("apply", "Install the isolated catalog app.", file=pinned)
-        update = pinned.replace("a" * 64, "b" * 64)
+        tagged = file.replace(image, image.split("@sha256:")[0] + '"', 1)
+        self.assertEqual(self.call("preview", file=tagged)["review"]["risk_tier"], "t3")
+        other = file.replace(image, image.split("@sha256:")[0] + "@sha256:" + "a" * 64 + '"', 1)
+        self.assertEqual(self.call("preview", file=other)["review"]["risk_tier"], "t3")
+        swapped = file.replace("ghcr.io/actualbudget/actual", "ghcr.io/example/actual", 1)
+        self.assertEqual(self.call("preview", file=swapped)["review"]["risk_tier"], "t3")
+        outbound = file + '\n[network]\noutbound = ["https"]\n'
+        public = self.call("preview", file=outbound)["review"]
+        self.assertEqual(public["risk_tier"], "t3")
+        self.assertTrue(public["private"])
+        self.done("apply", "Install the isolated catalog app.", file=file)
+        update = file.replace(image.split("@sha256:")[1][:-1], "b" * 64, 1)
         path.write_text(update)
         self.assertEqual(self.call("preview", file=update)["review"]["risk_tier"], "t2")
         changed = update.replace('command = ["sh"', 'command = ["bash"', 1)
