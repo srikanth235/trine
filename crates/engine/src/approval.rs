@@ -16,13 +16,19 @@ use trine_core::{
 pub(crate) const TTL: i64 = 1800;
 
 fn pinned(m: &Manifest) -> bool {
-    m.services.values().all(|s| Image::parse(&s.image).is_some_and(|i| i.digest.is_some()))
+    m.services
+        .values()
+        .all(|s| Image::parse(&s.image).is_some_and(|i| i.digest.is_some()))
 }
 
 fn sensitive(name: &str) -> bool {
     let name = name.to_ascii_lowercase();
-    ["oidc", "auth", "sso", "database", "admin", "postgres", "mysql", "redis", "ldap", "vault", "smtp", "db"]
-        .iter().any(|word| name.contains(word))
+    [
+        "oidc", "auth", "sso", "database", "admin", "postgres", "mysql", "redis", "ldap", "vault",
+        "smtp", "db",
+    ]
+    .iter()
+    .any(|word| name.contains(word))
 }
 
 fn application(
@@ -35,7 +41,10 @@ fn application(
     let n = &m.network;
     let Some(app) = old else {
         if !trusted || !pinned(m) {
-            return (T3, "New software outside a digest-pinned catalog installation.");
+            return (
+                T3,
+                "New software outside a digest-pinned catalog installation.",
+            );
         }
         if !n.outbound.is_empty() || !n.uses.is_empty() || !n.provides.is_empty() {
             return (T3, "New software receives network access.");
@@ -68,23 +77,50 @@ fn application(
             service.image.clone_from(&before.image);
         }
         if compare.services != old.services {
-            return (T3, "Change commands, files, environment or service startup.");
+            return (
+                T3,
+                "Change commands, files, environment or service startup.",
+            );
         }
         if !trusted || !pinned(m) || n != prior {
-            return (T3, "Run unverified or mutable software, or change its access.");
+            return (
+                T3,
+                "Run unverified or mutable software, or change its access.",
+            );
         }
-        return (T2, "Run a different pinned catalog image. The app may migrate data.");
+        return (
+            T2,
+            "Run a different pinned catalog image. The app may migrate data.",
+        );
     }
     if prior != n || app.links != target.links {
         let peers = target.links.iter().chain(&app.links);
-        if app.unseen || !m.secrets.is_empty() || !prior.outbound.is_empty()
-            || n.provides.keys().chain(prior.provides.keys()).any(|s| sensitive(s))
-            || peers.into_iter().any(|(s, link)| sensitive(s) || apps.get(&link.app).is_none_or(|p| {
-                p.unseen || p.removed || p.born != link.born || !p.manifest.secrets.is_empty()
-                    || !p.manifest.network.outbound.is_empty() || !p.links.is_empty()
-            })) || apps.values().any(|other| other.links.values().any(|l| l.born == app.born))
+        if app.unseen
+            || !m.secrets.is_empty()
+            || !prior.outbound.is_empty()
+            || n.provides
+                .keys()
+                .chain(prior.provides.keys())
+                .any(|s| sensitive(s))
+            || peers.into_iter().any(|(s, link)| {
+                sensitive(s)
+                    || apps.get(&link.app).is_none_or(|p| {
+                        p.unseen
+                            || p.removed
+                            || p.born != link.born
+                            || !p.manifest.secrets.is_empty()
+                            || !p.manifest.network.outbound.is_empty()
+                            || !p.links.is_empty()
+                    })
+            })
+            || apps
+                .values()
+                .any(|other| other.links.values().any(|l| l.born == app.born))
         {
-            return (T3, "Change a sensitive link, a shared service or an indirect network path.");
+            return (
+                T3,
+                "Change a sensitive link, a shared service or an indirect network path.",
+            );
         }
         return (T1, "Change local connections between isolated apps.");
     }
@@ -101,10 +137,17 @@ fn application(
 }
 
 impl Engine {
-    pub(crate) fn classify(&self, plan: &mut Plan, by: &Actor, apps: &BTreeMap<String, App>) -> Result<(), Failure> {
+    pub(crate) fn classify(
+        &self,
+        plan: &mut Plan,
+        by: &Actor,
+        apps: &BTreeMap<String, App>,
+    ) -> Result<(), Failure> {
         let old = apps.get(&plan.app);
-        let dependent = old.is_some_and(|app| apps.values().any(|a|
-            !a.removed && a.links.values().any(|l| l.born == app.born)));
+        let dependent = old.is_some_and(|app| {
+            apps.values()
+                .any(|a| !a.removed && a.links.values().any(|l| l.born == app.born))
+        });
         let mut delegated = None;
         let agent = matches!(by, Actor::Agent { .. });
         let (mut tier, why) = match &plan.action {
@@ -112,42 +155,94 @@ impl Engine {
                 let Target::App(target) = &plan.target else {
                     return Err(internal("Missing app target.".into()));
                 };
-                let needs_trust = old.is_none_or(|o|
-                    o.manifest.services != target.manifest.services || !o.same_images(target));
-                let trusted = needs_trust && catalog::read(&self.paths.apps)
-                    .iter().any(|(m, _)| m == &target.manifest);
+                let needs_trust = old.is_none_or(|o| {
+                    o.manifest.services != target.manifest.services || !o.same_images(target)
+                });
+                let trusted = needs_trust
+                    && catalog::read(&self.paths.apps)
+                        .iter()
+                        .any(|(m, _)| m == &target.manifest);
                 application(old, target, apps, trusted)
             }
-            Action::Restart { .. } | Action::Start { .. } | Action::Stop { .. } | Action::Remove { .. }
-                if dependent => (T3, "Interrupt a service that other applications depend on."),
-            Action::Restart { app } if lock(&self.seen).get(app)
-                .is_some_and(|s| matches!(s.health, Health::Down | Health::Unwell))
-                && self.recent(app)? < 3 => (T0, "Recover an unhealthy application within the hourly retry limit."),
+            Action::Restart { .. }
+            | Action::Start { .. }
+            | Action::Stop { .. }
+            | Action::Remove { .. }
+                if dependent =>
+            {
+                (T3, "Interrupt a service that other applications depend on.")
+            }
+            Action::Restart { app }
+                if lock(&self.seen)
+                    .get(app)
+                    .is_some_and(|s| matches!(s.health, Health::Down | Health::Unwell))
+                    && self.recent(app)? < 3 =>
+            {
+                (
+                    T0,
+                    "Recover an unhealthy application within the hourly retry limit.",
+                )
+            }
             Action::Restart { .. } => (T1, "Briefly interrupt a running application."),
-            Action::Start { .. } => (T1, "Resume the application's configured services and connections."),
-            Action::Stop { .. } => (T1, "Take the application offline until it is started again."),
+            Action::Start { .. } => (
+                T1,
+                "Resume the application's configured services and connections.",
+            ),
+            Action::Stop { .. } => (
+                T1,
+                "Take the application offline until it is started again.",
+            ),
             Action::Remove { .. } => (T2, "Remove the application and retain its data."),
             Action::Backup => (T1, "Briefly stop each application for a backup."),
             Action::RestoreDrill { .. } => (T1, "Fetch an isolated copy into temporary storage."),
-            Action::Alerts { mode, .. } if mode == "test" => (T1, "Send a test to the configured receiver."),
-            Action::RecoveryTarget { hours, .. } if *hours > 0 => (T2, "Change the backup-age warning."),
-            Action::StorageQuota { store, expected_mib, limit_mib } if store == "images" && limit_mib > expected_mib =>
-                (T2, "Raise the shared image storage ceiling."),
+            Action::Alerts { mode, .. } if mode == "test" => {
+                (T1, "Send a test to the configured receiver.")
+            }
+            Action::RecoveryTarget { hours, .. } if *hours > 0 => {
+                (T2, "Change the backup-age warning.")
+            }
+            Action::StorageQuota {
+                store,
+                expected_mib,
+                limit_mib,
+            } if store == "images" && limit_mib > expected_mib => {
+                (T2, "Raise the shared image storage ceiling.")
+            }
             Action::Erase { .. } => (T3, "Permanently delete data and the selected copies."),
-            Action::Restore { .. } | Action::RestoreBox { .. } | Action::RestoreIsolated { .. } | Action::Undo { .. }
-                => (T3, "Replace application state with an earlier copy."),
-            Action::ShowSecret { .. } | Action::SetSecret { .. } | Action::ShowBackupPassword
-                | Action::ExportKit | Action::KeptBackupPassword => (T3, "Private credentials or recovery material."),
-            Action::Pair { .. } | Action::ShutOut { .. } | Action::Delegate { .. }
-                | Action::AgentGuard { .. } | Action::Emergency { .. } => (T3, "Change access to the server."),
-            Action::Https { .. } | Action::WebAccess { .. } | Action::WebPolicy { .. }
-                | Action::Firewall { .. } | Action::BlockIp { .. } | Action::Quarantine { .. }
-                | Action::TrafficWatch { .. } | Action::RateLimit { .. } | Action::Reconnect { .. }
-                => (T3, "Change exposure, protection or availability."),
-            Action::Schedule { .. } | Action::Recurring { .. } | Action::Objective { .. }
-                | Action::RecoveryTarget { .. } | Action::ConfirmCheck { .. } | Action::Alerts { .. }
-                | Action::StorageQuota { .. } | Action::ImagePolicy { .. } | Action::LockBackups { .. }
-                => (T3, "Change owner policy, confirmation or future authority."),
+            Action::Restore { .. }
+            | Action::RestoreBox { .. }
+            | Action::RestoreIsolated { .. }
+            | Action::Undo { .. } => (T3, "Replace application state with an earlier copy."),
+            Action::ShowSecret { .. }
+            | Action::SetSecret { .. }
+            | Action::ShowBackupPassword
+            | Action::ExportKit
+            | Action::KeptBackupPassword => (T3, "Private credentials or recovery material."),
+            Action::Pair { .. }
+            | Action::ShutOut { .. }
+            | Action::Delegate { .. }
+            | Action::AgentGuard { .. }
+            | Action::Emergency { .. } => (T3, "Change access to the server."),
+            Action::Https { .. }
+            | Action::WebAccess { .. }
+            | Action::WebPolicy { .. }
+            | Action::Firewall { .. }
+            | Action::BlockIp { .. }
+            | Action::Quarantine { .. }
+            | Action::TrafficWatch { .. }
+            | Action::RateLimit { .. }
+            | Action::Reconnect { .. } => (T3, "Change exposure, protection or availability."),
+            Action::Schedule { .. }
+            | Action::Recurring { .. }
+            | Action::Objective { .. }
+            | Action::RecoveryTarget { .. }
+            | Action::ConfirmCheck { .. }
+            | Action::Alerts { .. }
+            | Action::StorageQuota { .. }
+            | Action::ImagePolicy { .. }
+            | Action::LockBackups { .. } => {
+                (T3, "Change owner policy, confirmation or future authority.")
+            }
             Action::Plan { .. } => return Err(internal("Expected a combined plan review.".into())),
         };
         let mut reasons = vec![why.to_owned()];
@@ -157,21 +252,37 @@ impl Engine {
             tier = T3;
             reasons.push("Newer writes will be replaced.".into());
         }
-        if !plan.preview.asks.is_empty() || plan.action.tells()
+        if !plan.preview.asks.is_empty()
+            || plan.action.tells()
             || (agent && mode == "review")
-            || plan.preview.needs_approval.iter().any(|n| n == crate::protection::REVIEW_IMAGE)
+            || plan
+                .preview
+                .needs_approval
+                .iter()
+                .any(|n| n == crate::protection::REVIEW_IMAGE)
         {
             tier = T3;
         }
         if !plan.preview.needs_approval.is_empty() && tier == T0 {
             tier = T3;
         }
-        if agent && mode == "normal" && tier <= T1 && !dependent
+        if agent
+            && mode == "normal"
+            && tier <= T1
+            && !dependent
             && plan.preview.needs_approval.is_empty()
-            && matches!(plan.action, Action::Restart { .. } | Action::Start { .. } | Action::Stop { .. })
+            && matches!(
+                plan.action,
+                Action::Restart { .. } | Action::Start { .. } | Action::Stop { .. }
+            )
             && let Some(name) = place(by)
-            && let Some(Action::Delegate { mode, expires: Some(until), .. }) = self.grant(name)?
-            && until > now() && matches!(mode.as_str(), "restart" | "operate")
+            && let Some(Action::Delegate {
+                mode,
+                expires: Some(until),
+                ..
+            }) = self.grant(name)?
+            && until > now()
+            && matches!(mode.as_str(), "restart" | "operate")
         {
             delegated = Some(format!("{mode} grant for {name} until {until}"));
         }
@@ -181,12 +292,16 @@ impl Engine {
         }
         let confirm_text = (tier == T2).then(|| match &plan.action {
             Action::Remove { app } => format!("remove {app}"),
-            Action::StorageQuota { store, limit_mib, .. } => format!("grow {store} {limit_mib}"),
+            Action::StorageQuota {
+                store, limit_mib, ..
+            } => format!("grow {store} {limit_mib}"),
             _ => format!("change {}", plan.app),
         });
         let mut versions = BTreeMap::new();
         for (name, app) in apps {
-            if name == &plan.app || plan.app.is_empty() || app.links.values().any(|l| l.app == plan.app)
+            if name == &plan.app
+                || plan.app.is_empty()
+                || app.links.values().any(|l| l.app == plan.app)
                 || matches!(&plan.target, Target::App(t) if t.links.values().any(|l| &l.app == name))
             {
                 versions.insert(name, (app.born, app.last));
@@ -194,14 +309,34 @@ impl Engine {
         }
         let requires_totp = tier == T3 && self.factor_enabled()?;
         if requires_totp && *by == Actor::Owner {
-            plan.preview.needs_approval.push("Confirm with your owner authenticator.".into());
+            plan.preview
+                .needs_approval
+                .push("Confirm with your owner authenticator.".into());
         }
-        let digest = auth::hash(&serde_json::to_string(&(
-            by, &plan.action, plan.undoes, &plan.preview, &versions,
-            tier, private, requires_totp, &mode, &policy, &delegated,
-        )).map_err(|e| internal(e.to_string()))?);
+        let digest = auth::hash(
+            &serde_json::to_string(&(
+                by,
+                &plan.action,
+                plan.undoes,
+                &plan.preview,
+                &versions,
+                tier,
+                private,
+                requires_totp,
+                &mode,
+                &policy,
+                &delegated,
+            ))
+            .map_err(|e| internal(e.to_string()))?,
+        );
         plan.preview.review = Some(Review {
-            risk_tier: tier, reasons, digest, confirm_text, private, requires_totp, delegated_by: delegated,
+            risk_tier: tier,
+            reasons,
+            digest,
+            confirm_text,
+            private,
+            requires_totp,
+            delegated_by: delegated,
         });
         Ok(())
     }

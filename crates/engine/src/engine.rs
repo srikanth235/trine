@@ -240,7 +240,8 @@ impl Engine {
         } = envelope;
         let _access = matches!(
             &request,
-            Request::OwnerFactor { .. } | Request::RecoverOwner { .. }
+            Request::OwnerFactor { .. }
+                | Request::RecoverOwner { .. }
                 | Request::Propose { .. }
                 | Request::Submit { .. }
                 | Request::Approve { .. }
@@ -352,9 +353,30 @@ impl Engine {
                 reason,
                 secrets,
             } => self.submit(you, &action, &reason, &secrets, (None, None), quota),
-            Request::OwnerFactor {mode,password,code} => self.owner_factor(&mode,&password,&code,from),
-            Request::Approve { id, allows, confirm_text, owner_code, digest, secrets } =>
-                self.approve(&you, id, Proof { allows, confirm_text, owner_code, digest }, &secrets, quota),
+            Request::OwnerFactor {
+                mode,
+                password,
+                code,
+            } => self.owner_factor(&mode, &password, &code, from),
+            Request::Approve {
+                id,
+                allows,
+                confirm_text,
+                owner_code,
+                digest,
+                secrets,
+            } => self.approve(
+                &you,
+                id,
+                Proof {
+                    allows,
+                    confirm_text,
+                    owner_code,
+                    digest,
+                },
+                &secrets,
+                quota,
+            ),
             Request::Reject { id, why } => self.reject(&you, id, &why),
             Request::News { since } => Ok(Reply::News {
                 since: self.store.news.wait(since, NEWS),
@@ -1071,13 +1093,16 @@ impl Engine {
         let mut plan = self.plan(&busy, action, &window.by, &Typed::new(), None)?;
         if let Some(review) = &mut plan.preview.review {
             if review.risk_tier == api::RiskTier::T3 {
-                return fail(Code::OwnerOnly,"This maintenance task now requires owner approval.");
+                return fail(
+                    Code::OwnerOnly,
+                    "This maintenance task now requires owner approval.",
+                );
             }
             // A window already binds its task and revision. Do not discard independent policy warnings.
             if plan.preview.needs_approval == review.reasons {
                 plan.preview.needs_approval.clear();
             }
-            review.delegated_by = Some(format!("Maintenance change {}",window.id));
+            review.delegated_by = Some(format!("Maintenance change {}", window.id));
         }
         let approved_drill = matches!(&window.action,Action::Recurring{task,..} if task=="drill")
             && matches!(action, Action::RestoreDrill { .. })
@@ -1332,14 +1357,19 @@ impl Engine {
             hidden.expected_revision,
         )?;
         if now().saturating_sub(change.created) > crate::approval::TTL {
-            return fail(Code::Conflict, "This review expired. Preview a fresh change.");
+            return fail(
+                Code::Conflict,
+                "This review expired. Preview a fresh change.",
+            );
         }
         if agent.is_some() {
             if you != &change.by || proof.owner_code.is_some() {
-                return fail(Code::OwnerOnly, "Only the requesting client or owner can decide.");
+                return fail(
+                    Code::OwnerOnly,
+                    "Only the requesting client or owner can decide.",
+                );
             }
-            let right = self
-                .allows(&change);
+            let right = self.allows(&change);
             let Some(right) = right else {
                 let how = match change.preview.asks.is_empty() {
                     true => "The owner decides it",
@@ -1353,7 +1383,11 @@ impl Engine {
                     ),
                 );
             };
-            if !proof.allows.as_deref().is_some_and(|allows| chat::same(allows, &right)) {
+            if !proof
+                .allows
+                .as_deref()
+                .is_some_and(|allows| chat::same(allows, &right))
+            {
                 return fail(
                     Code::Invalid,
                     format!(
@@ -1391,7 +1425,8 @@ impl Engine {
         let other = matches!(plan.target, Target::Erased)
             && last(hidden.before.as_ref()) != last(current.as_ref());
         let changed_review = new.review != shown.review;
-        let grew = changed_review || other
+        let grew = changed_review
+            || other
             || new.effects.iter().any(|e| !shown.effects.contains(e))
             || new.needs_approval.iter().any(|n| {
                 !shown.needs_approval.contains(n) && !n.starts_with("Agents changed this app")
@@ -1414,15 +1449,22 @@ impl Engine {
             drop(busy);
             return self.change(id);
         }
-        let review = plan.preview.review.as_ref().ok_or_else(|| internal("Missing review.".into()))?;
+        let review = plan
+            .preview
+            .review
+            .as_ref()
+            .ok_or_else(|| internal("Missing review.".into()))?;
         if proof.digest.as_ref().is_some_and(|d| d != &review.digest)
-            || ((review.requires_totp || (agent.is_some() && review.confirm_text.is_some())) && proof.digest.is_none()) {
+            || ((review.requires_totp || (agent.is_some() && review.confirm_text.is_some()))
+                && proof.digest.is_none())
+        {
             return fail(Code::Conflict, "Review changed. Reload this change.");
         }
         if agent.is_some() && (review.private || review.risk_tier >= api::RiskTier::T3) {
-            return fail(Code::OwnerOnly,"Only the owner can approve this change.");
+            return fail(Code::OwnerOnly, "Only the owner can approve this change.");
         }
-        if (agent.is_some() || proof.digest.is_some()) && review.confirm_text != proof.confirm_text {
+        if (agent.is_some() || proof.digest.is_some()) && review.confirm_text != proof.confirm_text
+        {
             return fail(Code::Invalid, "Type the exact confirmation phrase.");
         }
         for (name, value) in given {
@@ -1449,7 +1491,9 @@ impl Engine {
             self.verify_owner_code(proof.owner_code.as_deref().unwrap_or_default())?;
         }
         let step = match agent {
-            Some(agent) => self.step(&format!("{agent} confirmed the reviewed change in the client.")),
+            Some(agent) => self.step(&format!(
+                "{agent} confirmed the reviewed change in the client."
+            )),
             None => self.step("The owner approved the reviewed change privately."),
         };
         self.store

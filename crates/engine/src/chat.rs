@@ -26,9 +26,12 @@ impl Engine {
         let review = change.preview.review.as_ref()?;
         if self.config.approve != Approve::Chat
             || !self.agent_mode().is_ok_and(|mode| mode == "normal")
-            || change.state != State::Waiting || asker(&change.by).is_err()
-            || review.private || review.risk_tier >= RiskTier::T3
-            || !change.preview.asks.is_empty() || change.action.tells()
+            || change.state != State::Waiting
+            || asker(&change.by).is_err()
+            || review.private
+            || review.risk_tier >= RiskTier::T3
+            || !change.preview.asks.is_empty()
+            || change.action.tells()
             || crate::now().saturating_sub(change.created) > crate::approval::TTL
         {
             return None;

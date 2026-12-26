@@ -30,7 +30,8 @@ fn step(seed: &[u8; 20], code: &str, at: i64, used: u64) -> Option<u64> {
     }
     let otp = TOTP::new(Algorithm::SHA1, 6, 0, 30, seed.to_vec()).ok()?;
     let now = u64::try_from(at).ok()? / 30;
-    (now.saturating_sub(1)..=now + 1).rev()
+    (now.saturating_sub(1)..=now + 1)
+        .rev()
         .find(|s| *s > used && otp.check(code, s * 30))
 }
 
@@ -40,15 +41,21 @@ impl Factor {
             return false;
         }
         let seed = if enrolling {
-            self.pending.filter(|(_, until)| at < *until).map(|(seed, _)| seed)
+            self.pending
+                .filter(|(_, until)| at < *until)
+                .map(|(seed, _)| seed)
         } else {
             self.seed
         };
         let last = if enrolling { 0 } else { self.last_step };
         if let Some(s) = seed.and_then(|s| step(&s, code, at, last)) {
             self.last_step = s;
-        } else if !enrolling && self.seed.is_some()
-            && let Some(index) = self.recovery.iter().position(|d| auth::same(d, &auth::hash(code)))
+        } else if !enrolling
+            && self.seed.is_some()
+            && let Some(index) = self
+                .recovery
+                .iter()
+                .position(|d| auth::same(d, &auth::hash(code)))
         {
             self.recovery.swap_remove(index);
         } else {
@@ -66,13 +73,19 @@ impl Factor {
 
 impl Engine {
     fn factor(&self) -> Result<Factor, Failure> {
-        self.store.get(KEY).map_err(internal)?
-            .map(|s| serde_json::from_str(&s).map_err(|_| internal("Owner authentication state unreadable.".into())))
+        self.store
+            .get(KEY)
+            .map_err(internal)?
+            .map(|s| {
+                serde_json::from_str(&s)
+                    .map_err(|_| internal("Owner authentication state unreadable.".into()))
+            })
             .unwrap_or_else(|| Ok(Factor::default()))
     }
 
     fn save_factor(&self, f: &Factor) -> Result<(), Failure> {
-        let data = serde_json::to_string(f).map_err(|_| internal("Cannot save owner authentication.".into()))?;
+        let data = serde_json::to_string(f)
+            .map_err(|_| internal("Cannot save owner authentication.".into()))?;
         self.store.set(KEY, Some(&data)).map_err(internal)
     }
 
@@ -85,8 +98,14 @@ impl Engine {
         // can require a fresh code but cannot make a consumed step valid again.
         if !f.validate(code, now(), enrolling) {
             self.save_factor(f)?;
-            eprintln!("Owner verification refused. Failed attempts: {}", f.failures);
-            return fail(Code::Invalid, "Code unavailable, expired or already used. Wait for a fresh code. Repeated failures pause verification.");
+            eprintln!(
+                "Owner verification refused. Failed attempts: {}",
+                f.failures
+            );
+            return fail(
+                Code::Invalid,
+                "Code unavailable, expired or already used. Wait for a fresh code. Repeated failures pause verification.",
+            );
         }
         self.save_factor(f)
     }
@@ -98,9 +117,13 @@ impl Engine {
     pub(crate) fn owner_factor(&self, mode: &str, password: &str, code: &str, from: u32) -> Answer {
         let mut f = self.factor()?;
         if mode == "status" {
-            return Ok(Reply::Report {data:json!({"enabled":f.seed.is_some(),"remaining":f.recovery.len(),"retry":f.retry})});
+            return Ok(Reply::Report {
+                data: json!({"enabled":f.seed.is_some(),"remaining":f.recovery.len(),"retry":f.retry}),
+            });
         }
-        if !self.attempts.attempt(from, || auth::is_password(&self.store, password))
+        if !self
+            .attempts
+            .attempt(from, || auth::is_password(&self.store, password))
             .or_else(|why| fail(Code::Invalid, why))?
         {
             return fail(Code::Invalid, "Check your owner password.");
@@ -109,31 +132,53 @@ impl Engine {
             "setup" if f.seed.is_none() => {
                 let seed = auth::random::<20>().map_err(internal)?;
                 let key = BASE32_NOPAD.encode(&seed);
-                let label = self.config.url.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '.').take(60).collect::<String>();
-                let uri = format!("otpauth://totp/Trine:{label}?secret={key}&issuer=Trine&digits=6&period=30&algorithm=SHA1");
+                let label = self
+                    .config
+                    .url
+                    .chars()
+                    .filter(|c| c.is_ascii_alphanumeric() || *c == '.')
+                    .take(60)
+                    .collect::<String>();
+                let uri = format!(
+                    "otpauth://totp/Trine:{label}?secret={key}&issuer=Trine&digits=6&period=30&algorithm=SHA1"
+                );
                 let qr = QrCode::encode_text(&uri, QrCodeEcc::Medium)
                     .map_err(|_| internal("Cannot create enrollment code.".into()))?;
-                let rows: Vec<String> = (-4..qr.size()+4).map(|y|
-                    (-4..qr.size()+4).map(|x| if qr.get_module(x,y) {'1'} else {'0'}).collect()
-                ).collect();
-                f.pending = Some((seed,now()+600));
+                let rows: Vec<String> = (-4..qr.size() + 4)
+                    .map(|y| {
+                        (-4..qr.size() + 4)
+                            .map(|x| if qr.get_module(x, y) { '1' } else { '0' })
+                            .collect()
+                    })
+                    .collect();
+                f.pending = Some((seed, now() + 600));
                 self.save_factor(&f)?;
-                Ok(Reply::Report{data:json!({"key":key,"qr":rows})})
+                Ok(Reply::Report {
+                    data: json!({"key":key,"qr":rows}),
+                })
             }
             "enable" if f.seed.is_none() => {
-                self.verify_factor(&mut f,code,true)?;
-                f.seed = f.pending.take().map(|(s,_)|s);
-                let codes: Vec<_> = (0..8).map(|_| auth::random_text(24)).collect::<Result<_,_>>().map_err(internal)?;
-                f.recovery = codes.iter().map(|c|auth::hash(c)).collect();
+                self.verify_factor(&mut f, code, true)?;
+                f.seed = f.pending.take().map(|(s, _)| s);
+                let codes: Vec<_> = (0..8)
+                    .map(|_| auth::random_text(24))
+                    .collect::<Result<_, _>>()
+                    .map_err(internal)?;
+                f.recovery = codes.iter().map(|c| auth::hash(c)).collect();
                 self.save_factor(&f)?;
-                Ok(Reply::Report{data:json!({"recovery":codes})})
+                Ok(Reply::Report {
+                    data: json!({"recovery":codes}),
+                })
             }
             "disable" if f.seed.is_some() => {
-                self.verify_factor(&mut f,code,false)?;
-                self.store.set(KEY,None).map_err(internal)?;
+                self.verify_factor(&mut f, code, false)?;
+                self.store.set(KEY, None).map_err(internal)?;
                 Ok(Reply::Done)
             }
-            _ => fail(Code::Invalid, "Check the owner authenticator settings before continuing."),
+            _ => fail(
+                Code::Invalid,
+                "Check the owner authenticator settings before continuing.",
+            ),
         }
     }
 }
@@ -146,19 +191,23 @@ mod tests {
     fn accepts_adjacent_steps_once_and_locks_after_five_failures() {
         let seed = *b"12345678901234567890";
         // RFC 6238 at 59 seconds, truncated to six digits.
-        for t in [29,59,89] {
-            assert_eq!(step(&seed,"287082",t,0),Some(1));
+        for t in [29, 59, 89] {
+            assert_eq!(step(&seed, "287082", t, 0), Some(1));
         }
-        assert_eq!(step(&seed,"287082",90,0),None);
-        let mut f = Factor { seed:Some(seed), recovery:vec![auth::hash("one-time")], ..Default::default() };
-        assert!(f.validate("287082",59,false));
+        assert_eq!(step(&seed, "287082", 90, 0), None);
+        let mut f = Factor {
+            seed: Some(seed),
+            recovery: vec![auth::hash("one-time")],
+            ..Default::default()
+        };
+        assert!(f.validate("287082", 59, false));
         let mut f: Factor = serde_json::from_str(&serde_json::to_string(&f).unwrap()).unwrap();
-        assert!(!f.validate("287082",59,false));
+        assert!(!f.validate("287082", 59, false));
         for _ in 0..4 {
-            assert!(!f.validate("wrong",59,false));
+            assert!(!f.validate("wrong", 59, false));
         }
-        assert!(!f.validate("one-time",60,false));
-        assert!(f.validate("one-time",90,false));
-        assert!(!f.validate("one-time",91,false));
+        assert!(!f.validate("one-time", 60, false));
+        assert!(f.validate("one-time", 90, false));
+        assert!(!f.validate("one-time", 91, false));
     }
 }
