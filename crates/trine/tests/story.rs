@@ -74,7 +74,10 @@ impl Server {
         let change = self.json(&["change", id, "--json"]);
         let mut command = trine(&self.paths.engine(), &self.access.agent_token);
         command.args(["approve", id]);
-        let mut answers = vec![("password: ", self.access.password.as_str()), ("[y/N] ", "y")];
+        let mut answers = vec![
+            ("password: ", self.access.password.as_str()),
+            ("[y/N] ", "y"),
+        ];
         if let Some(text) = change["preview"]["review"]["confirm_text"].as_str() {
             answers.push(("to confirm: ", text));
         }

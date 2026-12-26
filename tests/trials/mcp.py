@@ -10,6 +10,7 @@ a trial in run.py can tell whether a particular model chooses the right tools.
 """
 import http.client
 import json
+import select
 import subprocess
 import sys
 import tempfile
@@ -97,6 +98,148 @@ class Journey(unittest.TestCase):
         self.assertEqual(reply["id"], 1)
         self.assertNotIn("error", reply)
         return reply["result"]
+
+    def session(self):
+        # Elicitation is bidirectional. Keep this client's stdio open across the prompt and reply.
+        process = subprocess.Popen([BINARY, *MCP_ARGS], env=self.home.agent_env(),
+                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+
+        def close():
+            process.stdin.close()
+            try:
+                process.wait(10)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+            finally:
+                process.stdout.close()
+
+        self.addCleanup(close)
+
+        def exchange(**message):
+            process.stdin.write(json.dumps({"jsonrpc": "2.0", **message}) + "\n")
+            process.stdin.flush()
+            self.assertTrue(select.select([process.stdout], [], [], 30)[0], "No MCP response")
+            reply = json.loads(process.stdout.readline())
+            self.assertNotIn("error", reply)
+            return reply
+        return exchange
+
+    def test_native_form_confirm_type_decline_and_private_url(self):
+        self.home.install("mealie")
+        rpc = self.session()
+        caps = {"elicitation": {"form": {}, "url": {}}}
+        rpc(id=1, method="initialize", params={"protocolVersion": "2025-11-25", "capabilities": caps})
+        tools = rpc(id=2, method="tools/list", params={})["result"]["tools"]
+        self.assertNotIn("approve", {tool["name"] for tool in tools})
+
+        def ask(tool, action="accept", **content):
+            args = {"app": "mealie", "why": "Exercise a native review."}
+            request = rpc(id=3, method="tools/call", params={"name": tool, "arguments": args})
+            self.assertEqual(request["method"], "elicitation/create")
+            prompt = request["params"]
+            reply = rpc(id=request["id"], result={"action": action, "content": content})
+            self.assertEqual(reply["id"], 3)
+            return prompt, reply["result"]
+
+        prompt, result = ask("stop", "decline")
+        self.assertEqual(prompt["requestedSchema"]["required"], ["confirm"])
+        self.assertEqual(result["structuredContent"]["state"], "rejected")
+        _, result = ask("stop", confirm=True)
+        self.assertEqual(result["structuredContent"]["state"], "done")
+        prompt, result = ask("remove", confirm_text="wrong")
+        self.assertIn("remove mealie", prompt["message"])
+        self.assertTrue(result["isError"])
+        _, result = ask("remove", confirm_text="remove mealie")
+        self.assertEqual(result["structuredContent"]["state"], "done")
+        prompt, result = ask("erase", totp_code="041829")
+        self.assertEqual(prompt["mode"], "url")
+        self.assertNotIn("requestedSchema", prompt)
+        self.assertNotIn("041829", json.dumps(result))
+        self.assertEqual(result["structuredContent"]["state"], "waiting")
+        _, result = ask("erase", "cancel")
+        self.assertEqual(result["structuredContent"]["state"], "rejected")
+
+    def test_input_required_is_single_use_and_bound_to_the_request(self):
+        self.home.install("mealie")
+        rpc = self.session()
+        meta = {"io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                "io.modelcontextprotocol/clientCapabilities": {"elicitation": {"form": {}}}}
+        args = {"app": "mealie", "why": "Stop this app for a moment."}
+        params = {"name": "stop", "arguments": args, "_meta": meta}
+        request = rpc(id=1, method="tools/call", params=params)["result"]
+        self.assertEqual(request["resultType"], "input_required")
+        self.assertEqual(request["inputRequests"]["review"]["method"], "elicitation/create")
+        params.update(requestState=request["requestState"],
+                      inputResponses={"review": {"action": "accept", "content": {"confirm": True}}})
+        changed = {**params, "arguments": {**args, "app": "another"}}
+        self.assertTrue(rpc(id=2, method="tools/call", params=changed)["result"]["isError"])
+        self.assertTrue(rpc(id=3, method="tools/call", params=params)["result"]["isError"])
+        request = rpc(id=4, method="tools/call", params={"name": "stop", "arguments": args, "_meta": meta})
+        params.update(requestState=request["result"]["requestState"])
+        result = rpc(id=5, method="tools/call", params=params)["result"]
+        self.assertEqual(result["structuredContent"]["state"], "done")
+        self.assertTrue(rpc(id=6, method="tools/call", params=params)["result"]["isError"])
+
+    def test_private_authenticator_and_recovery_survive_restart(self):
+        import base64
+        import hmac
+        import struct
+
+        def factor(mode, code=""):
+            return self.home.api({"op": "owner_factor", "mode": mode, "password": "trine", "code": code})
+
+        setup = factor("setup")["data"]
+        seed = base64.b32decode(setup["key"])
+        step = int(time.time()) // 30
+        digest = hmac.digest(seed, struct.pack(">Q", step), "sha1")
+        value = struct.unpack_from(">I", digest, digest[-1] & 15)[0]
+        otp = f"{(value & 0x7fffffff) % 1000000:06d}"
+        recovery = factor("enable", otp)["data"]["recovery"]
+        self.assertTrue(factor("status")["data"]["enabled"])
+        self.assertEqual(len(recovery), 8)
+        change = self.propose("pair", "Pair an owner's device.", name="laptop")
+        review = change["preview"]["review"]
+        self.assertTrue(review["requires_totp"])
+        proof = {"op": "approve", "id": change["id"], "digest": review["digest"]}
+        with self.assertRaises(RuntimeError):
+            self.home.api({**proof, "owner_code": otp})
+        with self.assertRaises(RuntimeError):
+            self.home.api({**proof, "digest": "different", "owner_code": recovery[0]})
+        owner = self.home.api({**proof, "owner_code": recovery[0]})
+        self.assertEqual(owner["state"], "done")
+        self.home.stop()
+        self.home.start()
+        self.assertEqual(factor("status")["data"]["remaining"], 7)
+        with self.assertRaises(RuntimeError):
+            factor("disable", recovery[0])
+        factor("disable", recovery[1])
+        self.assertFalse(factor("status")["data"]["enabled"])
+        records = json.dumps([self.call("changes"), self.call("change", id=change["id"])])
+        for secret in [setup["key"], owner["told"]["text"], *recovery]:
+            self.assertNotIn(secret, records)
+
+    def test_plan_has_one_review_and_stops_on_failed_migration(self):
+        self.home.install("mealie")
+        self.home.install("actual")
+        actions = [{"do": "stop", "app": "actual"}, {"do": "remove", "app": "mealie"}]
+        plan = self.propose("plan", "Retire these services.", actions=actions)
+        self.assertEqual(plan["preview"]["review"]["risk_tier"], "t2")
+        self.assertEqual(self.call("plan_cancel", id=plan["id"])["state"], "rejected")
+        self.app("actual")
+        self.home.fault("mealie", "bad_update")
+        file = self.home.file("mealie")
+        actions[1] = {"do": "apply", "file": file.replace("v3.4.0", "v3.5.0")}
+        plan = self.propose("plan", "Stop the budget app and update recipes.", actions=actions)
+        self.assertEqual(plan["preview"]["review"]["risk_tier"], "t3")
+        self.assertFalse(plan.get("allows"))
+        result = self.decide(plan)
+        self.assertEqual(result["state"], "failed", result)
+        steps = [self.call("change", id=child) for child in result["children"]]
+        self.assertEqual([step["state"] for step in steps], ["done", "rolled_back"])
+        self.assertEqual(self.app("mealie")["file"], file)
+        self.call("preview", do="plan", actions=[{"do": "plan", "actions": actions}], fails=True)
+        self.call("preview", do="plan", actions=[{"do": "pair", "name": "pc"}], fails=True)
 
     def call(self, tool, *, prompt=False, fails=False, **args):
         result = self.rpc("tools/call", {"name": tool, "arguments": args}, prompt=prompt)
