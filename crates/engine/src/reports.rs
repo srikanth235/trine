@@ -230,6 +230,7 @@ impl Engine {
                     }));
                     (name.clone(),row)
                 }).collect::<serde_json::Map<_, _>>();
+                let images = (!self.simulated).then(|| storage::image_quota(state));
                 let storage = if self.simulated {
                     Value::Null
                 } else {
@@ -239,7 +240,9 @@ impl Engine {
                         "log_allowance_mib":measured.map(|b| b.log_allowance_mib),
                         "available_mib":measured.map(|b| b.available_mib),
                         "image_limit_mib":storage::IMAGE_LIMIT_MIB,
-                        "image_cache_limit_mib":storage::IMAGE_CACHE_MIB,
+                        "image_cache_limit_mib":images.as_ref().and_then(|q|q["limit_mib"].as_u64()).unwrap_or(storage::IMAGE_CACHE_MIB),
+                        "image_quota":images,
+                        "quota_change":"Use storage_quota with store images or vault, expected_mib from limit_mib and desired limit_mib. Preview first and wait for private owner approval.",
                         "image_cache_mib":sizes.as_ref().map(|m| m.values().sum::<u64>()),
                         "image_accounting":"Expanded layers including hidden files. Shared digests count once per app and once in the cache.",
                         "runtime_available_mib":runtime_available,
@@ -251,7 +254,7 @@ impl Engine {
                         "log_backend":if files {"rotating_files"} else {"trine_journal"},
                         "shared_journal_target_mib":(!files).then_some(64),
                         "log_rate_bytes_per_second":files.then_some(trine_core::host::APP_LOG_BYTES_PER_SECOND),
-                        "backup":self.config.backup.as_ref().map(|b| trine_host::backup::space(&b.to,state)),
+                        "backup":self.config.backup.as_ref().map(|b| self.backup_space(b,true)),
                     })
                 };
                 let local_backup = self.config.backup.as_ref().filter(|b| {
@@ -290,6 +293,8 @@ impl Engine {
                         "Resolve quota_error before starting apps. Check Linux loop devices, mount privileges, util-linux and e2fsprogs with trine doctor."
                     } else if measured.is_none_or(|space|space.available_mib < 256) {
                         "Storage pressure. Check storage.available_mib, app images, logs and copies. Avoid new installs and growth until space is available."
+                    } else if storage["image_quota"]["ready"] == false {
+                        "Check the image filesystem and its hard quota. Leave existing apps running. Use storage_quota for reviewed image growth."
                     } else if containers && runtime_available.is_none_or(|m| m < 256) {
                         "Check available space and service health on the container runtime filesystem before pulling images."
                     } else if same_disk == Some(true) {

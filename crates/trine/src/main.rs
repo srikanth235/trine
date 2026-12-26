@@ -36,16 +36,28 @@ fn main() -> ExitCode {
     let part = match name {
         "dev" => Some(dev::run(rest)),
         "engine" => Some(engine()),
+        "backup-vault" => Some(backup_vault(rest)),
+        #[cfg(target_os = "linux")]
+        "prepare-images" => Some(prepare_images(rest)),
         "web" => Some(web()),
         "proxy" => Some(proxy()),
         "door" => Some(door()),
         "serve" => Some(serve::run(rest)),
-        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        #[cfg(target_os = "macos")]
         "keep" => Some(trine_host::keep(rest.first().map_or("", String::as_str))),
         #[cfg(target_os = "linux")]
-        "container" => Some(trine_host::container(
-            rest.first().map_or("", String::as_str),
-        )),
+        "keep" | "container" => {
+            let app = rest.first().map_or("", String::as_str);
+            Some(
+                trine_host::image_runtime::verify_keeper(app).and_then(|()| {
+                    if name == "keep" {
+                        trine_host::keep(app)
+                    } else {
+                        trine_host::container(app)
+                    }
+                }),
+            )
+        }
         #[cfg(target_os = "linux")]
         "container-net" => Some(trine_host::container_net(
             rest.first().map_or("", String::as_str),
@@ -164,6 +176,37 @@ fn join_box(args: &args::Args) -> commands::Result {
         "Paired. Your Trine server knows this computer as {name}.\nIts dashboard and apps, here: trine connect\n"
     ));
     agents::connect(&[], false)
+}
+
+#[cfg(target_os = "linux")]
+fn prepare_images(args: &[String]) -> Result<(), String> {
+    use trine_host::image_store;
+    let state = Paths::default().state;
+    match args {
+        [] => image_store::prepare(&state, image_store::limit(&state)?),
+        [arg] if arg == "--apply" => trine_host::storage::apply_pending(&state),
+        [arg] if arg == "--release" => image_store::release(&state),
+        _ => Err("Usage: trine prepare-images [--apply | --release]".into()),
+    }
+}
+
+fn backup_vault(args: &[String]) -> Result<(), String> {
+    use std::path::Path;
+    const USAGE: &str = "Usage: trine backup-vault DIRECTORY LOOPBACK_IP:PORT MAXIMUM_MIB PASSWORD_FILE\nRun as a dedicated user with a private directory. Bind only to loopback behind an SSH tunnel or a trusted HTTPS proxy.";
+    if matches!(args, [help] if help == "--help" || help=="-h") {
+        println!("{USAGE}");
+        return Ok(());
+    }
+    let [root, address, maximum, secret] = args else {
+        return Err(USAGE.into());
+    };
+    let password = client::private_text(Path::new(secret)).map_err(|e| e.to_string())?;
+    trine_web::vault::serve(
+        Path::new(root),
+        address.parse().map_err(|_| USAGE)?,
+        maximum.parse().map_err(|_| USAGE)?,
+        password.trim_end(),
+    )
 }
 
 fn engine() -> Result<(), String> {

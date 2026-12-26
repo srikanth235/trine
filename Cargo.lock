@@ -4436,6 +4436,7 @@ dependencies = [
 name = "trine-host"
 version = "0.1.1"
 dependencies = [
+ "data-encoding",
  "ext4-view",
  "flate2",
  "libc",

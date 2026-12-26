@@ -64,11 +64,23 @@ pub fn before(paths: &Paths) -> (Vec<Check>, bool) {
                         "Install iproute2 if the container runtime leaves loopback down.",
                     ));
                 }
-                if runtime == Runtime::Docker
-                    && !fs::metadata("/run/docker.sock").is_ok_and(|m| m.file_type().is_socket())
-                {
-                    checks.push(warn("docker", "No local daemon socket at /run/docker.sock. Check Docker on this box. Trine needs local container processes."));
-                }
+                checks.push(if unsafe { libc::geteuid() } == 0 {
+                    match trine_host::image_runtime::status(paths, runtime) {
+                        Ok(limit) => good(
+                            "runtime",
+                            format!(
+                                "Trine's private {} image store has a {limit} MiB limit.",
+                                runtime.program()
+                            ),
+                        ),
+                        Err(e) => bad("runtime", format!("{e} {}", restart())),
+                    }
+                } else {
+                    warn(
+                        "runtime",
+                        "Use sudo trine doctor to check the private image store.",
+                    )
+                });
             }
         }
         Err(e) => {
@@ -193,8 +205,17 @@ pub fn find(tool: &str) -> bool {
 }
 fn tools(kind: IsolationKind, has: impl Fn(&str) -> bool) -> Check {
     let needed: &[(&str, &str)] = match kind {
-        IsolationKind::Container(runtime) => &[
-            (runtime.program(), runtime.program()),
+        IsolationKind::Container(Runtime::Docker) => &[
+            ("docker", "Docker Engine"),
+            ("dockerd", "Docker Engine"),
+            ("containerd", "containerd"),
+            ("timeout", "coreutils"),
+            ("nsenter", "util-linux"),
+            ("bash", "bash"),
+        ],
+        IsolationKind::Container(Runtime::Podman) => &[
+            ("podman", "podman"),
+            ("timeout", "coreutils"),
             ("nsenter", "util-linux"),
             ("bash", "bash"),
         ],
@@ -401,15 +422,32 @@ mod tests {
         let docker = IsolationKind::Container(Runtime::Docker);
         let selected = isolation(docker);
         assert!(!selected.text.contains("no /dev/kvm"));
-        let has = |name: &str| matches!(name, "docker" | "nsenter" | "bash");
+        let has = |name: &str| {
+            matches!(
+                name,
+                "docker" | "dockerd" | "containerd" | "timeout" | "nsenter" | "bash"
+            )
+        };
         assert_eq!(tools(docker, has).state, State::Ok);
         assert_eq!(tools(IsolationKind::Kvm, has).state, State::Fail);
-        for missing in ["docker", "nsenter", "bash"] {
+        for missing in [
+            "docker",
+            "dockerd",
+            "containerd",
+            "timeout",
+            "nsenter",
+            "bash",
+        ] {
             let check = tools(docker, |name| name != missing);
             assert_eq!(check.state, State::Fail);
             assert!(check.text.contains(missing));
             assert!(!check.text.contains("podman"));
         }
+        let podman = IsolationKind::Container(Runtime::Podman);
+        let podman_tools = |name: &str| matches!(name, "podman" | "timeout" | "nsenter" | "bash");
+        assert_eq!(tools(podman, podman_tools).state, State::Ok);
+        assert_eq!(tools(docker, podman_tools).state, State::Fail);
+        assert_eq!(tools(podman, has).state, State::Fail);
     }
 
     #[test]

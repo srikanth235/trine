@@ -19,7 +19,7 @@ prepare() {
     if [ ! -f "$dir/pulled/refs.json" ]; then "$apps" pull "$dir/pulled" "$@"; fi
     cp build/vmlinux build/initramfs "$target/release/trine-runner" packaging/prepare-app "$apps" \
         "$target/release/trine" tests/engine.py "$dir/"
-    cp packaging/systemd/* "$dir/"
+    cp -R packaging/systemd/. "$dir/"
     cp packaging/sysusers.d/trine.conf "$dir/users.conf"
     cp packaging/tmpfiles.d/trine.conf "$dir/folders.conf"
     cat >"$dir/run" <<'R'
@@ -27,6 +27,8 @@ prepare() {
 set -euo pipefail
 install -Dt /usr/lib/trine vmlinux initramfs trine-runner prepare-app
 install -m644 -t /etc/systemd/system trine-*.service
+install -Dm644 journald@trine.conf.d/50-trine.conf /usr/lib/systemd/journald@trine.conf.d/50-trine.conf
+install -Dm644 systemd-journald@trine.service.d/50-trine.conf /usr/lib/systemd/system/systemd-journald@trine.service.d/50-trine.conf
 install -Dt /usr/lib/trine apps
 install -t /usr/bin trine
 systemd-sysusers "$PWD/users.conf"
@@ -35,10 +37,13 @@ systemd-tmpfiles --create "$PWD/folders.conf"
 mkdir -p /etc/systemd/system/trine-proxy.service.d
 printf '[Service]\nExecStart=\nExecStart=/usr/lib/trine/apps proxy\n' >/etc/systemd/system/trine-proxy.service.d/test.conf
 install -d -m700 /var/lib/trine
+# Exercise the one-time VM cache upgrade on a host without registry access.
 cp -r pulled/state/images /var/lib/trine/
 systemctl daemon-reload
-trap 'journalctl --no-pager --quiet --lines=150 -u "trine-*"' ERR
-systemctl start trine-proxy
+trap 'journalctl --namespace=+trine --no-pager --quiet --lines=150 -u "trine-*"' ERR
+# The direct host example bypasses the engine's systemd dependency.
+systemctl start trine-images trine-proxy
+mountpoint -q /var/lib/trine/image-store
 if [ "$(cat what)" = engine ]; then
     mkdir -p /etc/trine /usr/share/trine/web /usr/share/trine/apps
     echo "<!doctype html>" >/usr/share/trine/web/index.html
@@ -48,6 +53,8 @@ if [ "$(cat what)" = engine ]; then
 else
     /usr/lib/trine/apps "$(cat what)"
 fi
+test -d /var/lib/trine/image-store/images
+test -d /var/lib/trine/images
 R
     chmod +x "$dir/run"
 }

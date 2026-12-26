@@ -7,6 +7,7 @@ trine=${TRINE:-$PWD/target/debug/trine}
 [ -x "$trine" ] || { echo 'Build trine first with cargo build.' >&2; exit 1; }
 # Never inherit an existing server, remote key, config, token or socket.
 exec env -i HOME=/root PATH="$PATH" TRINE="$trine" TRINE_STANDALONE=1 \
+    TRINE_TEST_IMAGE_PRESSURE="${TRINE_TEST_IMAGE_PRESSURE:-}" \
     TRINE_TEST_BACKUP_PRESSURE="${TRINE_TEST_BACKUP_PRESSURE:-}" \
     TRINE_TEST_RELAY="${TRINE_TEST_RELAY:-}" TRINE_ISOLATION="${TRINE_ISOLATION:-auto}" TRINE_TEST_BACKUP="${TRINE_TEST_BACKUP:-}" \
     TRINE_PAGES="${TRINE_PAGES:-$PWD/web/dist}" TRINE_APPS="$PWD/apps" \

@@ -116,6 +116,7 @@ pub(crate) struct Engine {
     pub(crate) seen: Mutex<BTreeMap<String, Seen>>,
     /// Held for reading while a change needs images that no record names yet.
     pub(crate) images: RwLock<()>,
+    pub(crate) vault_status: Mutex<Option<(Instant, serde_json::Value)>>,
     pub(crate) outside: Arc<dyn Outside>,
     /// What `wake` remembers.
     pub(crate) memory: Mutex<Memory>,
@@ -205,6 +206,7 @@ impl Engine {
             busy: Mutex::default(),
             seen: Mutex::default(),
             images: RwLock::default(),
+            vault_status: Mutex::default(),
         })
     }
     /// Answers one request of the box's user `from`.
@@ -714,6 +716,10 @@ impl Engine {
             Action::Apply { file } => trine_core::manifest::Manifest::parse(file)
                 .map(|m| m.name)
                 .unwrap_or_default(),
+            Action::StorageQuota { .. } => {
+                free(busy, "")?;
+                return self.plan_quota(action, by);
+            }
             Action::Backup => return self.plan_backup(by),
             Action::RestoreBox { to } | Action::RestoreIsolated { to } => {
                 return self.plan_restore_box(action, to, by, given);

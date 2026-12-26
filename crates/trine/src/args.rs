@@ -374,6 +374,9 @@ What can't be undone, or reaches further than before, waits for the owner.
     }
     page.push_str(
         "
+Backup destination
+  backup-vault --help              host a quota-limited restic repository
+
 Everywhere
   --help    more about a command
   --json    the answer as one JSON object

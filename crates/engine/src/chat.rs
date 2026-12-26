@@ -50,6 +50,7 @@ impl Engine {
                     | Action::TrafficWatch { .. }
                     | Action::RateLimit { .. }
                     | Action::Firewall { .. }
+                    | Action::StorageQuota { .. }
                     | Action::LockBackups { .. }
                     | Action::ImagePolicy { .. }
                     | Action::Delegate { .. }

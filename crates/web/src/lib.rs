@@ -14,6 +14,7 @@ mod proxy;
 mod site;
 mod sources;
 mod traffic;
+pub mod vault;
 
 use http_body_util::{BodyExt, Full, combinators::BoxBody};
 use hyper::{

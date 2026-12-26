@@ -45,6 +45,9 @@ pub struct Backup {
     /// Keep all repository snapshots. Give this host append-only credentials at the storage provider too.
     #[serde(default)]
     pub append_only: bool,
+    /// Use the quota API of a Trine backup vault configured by the owner.
+    #[serde(default)]
+    pub vault: bool,
 }
 #[derive(Deserialize, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]

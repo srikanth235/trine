@@ -253,7 +253,14 @@ Smaller backups go first, with previously skipped apps retried after the others.
 a copy might exceed its allowance, Trine asks restic to estimate the new data after
 deduplication. A failed capacity check leaves previous backups in place. The agent
 can inspect the current allowance and reason for a refusal in `readiness.storage.backup`.
-For remote repositories, check space and enforce quotas on the remote server.
+With [a Trine vault](backup-vault.md), the destination reserves space for every upload
+and enforces the owner's ceiling even if two writes race. Trine checks the available
+allowance before starting a backup. Other remote destinations need their own quotas.
+
+Linux hosts have a separate [image filesystem](containers.md#image-storage-and-growth).
+Its unallocated growth counts against host capacity, even while images are absent.
+The engine can request growth through a restricted helper. The helper checks the current
+mount, size and free space again. Only the owner can approve shared storage changes.
 
 For retention against deletion through Trine, set `append_only = true` under `[backup]` or
 approve a time-limited `lock_backups` proposal. A time lock can be extended up to ten years

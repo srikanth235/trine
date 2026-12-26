@@ -7,6 +7,10 @@ pub mod backup;
 mod container_net;
 mod containers;
 mod disks;
+#[cfg(target_os = "linux")]
+pub mod image_runtime;
+#[cfg(target_os = "linux")]
+pub mod image_store;
 mod images;
 mod isolation;
 #[cfg(target_os = "linux")]
@@ -37,6 +41,7 @@ mod system;
 mod unit;
 #[cfg(target_os = "linux")]
 mod unit;
+pub mod vault;
 mod volumes;
 
 use backup::Restic;
@@ -228,7 +233,15 @@ fn line(stream: &UnixStream) -> Option<String> {
 }
 impl Machines {
     pub fn new(paths: &Paths) -> Result<Self> {
-        Self::with_isolation(paths, isolation::choose()?)
+        let isolation = isolation::choose()?;
+        #[cfg(target_os = "linux")]
+        {
+            storage::verify_images(&paths.state)?;
+            if let Isolation::Container(rt) = isolation {
+                image_runtime::verify(paths, rt)?;
+            }
+        }
+        Self::with_isolation(paths, isolation)
     }
     fn with_isolation(paths: &Paths, isolation: Isolation) -> Result<Self> {
         // The supervisor and store set traversal permissions after validating ownership.
@@ -254,7 +267,7 @@ impl Machines {
         }
         private(&paths.run.join("machines"))?;
         Ok(Self {
-            images: VmImages::new(paths.state.join("images"))?,
+            images: VmImages::installed(&paths.state, isolation == Isolation::Kvm)?,
             disks: Disks::new(&paths.state)?,
             volumes: Volumes::new(&paths.state)?,
             isolation,
@@ -355,6 +368,10 @@ impl Host for Machines {
         self.compatible(app)?;
         system::can_run()?;
         if let Isolation::Container(runtime) = self.isolation {
+            // A wake after a reboot or upgrade bypasses the change worker.
+            // Ensure the private runtime has the exact approved images before
+            // touching any kept folders. The runner itself never pulls.
+            self.images.ensure_container(launch, runtime)?;
             let result = self.start_container(launch, runtime);
             if let Err(error) = result {
                 // A partially started service may still hold a bind mount. Stop it

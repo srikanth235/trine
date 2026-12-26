@@ -104,6 +104,7 @@ pub fn space(to: &str, data: &Path) -> serde_json::Value {
     };
     serde_json::json!({
         "kind": if here { "local" } else { "remote" },
+        "enforced":if here {Some(false)} else {None},
         "host_free_mib": host.map(|b| b.free_mib),
         "host_available_mib": host.map(|b| b.available_mib),
         "host_reserve_mib": HOST_RESERVE_MIB,
@@ -217,7 +218,10 @@ impl Restic<'_> {
                 "backup", "--json", "--host", HOST, "--tag", "trine", "--tag", &name, "--tag", &at,
                 stage,
             ];
-            if let Some(free) = repository_free(&self.to.to)? {
+            if crate::vault::enabled(self.to) {
+                let cap = crate::vault::inspect(self.to)?.allowance(app)?;
+                self.admit_limit(&args, bytes, cap, app)?;
+            } else if let Some(free) = repository_free(&self.to.to)? {
                 self.admit_save(&args, bytes, free, app)?;
             }
             let mut id = None;
@@ -251,7 +255,10 @@ impl Restic<'_> {
     }
 
     fn admit_save(&self, args: &[&str], bytes: u64, free: u64, app: bool) -> Result {
-        let limit = allowance(free, app)?;
+        self.admit_limit(args, bytes, allowance(free, app)?, app)
+    }
+
+    fn admit_limit(&self, args: &[&str], bytes: u64, limit: u64, app: bool) -> Result {
         if bytes.div_ceil(MIB) <= limit {
             return Ok(());
         }
@@ -275,8 +282,15 @@ impl Restic<'_> {
             })
             .ok_or("Couldn't measure the space needed for this backup.")?
             .div_ceil(MIB);
-        let free = repository_free(&self.to.to)?.ok_or("The backup disk disappeared.")?;
-        let limit = limit.min(allowance(free, app)?);
+        let current = if crate::vault::enabled(self.to) {
+            crate::vault::inspect(self.to)?.allowance(app)?
+        } else {
+            allowance(
+                repository_free(&self.to.to)?.ok_or("The backup disk disappeared.")?,
+                app,
+            )?
+        };
+        let limit = limit.min(current);
         if needed > limit {
             return Err(format!(
                 "The new backup data needs {needed} MiB. Only {limit} MiB are available after reserving room for other backups. Free space on the backup disk."
@@ -377,6 +391,15 @@ impl Restic<'_> {
         done
     }
 
+    fn repack_limit(&self) -> Result<String> {
+        let mib = if crate::vault::enabled(self.to) {
+            crate::vault::inspect(self.to)?.allowance(false)?.min(32)
+        } else {
+            32
+        };
+        Ok(format!("--max-repack-size={mib}M"))
+    }
+
     pub fn prune(&self, apps: &[Option<String>]) -> Result {
         // Without a tag it would be about all of them.
         if apps.is_empty() {
@@ -388,12 +411,8 @@ impl Restic<'_> {
         });
         let tags: Vec<_> = tags.collect();
         // Each app has a folder of its own in `save`, so each is counted by itself.
-        let mut args = vec![
-            "forget",
-            "--prune",
-            "--max-repack-size=32M",
-            "--group-by=paths",
-        ];
+        let repack = self.repack_limit()?;
+        let mut args = vec!["forget", "--prune", &repack, "--group-by=paths"];
         args.extend(["--keep-daily=7", "--keep-weekly=4", "--keep-monthly=6"]);
         args.extend(tags.iter().map(String::as_str));
         self.run(&args, PATIENT, &|_| {})
@@ -412,7 +431,8 @@ impl Restic<'_> {
         if ids.is_empty() {
             return Ok(());
         }
-        let args = [&["forget", "--prune", "--max-repack-size=32M"], &ids[..]].concat();
+        let repack = self.repack_limit()?;
+        let args = [&["forget", "--prune", &repack], &ids[..]].concat();
         self.run(&args, PATIENT, &|_| {})
             .map(drop)
             .map_err(|e| e.say(self))
@@ -507,6 +527,7 @@ impl Restic<'_> {
                 std::env::var_os("HOME").unwrap_or_else(|| "/root".into()),
             )
             .envs(&self.to.env)
+            .env_remove("TRINE_VAULT")
             .env("TMPDIR", scratch.path())
             .env("RESTIC_REPOSITORY", &self.to.to)
             .env("RESTIC_PASSWORD_FILE", format!("/dev/fd/{fd}"))
@@ -637,7 +658,9 @@ fn each_line(from: impl Read + Send + 'static, to: mpsc::Sender<(String, bool)>,
 
 fn is_full(text: &str) -> bool {
     let text = text.to_ascii_lowercase();
-    text.contains("no space left") || text.contains("disk quota exceeded")
+    text.contains("no space left")
+        || text.contains("disk quota exceeded")
+        || text.contains("507 insufficient storage")
 }
 
 /// What restic wrote when it gave up.

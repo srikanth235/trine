@@ -21,6 +21,7 @@ def select(runtime, data):
     print("Using", state["runtime"], state["copy_format"], flush=True)
     assert state["runtime"] == runtime and not state["simulated"]
     assert state["disk_limit_enforced"]
+    trial.image_quota(state)
     assert set(state["restore_formats"]) == {"ext4", "volume_tar"}
 
 
@@ -30,12 +31,19 @@ def exercise(source, destination):
     app = "miniflux"
     marker = f"Restored from {source} to {destination}"
     select(source, data)
+    vault = os.environ.get("TRINE_TEST_VAULT") == "1"
+    if vault:
+        trial.vault_quota()
     trial.install()
     try:
         trial.categories(marker)
         if source != "kvm":
             trial.disk_probe(512)
         trial.change("backup")
+        if vault:
+            quota = trial.mcp("readiness")["storage"]["backup"]
+            assert quota["enforced"] and quota["used_mib"] > 0 and quota["limit_mib"] == 192
+            print("Verified a real backup to a capped remote REST repository.", flush=True)
         repo = trial.mcp("status")["backup"]["to"]
         password = trial.change("show_backup_password")["told"]["text"]
     finally:

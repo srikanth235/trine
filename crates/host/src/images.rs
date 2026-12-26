@@ -18,7 +18,7 @@ use std::{
     time::{Duration, Instant},
 };
 use trine_core::{
-    host::{Fetched, Result},
+    host::{Fetched, Launch, Result},
     manifest::Image,
 };
 
@@ -40,6 +40,9 @@ pub struct Stored {
 }
 pub struct Images {
     dir: PathBuf,
+    /// Only installed engines use the dedicated store. Offline image preparation
+    /// and developer fixtures can build into an ordinary directory.
+    state: Option<PathBuf>,
 }
 /// Images write it as `SIGINT`, `INT` or `2`.
 fn signal(name: &str) -> i32 {
@@ -97,7 +100,17 @@ impl Images {
                 fs::remove_dir_all(entry.path()).map_err(failed(&dir))?;
             }
         }
-        Ok(Self { dir })
+        Ok(Self { dir, state: None })
+    }
+    pub(crate) fn installed(state: &Path, _vm: bool) -> Result<Self> {
+        let dir = storage::image_dir(state);
+        #[cfg(target_os = "linux")]
+        if cache_directory(&state.join("image-store"))? && !cache_directory(&dir)? && _vm {
+            migrate(state, &dir)?;
+        }
+        let mut images = Self::new(dir)?;
+        images.state = Some(state.to_owned());
+        Ok(images)
     }
     pub fn file(&self, digest: &str) -> Result<PathBuf> {
         Ok(self
@@ -128,6 +141,20 @@ impl Images {
         self.provision(image, None, &mut BTreeMap::new(), progress)
     }
 
+    pub(crate) fn ensure_container(&self, launch: &Launch, runtime: Runtime) -> Result {
+        let mut charged = BTreeMap::new();
+        for (name, service) in &launch.manifest.services {
+            let pinned = launch
+                .images
+                .get(name)
+                .ok_or_else(|| format!("The image of {name} is missing."))?;
+            ensure_pinned(&service.image, pinned, |image| {
+                self.provision(image, Some(runtime), &mut charged, &|_| {})
+            })?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn provision(
         &self,
         image: &Image,
@@ -136,7 +163,18 @@ impl Images {
         progress: &dyn Fn(&str),
     ) -> Result<Fetched> {
         let _permit = storage::writer();
-        let state = self.dir.parent().ok_or("Missing image store parent.")?;
+        let state = self
+            .state
+            .as_deref()
+            .unwrap_or(self.dir.parent().ok_or("Missing image store parent.")?);
+        #[cfg(target_os = "linux")]
+        let limit = if self.state.is_some() {
+            storage::verify_images(state)?
+        } else {
+            IMAGE_CACHE_MIB
+        };
+        #[cfg(not(target_os = "linux"))]
+        let limit = IMAGE_CACHE_MIB;
         let wanted = image.digest.as_ref().map(|d| d.to_ascii_lowercase());
         let cached =
             |digest: &str, charges: &mut BTreeMap<String, u64>| -> Result<Option<Fetched>> {
@@ -202,9 +240,10 @@ impl Images {
             // Pre-existing administrator images are counted, never collected.
             stored.image_mib = size;
             charge(charged, &digest, size)?;
-            storage::budget(state)?.require(16, "image metadata")?;
+            storage::budget_at(state, &self.dir)?.require(16, "image metadata")?;
         } else {
-            storage::budget(state)?.require(compressed + 16, "staging the image download")?;
+            storage::budget_at(state, &self.dir)?
+                .require(compressed + 16, "staging the image download")?;
             let mut expanded = 0;
             let mut entries = 0;
             let (mut before, mut told) = (0, Instant::now());
@@ -247,33 +286,27 @@ impl Images {
                 .fold(0u64, u64::saturating_add)
                 .saturating_sub(*inventory.get(&digest).unwrap_or(&0))
                 .saturating_add(cost)
-                > IMAGE_CACHE_MIB
+                > limit
             {
                 return Err(format!(
-                    "The shared image budget is {IMAGE_CACHE_MIB} MiB. Check readiness and remove unused apps or choose a smaller image."
+                    "The shared image budget is {limit} MiB. Check readiness and remove unused apps or choose a smaller image."
                 ));
             }
             progress(&format!("Preparing {name}"));
             if let Some(rt) = runtime {
                 let root = runtime_root(rt)?;
-                // The daemon can stage compressed blobs and unpacked snapshots
-                // together. Some Docker installations use a separate containerd store.
-                let required = (cost + compressed) * 2 + 64;
-                for dir in [
-                    root.as_path(),
-                    Path::new("/var/lib/containerd"),
-                    Path::new("/var/tmp"),
-                ] {
-                    if dir != root && !dir.is_dir() {
-                        continue;
-                    }
-                    storage::budget_at(state, dir)?.require(required, "container image layers")?;
-                    storage::check_inodes(dir, entries)?;
+                // The private daemon's temporary files, graph and snapshots
+                // share the same bounded filesystem.
+                if self.state.is_some() && root != state.join("image-store").join(rt.program()) {
+                    return Err("The runtime is outside the private image store.".into());
                 }
+                let required = (cost + compressed) * 2 + 64;
+                storage::budget_at(state, &root)?.require(required, "container image layers")?;
+                storage::check_inodes(&root, entries)?;
                 containers::pull(rt, &image.source(), &digest, progress)?;
                 stored.managed = Some(reference);
             } else {
-                storage::budget(state)?.require(cost + 64, "packing a VM image")?;
+                storage::budget_at(state, &self.dir)?.require(cost + 64, "packing a VM image")?;
                 let packed = part.0.join("squashfs");
                 pack(&layers, &packed)?;
                 let file = self.file(&digest)?;
@@ -305,6 +338,10 @@ impl Images {
     }
     pub(crate) fn retain(&self, digests: &[String], runtime: Option<Runtime>) -> Result {
         let _permit = storage::writer();
+        #[cfg(target_os = "linux")]
+        if let Some(state) = &self.state {
+            storage::verify_images(state)?;
+        }
         let keep: Vec<&str> = digests
             .iter()
             .map(|d| registry::hex(d))
@@ -343,6 +380,121 @@ impl Images {
         Ok(())
     }
 }
+/// Cache misses after a runtime upgrade must follow the approved platform
+/// digest. The tag might refer to different software by now.
+fn ensure_pinned(
+    source: &str,
+    pinned: &Fetched,
+    fetch: impl FnOnce(&Image) -> Result<Fetched>,
+) -> Result {
+    registry::hex(&pinned.digest)?;
+    let mut image = Image::parse(source).ok_or("Invalid installed image reference.")?;
+    image.digest = Some(pinned.digest.clone());
+    if fetch(&image)? != *pinned {
+        return Err(
+            "The image differs from the installed record. Inspect the app and preview an update."
+                .into(),
+        );
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn cache_directory(dir: &Path) -> Result<bool> {
+    use std::os::unix::fs::MetadataExt;
+    match dir.symlink_metadata() {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(failed(dir)(e)),
+        Ok(m) if m.is_dir() && m.uid() == unsafe { libc::geteuid() } && m.mode() & 0o022 == 0 => {
+            Ok(true)
+        }
+        Ok(_) => Err("Unsafe image directory. Check its owner, links and permissions.".into()),
+    }
+}
+
+/// Copy complete VM images once, preserving the old cache until the owner
+/// can retire it. Metadata from a different daemon conveys no ownership or
+/// evidence of an image in the new private runtime.
+#[cfg(target_os = "linux")]
+fn migrate(state: &Path, dir: &Path) -> Result {
+    use std::os::unix::fs::MetadataExt;
+    let old = state.join("images");
+    if !cache_directory(&old)? {
+        return Ok(());
+    }
+    let tmp = dir.with_file_name("migrating");
+    if cache_directory(&tmp)? {
+        fs::remove_dir_all(&tmp).map_err(failed(&tmp))?;
+    }
+    fs::create_dir(&tmp).map_err(failed(&tmp))?;
+    let safe = |src: &Path| -> Result<bool> {
+        match src.symlink_metadata() {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(e) => Err(failed(src)(e)),
+            Ok(m)
+                if m.is_file()
+                    && m.uid() == unsafe { libc::geteuid() }
+                    && m.mode() & 0o022 == 0 =>
+            {
+                Ok(true)
+            }
+            Ok(_) => Err("Unsafe legacy image. Check its owner, links and permissions.".into()),
+        }
+    };
+    let copy = |src: &Path| -> Result {
+        let to = tmp.join(src.file_name().expect("an image file"));
+        fs::copy(src, &to).map_err(failed(&to))?;
+        fs::File::open(&to)
+            .and_then(|f| f.sync_all())
+            .map_err(failed(&to))
+    };
+    let mut indexes = Vec::new();
+    for entry in fs::read_dir(&old).map_err(failed(&old))? {
+        let src = entry.map_err(failed(&old))?.path();
+        let digest = format!(
+            "sha256:{}",
+            src.file_stem().unwrap_or_default().to_string_lossy()
+        );
+        if registry::hex(&digest).is_err() {
+            continue;
+        }
+        match src.extension().and_then(|e| e.to_str()) {
+            Some("index") if safe(&src)? => indexes.push(src),
+            Some("squashfs") if safe(&src)? => {
+                let meta = src.with_extension("json");
+                if !safe(&meta)? {
+                    continue;
+                }
+                let stored: Stored =
+                    serde_json::from_slice(&fs::read(&meta).map_err(failed(&meta))?)
+                        .map_err(|_| "Invalid legacy image metadata.")?;
+                if stored.fetched.digest != digest || stored.managed.is_some() {
+                    return Err("Unexpected identity or runtime for a legacy VM image.".into());
+                }
+                copy(&src)?;
+                copy(&meta)?;
+            }
+            _ => (),
+        }
+    }
+    for index in indexes {
+        let leads = fs::read_to_string(&index).map_err(failed(&index))?;
+        if let Ok(hash) = registry::hex(&leads)
+            && tmp.join(format!("{hash}.json")).is_file()
+        {
+            copy(&index)?;
+        }
+    }
+    fs::File::open(&tmp)
+        .and_then(|f| f.sync_all())
+        .and_then(|()| fs::rename(&tmp, dir))
+        .map_err(failed(dir))?;
+    let parent = state.join("image-store");
+    fs::File::open(&parent)
+        .and_then(|f| f.sync_all())
+        .map_err(failed(&parent))
+}
+
 fn download_size(layers: &[registry::Piece]) -> Result<u64> {
     if layers.len() > 256 {
         return Err("An image can have at most 256 layers.".into());
@@ -534,6 +686,101 @@ pub fn pack(layers: &[PathBuf], to: &Path) -> Result {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn automatic_starts_request_the_recorded_platform_digest_and_reject_drift() {
+        let source = "docker.io/library/server:stable";
+        let app = read(
+            format!("sha256:{}", "a".repeat(64)),
+            &serde_json::json!({"config":{"Cmd":["run"]}}),
+        )
+        .fetched;
+        ensure_pinned(source, &app, |image| {
+            assert_eq!(image.source(), "docker.io/library/server");
+            assert_eq!(image.digest.as_ref(), Some(&app.digest));
+            Ok(app.clone())
+        })
+        .unwrap();
+        let mut changed = app.clone();
+        changed.command.push("different".into());
+        assert!(ensure_pinned(source, &app, |_| Ok(changed)).is_err());
+        let mut wrong = app.clone();
+        wrong.digest = format!("sha256:{}", "b".repeat(64));
+        assert!(ensure_pinned(source, &app, |_| Ok(wrong)).is_err());
+        let mut invalid = app;
+        invalid.digest.clear();
+        assert!(ensure_pinned(source, &invalid, |_| panic!("no tag fallback")).is_err());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn vm_upgrade_preserves_complete_cache_and_ignores_other_daemons() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = tmp.path();
+        let store = state.join("image-store");
+        let old = state.join("images");
+        fs::create_dir(&store).unwrap();
+        fs::create_dir(&old).unwrap();
+        let hash = "a".repeat(64);
+        let digest = format!("sha256:{hash}");
+        let vm = read(digest.clone(), &serde_json::json!({}));
+        let file = old.join(format!("{hash}.squashfs"));
+        fs::write(&file, b"vm").unwrap();
+        fs::write(
+            file.with_extension("json"),
+            serde_json::to_vec(&vm).unwrap(),
+        )
+        .unwrap();
+        let index = format!("{}.index", "b".repeat(64));
+        fs::write(old.join(&index), &digest).unwrap();
+        let mut daemon = read(format!("sha256:{}", "c".repeat(64)), &serde_json::json!({}));
+        daemon.managed = Some(format!(
+            "docker.io/library/server@{}",
+            daemon.fetched.digest
+        ));
+        let stale = format!("{}.json", "c".repeat(64));
+        fs::write(old.join(&stale), serde_json::to_vec(&daemon).unwrap()).unwrap();
+        let unfinished = store.join("migrating");
+        fs::create_dir(&unfinished).unwrap();
+        fs::write(unfinished.join("torn"), b"torn").unwrap();
+
+        let active = Images::installed(state, true).unwrap();
+        assert_eq!(active.stored(&digest).unwrap(), Some(vm));
+        assert_eq!(fs::read_to_string(active.dir.join(index)).unwrap(), digest);
+        assert!(!active.dir.join(stale).exists());
+        assert!(!active.dir.join("torn").exists());
+        assert_eq!(fs::read(&file).unwrap(), b"vm");
+        fs::write(file, b"changed").unwrap();
+        let again = Images::installed(state, true).unwrap();
+        assert_eq!(fs::read(again.file(&digest).unwrap()).unwrap(), b"vm");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn private_runtime_starts_clean_and_aliases_cannot_import_an_external_cache() {
+        use std::os::unix::fs::symlink;
+        let tmp = tempfile::tempdir().unwrap();
+        let state = tmp.path();
+        let store = state.join("image-store");
+        let old = state.join("images");
+        fs::create_dir(&store).unwrap();
+        fs::create_dir(&old).unwrap();
+        let meta = old.join(format!("{}.json", "a".repeat(64)));
+        fs::write(&meta, b"old daemon").unwrap();
+        let active = Images::installed(state, false).unwrap();
+        assert!(inventory(&active.dir).unwrap().is_empty());
+        fs::remove_dir(&active.dir).unwrap();
+        symlink(&old, &active.dir).unwrap();
+        assert!(Images::installed(state, false).is_err());
+        fs::remove_file(&active.dir).unwrap();
+        let foreign = tmp.path().join("foreign");
+        fs::write(&foreign, b"unrelated").unwrap();
+        symlink(&foreign, meta.with_extension("squashfs")).unwrap();
+        assert!(Images::installed(state, true).is_err());
+        assert_eq!(fs::read(&foreign).unwrap(), b"unrelated");
+        assert_eq!(fs::read(&meta).unwrap(), b"old daemon");
+        assert!(!active.dir.exists());
+    }
 
     #[test]
     fn one_expanded_budget_covers_all_services_without_double_charging() {

@@ -22,6 +22,7 @@ fn config(to: &Path) -> Config {
     Config {
         backup: Some(Backup {
             append_only: false,
+            vault: false,
             to: to.to_str().unwrap().into(),
             credentials: None,
         }),

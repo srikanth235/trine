@@ -26,6 +26,7 @@ fn home() -> Home {
             to: dir.join("repository").to_str().unwrap().into(),
             credentials: None,
             append_only: false,
+            vault: false,
         }),
         ..Config::default()
     };

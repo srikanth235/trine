@@ -15,6 +15,7 @@ fn configured(backup: bool) -> Home {
             to: dir.join("repo").to_str().unwrap().into(),
             credentials: None,
             append_only: false,
+            vault: false,
         }),
         ..Config::default()
     };

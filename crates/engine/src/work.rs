@@ -102,6 +102,18 @@ impl Engine {
 
     pub(crate) fn carry_out(self: Arc<Self>, held: Held, id: u64, plan: Plan) {
         let app = plan.app.clone();
+        if let Action::StorageQuota {
+            store,
+            expected_mib,
+            limit_mib,
+        } = &plan.action
+        {
+            match guarded(|| self.resize_quota(store, *expected_mib, *limit_mib)) {
+                Ok(()) => self.end(id, State::Done, "Verified the new storage limit. Read readiness for actual usage and remaining space."),
+                Err(why) => self.end(id, State::Failed, &why),
+            }
+            return;
+        }
         if let Action::RestoreDrill { copy, .. } = &plan.action {
             let started = std::time::Instant::now();
             let result = guarded(|| {
@@ -708,6 +720,7 @@ impl Engine {
         let id = change.id;
         self.note(id, "Trine was stopped in the middle of this.");
         match &change.action {
+            Action::StorageQuota { .. } => self.end(id, State::Failed, "Quota change interrupted. Check readiness before proposing another change."),
             Action::RestoreDrill { .. } => self.settle(id, app, &change.action),
             // Another run does it. The apps are started again as their records say.
             Action::Backup => {

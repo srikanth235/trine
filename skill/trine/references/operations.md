@@ -14,6 +14,17 @@ Read `readiness` and `monitoring`. Compare `requested_disk_mib` with measured `d
 
 Use `readiness.storage` before an update, backup or restore. Compare `available_mib` and `runtime_available_mib` with the work planned. Separate each app's `images_mib`, `log_mib` and `local_copies_mib` in `readiness.apps[name]` from its kept data. A null measurement is unknown. Use the `monitoring` guide for missing log lines and the `backups` guide for repository pressure. Avoid global cleanup commands and changes to unrelated apps.
 
+## Change a shared quota
+
+Read `readiness` on the intended server. Simulations cannot enforce these quotas. Identify which store is full and confirm `enforced=true` before proposing a change. A larger shared limit leaves each app's `disk` unchanged.
+
+- For `store="images"`, inspect `storage.image_quota`. On supported Linux hosts the ext4 filesystem holds VM images or Trine's private container runtime, layers and staging. Compare `free_mib` and `usable_mib` with the operation. The limit can only grow, in 128 MiB steps up to 1048576 MiB. The increase consumes host space permanently. Check `storage.available_mib` first. The separate per-app `storage.image_limit_mib` still applies.
+- For `store="vault"`, inspect `storage.backup` and confirm `kind="vault"`. Use a whole MiB limit at least 5 MiB above `used_mib` and no higher than `maximum_mib`. A reduction keeps stored copies but can block later backups. Confirm the owner's retention goals and physical space on the vault host. The owner alone selects the destination and ceiling.
+
+1. Use the current `limit_mib` as `expected_mib`. For example, if the owner requested a vault increase from 64 to 96 MiB and the maximum permits it, call `preview` with `{"do":"storage_quota","store":"vault","expected_mib":64,"limit_mib":96}`.
+2. Explain the affected store, current usage, proposed limit and impact on other apps. Call `storage_quota` with the same three fields, a short `why` and a fresh `request_id`. Wait for private owner approval. Never supply a path, address or credential.
+3. Follow the change ID and re-read `readiness` to check the actual limit and free space. After a timeout, conflict or interrupted change, check `changes` and current capacity before doing anything else. Re-preview stale proposals. Follow `guide` topic `backups` to verify coverage.
+
 ## Restore to a replacement
 
 1. Inspect `recovery` and `recovery_kit`. Propose `export_kit` for the owner to save privately offline. Keep an independent encrypted repository and its password separately. A successful `restore_drill` checks stored bytes only.

@@ -9,25 +9,30 @@ Only use images you trust on that host. Keep access to the runtime and its socke
 
 Use a release containing `trine serve` or a full .deb or .rpm built from this branch.
 On a fresh Linux host without KVM the installer prefers Podman and uses Docker if already
-installed alone. On a host with KVM choose containers explicitly. For example, from a checkout
-with a locally built Debian package:
+installed alone. On a host with KVM choose containers explicitly. This example uses a
+locally built Debian package and a dedicated data directory.
 
 ```sh
 sudo env TRINE_ISOLATION=podman TRINE_DATA_DIR=/srv/trine sh install.sh build/packages/trine-amd64.deb
 sudo trine doctor
 ```
 
-Docker must have a running local daemon. Podman needs rootful pods. Both require local
-network namespaces, Bash, util-linux, mount and e2fsprogs. The Trine service needs root,
-CAP_SYS_ADMIN, a free Linux loop device and a filesystem supporting extended attributes.
-A restricted container or remote Docker daemon cannot supply these. On Fedora install `rpm2cpio` and `cpio` first. Use a dedicated,
-absolute, root-owned data directory with no symlinks or other writers. The default is
+Choose rootful Podman with pods and overlay storage, or install `docker`, `dockerd`
+and `containerd` locally with overlay2 support. Trine starts private Docker and containerd
+processes, or supplies Podman with private storage and configuration. Both need local network
+namespaces, Bash, util-linux (including `nsenter` and `losetup`), mount and e2fsprogs.
+Allow root with CAP_SYS_ADMIN, extended attributes and a free Linux loop device for the
+image store plus one per mounted app disk. A restricted container or remote Docker daemon
+cannot supply these. On Fedora install `rpm2cpio` and `cpio` first.
+
+Use a dedicated, absolute, root-owned data directory without links or other writers.
+The default is
 `/var/lib/trine`. The installer records the directory and selected runtime under `/etc/trine`
 for later commands. Keep the packaged VM and standalone installations separate.
 
 The installer sets up `trine-standalone.service` when systemd is PID 1. Otherwise it starts
 `trine serve` in the background. Configure your init system to start that command as root at
-boot. For a manual foreground run with the installed program and a dedicated folder:
+boot. You can also start the installed program in the foreground.
 
 ```sh
 sudo env TRINE_ISOLATION=docker trine serve --data-dir /srv/personal
@@ -46,8 +51,10 @@ them to the new web directory while the server is stopped. Check ownership befor
 Pair the agent as usual. Its first calls should be `status` and `readiness`. Look for
 `runtime` set to `podman` or `docker`, `shared_host_kernel` true, `quota_ready` true,
 `disk_limit_enforced` true and `copy_format` set to `volume_tar`. If the checks fail,
-inspect `quota_error` and run `sudo trine doctor`. The `systemd` field indicates whether the packaged
-systemd services manage the server. A standalone supervisor can itself be started by systemd.
+inspect `quota_error` and run `sudo trine doctor`. Also verify
+`storage.image_quota.enforced` and `storage.image_quota.ready`. The `systemd` field
+indicates whether the packaged systemd services manage the server. A standalone
+supervisor can itself be started by systemd.
 
 Use the same `catalog`, `preview`, `apply`, `app`, `logs` and `change` tools. Check the
 application through its own API or UI as well. For example, create a Miniflux category,
@@ -81,37 +88,64 @@ host free space. To grow a disk, read `app`, edit only `disk` in its installed f
 a reason. Verify the change, health and measured capacity. A stopped app has no live usage
 sample. Shrink requests are rejected. Undo retains the larger capacity.
 
-Before upgrading an older directory-based installation, stop the apps and keep a verified
-backup. On first start Trine stages the existing data on a new disk. Leave room for the
-original directory, an archive and the new disk. If the files do not fit, increase
-`disk` and try again. Never edit or mount Trine's disk files manually.
+## Upgrade an existing server
+
+Keep a verified backup. Record which apps were running and stop them through MCP using
+the previous installation before stopping the supervisor. Keep the runtime, data and run
+directories unchanged. The private runtime cannot take over containers that an older
+daemon still manages. Keep the original images available and ensure registry access.
+Trine copies existing VM cache files on first use and can download pinned container
+images again. Start only the previously running apps and verify a known record in each.
+
+For older directory-based installations the first start also stages existing data on a
+new disk. Leave room for the original directory, an archive and the new disk. If the
+files do not fit, increase `disk` and try again. Never edit or mount disk files manually.
 
 ## Shared storage
 
-After upgrading, restart each app in a maintenance window to adopt the new mounts and
-logging settings. Back up first. Check the service's required paths against its `data`
-list. Writes outside the following locations can fail with a read-only filesystem error.
+Check the service's required paths against its `data` list. Writes outside the following locations can fail with a read-only filesystem error.
 
 | Resource | What Trine does |
 | --- | --- |
 | Container root | Starts the service with a read-only root. Persistent writes go to the declared `data` folders. |
 | Temporary writes | Divides 96 MiB per service between temporary mounts such as `/run`, `/tmp`, `/var/tmp` and image volumes outside `data`. Each mount has its own ceiling. Shared memory gets another 64 MiB. These use memory and can disappear on restart. |
-| Images | Allows up to 8 GiB across the distinct images in one deployment and checks new downloads against a 16 GiB shared cache budget. A digest shared by two apps counts once in the cache. |
+| Images | Allows up to 8 GiB across distinct images in one deployment. Linux also limits the shared image filesystem. |
 | Logs | Sets a 4 MiB rotation threshold per container. Trine also keeps at most two 4 MiB files per app. It limits sustained capture to 32 KiB/s and marks dropped output. |
 | Copies and backups | Checks staging space before creating a copy. A local backup disk keeps a 512 MiB reserve plus 64 MiB for backup work. Trine leaves a quarter of the remainder, up to 256 MiB, for other apps on each app write. |
 
-Trine checks compressed and expanded image layers before asking the runtime to pull a
-new digest. This can download the layers twice. Existing runtime images use the runtime's
-size estimate. The image budget is a check before allocation. The runtime manages the
-actual storage and may share layers. Other programs can still consume host space.
-Trine never prunes the whole Docker or Podman store.
+## Image storage and growth
 
-When space is low, ask the agent for `status` and `readiness`. Compare the host,
-`storage.runtime_available_mib` and `storage.backup` to identify the affected disk.
-Look at each app's `images_mib`, `log_mib` (Trine files only) and `local_copies_mib`.
-A missing reading means usage is unknown. Check skipped backups in `recovery` and
-verify the retained copy before freeing any space. Remote backup quotas belong on the
-destination. See [backup handling](design.md#backups).
+On Linux, Trine mounts `DATA/image-store.ext4` at `DATA/image-store`. This private ext4
+filesystem bounds VM images, downloads, staging, container layers and runtime files.
+Podman uses `image-store/podman`. Docker and its containerd use `image-store/docker`.
+Daemon sockets live under `RUN/private-runtime`. Keep these private. Trine checks the
+mount and runtime identity before writing. A host-wide Docker or Podman cleanup can
+damage unrelated apps and will not free space in this store.
+
+The default limit is 16384 MiB. On a new server with at most that much available after
+reserves, Trine selects a quarter of the available space, rounded down to 128 MiB steps
+with a 1024 MiB minimum. The whole limit must fit. To choose an initial size before
+first startup, the owner can put a decimal MiB value in `DATA/image-limit-mib`, a
+root-owned file with mode `0600`. Use a multiple of 128 from 1024 through 1048576.
+
+Compare `readiness.storage.image_quota` with `image_cache_mib`. The former reports
+physical filesystem usage, usable capacity and free space. The latter estimates the
+cost of image layers, including files hidden in later layers. A shared digest counts
+once per app and once in the cache. Staging can temporarily use additional space.
+A runtime may fetch a digest again after Trine checks its layers. macOS performs
+admission checks only and has no hard image filesystem quota.
+
+For growth, read `image_quota.limit_mib` and check the increase fits `storage.available_mib`.
+Preview `storage_quota` with `store` set to `images`, `expected_mib` set to the current
+limit, and a larger `limit_mib` in 128 MiB steps. The owner approves privately.
+Growth is permanent and reserves additional host space. Follow the change and confirm the new limit and
+free space in `readiness`. This leaves each app's kept-data limit unchanged.
+
+When space is low, compare host capacity, `storage.runtime_available_mib` and
+`storage.backup`. Look at each app's `images_mib`, `log_mib` (Trine files only) and
+`local_copies_mib`. A missing reading means unknown. Check skipped backups in
+`recovery` and verify the retained copy before freeing space. See [the backup vault](backup-vault.md)
+for an independently enforced remote repository quota.
 
 ## Recover on a different runtime
 

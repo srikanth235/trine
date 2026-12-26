@@ -2,7 +2,8 @@
 # systemd to start apps. It gets no more than that needs. Restarting it leaves apps running.
 [Unit]
 Description=Trine engine
-After=trine-proxy.service
+After=trine-proxy.service trine-images.service
+Requires=trine-images.service
 Wants=trine-proxy.service
 # However often it ends, keep trying.
 StartLimitIntervalSec=0

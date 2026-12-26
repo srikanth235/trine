@@ -104,7 +104,11 @@ pub(crate) fn budget_at(state: &Path, path: &Path) -> Result<Budget> {
     let dev = path.metadata().map_err(failed(path))?.dev();
     let apps = state.join("apps");
     let mut count = 0u64;
-    let mut growth = 0u64;
+    // The sparse image filesystem is another promise on the host disk.
+    // Charge its unallocated blocks here, never against its own mount.
+    let mut growth = file(&state.join("image-store.ext4"))?
+        .filter(|m| m.dev() == dev)
+        .map_or(0, |m| m.len().saturating_sub(allocated(&m)));
     match fs::read_dir(&apps) {
         Ok(dirs) => {
             for item in dirs {
@@ -214,7 +218,7 @@ pub(crate) fn archive_mib(size: u64) -> u64 {
 /// Public disk accounting uses sizes only. Paths, image references, log
 /// content and repository credentials must never enter an agent report.
 pub fn image_sizes(state: &Path) -> Result<std::collections::BTreeMap<String, u64>> {
-    crate::images::inventory(&state.join("images"))
+    crate::images::inventory(&image_dir(state))
 }
 pub fn runtime_available(state: &Path, rt: crate::Runtime) -> Result<u64> {
     Ok(budget_at(state, &crate::images::runtime_root(rt)?)?.available_mib)
@@ -247,6 +251,109 @@ pub fn copies_mib(state: &Path, app: &str) -> Result<u64> {
     Ok(bytes.div_ceil(MIB))
 }
 
+pub(crate) fn image_dir(state: &Path) -> std::path::PathBuf {
+    if cfg!(target_os = "linux") {
+        state.join("image-store/images")
+    } else {
+        state.join("images")
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn verify_images(state: &Path) -> Result<u64> {
+    let limit = crate::image_store::limit(state)?;
+    crate::image_store::verify(state, limit)?;
+    Ok(limit)
+}
+
+/// Report the filesystem ceiling separately from the expanded layer estimate.
+pub fn image_quota(state: &Path) -> serde_json::Value {
+    #[cfg(target_os = "linux")]
+    {
+        if let Ok(limit) = verify_images(state)
+            && let Ok(usage) = room(&state.join("image-store"))
+        {
+            let remaining = usage.total_mib.saturating_sub(usage.used_mib);
+            return serde_json::json!({
+                "enforced":true, "backend":"ext4", "limit_mib":limit, "usable_mib":usage.total_mib,
+                "used_mib":usage.used_mib, "free_mib":remaining, "growth_step_mib":128,
+                "ready":remaining > HOST_RESERVE_MIB, "scope":"VM images or private runtime, layers and staging"
+            });
+        }
+    }
+    let _ = state;
+    serde_json::json!({"enforced":false,"backend":"admission","ready":!cfg!(target_os="linux")})
+}
+
+#[cfg(target_os = "linux")]
+fn validate_growth(state: &Path, expected: u64, next: u64) -> Result {
+    if !(1024..=1048576).contains(&next) || !next.is_multiple_of(128) || next <= expected {
+        return Err(
+            "Only image store growth in 128 MiB steps up to 1048576 MiB is supported.".into(),
+        );
+    }
+    if verify_images(state)? != expected {
+        return Err("The image limit changed. Read readiness and preview again.".into());
+    }
+    budget(state)?.require(next - expected, "image store growth")
+}
+
+/// The engine only creates a request containing two numbers. The supervisor
+/// (or a separate oneshot on packaged hosts) owns mount and resize privileges.
+#[cfg(target_os = "linux")]
+pub fn apply_pending(state: &Path) -> Result {
+    use crate::image_store;
+    let request = state.join("image-request-mib");
+    let m = file(&request)?.ok_or("No image growth request.")?;
+    if m.uid() != 0 || m.mode() & 0o077 != 0 || m.len() > 64 {
+        return Err("Invalid image growth request.".into());
+    }
+    let (expected, next): (u64, u64) =
+        serde_json::from_slice(&fs::read(&request).map_err(failed(&request))?)
+            .map_err(|_| "Invalid image growth request.")?;
+    let result = (|| {
+        if verify_images(state).ok() == Some(next) {
+            return Ok(());
+        }
+        validate_growth(state, expected, next)?;
+        image_store::set_limit(state, next)?;
+        image_store::prepare(state, next)?;
+        image_store::verify(state, next)
+    })();
+    fs::remove_file(&request).map_err(failed(&request))?;
+    result
+}
+
+#[cfg(target_os = "linux")]
+pub fn grow_images(state: &Path, expected: u64, next: u64) -> Result {
+    use std::{
+        io::Write,
+        time::{Duration, Instant},
+    };
+    let _permit = writer();
+    validate_growth(state, expected, next)?;
+    let request = state.join("image-request-mib");
+    let mut part = tempfile::NamedTempFile::new_in(state).map_err(failed(state))?;
+    write!(part, "[{expected},{next}]").map_err(failed(state))?;
+    part.as_file().sync_all().map_err(failed(state))?;
+    part.persist_noclobber(&request)
+        .map_err(|_| "Another image growth request is pending.")?;
+    if trine_core::paths::systemd() {
+        crate::run::run("systemctl", &["start", "trine-image-growth.service"])?;
+    }
+    let end = Instant::now() + Duration::from_secs(90);
+    while request.try_exists().map_err(failed(&request))? {
+        if Instant::now() > end {
+            return Err("Resize not confirmed. Inspect readiness before retrying.".into());
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    if verify_images(state)? != next {
+        return Err("The image store did not grow. Check the supervisor and host capacity.".into());
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -272,6 +379,16 @@ mod tests {
         assert_eq!(b.log_allowance_mib, LOG_ALLOWANCE_MIB);
         fs::remove_file(path).unwrap();
         assert_eq!(budget(state).unwrap().sparse_growth_mib, 0);
+    }
+    #[test]
+    fn reserved_image_growth_is_charged_to_the_host() {
+        let root = tempfile::tempdir().unwrap();
+        fs::File::create(root.path().join("image-store.ext4"))
+            .unwrap()
+            .set_len(2048 * MIB)
+            .unwrap();
+        assert_eq!(budget(root.path()).unwrap().sparse_growth_mib, 2048);
+        assert_eq!(image_quota(root.path())["enforced"], false);
     }
     #[test]
     fn a_vm_copy_needs_its_whole_disk_before_shutdown() {

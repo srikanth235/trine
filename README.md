@@ -115,6 +115,10 @@ another disk or place, and `[wake]`, which starts your agent when restarting doe
 Nothing is backed up until `[backup]` is set. The dashboard then shows the backup password: keep it
 somewhere other than the server. Without it a backup can't be read.
 
+Linux hosts keep images on a [bounded filesystem](docs/containers.md#image-storage-and-growth).
+For a hard backup limit on a second machine, set up a [Trine vault](docs/backup-vault.md).
+Your paired agent can inspect both limits and propose a change for you to approve.
+
 ## Ask your agent
 
 The catalog is optional. Share a project link or its deployment instructions. Your agent

@@ -53,7 +53,7 @@ pub struct Envelope {
 pub enum Request {
     /// The box, its apps with their health and address, what is wrong now, and changes that wait for the owner. Start here.
     Status,
-    /// Host capacity after reserves, app disk quotas, image limits, scratch, logs, local copies, backup space, runtime isolation and portable restore support. Distinguishes a simulation from hardware.
+    /// Host capacity, app disk quotas, image_quota filesystem enforcement, scratch, logs, local copies, backup vault hard quota, runtime isolation and portable restore support. Use storage_quota to propose changes. Distinguishes a simulation from hardware.
     Readiness,
     /// Current identity, rights and expiry. Restrictions apply to the whole device or local account.
     Permissions,
@@ -374,6 +374,16 @@ pub enum Action {
     /// Stop a suspected app and prevent it starting again until the owner releases it with firewall. Preserves its data.
     #[schemars(extend("destructive" = true))]
     Quarantine { app: String },
+    /// Change the hard quota for images or a configured backup vault. Read readiness.storage first. Images only grow, in 128 MiB steps. Vault size cannot exceed its owner's maximum. Requires private approval. Never changes the backup destination.
+    #[schemars(extend("destructive" = true))]
+    StorageQuota {
+        /// images or vault
+        store: String,
+        /// Current hard limit in MiB
+        expected_mib: u64,
+        /// Proposed hard limit in MiB
+        limit_mib: u64,
+    },
     /// Protect all repository snapshots against deletion and pruning through Trine until this UTC Unix second. Cannot be shortened. Read back new backups during the lock.
     #[schemars(extend("destructive" = true))]
     LockBackups { until: i64 },
@@ -536,6 +546,7 @@ impl Action {
             | Self::AgentGuard { .. }
             | Self::LockBackups { .. }
             | Self::ImagePolicy { .. }
+            | Self::StorageQuota { .. }
             | Self::Apply { .. }
             | Self::Undo { .. }
             | Self::Backup
@@ -648,6 +659,9 @@ impl Action {
             Self::Quarantine { .. } => (["Quarantine", "Quarantining", "Quarantined"], app()),
             Self::LockBackups { .. } => {
                 (["Lock", "Locking", "Locked"], "repository backups".into())
+            }
+            Self::StorageQuota { store, .. } => {
+                (["Set", "Setting", "Set"], format!("{store} storage quota"))
             }
             Self::ImagePolicy { .. } => (["Set", "Setting", "Set"], "image policy".into()),
             Self::Schedule { task, .. } => (

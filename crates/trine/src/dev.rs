@@ -122,6 +122,7 @@ fn serve(dir: &Path, options: Options) -> Result<(), String> {
         wake: pretend,
         backup: Some(Backup {
             append_only: false,
+            vault: false,
             to: backup.to_string_lossy().into_owned(),
             credentials: None,
         }),

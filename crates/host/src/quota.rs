@@ -361,6 +361,13 @@ struct App {
     live: Disk,
     stage: Disk,
 }
+impl Drop for App {
+    fn drop(&mut self) {
+        // A concurrent fork may retain the descriptor until exec. Release
+        // the lock now so the next operation can acquire it immediately.
+        let _ = self.lock.unlock();
+    }
+}
 impl App {
     fn open(base: &Path) -> Result<Self> {
         if !present(base)? {
@@ -645,8 +652,10 @@ mod tests {
         assert!(mounted(&place.0).is_err());
         let guard = App::open(&place.0).unwrap();
         assert!(release(&place.0).is_err());
+        let inherited = guard.lock.try_clone().unwrap();
         drop(guard);
         release(&place.0).unwrap();
+        drop(inherited);
     }
 
     #[test]

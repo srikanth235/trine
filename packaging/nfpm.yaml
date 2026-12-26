@@ -12,11 +12,11 @@ license: Apache-2.0
 
 overrides:
   deb:
-    depends: ["libc6 (>= @GLIBC@)", libgcc-s1, "systemd (>= 249)", squashfs-tools, e2fsprogs, ca-certificates]
+    depends: ["libc6 (>= @GLIBC@)", libgcc-s1, "systemd (>= 249)", squashfs-tools, e2fsprogs, util-linux, mount, ca-certificates]
     # Debian and Raspberry Pi OS don't find names like app.localhost by themselves.
     recommends: [libnss-myhostname | systemd-resolved]
   rpm:
-    depends: ["glibc >= @GLIBC@", libgcc, "systemd >= 249", squashfs-tools, e2fsprogs, ca-certificates, policycoreutils-python-utils]
+    depends: ["glibc >= @GLIBC@", libgcc, "systemd >= 249", squashfs-tools, e2fsprogs, util-linux, ca-certificates, policycoreutils-python-utils]
 
 contents:
   - { src: "@PROGRAMS@/trine", dst: /usr/bin/trine, file_info: { mode: 0755 } }

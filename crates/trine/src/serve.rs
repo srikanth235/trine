@@ -71,9 +71,23 @@ fn validate(paths: &Paths) -> Result<(), String> {
         }
     }
     if paths.state.starts_with(&paths.run)
-        || ["apps", "backup", "copies", "disks", "images"]
-            .iter()
-            .any(|name| paths.run.starts_with(paths.state.join(name)))
+        || [
+            "apps",
+            "backup",
+            "copies",
+            "disks",
+            "images",
+            "image-store",
+            "image-store.ext4",
+            "image-store.ext4.new",
+            "image-request-mib",
+            "image-limit-mib",
+        ]
+        .iter()
+        .any(|name| {
+            paths.run.starts_with(paths.state.join(name))
+                || paths.config.starts_with(paths.state.join(name))
+        })
         || [paths.logs(), paths.door(), paths.web_state()]
             .iter()
             .any(|p| {
@@ -329,7 +343,7 @@ fn stop(paths: &Paths) -> io::Result<()> {
             "The supervisor is running as an unexpected user.",
         ));
     }
-    stream.set_read_timeout(Some(Duration::from_secs(20)))?;
+    stream.set_read_timeout(Some(Duration::from_secs(35)))?;
     stream.write_all(b"stop\n")?;
     let mut answer = [0; 5];
     stream.read_exact(&mut answer)?;
@@ -369,6 +383,8 @@ fn spawn(
         // restic is bundled alongside Trine's helpers. Never put a caller's
         // custom program directory on the privileged search path.
         command.env("PATH", "/usr/local/lib/trine:/usr/lib/trine:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin");
+        #[cfg(target_os = "linux")]
+        trine_host::image_runtime::configure(paths, runtime, &mut command)?;
     } else {
         return Err(format!("No service account for {part}."));
     }
@@ -454,6 +470,12 @@ fn supervise(
         .map_err(|e| format!("Couldn't prepare service folders: {e}"))?;
     config(&paths.config).map_err(|e| format!("{}: {e}", paths.config.display()))?;
     let url = Config::load(&paths.config)?.url;
+    #[cfg(target_os = "linux")]
+    let mut private = trine_host::image_runtime::start(paths, runtime)?;
+    #[cfg(target_os = "linux")]
+    let mut poll = Instant::now();
+    #[cfg(target_os = "linux")]
+    let mut prior_error = None;
     let mut children = Children::default();
     for (part, account) in [
         ("proxy", Some(proxy)),
@@ -476,9 +498,29 @@ fn supervise(
     }
 
     let mut ready = false;
+    let mut pending = None;
     while !STOPPING.load(Ordering::Relaxed) {
         if let Some(stream) = control.requested().map_err(|e| e.to_string())? {
-            return Ok(Some(stream));
+            pending = Some(stream);
+            break;
+        }
+        #[cfg(target_os = "linux")]
+        {
+            private.check()?;
+            if poll.elapsed() >= Duration::from_secs(2) {
+                poll = Instant::now();
+                let error = if paths.state.join("image-request-mib").exists() {
+                    trine_host::storage::apply_pending(&paths.state).err()
+                } else {
+                    None
+                };
+                if prior_error != error {
+                    if let Some(e) = &error {
+                        eprintln!("Image store growth failed: {e}");
+                    }
+                    prior_error = error;
+                }
+            }
         }
         let mut running = true;
         for service in &mut children.0 {
@@ -521,7 +563,10 @@ fn supervise(
         }
         thread::sleep(Duration::from_millis(100));
     }
-    Ok(None)
+    drop(children);
+    #[cfg(target_os = "linux")]
+    private.shutdown()?;
+    Ok(pending)
 }
 
 pub fn run(args: &[String]) -> Result<(), String> {
@@ -616,6 +661,10 @@ mod tests {
         assert!(validate(&paths).is_err());
         paths.run = paths.state.join("apps");
         assert!(validate(&paths).is_err());
+        paths.run = paths.state.join("image-store/runtime");
+        assert!(validate(&paths).is_err());
+        paths.run = paths.state.join("image-limit-mib");
+        assert!(validate(&paths).is_err());
         paths.run = paths.state.join("sockets");
         validate(&paths).unwrap();
         paths.run = paths.state.join("run");
@@ -690,14 +739,19 @@ mod tests {
     fn no_second_engine_or_clobbering_foreign_socket_files() {
         let (_dir, paths) = folders();
         fn stale(listener: UnixListener) {
-            use std::os::fd::AsRawFd;
-            // A concurrent test may be between fork and exec. Shut down
-            // its temporary copy as well, so this really is a stale socket.
-            // SAFETY: the listener owns this descriptor during the call.
-            assert_eq!(
-                unsafe { libc::shutdown(listener.as_raw_fd(), libc::SHUT_RDWR) },
-                0
-            );
+            // macOS rejects shutdown on an unconnected listener. Wait for
+            // temporary descriptors inherited by concurrent forks to close.
+            let addr = listener.local_addr().unwrap();
+            drop(listener);
+            let until = Instant::now() + Duration::from_secs(3);
+            loop {
+                match UnixStream::connect(addr.as_pathname().unwrap()) {
+                    Err(e) if e.kind() == ErrorKind::ConnectionRefused => break,
+                    Err(e) => panic!("Cannot check stale socket: {e}"),
+                    Ok(_) => assert!(Instant::now() < until),
+                }
+                thread::sleep(Duration::from_millis(10));
+            }
         }
         let engine = UnixListener::bind(paths.engine()).unwrap();
         assert!(Control::start(&paths).is_err());

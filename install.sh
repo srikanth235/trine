@@ -141,7 +141,8 @@ Raspberry Pi OS (64-bit)."
                 runtime=kvm
             elif [ "$runtime" = kvm ]; then
                 die "TRINE_ISOLATION=kvm needs /dev/kvm."
-            elif command -v docker >/dev/null && ! command -v podman >/dev/null; then
+            elif ! command -v podman >/dev/null && command -v docker >/dev/null &&
+                command -v dockerd >/dev/null && command -v containerd >/dev/null; then
                 runtime=docker
             else
                 runtime=podman
@@ -164,7 +165,7 @@ Raspberry Pi OS (64-bit)."
     if [ -f /etc/trine/standalone-runtime ] && [ "$runtime" != "$(cat /etc/trine/standalone-runtime)" ]; then
         die "Keep the installed runtime. A different daemon cannot stop the existing app processes."
     fi
-    echo "Apps will use $runtime and share the host kernel. Each app gets a disk limit for its kept folders."
+    echo "Apps will use a private $runtime image store and share the host kernel. Each app gets a disk limit for its kept folders."
     if [ "$runtime" = podman ] && ! command -v podman >/dev/null; then
         if command -v apt-get >/dev/null; then
             apt-get update -q || :
@@ -173,7 +174,17 @@ Raspberry Pi OS (64-bit)."
             dnf install -y podman
         fi
     fi
-    "$runtime" info >/dev/null || die "Start a working local $runtime runtime for root before installing Trine."
+    # Probing the caller's default runtime here could contact a remote daemon
+    # or initialise the administrator's graph. The supervisor tests its own.
+    if [ "$runtime" = docker ]; then
+        for tool in docker dockerd containerd; do
+            command -v "$tool" >/dev/null || die "Missing $tool. Install Docker Engine with a local dockerd and containerd for Trine's private runtime."
+        done
+    else
+        command -v podman >/dev/null || die "Install local Podman to run Trine's containers."
+    fi
+    command -v timeout >/dev/null || die "Install coreutils for the runtime health check."
+    command -v bash >/dev/null || die "Install bash for container network setup."
     for tool in nsenter losetup mount umount mkfs.ext4 resize2fs e2fsck; do
         command -v "$tool" >/dev/null || die "Missing $tool. Install util-linux, mount and e2fsprogs for container disk limits."
     done
@@ -238,6 +249,11 @@ elif [ -n "$standalone" ]; then
         [ "$(cat /etc/trine/standalone-data)" = "$data" ] ||
             die "This installation already uses another data folder. Keep its original TRINE_DATA_DIR."
     fi
+    if [ ! -e "$data/image-store.ext4" ]; then
+        for marker in "$data"/apps/*/container-runtime; do
+            [ ! -e "$marker" ] || die "Stop all apps with the existing Trine installation before switching to a private image store."
+        done
+    fi
     [ ! -L /etc/trine ] || die "/etc/trine must be a real directory."
     install -d -m755 /etc/trine /usr/local/bin /usr/local/lib/trine /usr/local/share/trine
     install -m755 "$payload/bin/trine" /usr/local/bin/trine.new
@@ -255,7 +271,7 @@ elif [ -n "$standalone" ]; then
         cat >"$work/trine-standalone.service" <<'UNIT'
 [Unit]
 Description=Trine standalone server
-After=network-online.target docker.service
+After=network-online.target
 Conflicts=trine-engine.service trine-web.service trine-door.service trine-proxy.service
 
 [Service]
@@ -263,6 +279,7 @@ Type=exec
 Environment=PATH=/usr/local/lib/trine:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 Environment=TRINE_STANDALONE=1
 ExecStart=/usr/local/bin/trine serve
+Delegate=yes
 Restart=on-failure
 RestartSec=3
 LimitCORE=0
@@ -288,8 +305,12 @@ else
     dnf install -y "$package"
 fi
 
-# The services need a moment before they answer.
-for _ in 1 2 3 4 5 6 7 8 9 10; do
+# A first standalone start also formats the image store and prepares the
+# private container runtime before the engine can accept connections.
+attempts=10
+if [ -n "$standalone" ]; then attempts=90; fi
+while [ "$attempts" -gt 0 ]; do
+    attempts=$((attempts - 1))
     if [ -n "${supervisor:-}" ] && ! kill -0 "$supervisor" 2>/dev/null; then
         die "Trine stopped during startup. Check /var/log/trine-serve.log."
     fi

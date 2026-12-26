@@ -358,6 +358,9 @@ class Journey(unittest.TestCase):
     def test_agent_discovers_quota_grows_without_shrinking_and_checks_usage(self):
         tools = {t["name"]: t["description"] for t in self.rpc("tools/list", {})["tools"]}
         self.assertIn("quota", tools["readiness"])
+        self.assertIn("vault", tools["storage_quota"])
+        for store in ("images", "vault"):
+            self.call("preview", do="storage_quota", store=store, expected_mib=2048, limit_mib=3072, fails=True)
         self.assertIn("disk", tools["apply"])
         self.assertIn("portable", tools["recovery_kit"])
         for topic in ("readiness", "operations", "recovery", "backups"):

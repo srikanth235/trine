@@ -37,7 +37,7 @@ new_box() {
     runuser -u ana -- env HOME=/home/ana python3 /home/ana/terminal.py "$password" trine connect-agents claude >connect.out || { cat connect.out; false; }
     sign_in
 }
-images() { cp images/* /var/lib/trine/images/; }
+images() { cp images/* /var/lib/trine/image-store/images/; }
 
 # Follows the newest change to its end. Gives the exit code of `trine wait`.
 follow() {

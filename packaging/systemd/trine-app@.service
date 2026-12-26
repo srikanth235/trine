@@ -35,7 +35,7 @@ ProtectHome=yes
 PrivateTmp=yes
 TemporaryFileSystem=/var:ro /run:ro /etc:ro /srv:ro /opt:ro /mnt:ro /media:ro
 # `prepare-app` has the same view, and looks up the groups it needs.
-BindReadOnlyPaths=/var/lib/trine/images /etc/group
+BindReadOnlyPaths=/var/lib/trine/image-store/images /etc/group
 BindPaths=/var/lib/trine/apps/%i/disk /run/trine/apps/%i -/run/trine/proxy/%i
 DevicePolicy=closed
 DeviceAllow=/dev/kvm rw

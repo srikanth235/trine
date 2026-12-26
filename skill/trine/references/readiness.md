@@ -8,7 +8,7 @@ Read `status` and `readiness`. Identify the intended server, architecture, runti
 
 Compare `free_memory_mib` and `readiness.storage.available_mib` with the workload. The latter already accounts for the 512 MiB `host_reserve_mib`, unallocated growth promised to existing sparse disks in `sparse_growth_mib` and `log_allowance_mib`. Avoid subtracting them twice. Top-level `free_disk_mib` shows raw space. Top-level `requested_disk_mib` sums the configured ceilings, including stopped apps and removed apps whose data is retained.
 
-Check `storage.image_limit_mib` (8192 MiB across all distinct image digests in an app), `image_cache_limit_mib` (16384 MiB) and measured `image_cache_mib`. Container storage can live on a different filesystem. Check `runtime_available_mib` as well. Leave room for unpacking, copies and restore staging. These limits are fixed. If a check fails, identify the affected filesystem and explain the shortfall. Never prune the whole daemon or delete backups to make an install pass.
+Compare `storage.image_limit_mib` (8192 MiB across the distinct digests in an app), `image_cache_limit_mib` and `image_cache_mib`. The cache estimate counts expanded layers including hidden files. A shared digest counts once per app and once in the cache. Check `storage.image_quota` separately for the physical filesystem's `enforced`, `ready`, `limit_mib`, `usable_mib`, `used_mib` and `free_mib`. Check `runtime_available_mib` on containers too. Leave room for unpacking and restore staging. Never prune a host-wide daemon or delete backups to make an install pass.
 
 Check `storage.log_backend`. For `rotating_files`, budget `log_mib_per_app` across the two retained files, plus `runtime_log_mib_per_service` on containers. For `trine_journal`, Linux VM logs share a volatile 64 MiB retention target (`shared_journal_target_mib`) on the host. Per-app journal usage is unknown. A host reboot clears this history. See `monitoring` for gaps.
 
@@ -21,6 +21,16 @@ Read `readiness.apps[name]` or `app` and `monitoring` for the specific workload.
 - On containers, `storage.writable_root` is false. Declare durable paths in service `data`. Per service, `scratch_mib_per_service` is 96 MiB across temporary mounts and `shm_mib_per_service` is 64 MiB. Temporary data can vanish at restart. Check the app's required writable paths and memory before deploying.
 - A readiness check inspects prerequisites. Verify a real start and the observed capacity afterwards. A null enforcement value gives no assurance.
 
+## Verify and grow image storage
+
+Linux bounds VM images, the private runtime and staging on one ext4 filesystem at `DATA/image-store`. Verify `image_quota.enforced` and `ready`. If unavailable, investigate the mount and free space. On macOS image capacity uses admission checks only. The simulation cannot prove enforcement.
+
+For containers, check rootful Podman with overlay or local `docker`, `dockerd` and `containerd` with overlay2. Trine owns `image-store/podman` or `image-store/docker` and its private configuration. Leave the host's runtime alone. Before upgrading, verify backups, record running apps and stop them using the old installation. Keep the same runtime and directories. Ensure registry access for pinned images. Restart previously running apps and verify their records.
+
+1. On Linux read `readiness.storage.image_quota.limit_mib`. The default is 16384 MiB and small hosts can start lower. Explain how much host capacity the increase permanently reserves. Check that the difference fits `storage.available_mib`.
+2. For an observed 2048 MiB limit, a preview could use `{"do":"storage_quota","store":"images","expected_mib":2048,"limit_mib":2560}`. Only increases in multiples of 128 MiB through 1048576 MiB are supported.
+3. Send `storage_quota` with the same inputs except `do`, a short `why` and fresh `request_id`. Wait for private owner approval. Follow `change` and verify the new limit, usable capacity and health. On conflict, read `readiness` again. This leaves app data quotas unchanged.
+
 ## Grow an app disk on request
 
 1. Check `recovery` and the host's headroom. Read `app` for the complete installed `file` and current revision. Preserve local settings and every service mount. Consult `app_files` for sizes.
@@ -29,4 +39,4 @@ Read `readiness.apps[name]` or `app` and `monitoring` for the specific workload.
 
 ## Plan recovery
 
-Check `backup_on_server_disk`. If true, inspect the backup mount. Even separate filesystems may share one physical disk. Compare the source `copy_format` and destination `restore_formats`. Trine can fetch ext4 VM copies and `volume_tar` container archives across runtimes. Read `guide` topic `recovery` before a move.
+Check `storage.backup` for repository readiness and read `guide` topic `backups` for remote vault quotas. Check `backup_on_server_disk`. If true, inspect the backup mount. Even separate filesystems may share one physical disk. Compare the source `copy_format` and destination `restore_formats`. Trine can fetch ext4 VM copies and `volume_tar` container archives across runtimes. Read `guide` topic `recovery` before a move.

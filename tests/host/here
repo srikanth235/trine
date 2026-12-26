@@ -23,11 +23,17 @@ if [ -n "${HOST_DISK2:-}" ]; then
 fi
 if [ -z "${HOST_DISK:-}" ] || [ ! -e "$HOST_DISK" ]; then
     systemctl stop trine-engine trine-web trine-door trine-proxy 'trine-app@*' trine-wake 2>/dev/null || :
+    # Direct fixtures install units without packaging's removal hook. Do
+    # not descend into an active image filesystem or release another disk.
+    if mountpoint -q /var/lib/trine/image-store; then
+        /usr/bin/trine prepare-images --release
+        if mountpoint -q /var/lib/trine/image-store; then exit 1; fi
+    fi
     umount /mnt/backup /mnt/full 2>/dev/null || :
     sed -i '/ \/mnt\/backup /d' /etc/fstab
     DEBIAN_FRONTEND=noninteractive apt-get purge -y -q trine >/dev/null 2>&1 || :
     if id ana >/dev/null 2>&1; then userdel -rf ana 2>/dev/null || :; fi
-    rm -rf /var/lib/trine /var/lib/trine-door /etc/trine /run/trine /root/marks /root/cut-change /root/backup-password /root/other
+    rm -rf --one-file-system /var/lib/trine /var/lib/trine-door /etc/trine /run/trine /root/marks /root/cut-change /root/backup-password /root/other
     journalctl --quiet --rotate --vacuum-time=1s 2>/dev/null || :
     if [ -n "${HOST_DISK2:-}" ] && [ ! -e "$HOST_DISK2" ]; then
         mke2fs -q -F -t ext4 /dev/vdc

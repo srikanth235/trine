@@ -17,7 +17,7 @@ name=$1
 shift
 target=${CARGO_TARGET_DIR:-target}
 cargo build --release -q -p trine-guest --target x86_64-unknown-linux-musl
-cargo build --release -q -p trine-runner
+cargo build --release -q -p trine-runner -p trine
 cargo build --release -q -p trine-host --example check
 packaging/initramfs.sh "$target/x86_64-unknown-linux-musl/release/trine-guest" build/initramfs >/dev/null
 check=$target/release/examples/check
@@ -41,26 +41,41 @@ if [ $# != 0 ]; then
     files+=("$dir/old.toml")
 fi
 "$check" pull build/check/store "$dir/pulled" "${files[@]}"
-cp build/vmlinux build/initramfs "$target/release/trine-runner" packaging/prepare-app "$check" "$dir/"
-cp packaging/systemd/* "$dir/"
+cp build/vmlinux build/initramfs "$target/release/trine-runner" "$target/release/trine" packaging/prepare-app "$check" "$dir/"
+cp -R packaging/systemd/. "$dir/"
 cp packaging/sysusers.d/trine.conf "$dir/users.conf"
 cp packaging/tmpfiles.d/trine.conf "$dir/folders.conf"
 cat >"$dir/run" <<R
 #!/bin/bash
 set -euo pipefail
 install -Dt /usr/lib/trine vmlinux initramfs trine-runner prepare-app check
+install -t /usr/bin trine
 install -m644 -t /etc/systemd/system trine-*.service
+install -Dm644 journald@trine.conf.d/50-trine.conf /usr/lib/systemd/journald@trine.conf.d/50-trine.conf
+install -Dm644 systemd-journald@trine.service.d/50-trine.conf /usr/lib/systemd/system/systemd-journald@trine.service.d/50-trine.conf
 mkdir -p /etc/systemd/system/trine-proxy.service.d
 printf '[Service]\nExecStart=\nExecStart=/usr/lib/trine/check proxy\n' >/etc/systemd/system/trine-proxy.service.d/test.conf
 systemd-sysusers "\$PWD/users.conf"
 systemd-tmpfiles --create "\$PWD/folders.conf"
 install -d -m700 /var/lib/trine
-install -d /var/lib/trine/images
-mount --bind pulled/state/images /var/lib/trine/images
 systemctl daemon-reload
-trap 'journalctl --no-pager --quiet --lines=80 -u "trine-*"' ERR
-systemctl start trine-proxy
+trap 'journalctl --namespace=+trine --no-pager --quiet --lines=80 -u "trine-*"' ERR
+systemctl start trine-images trine-proxy
+mountpoint -q /var/lib/trine/image-store
+cp -r pulled/state/images /var/lib/trine/image-store/
 /usr/lib/trine/check run $name $old
 R
 chmod +x "$dir/run"
+# A catalog app can request 50 GiB. Its full-size VM copy and the shared
+# image quota must fit together. Grow only a disposable copy for emulation,
+# leaving the base, any supplied disk and a real test host untouched.
+if [ -z "${HERE:-}" ] && [ -z "${HOST_DISK:-}" ]; then
+    scratch=$(mktemp -d build/check/host.XXXXXXXX)
+    trap 'rm -f "$scratch/root"; rmdir "$scratch"' EXIT
+    cp --sparse=always --reflink=auto build/host/root.img "$scratch/root"
+    truncate -s '>128G' "$scratch/root"
+    e2fsck -fp "$scratch/root" || [ "$?" -eq 1 ]
+    resize2fs "$scratch/root"
+    export HOST_DISK="$scratch/root"
+fi
 HOST_MEMORY=${CHECK_MEMORY:-6144} tests/host.sh run "$dir" "${CHECK_TIME:-6000}"

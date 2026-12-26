@@ -162,11 +162,25 @@ impl Engine {
             .as_ref()
             .and_then(|backup| backup.credentials.clone())
             .unwrap_or_else(|| self.paths.config.with_file_name("backup.env"));
-        Ok(Repository {
+        let mut repo = Repository {
             to: to.into(),
             password,
             env: trine_host::backup::credentials(&file)?,
-        })
+        };
+        repo.env.remove("TRINE_VAULT");
+        if let Some(backup) = &self.config.backup
+            && backup.vault
+        {
+            if to != backup.to {
+                return Err(
+                    "Vault credentials can only be used with the owner's configured repository."
+                        .into(),
+                );
+            }
+            repo.env.insert("TRINE_VAULT".into(), "1".into());
+            trine_host::vault::validate_repository(&repo)?;
+        }
+        Ok(repo)
     }
 
     /// Writes down when it began, so that a backup that never works is overdue one day.
@@ -245,7 +259,7 @@ impl Engine {
             return Ok(out);
         };
         if !self.simulated {
-            let space = trine_host::backup::space(&target.to, &self.paths.state);
+            let space = self.backup_space(target, false);
             if space["ready"] == false
                 && let Some(reason) = space["reason"].as_str()
             {
@@ -376,6 +390,9 @@ impl Engine {
 
     fn back_up_all(self: &Arc<Self>, id: u64) -> Result<String> {
         let to = self.repository()?.ok_or("Backups aren't set up.")?;
+        if trine_host::vault::enabled(&to) {
+            trine_host::vault::inspect(&to)?.allowance(false)?;
+        }
         self.note(id, &format!("Opening {}.", shown(&to.to)));
         self.host.open_backup(&to)?;
         let apps = self.store.apps()?;
@@ -485,6 +502,9 @@ impl Engine {
                 ));
             }
         } else {
+            if trine_host::vault::enabled(to) {
+                trine_host::vault::inspect(to)?.allowance(true)?;
+            }
             trine_host::backup::before_copy(&to.to, &self.paths.state, name, used)?;
         }
         let sound = !app.wanted || self.look(&app.manifest, &running).is_ok();

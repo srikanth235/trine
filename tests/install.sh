@@ -197,7 +197,7 @@ if ! ldd relay 2>&1 | grep "not found"; then
 fi
 
 step "install an app"
-cp pulled/state/images/* /var/lib/trine/images/
+cp pulled/state/images/* /var/lib/trine/image-store/images/
 cd /home/ana
 follow trine apply web.toml --why "To try the box"
 healthy
@@ -205,7 +205,7 @@ pid=$(process)
 echo "app process $pid"
 
 step "install an app from the catalog"
-cp /share/shipped/state/images/* /var/lib/trine/images/
+cp /share/shipped/state/images/* /var/lib/trine/image-store/images/
 trine catalog
 # There is no internet here, so its image is named by its digest.
 digest=$(sed 's/.*"\(sha256:[0-9a-f]*\)".*/\1/' /share/shipped/refs.json)

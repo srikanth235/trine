@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import re
 import secrets
+import shutil
 import socket
 import subprocess
 import tempfile
@@ -62,6 +63,8 @@ def change(action, *, backup_password=None, expected="done", owner=False, **args
         mcp("preview", do=action, **args)
         x = mcp(action, why=reason, **args)
         assert x["by"]["is"] == "agent"
+    if action == "storage_quota" and not owner:
+        assert x["state"] == "waiting" and not x.get("allows"), x["state"]
     if x["state"] == "waiting":
         answers = {}
         if backup_password is not None:
@@ -172,6 +175,69 @@ def scratch_probe(runtime, db, neighbor):
         subprocess.run([*execute, "sh", "-ec", 'rm -f "$1"; if test -e "$2"; then rm "$2"; fi',
                         "cleanup", tmp, root], check=True, timeout=15)
     print("Verified EROFS at / and ENOSPC in /tmp from inside PostgreSQL.", flush=True)
+
+
+def vault_quota():
+    q = mcp("readiness")["storage"]["backup"]
+    assert q["kind"] == "vault" and q["enforced"] and q["limit_mib"] == q["maximum_mib"] == 256, q
+    change("storage_quota", store="vault", expected_mib=256, limit_mib=192)
+    for expected, target in [(256, 160), (192, 257), (192, 1)]:
+        try:
+            mcp("preview", do="storage_quota", store="vault", expected_mib=expected, limit_mib=target)
+        except RuntimeError as error:
+            assert "vault" in str(error).lower(), str(error)
+        else:
+            raise AssertionError("Vault accepted an unsafe quota")
+    assert mcp("readiness")["storage"]["backup"]["limit_mib"] == 192
+    print("Verified owner approval and vault quota, rejecting stale values and unsafe sizes.", flush=True)
+
+
+def private_runtime():
+    state = Path(os.environ["TRINE_DATA_DIR"])
+    store = state / "image-store"
+    run = Path(os.environ.get("TRINE_RUN_DIR", state / "run")) / "private-runtime"
+    os.environ.update(DOCKER_HOST=f"unix://{run}/docker.sock", DOCKER_CONFIG=str(store / "docker-config"),
+                      CONTAINERS_STORAGE_CONF=str(store / "storage.conf"),
+                      CONTAINERS_CONF=str(store / "containers.conf"),
+                      TMPDIR=str(store / "tmp"), XDG_RUNTIME_DIR=str(run), REGISTRY_AUTH_FILE=str(store / "auth.json"))
+
+
+def image_quota(ready):
+    runtime = ready["runtime"]
+    state = Path(os.environ.get("TRINE_DATA_DIR", "/var/lib/trine"))
+    store = state / "image-store"
+    assert store.is_mount() and store.stat().st_dev != state.stat().st_dev
+    if runtime in ("docker", "podman"):
+        private_runtime()
+        field = "DockerRootDir" if runtime == "docker" else "Store.GraphRoot"
+        root = subprocess.check_output([runtime, "info", "--format", "{{." + field + "}}"], text=True).strip()
+        assert Path(root).samefile(store / runtime)
+    q = ready["storage"]["image_quota"]
+    assert q["enforced"] and q["backend"] == "ext4" and q["free_mib"] > 0
+    if os.environ.get("TRINE_TEST_IMAGE_PRESSURE") != "1":
+        return
+    old = q["limit_mib"]
+    assert 1024 <= old <= 4096 and (state / "image-store.ext4").stat().st_size == old << 20
+    # A disposable mount only. Test a real allocation beyond the entire
+    # filesystem, independently of Trine's pull-size estimate.
+    with tempfile.TemporaryFile(dir=store) as probe:
+        try:
+            os.posix_fallocate(probe.fileno(), 0, (old + 1) << 20)
+        except OSError as exc:
+            assert exc.errno == errno.ENOSPC
+        else:
+            raise AssertionError("An allocation crossed the image quota")
+    change("storage_quota", store="images", expected_mib=old, limit_mib=old + 128)
+    now = mcp("readiness")["storage"]["image_quota"]
+    assert now["enforced"] and now["limit_mib"] == old + 128 and now["usable_mib"] > q["usable_mib"]
+    for prev, size in [(old, old + 256), (old + 128, old), (old + 128, old + 129)]:
+        try:
+            mcp("preview", do="storage_quota", store="images", expected_mib=prev, limit_mib=size)
+        except RuntimeError as error:
+            assert "image" in str(error).lower(), str(error)
+        else:
+            raise AssertionError("Accepted a stale, shrinking or unaligned image limit")
+    print("Verified image filesystem ENOSPC, private approval, growth and stale or unsafe changes.", flush=True)
 
 
 def disk_probe(mib, *, neighbor=False):
@@ -416,16 +482,57 @@ def set_up(child=None):
     return ready
 
 
+def restart_with_active_app(child, data, runtime, env):
+    """A fresh supervisor has to find the same private daemon and kept filesystem."""
+    name = "miniflux"
+    change("start", app=name)
+    db = container_name(name, "db")
+    pid = inspect_field(runtime, db, "State.Pid")
+    assert int(pid) > 0
+    quota = mcp("readiness")["storage"]["image_quota"]["limit_mib"]
+    argv = [trine, "serve", "--data-dir", str(data)]
+    subprocess.run([*argv, "--stop"], check=True, timeout=35)
+    assert child.wait(timeout=10) == 0
+    assert inspect_field(runtime, db, "State.Pid") == pid
+    with subprocess.Popen(argv, env=env) as replacement:
+        try:
+            for _ in range(60):
+                assert replacement.poll() is None
+                try:
+                    state = mcp("readiness")
+                    break
+                except RuntimeError:
+                    time.sleep(1)
+            else:
+                raise RuntimeError("Could not reconnect after a supervisor restart")
+            q = state["storage"]["image_quota"]
+            assert q["enforced"] and q["limit_mib"] == quota
+            assert "Family records" in {c["title"] for c in categories()}
+            assert inspect_field(runtime, db, "State.Pid") == pid
+            change("stop", app=name)
+            subprocess.run([*argv, "--stop"], check=True, timeout=35)
+            assert replacement.wait(timeout=10) == 0
+        finally:
+            if replacement.poll() is None:
+                replacement.terminate()
+                replacement.wait(timeout=35)
+    print("Verified image quota and live PostgreSQL PID across supervisor restart.", flush=True)
+
+
 def verify(child, data, with_apps):
+    env = os.environ.copy()
     ready = set_up(child)
     assert not ready["simulated"] and not ready["systemd"]
     print("MCP reports", ready["runtime"], ready["copy_format"], flush=True)
+    image_quota(ready)
     if with_apps:
         assert ready["shared_host_kernel"] and ready["disk_limit_enforced"] and ready["quota_ready"]
         assert set(ready["restore_formats"]) == {"ext4", "volume_tar"}
         if os.environ["TRINE_ISOLATION"] != "auto":
             assert ready["runtime"] == os.environ["TRINE_ISOLATION"]
         apps()
+        if os.environ.get("TRINE_TEST_IMAGE_PRESSURE") == "1":
+            return restart_with_active_app(child, data, ready["runtime"], env)
     subprocess.run([trine, "serve", "--data-dir", str(data), "--stop"], check=True, timeout=35)
     assert child.wait(timeout=10) == 0
 
@@ -437,11 +544,15 @@ if __name__ == "__main__":
     backup = os.environ["TRINE_TEST_BACKUP"]
     if backup and (not Path(backup).is_absolute() or Path(backup).exists()):
         parser.error("Use a fresh absolute repository path on a separate test disk.")
-    with tempfile.TemporaryDirectory(prefix="trine-trial-", dir="/var/tmp") as folder:
-        root = Path(folder)
+    root = Path(tempfile.mkdtemp(prefix="trine-trial-", dir="/var/tmp"))
+    try:
         root.chmod(0o711)
         data = root / "state"
         data.mkdir(mode=0o755)
+        if os.environ.get("TRINE_TEST_IMAGE_PRESSURE") == "1":
+            limit = data / "image-limit-mib"
+            limit.touch(mode=0o600)
+            limit.write_text("3072")
         os.environ["TRINE_DATA_DIR"] = str(data)
         with socket.socket() as probe:
             probe.bind(("127.0.0.1", 0))
@@ -468,4 +579,10 @@ if __name__ == "__main__":
                 if daemon.poll() is None:
                     daemon.terminate()
                     daemon.wait(timeout=35)
+    finally:
+        # A failed test may still have a live container or mount. Never
+        # recursively delete through the runtime's mounts.
+        if any(line.split()[4].startswith(str(root) + "/") for line in Path("/proc/self/mountinfo").read_text().splitlines()):
+            raise RuntimeError(f"Test mount still active under {root}. Retained test directory.")
+        shutil.rmtree(root)
     print("Standalone startup and shutdown verified.")

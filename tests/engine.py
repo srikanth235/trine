@@ -86,7 +86,8 @@ def pid():
 wait("the engine listens", lambda: os.path.exists("/run/trine/engine.sock"), 30)
 # The engine deletes images that no app uses, so they come after its first look around.
 time.sleep(3)
-sh("cp -r pulled/state/images /var/lib/trine/")
+subprocess.run(["mountpoint", "-q", "/var/lib/trine/image-store"], check=True)
+subprocess.run(["cp", "-r", "pulled/state/images", "/var/lib/trine/image-store/"], check=True)
 code = sh("trine setup-code").split()[0]
 owner = ask(op="set_up", code=code, password="correct horse battery")["token"]
 ask(owner, op="let_in")
