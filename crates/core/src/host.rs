@@ -5,7 +5,7 @@
 use crate::{
     api::{Fault, LogLine, Usage},
     manifest::{Image, Manifest},
-    vm::Vitals,
+    vm::{Alias, Vitals},
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -160,6 +160,8 @@ pub struct Launch {
 pub struct Provided {
     pub app: String,
     pub port: u16,
+    /// Public web address of the provider, when that app has a page.
+    pub alias: Option<Alias>,
 }
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Running {

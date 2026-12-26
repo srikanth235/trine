@@ -117,6 +117,18 @@ impl Config {
         let (scheme, host) = self.split().unwrap_or(("http", "localhost:7474"));
         format!("{scheme}://{app}.{host}")
     }
+    /// Host and TCP port of [`Self::app_url`].
+    pub fn app_host_port(&self, app: &str) -> (String, u16) {
+        let (scheme, host) = self.split().unwrap_or(("http", "localhost:7474"));
+        let name = format!("{app}.{host}");
+        match name.rsplit_once(':') {
+            Some((host, port)) if port.bytes().all(|b| b.is_ascii_digit()) => {
+                (host.into(), port.parse().unwrap_or(0))
+            }
+            _ if scheme == "https" => (name, 443),
+            _ => (name, 80),
+        }
+    }
     /// Where the owner decides about a change.
     pub fn change_url(&self, id: u64) -> String {
         format!("{}/changes/{id}", self.url)
@@ -147,7 +159,12 @@ mod tests {
     fn apps_get_a_name_below_the_box() {
         let mut config = Config::default();
         assert_eq!(config.app_url("git"), "http://git.localhost:7474");
+        assert_eq!(config.app_host_port("git"), ("git.localhost".into(), 7474));
         config.url = "https://home.example.org".into();
         assert_eq!(config.app_url("git"), "https://git.home.example.org");
+        assert_eq!(
+            config.app_host_port("git"),
+            ("git.home.example.org".into(), 443)
+        );
     }
 }

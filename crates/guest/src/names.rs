@@ -49,6 +49,9 @@ impl Names {
                 last.is_some_and(|l| !matches!(l, "internal" | "local" | "localhost" | "arpa"))
             }
             Reach::Host { host, .. } => host == name,
+            Reach::App {
+                alias: Some(alias), ..
+            } => alias.host == name,
             Reach::App { .. } => false,
         })
     }
@@ -241,13 +244,7 @@ mod tests {
     }
     #[test]
     fn only_listed_names_have_an_address() {
-        let some = names(&[
-            host("example.com"),
-            Reach::App {
-                service: "smtp".into(),
-                port: 587,
-            },
-        ]);
+        let some = names(&[host("example.com"), Reach::app("smtp", 587, None)]);
         let first = some.address("example.com").unwrap();
         assert_eq!(some.address("example.com"), Some(first));
         assert_eq!(some.name(first).unwrap(), "example.com");
@@ -256,6 +253,17 @@ mod tests {
         for other in ["www.example.com", "smtp", "imap.trine.internal", "com", ""] {
             assert_eq!(some.address(other), None, "{other}");
         }
+        let oidc = names(&[Reach::app(
+            "oidc",
+            1411,
+            Some(trine_core::vm::Alias {
+                host: "pocket-id.localhost".into(),
+                port: 7474,
+            }),
+        )]);
+        assert!(oidc.address("pocket-id.localhost").is_some());
+        assert!(oidc.address("oidc.trine.internal").is_some());
+        assert_eq!(oidc.address("other.localhost"), None);
         assert_eq!(some.name([11, 0, 0, 0].into()), None);
         assert_eq!(some.name([11, 0, 9, 9].into()), None);
     }

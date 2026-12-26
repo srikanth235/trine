@@ -57,7 +57,13 @@ impl Names {
             .reach
             .iter()
             .filter_map(|reach| match (internal, reach) {
-                (Some(name), Reach::App { service, port }) if service == name => Some(*port),
+                (Some(name), Reach::App { service, port, .. }) if service == name => Some(*port),
+                (
+                    _,
+                    Reach::App {
+                        alias: Some(alias), ..
+                    },
+                ) if alias.host == name => Some(alias.port),
                 (None, Reach::Host { host, port }) if host == name => Some(*port),
                 (None, Reach::Host { host, port: 443 }) if host == "*" && public => Some(443),
                 _ => None,
@@ -411,7 +417,17 @@ pub(crate) fn read_plan(paths: &Paths, app: &str) -> Result<Plan> {
         || plan.publish.contains(&0)
         || plan.reach.iter().any(|r| match r {
             Reach::Host { host, port } => *port == 0 || (host == "*" && *port != 443),
-            Reach::App { service, port } => *port == 0 || !is_name(service),
+            Reach::App {
+                service,
+                port,
+                alias,
+            } => {
+                *port == 0
+                    || !is_name(service)
+                    || alias.as_ref().is_some_and(|alias| {
+                        alias.port == 0 || alias.host.is_empty() || alias.host.contains('/')
+                    })
+            }
         })
     {
         return Err(format!("{app}: inconsistent container network plan."));
@@ -519,6 +535,7 @@ pub fn control(paths: &Paths, app: &str, vitals: impl Fn() -> Vitals + Send + 's
 mod tests {
     use super::*;
     use std::os::unix::fs::MetadataExt;
+    use trine_core::vm::Alias;
 
     struct Place(Paths);
     impl Place {
@@ -640,10 +657,7 @@ mod tests {
                 host("*", 443),
                 host("files.local", 8443),
                 host("site.test", 443),
-                Reach::App {
-                    service: "smtp".into(),
-                    port: 587,
-                },
+                Reach::app("smtp", 587, None),
             ],
             ..Names::default()
         };
@@ -673,6 +687,38 @@ mod tests {
         assert!(names.assigned.is_empty());
         let no_proxy = names.answer(&ask("example.com", 1)).unwrap();
         assert_eq!((no_proxy[3] & 15, no_proxy[7]), (2, 0));
+    }
+
+    #[test]
+    fn approved_web_aliases_are_the_only_localhost_names_with_ports() {
+        let names = Names {
+            reach: vec![Reach::app(
+                "oidc",
+                1411,
+                Some(Alias {
+                    host: "pocket-id.localhost".into(),
+                    port: 7474,
+                }),
+            )],
+            ..Names::default()
+        };
+        assert_eq!(names.ports_for("oidc.trine.internal"), [1411]);
+        assert_eq!(names.ports_for("pocket-id.localhost"), [7474]);
+        for name in [
+            "other.localhost",
+            "pocket-id.localhost.example",
+            "oidc",
+            "localhost",
+        ] {
+            assert!(names.ports_for(name).is_empty(), "{name}");
+        }
+        let mut isolated = Names {
+            reach: vec![Reach::app("oidc", 1411, None)],
+            ..Names::default()
+        };
+        assert!(isolated.ports_for("pocket-id.localhost").is_empty());
+        let reply = isolated.answer(&ask("pocket-id.localhost", 1)).unwrap();
+        assert_eq!((reply[3] & 15, reply[7]), (3, 0));
     }
 
     #[test]
@@ -835,5 +881,46 @@ mod tests {
         app.write_all(b"reply").unwrap();
         stream.read_exact(&mut payload).unwrap();
         assert_eq!(&payload, b"reply");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn alias_dns_binds_the_public_web_port() {
+        let mut names = Names {
+            reach: vec![Reach::app(
+                "oidc",
+                1411,
+                Some(Alias {
+                    host: "pocket-id.localhost".into(),
+                    port: 7474,
+                }),
+            )],
+            dial: Some("unused".into()),
+            ..Names::default()
+        };
+        let query = ask("pocket-id.localhost", 1);
+        let reply = names.answer(&query).unwrap();
+        assert_eq!((reply[3] & 15, reply[7]), (0, 1));
+        assert_eq!(reply[reply.len() - 4..], [127, 85, 0, 1]);
+        assert_eq!(names.outgoing.len(), 1);
+        assert_eq!(
+            names.outgoing[0].target,
+            Dial {
+                host: "pocket-id.localhost".into(),
+                port: 7474
+            }
+        );
+        assert_eq!(
+            names.outgoing[0].listener.local_addr().unwrap().port(),
+            7474
+        );
+        assert_eq!(names.answer(&query).unwrap(), reply);
+        let internal = names.answer(&ask("oidc.trine.internal", 1)).unwrap();
+        assert_eq!((internal[3] & 15, internal[7]), (0, 1));
+        assert_eq!(internal[internal.len() - 4..], [127, 85, 0, 2]);
+        assert_eq!(names.outgoing.len(), 2);
+        assert_eq!(names.outgoing[1].target.port, 1411);
+        let other = names.answer(&ask("other.localhost", 1)).unwrap();
+        assert_eq!((other[3] & 15, other[7]), (3, 0));
     }
 }

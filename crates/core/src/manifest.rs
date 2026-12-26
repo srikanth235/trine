@@ -48,6 +48,7 @@ pub struct Network {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub provides: BTreeMap<String, u16>,
     /// Names other apps provide. Each is reached at `<name>.trine.internal`.
+    /// When the provider has a web page, its public URL is reachable too.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub uses: Vec<String>,
 }

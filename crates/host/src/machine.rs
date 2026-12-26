@@ -72,10 +72,11 @@ pub fn plan(
         ..Default::default()
     };
     for (service, provided) in &launch.uses {
-        list.reach.push(Reach::App {
-            service: service.clone(),
-            port: provided.port,
-        });
+        list.reach.push(Reach::app(
+            service.clone(),
+            provided.port,
+            provided.alias.clone(),
+        ));
         let place = Place {
             app: provided.app.clone(),
             port: provided.port,

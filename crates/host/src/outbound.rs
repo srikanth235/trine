@@ -117,6 +117,43 @@ pub struct Place {
     pub app: String,
     pub port: u16,
 }
+/// The approved shared socket for `<service>.trine.internal` or a provider's web alias.
+fn shared<'a>(list: &'a List, host: &str, port: u16) -> Option<&'a Place> {
+    let place = if let Some(service) = host.strip_suffix(SUFFIX) {
+        let allowed = list.reach.iter().any(|reach| {
+            matches!(
+                reach,
+                Reach::App {
+                    service: name,
+                    port: offered,
+                    ..
+                } if name == service && *offered == port
+            )
+        });
+        allowed.then(|| list.uses.get(service)).flatten()
+    } else {
+        list.reach.iter().find_map(|reach| match reach {
+            Reach::App {
+                service,
+                alias: Some(alias),
+                ..
+            } if alias.host == host && alias.port == port => list.uses.get(service),
+            _ => None,
+        })
+    };
+    place.filter(|place| is_name(&place.app) && place.port != 0)
+}
+fn aliased(list: &List, host: &str) -> bool {
+    list.reach.iter().any(|reach| {
+        matches!(
+            reach,
+            Reach::App {
+                alias: Some(alias),
+                ..
+            } if alias.host == host
+        )
+    })
+}
 fn folder(paths: &Paths) -> PathBuf {
     paths.run.join("proxy")
 }
@@ -266,18 +303,7 @@ fn way(dial: &Dial, paths: &Paths, app: &str, allowed: fn(IpAddr) -> bool) -> Re
     let list = fs::read(&list).map_err(failed(&list))?;
     let list: List = serde_json::from_slice(&list).map_err(|e| e.to_string())?;
     let (host, port) = (dial.host.as_str(), dial.port);
-    if let Some(service) = host.strip_suffix(SUFFIX) {
-        let wanted = Reach::App {
-            service: service.into(),
-            port,
-        };
-        let place = list
-            .uses
-            .get(service)
-            .filter(|_| list.reach.contains(&wanted));
-        let place = place
-            .filter(|p| is_name(&p.app))
-            .ok_or("The app may not reach this.")?;
+    if let Some(place) = shared(&list, host, port) {
         let socket = paths
             .run
             .join("apps")
@@ -286,6 +312,9 @@ fn way(dial: &Dial, paths: &Paths, app: &str, allowed: fn(IpAddr) -> bool) -> Re
         return UnixStream::connect(socket)
             .map(Way::App)
             .map_err(|_| format!("{}, which provides it, isn't running.", place.app));
+    }
+    if host.strip_suffix(SUFFIX).is_some() || aliased(&list, host) {
+        return Err("The app may not reach this.".into());
     }
     let listed = list.reach.iter().any(
         |r| matches!(r, Reach::Host { host: h, port: p } if (h == "*" || h == host) && *p == port),
@@ -411,6 +440,7 @@ unsafe fn read(from: *const libc::sockaddr, kind: i32) -> Option<IpAddr> {
 mod tests {
     use super::*;
     use std::net::TcpListener;
+    use trine_core::vm::Alias;
 
     #[test]
     fn only_the_internet_is_public() {
@@ -484,10 +514,7 @@ mod tests {
             host: host.into(),
             port,
         };
-        let smtp = Reach::App {
-            service: "smtp".into(),
-            port: 25,
-        };
+        let smtp = Reach::app("smtp", 25, None);
         for (app, reach) in [
             ("one", vec![host("localhost", port), smtp]),
             ("two", vec![host("*", 1)]),
@@ -556,6 +583,97 @@ mod tests {
             "{\"ok\":true}\n220"
         );
         assert!(ask("one", "imap.trine.internal", 25, any).contains("may not"));
+        fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn approved_web_aliases_reach_the_shared_socket() {
+        let dir = std::env::temp_dir().join(format!("trine-alias-{}", std::process::id()));
+        let paths = Paths::inside(&dir);
+        fs::create_dir_all(folder(&paths)).unwrap();
+        let alias = Alias {
+            host: "pocket-id.localhost".into(),
+            port: 7474,
+        };
+        let oidc = Reach::app("oidc", 1411, Some(alias.clone()));
+        for (app, reach, uses) in [
+            (
+                "vault",
+                vec![oidc.clone()],
+                [(
+                    "oidc".into(),
+                    Place {
+                        app: "pocket-id".into(),
+                        port: 1411,
+                    },
+                )]
+                .into(),
+            ),
+            ("other", vec![], BTreeMap::new()),
+            (
+                "listed",
+                vec![Reach::Host {
+                    host: "pocket-id.localhost".into(),
+                    port: 7474,
+                }],
+                BTreeMap::new(),
+            ),
+        ] {
+            let list = List { reach, uses };
+            fs::create_dir(folder(&paths).join(app)).unwrap();
+            fs::write(
+                folder(&paths).join(app).join(LIST),
+                serde_json::to_vec(&list).unwrap(),
+            )
+            .unwrap();
+        }
+        let shared = paths.run.join("apps/pocket-id/shared");
+        fs::create_dir_all(&shared).unwrap();
+        let provider = UnixListener::bind(shared.join("port-1411.sock")).unwrap();
+        thread::spawn(move || {
+            for mut stream in provider.incoming().flatten() {
+                stream.write_all(b"oidc").unwrap();
+            }
+        });
+        let activity: HashMap<_, _> = ["vault", "other", "listed"]
+            .into_iter()
+            .map(|name| (name, Arc::new(Activity::open(&paths, name).unwrap())))
+            .collect();
+        let ask = |app: &str, host: &str, port: u16, allowed: fn(IpAddr) -> bool| {
+            let (mut client, server) = UnixStream::pair().unwrap();
+            let (paths, app) = (paths.clone(), app.to_string());
+            let counters = activity[app.as_str()].clone();
+            thread::spawn(move || answer(server, &paths, &app, allowed, &counters));
+            let dial = Dial {
+                host: host.into(),
+                port,
+            };
+            writeln!(client, "{}", serde_json::to_string(&dial).unwrap()).unwrap();
+            let mut from = BufReader::new(&client);
+            let mut text = String::new();
+            from.read_line(&mut text).unwrap();
+            if text.contains("true") {
+                from.read_to_string(&mut text).unwrap();
+            }
+            text
+        };
+        let any = |_: IpAddr| true;
+        assert_eq!(
+            ask("vault", "pocket-id.localhost", 7474, public),
+            "{\"ok\":true}\noidc"
+        );
+        assert_eq!(
+            ask("vault", "oidc.trine.internal", 1411, public),
+            "{\"ok\":true}\noidc"
+        );
+        assert!(ask("vault", "pocket-id.localhost", 7475, any).contains("may not"));
+        assert!(ask("vault", "other.localhost", 7474, any).contains("may not"));
+        assert!(ask("other", "pocket-id.localhost", 7474, any).contains("may not"));
+        let listed = ask("listed", "pocket-id.localhost", 7474, public);
+        assert!(!listed.contains("\"ok\":true"), "{listed}");
+        assert!(
+            listed.contains("private") || listed.contains("no such name"),
+            "{listed}"
+        );
         fs::remove_dir_all(dir).unwrap();
     }
 }

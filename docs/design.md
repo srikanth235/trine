@@ -345,7 +345,8 @@ name.
 
 There is no network card. Names that the app may reach get an address on the guest's loopback, where
 the guest forwards each connection over vsock to the proxy on the host. The proxy checks the name
-against the app's list, resolves it itself, and refuses private addresses.
+against the app's list, resolves it itself, and refuses private addresses. An approved `uses` link
+also answers the provider's public web name, and sends that traffic to the same shared socket.
 
 On packaged Linux hosts the VM console goes to the separate `trine` journal namespace.
 Its 64 MiB shared retention target applies to archived files. Active files can take

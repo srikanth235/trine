@@ -27,6 +27,7 @@ use trine_core::{
     config::is_address,
     host::{Host, Launch, Provided},
     paths::Paths,
+    vm::Alias,
     wake::AGENT,
 };
 
@@ -1455,11 +1456,16 @@ impl Engine {
                     .get(&link.app)
                     .filter(|p| p.born == link.born && !p.removed)?;
                 let port = *provider.manifest.network.provides.get(name)?;
+                let alias = provider.manifest.web.as_ref().map(|_| {
+                    let (host, port) = self.config.app_host_port(&link.app);
+                    Alias { host, port }
+                });
                 Some((
                     name.clone(),
                     Provided {
                         app: link.app.clone(),
                         port,
+                        alias,
                     },
                 ))
             })

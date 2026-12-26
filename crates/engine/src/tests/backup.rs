@@ -569,6 +569,13 @@ fn isolated_replacement_releases_only_verified_installations_and_preserves_remov
     let live = new.engine.store.apps().unwrap();
     let launch = new.engine.launch(&live["notes"]).unwrap();
     assert_eq!(launch.uses["smtp"].app, "other");
+    assert_eq!(
+        launch.uses["smtp"]
+            .alias
+            .as_ref()
+            .map(|alias| (alias.host.as_str(), alias.port)),
+        Some(("other.localhost", 7474))
+    );
     assert!(!launch.manifest.network.outbound.is_empty());
     assert_eq!(live["notes"].file, file);
     assert_eq!(new.visit("notes"), 3);

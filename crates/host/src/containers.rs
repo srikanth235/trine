@@ -255,10 +255,11 @@ pub fn plan(launch: &Launch, volumes: &Volumes, runtime: Runtime) -> Result<Plan
     }
     let mut reach = app.network.hosts()?;
     for (service, provided) in &launch.uses {
-        reach.push(Reach::App {
-            service: service.clone(),
-            port: provided.port,
-        });
+        reach.push(Reach::app(
+            service.clone(),
+            provided.port,
+            provided.alias.clone(),
+        ));
     }
     let mut publish: Vec<u16> = app.network.provides.values().copied().collect();
     publish.sort();

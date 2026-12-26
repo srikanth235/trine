@@ -88,6 +88,13 @@ pub struct File {
     pub path: String,
     pub text: String,
 }
+/// A provider's public web address. An approved consumer may use it as well as
+/// `<service>.trine.internal`; both lead to the same shared socket.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Alias {
+    pub host: String,
+    pub port: u16,
+}
 /// One thing an app may reach.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(tag = "to", rename_all = "lowercase")]
@@ -95,7 +102,24 @@ pub enum Reach {
     /// A public address. `*` is any public host.
     Host { host: String, port: u16 },
     /// Another app's shared port, reached by the name `<service>.trine.internal`.
-    App { service: String, port: u16 },
+    App {
+        service: String,
+        port: u16,
+        /// The provider's public web `(host, port)`, when it has a page.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        alias: Option<Alias>,
+    },
+}
+
+impl Reach {
+    /// The shared port an approved `uses` link opens, with the provider's web alias if it has one.
+    pub fn app(service: impl Into<String>, port: u16, alias: Option<Alias>) -> Self {
+        Self::App {
+            service: service.into(),
+            port,
+            alias,
+        }
+    }
 }
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct Dial {

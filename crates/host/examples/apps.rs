@@ -116,7 +116,14 @@ impl Box {
                 .iter()
                 .map(|(service, app, port)| {
                     let app = app.to_string();
-                    (service.to_string(), Provided { app, port: *port })
+                    (
+                        service.to_string(),
+                        Provided {
+                            app,
+                            port: *port,
+                            alias: None,
+                        },
+                    )
                 })
                 .collect(),
             manifest,
