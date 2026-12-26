@@ -911,3 +911,82 @@ fn locked_repository_verifies_new_snapshots_and_rejects_shortening_or_deletion()
         Code::OwnerOnly
     );
 }
+
+#[test]
+fn a_slow_vault_does_not_block_status_or_sign_out_and_access_is_checked_again() {
+    use std::{net::TcpListener, os::unix::fs::PermissionsExt, thread};
+
+    let mut home = Home::new();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let file = home.dir.join("backup.env");
+    fs::write(
+        &file,
+        format!(
+            "RESTIC_REST_USERNAME=trine\nRESTIC_REST_PASSWORD={}\n",
+            "x".repeat(32)
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
+    // Exercise the real HTTP client against a paused local vault.
+    home.config.backup = Some(Backup {
+        vault: true,
+        append_only: false,
+        to: format!("rest:http://{}/", listener.local_addr().unwrap()),
+        credentials: Some(file),
+    });
+    let paths = Paths::inside(&home.dir);
+    home.engine = Engine::new(
+        Store::open(&paths).unwrap(),
+        &paths,
+        &home.config,
+        home.engine.host.clone(),
+        Arc::<super::wake::Fake>::default(),
+        false,
+        super::quick(),
+    );
+    thread::scope(|scope| {
+        let proposal = scope.spawn(|| {
+            home.owner(Request::Submit {
+                action: Action::StorageQuota {
+                    store: "vault".into(),
+                    expected_mib: 256,
+                    limit_mib: 192,
+                },
+                reason: "Resize the vault".into(),
+                request_id: Some("resize".into()),
+                expected_revision: None,
+            })
+        });
+        let start = Instant::now();
+        let connection = loop {
+            match listener.accept() {
+                Ok((socket, _)) => break socket,
+                Err(e)
+                    if e.kind() == std::io::ErrorKind::WouldBlock
+                        && start.elapsed() < Duration::from_secs(3) =>
+                {
+                    thread::sleep(Duration::from_millis(5))
+                }
+                Err(e) => panic!("No vault query: {e}"),
+            }
+        };
+        home.status();
+        assert!(matches!(home.owner(Request::SignOut), Reply::Done));
+        assert!(!proposal.is_finished());
+        assert_eq!(
+            listener.accept().unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
+        );
+        drop(connection);
+        assert_eq!(error(proposal.join().unwrap()).0, Code::SignIn);
+        assert!(home.engine.store.changes(None, None, 1).unwrap().is_empty());
+        assert!(
+            home.status()
+                .problems
+                .iter()
+                .any(|p| p.text.contains("vault"))
+        );
+    });
+}

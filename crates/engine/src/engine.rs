@@ -6,6 +6,7 @@ use crate::{
     outside::Outside,
     places::At,
     policy::{self, Past, Plan, Target, World},
+    quotas::{Reading, VaultCache},
     record::{App, Saved, copy_id},
     store::{Hidden, Store, place_of},
     text::{Redactor, clean, quoted},
@@ -116,7 +117,7 @@ pub(crate) struct Engine {
     pub(crate) seen: Mutex<BTreeMap<String, Seen>>,
     /// Held for reading while a change needs images that no record names yet.
     pub(crate) images: RwLock<()>,
-    pub(crate) vault_status: Mutex<Option<(Instant, serde_json::Value)>>,
+    pub(crate) vault_status: VaultCache,
     pub(crate) outside: Arc<dyn Outside>,
     /// What `wake` remembers.
     pub(crate) memory: Mutex<Memory>,
@@ -206,7 +207,7 @@ impl Engine {
             busy: Mutex::default(),
             seen: Mutex::default(),
             images: RwLock::default(),
-            vault_status: Mutex::default(),
+            vault_status: VaultCache::default(),
         })
     }
     /// Answers one request of the box's user `from`.
@@ -219,6 +220,9 @@ impl Engine {
         })
     }
     fn answer(self: &Arc<Self>, envelope: Envelope, from: u32) -> Answer {
+        // Remote probes must finish before either decision lock. Authenticate
+        // again below, in case access changed while the network was slow.
+        let quota = self.probe_for(&envelope, from);
         let Envelope {
             token,
             agent,
@@ -309,8 +313,8 @@ impl Engine {
                 &action,
                 &reason,
                 &Typed::new(),
-                request_id.as_deref(),
-                expected_revision,
+                (request_id.as_deref(), expected_revision),
+                quota,
             ),
             Request::App { app } => self.app(&app),
             Request::Logs {
@@ -330,19 +334,19 @@ impl Engine {
             Request::Change { id } => self.change(id),
             Request::Preview { action } => {
                 let busy = lock(&self.busy);
-                let plan = self.plan(&busy, &action, &you, &Typed::new())?;
+                let plan = self.plan(&busy, &action, &you, &Typed::new(), quota)?;
                 Ok(Reply::Preview(plan.preview))
             }
             Request::Propose {
                 action,
                 reason,
                 secrets,
-            } => self.propose(you, &action, &reason, &secrets),
+            } => self.submit(you, &action, &reason, &secrets, (None, None), quota),
             Request::Approve {
                 id,
                 allows,
                 secrets,
-            } => self.approve(&you, id, allows.as_deref(), &secrets),
+            } => self.approve(&you, id, allows.as_deref(), &secrets, quota),
             Request::Reject { id, why } => self.reject(&you, id, &why),
             Request::News { since } => Ok(Reply::News {
                 since: self.store.news.wait(since, NEWS),
@@ -467,13 +471,14 @@ impl Engine {
     }
     pub(crate) fn status(&self, you: Actor) -> Result<Reply, String> {
         let facts = self.host.facts()?;
-        let apps = self.store.apps()?;
         let waiting = self.store.changes_in(State::Waiting)?;
+        let apps = self.store.apps()?;
         let mut problems = self.problems(&apps, facts.disk);
-        problems.extend(self.backup_problems(&apps)?);
+        let checks = self.store.status_checks()?;
+        problems.extend(self.backup_problems(&apps, &checks)?);
         problems.extend(self.traffic_alerts());
-        problems.extend(self.gateway_problems(&apps)?);
-        problems.extend(self.objective_problems(&apps)?);
+        problems.extend(self.gateway_problems(&apps, &checks)?);
+        problems.extend(self.objective_problems(&apps, &checks)?);
         Ok(Reply::Status(Status {
             runs: self.runs()?,
             host: facts.name,
@@ -482,7 +487,7 @@ impl Engine {
             you,
             memory: facts.memory,
             disk: facts.disk,
-            waiting: self.shown(waiting)?,
+            waiting: self.decorate(waiting, &apps),
             problems,
             apps: apps.values().map(|app| self.summary(app)).collect(),
             backup: self.backup_state()?,
@@ -634,8 +639,8 @@ impl Engine {
     // Changes.
 
     pub(crate) fn change(&self, id: u64) -> Answer {
-        match self.store.change(id).map_err(internal)? {
-            Some((change, _)) => {
+        match self.store.shown_change(id).map_err(internal)? {
+            Some(change) => {
                 let mut shown = self.shown(vec![change]).map_err(internal)?;
                 Ok(Reply::Change(shown.remove(0)))
             }
@@ -643,8 +648,26 @@ impl Engine {
         }
     }
     /// Fills in what depends on the present. Nobody may hold `busy` here.
-    fn shown(&self, mut changes: Vec<Change>) -> Result<Vec<Change>, String> {
-        let apps = self.store.apps()?;
+    fn shown(&self, changes: Vec<Change>) -> Result<Vec<Change>, String> {
+        let apps = match changes.as_slice() {
+            [] => return Ok(changes),
+            [change] => {
+                let mut apps = BTreeMap::new();
+                if let Some(name) = change.app.as_deref().or(change.action.app())
+                    && let Some(app) = self.store.app(name)?
+                {
+                    apps.insert(name.to_owned(), app);
+                }
+                apps
+            }
+            _ => self.store.apps()?,
+        };
+        Ok(self.decorate(changes, &apps))
+    }
+    fn decorate(&self, mut changes: Vec<Change>, apps: &BTreeMap<String, App>) -> Vec<Change> {
+        if changes.is_empty() {
+            return changes;
+        }
         // Read after the changes were, so that one that ended meanwhile isn't missed.
         let held: Vec<_> = lock(&self.busy).values().filter_map(|w| w.change).collect();
         for change in &mut changes {
@@ -666,7 +689,7 @@ impl Engine {
             change.link = self.config.change_url(change.id);
             change.allows = self.allows(change);
         }
-        Ok(changes)
+        changes
     }
     fn plan(
         &self,
@@ -674,6 +697,7 @@ impl Engine {
         action: &Action,
         by: &Actor,
         given: &Typed,
+        quota: Option<Reading>,
     ) -> Result<Plan, Failure> {
         self.authorize(by, Some(action))?;
         if let Action::Schedule { task, app, .. } = action
@@ -682,7 +706,12 @@ impl Engine {
             self.objective_permits(task, app.as_deref())?;
         }
         self.check_recovery(action)?;
-        let mut plan = self.unchecked_plan(busy, action, by, given)?;
+        let mut plan = if matches!(action, Action::StorageQuota { .. }) {
+            free(busy, "")?;
+            self.plan_quota(action, by, quota)?
+        } else {
+            self.unchecked_plan(busy, action, by, given)?
+        };
         self.enforce(&mut plan, by)?;
         self.check_staging(&plan)?;
         Ok(plan)
@@ -694,7 +723,6 @@ impl Engine {
         by: &Actor,
         given: &Typed,
     ) -> Result<Plan, Failure> {
-        let apps = self.store.apps().map_err(internal)?;
         let name = match action {
             Action::RestoreDrill { app, copy } => {
                 free(busy, "")?;
@@ -716,10 +744,6 @@ impl Engine {
             Action::Apply { file } => trine_core::manifest::Manifest::parse(file)
                 .map(|m| m.name)
                 .unwrap_or_default(),
-            Action::StorageQuota { .. } => {
-                free(busy, "")?;
-                return self.plan_quota(action, by);
-            }
             Action::Backup => return self.plan_backup(by),
             Action::RestoreBox { to } | Action::RestoreIsolated { to } => {
                 return self.plan_restore_box(action, to, by, given);
@@ -728,6 +752,7 @@ impl Engine {
             _ if action.at_once() => return self.plan_at_once(action, by),
             _ => action.app().unwrap_or_default().to_owned(),
         };
+        let apps = self.store.apps().map_err(internal)?;
         let copy = match action {
             Action::Restore { copy, .. } => {
                 let here = self.store.copies(&name).map_err(internal)?;
@@ -745,7 +770,8 @@ impl Engine {
             apps: &apps,
             coming: &coming(busy),
             copy: copy.as_ref(),
-            in_backup: self.config.backup.is_some()
+            in_backup: matches!(action, Action::Erase { .. })
+                && self.config.backup.is_some()
                 && !self.store.remote(&name).map_err(internal)?.is_empty(),
             recent: self.recent(&name)?,
         };
@@ -920,7 +946,7 @@ impl Engine {
         reason: &str,
         given: &Typed,
     ) -> Answer {
-        self.submit(you, action, reason, given, None, None)
+        self.submit(you, action, reason, given, (None, None), None)
     }
 
     pub(crate) fn submit(
@@ -929,8 +955,8 @@ impl Engine {
         action: &Action,
         reason: &str,
         given: &Typed,
-        request_id: Option<&str>,
-        expected_revision: Option<u64>,
+        (request_id, expected_revision): (Option<&str>, Option<u64>),
+        quota: Option<Reading>,
     ) -> Answer {
         let mut busy = lock(&self.busy);
         let receipt = if let Some(key) = request_id {
@@ -959,7 +985,7 @@ impl Engine {
         } else {
             None
         };
-        let plan = self.plan(&busy, action, &you, given)?;
+        let plan = self.plan(&busy, action, &you, given, quota)?;
         self.check_revision(&plan.app, expected_revision)?;
         let reason = Redactor::new(given.values().map(String::as_str)).cut(&clean(reason, 300));
         let (id, ready) = self.record(
@@ -1029,7 +1055,7 @@ impl Engine {
         }
         let revision = self.window_revision(window, action)?;
         self.check_revision(window.app.as_deref().unwrap_or_default(), revision)?;
-        let mut plan = self.plan(&busy, action, &window.by, &Typed::new())?;
+        let mut plan = self.plan(&busy, action, &window.by, &Typed::new(), None)?;
         let approved_drill = matches!(&window.action,Action::Recurring{task,..} if task=="drill")
             && matches!(action, Action::RestoreDrill { .. })
             && plan.preview.needs_approval.as_slice() == [DRILL_WARNING];
@@ -1268,6 +1294,7 @@ impl Engine {
         id: u64,
         allows: Option<&str>,
         given: &Typed,
+        quota: Option<Reading>,
     ) -> Answer {
         let agent = match you {
             Actor::Owner => None,
@@ -1311,8 +1338,14 @@ impl Engine {
             free(&busy, change.app.as_deref().unwrap_or_default())?;
         }
         let mut plan = match change.undoes {
-            Some(past) => self.plan(&busy, &Action::Undo { id: past }, &change.by, &Typed::new()),
-            None => self.plan(&busy, &change.action, &change.by, &Typed::new()),
+            Some(past) => self.plan(
+                &busy,
+                &Action::Undo { id: past },
+                &change.by,
+                &Typed::new(),
+                None,
+            ),
+            None => self.plan(&busy, &change.action, &change.by, &Typed::new(), quota),
         }
         .map_err(|e| Failure {
             message: format!(

@@ -80,12 +80,13 @@ impl Engine {
     pub(crate) fn gateway_problems(
         &self,
         apps: &BTreeMap<String, App>,
+        checks: &crate::store::Checks,
     ) -> std::result::Result<Vec<Problem>, String> {
         let (at, runtime) = lock(&self.traffic).runtime();
         let mut problems = vec![];
         let since = at.unwrap_or_else(now);
         for (name, app) in apps {
-            if app.removed || app.manifest.web.is_none() {
+            if app.removed || app.manifest.web.is_none() || !checks.gateway.contains(&app.born) {
                 continue;
             }
             let g = self.gateway(app).map_err(|e| e.message)?;

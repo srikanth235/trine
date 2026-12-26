@@ -235,9 +235,16 @@ impl Engine {
         }))
     }
 
-    pub(crate) fn backup_problems(&self, apps: &BTreeMap<String, App>) -> Result<Vec<Problem>> {
+    pub(crate) fn backup_problems(
+        &self,
+        apps: &BTreeMap<String, App>,
+        checks: &crate::store::Checks,
+    ) -> Result<Vec<Problem>> {
         let mut out = vec![];
-        for (name, app) in apps {
+        for (name, app) in apps
+            .iter()
+            .filter(|(_, app)| checks.recovery.contains(&app.born))
+        {
             let Some((hours, set_at)) = self.store.recovery_target(app)? else {
                 continue;
             };

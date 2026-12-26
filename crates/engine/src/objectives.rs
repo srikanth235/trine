@@ -295,9 +295,13 @@ impl Engine {
     pub(crate) fn objective_problems(
         &self,
         apps: &BTreeMap<String, App>,
+        checks: &crate::store::Checks,
     ) -> std::result::Result<Vec<Problem>, String> {
         let mut out = vec![];
-        for (name, app) in apps.iter().filter(|(_, a)| !a.removed) {
+        for (name, app) in apps
+            .iter()
+            .filter(|(_, a)| !a.removed && checks.objective.contains(&a.born))
+        {
             let (_, messages) = self.evidence(app).map_err(|e| e.message)?;
             out.extend(messages.into_iter().map(|text| Problem {
                 app: Some(name.clone()),

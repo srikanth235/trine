@@ -65,6 +65,11 @@ immutable copy protects against theft of repository credentials.
 
 ## Ask the paired agent to check or resize it
 
+Routine status checks refresh the vault report in the background and reuse it for up to 20 seconds.
+An existing warning stays visible during a refresh. For a current answer use `readiness`.
+A resize needs a fresh check at proposal and approval, and the vault checks the expected size
+when applying it.
+
 1. Call `readiness`. In `storage.backup` check `kind` is `vault`, `enforced` and
    `ready` are true and read `limit_mib`, `maximum_mib`, `used_mib`,
    `repository_free_mib` and `app_write_limit_mib`.

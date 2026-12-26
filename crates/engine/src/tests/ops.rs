@@ -428,3 +428,27 @@ fn traffic_alerts_use_only_local_web_samples_and_preserve_completed_windows() {
     };
     assert_eq!(data["recent_windows"].as_array().unwrap().len(), 30);
 }
+
+#[test]
+fn status_finds_all_configured_checks_by_installation() {
+    let home = Home::new();
+    let store = &home.engine.store;
+    for key in [
+        "gateway:1:identity",
+        "objective:2",
+        "ip:3:2001:db8::1",
+        "block_version:4",
+        "recovery:5",
+        "unrelated:6",
+    ] {
+        store.set(key, Some("1")).unwrap();
+    }
+    let checks = store.status_checks().unwrap();
+    assert_eq!(checks.gateway, [1, 2, 3, 4].into());
+    assert_eq!(checks.objective, [2].into());
+    assert_eq!(checks.recovery, [5].into());
+    store.set("objective:2", None).unwrap();
+    let checks = store.status_checks().unwrap();
+    assert!(!checks.gateway.contains(&2));
+    assert!(checks.objective.is_empty());
+}

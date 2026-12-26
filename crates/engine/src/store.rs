@@ -7,7 +7,7 @@ use crate::{
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs::{self, DirBuilder, OpenOptions, Permissions},
     io,
     os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt},
@@ -44,6 +44,7 @@ create table if not exists copy (
 -- What is in the backup, so that it needn't be asked each time.
 create table if not exists remote (
     id text primary key, app text not null, at integer not null, record text not null);
+create index if not exists remote_app_time on remote (app, at desc);
 create trigger if not exists forget_verification after delete on remote begin
     delete from setting where name = 'readback:' || old.id;
 end;
@@ -53,10 +54,20 @@ create table if not exists change (
     state text not null, shown text not null, hidden text not null);
 create index if not exists change_app on change (app, id);
 create index if not exists change_state on change (state);
+-- Agent rate limits only need the last hour, even on a long-lived box.
+create index if not exists change_agent_time on change (created) where agent is not null;
 -- Every secret value an app has had, to cut out of its logs.
 create table if not exists secret (
     app text not null, value text not null, primary key (app, value));
 ";
+
+/// Presence only, scoped to a single status report. Never used for enforcement.
+#[derive(Default)]
+pub(crate) struct Checks {
+    pub gateway: BTreeSet<u64>,
+    pub objective: BTreeSet<u64>,
+    pub recovery: BTreeSet<u64>,
+}
 
 pub struct Store {
     db: Mutex<Connection>,
@@ -226,13 +237,44 @@ impl Store {
         read: impl FnMut(&Row) -> rusqlite::Result<T>,
     ) -> Result<Vec<T>> {
         let db = self.db();
-        let mut query = db.prepare(sql).map_err(fail)?;
+        let mut query = db.prepare_cached(sql).map_err(fail)?;
         let rows = query.query_map(params, read).map_err(fail)?;
         rows.collect::<rusqlite::Result<_>>().map_err(fail)
     }
 
     // Settings, and who is let in.
 
+    /// Skip per-app reads when a policy has never been configured. Use the
+    /// installation ID so a newly installed app cannot inherit an old policy.
+    pub(crate) fn status_checks(&self) -> Result<Checks> {
+        let names = self.all(
+            "select name from setting where name glob 'gateway:*' or name glob 'ip:*'
+             or name glob 'block_version:*' or name glob 'objective:*' or name glob 'recovery:*'",
+            [],
+            |row| row.get::<_, String>(0),
+        )?;
+        let mut checks = Checks::default();
+        for name in names {
+            let mut parts = name.split(':');
+            let kind = parts.next();
+            let Some(born) = parts.next().and_then(|s| s.parse::<u64>().ok()) else {
+                continue;
+            };
+            match kind {
+                Some("recovery") => {
+                    checks.recovery.insert(born);
+                }
+                Some("objective") => {
+                    checks.objective.insert(born);
+                    checks.gateway.insert(born);
+                }
+                _ => {
+                    checks.gateway.insert(born);
+                }
+            }
+        }
+        Ok(checks)
+    }
     pub fn blocked_ips(&self, born: u64) -> Result<BTreeMap<String, i64>> {
         let prefix = format!("ip:{born}:");
         let rows=self.all("select name,cast(value as integer) from setting where name glob ?1 and cast(value as integer)>?2",params![format!("{prefix}*"),crate::now()],|r|Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?)))?;
@@ -243,9 +285,9 @@ impl Store {
     }
     pub fn get(&self, name: &str) -> Result<Option<String>> {
         self.db()
-            .query_row("select value from setting where name = ?1", [name], |r| {
-                r.get(0)
-            })
+            .prepare_cached("select value from setting where name = ?1")
+            .map_err(fail)?
+            .query_row([name], |r| r.get(0))
             .optional()
             .map_err(fail)
     }
@@ -262,9 +304,9 @@ impl Store {
     /// The agent with that token, by its hash.
     pub fn agent(&self, token: &str) -> Result<Option<String>> {
         self.db()
-            .query_row("select name from agent where token = ?1", [token], |r| {
-                r.get(0)
-            })
+            .prepare_cached("select name from agent where token = ?1")
+            .map_err(fail)?
+            .query_row([token], |r| r.get(0))
             .optional()
             .map_err(fail)
     }
@@ -280,7 +322,9 @@ impl Store {
     }
     fn read_places(db: &Connection) -> Result<Vec<(Place, Known)>> {
         let mut query = db
-            .prepare("select name, kind, added, last_seen, uid, token from place order by name")
+            .prepare_cached(
+                "select name, kind, added, last_seen, uid, token from place order by name",
+            )
             .map_err(fail)?;
         let rows = query
             .query_map([], |r| {
@@ -426,7 +470,14 @@ impl Store {
         .collect()
     }
     pub fn app(&self, name: &str) -> Result<Option<App>> {
-        self.apps().map(|mut apps| apps.remove(name))
+        let record: Option<String> = self
+            .db()
+            .prepare_cached("select record from app where name = ?1")
+            .map_err(fail)?
+            .query_row([name], |row| row.get(0))
+            .optional()
+            .map_err(fail)?;
+        record.as_deref().map(parse).transpose()
     }
     pub fn remember_secrets(&self, app: &str, record: &App) -> Result {
         for held in record.secrets.values() {
@@ -699,6 +750,17 @@ impl Store {
         change.id = id;
         Ok(change)
     }
+    // Polling a change never needs its private rollback state.
+    pub fn shown_change(&self, id: u64) -> Result<Option<Change>> {
+        let row = self
+            .db()
+            .prepare_cached("select id, shown from change where id = ?1")
+            .map_err(fail)?
+            .query_row([id as i64], Self::read_change)
+            .optional()
+            .map_err(fail)?;
+        row.map(Self::parse_change).transpose()
+    }
     pub fn change(&self, id: u64) -> Result<Option<(Change, Hidden)>> {
         let row = self
             .db()
@@ -719,15 +781,21 @@ impl Store {
         before: Option<u64>,
         limit: u32,
     ) -> Result<Vec<Change>> {
-        self.all(
-            "select id, shown from change
-             where (?1 is null or app = ?1) and id < ?2 order by id desc limit ?3",
-            params![app, before.map_or(i64::MAX, |id| id as i64), limit],
-            Self::read_change,
-        )?
-        .into_iter()
-        .map(Self::parse_change)
-        .collect()
+        let before = before.map_or(i64::MAX, |id| id as i64);
+        // A nullable OR prevents SQLite from seeking directly to this app's history.
+        let rows = match app {
+            Some(app) => self.all(
+                "select id, shown from change where app = ?1 and id < ?2 order by id desc limit ?3",
+                params![app, before, limit],
+                Self::read_change,
+            )?,
+            None => self.all(
+                "select id, shown from change where id < ?1 order by id desc limit ?2",
+                params![before, limit],
+                Self::read_change,
+            )?,
+        };
+        rows.into_iter().map(Self::parse_change).collect()
     }
     pub fn changes_in(&self, state: State) -> Result<Vec<Change>> {
         self.all(
@@ -765,7 +833,7 @@ impl Store {
     pub fn count_of_agent(&self, agent: &str, since: i64) -> Result<u32> {
         self.db()
             .query_row(
-                "select count(*) from change where created > ?2 and (agent = ?1
+                "select count(*) from change where agent is not null and created > ?2 and (agent = ?1
                  or (instr(agent, '@') > 0 and substr(agent, instr(agent, '@') + 1) = ?3))",
                 params![agent, since, place_of(agent)],
                 |r| r.get(0),
