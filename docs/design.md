@@ -10,9 +10,8 @@ Trine has no chat and no agent of its own.
 
 1. **Everything that alters the box is a change.** It is proposed, approved if it has to be, saved
    against, applied, checked, and then kept or undone. It is on record with who did it and why.
-2. **An agent alone can't do harm that can't be undone.** What can be undone, it does by itself. What
-   can't, or what widens what an app can reach, the owner approves: where the agent's app asks them,
-   or in the dashboard. All that the dashboard does can be asked for in the chat, except typing a secret.
+2. **The engine decides how much review a change needs.** A client can confirm eligible routine work.
+   The owner decides privately on new network access, credentials, destructive changes and authority.
 3. **Apps don't trust each other, and the box doesn't trust apps.** Each app is a microVM without a
    network card, or a container with no network of its own when the box can't make virtual machines.
    It reaches only what its file lists.
@@ -105,64 +104,54 @@ separately from app data.
 
 ## What an agent may do
 
-| Free | Needs the owner |
-|---|---|
-| Install an app that reaches nothing outside | Reaching the internet or another app, or more of it than before |
-| Update an image to another tag | Another image repository |
-| Memory, disk, CPUs, health path, text | Offering a port to other apps |
-| Command, environment, files | The same, when the app has network access or a secret the owner typed |
-| Start, stop, restart, a new generated secret | Setting a secret's value; a secret the owner has to type |
-| Remove, which keeps the data | Erase |
-| See who is let in | Letting in an agent or shutting one out; showing a secret that Trine made |
-| Undo, and restore a copy or a backup (the present data is copied first) | An undo or restore that gives back reach or a typed secret, or undoes what the owner did |
-| Up to 6 changes an hour to one app | More than that |
-| Back up now, once an hour | |
+Read status, logs and previews without a decision. For writes, the [engine](../crates/engine/src/approval.rs)
+compares the resulting app with its current revision, connections, permissions and data. Read the
+reasons in `preview.review` alongside the effects and any additional policy warnings.
 
-A change that needs approval waits; nothing of it happens before.
+| Tier | How to decide | Typical changes requested by an agent |
+| --- | --- | --- |
+| T0 | Automatic, recorded in history | Display text only. Restart a down or unhealthy app within the retry limit. |
+| T1 | Confirm once | Start, stop or restart an independent app. Install an isolated digest-pinned catalog app. Connect isolated apps over a low-risk internal link. Grow an app disk, change a probe, run a backup or restore drill, or test alerts. |
+| T2 | Type the exact phrase shown | Remove an app while keeping its data, switch to a different pinned catalog image, change CPU or memory, or set a backup age warning. |
+| T3 | Private owner review | Erase, restore, replace newer data, interrupt a shared service, install unverified software, change executable configuration or credentials, widen outbound access even to one host, or change sensitive links, exposure, gateway protection or containment. |
+| T3 | Private owner review | Pair or revoke devices, grant authority, schedule work, change policy, objectives, shared storage limits or backup protection, confirm checks, access recovery material or use emergency controls. |
+
+Undo is evaluated against the state it would restore. A failed deployment still gets the worker’s
+automatic recovery. An unexpired, app-specific restart or operate grant covers eligible device
+operations. Maintenance uses its approved task and revision. A new private decision stops the job.
 
 ### Approving in the chat
 
-The owner often isn't at the dashboard but in a chat, on their phone. The program they chat with, not
-the model, asks them before a tool runs that can do harm. Trine uses that: its MCP tool `approve` goes
-ahead with a waiting change, and is only offered when `trine mcp` was started with `--approve`, which
-says that the program asks.
+An MCP host advertising form elicitation receives `elicitation/create` with the engine’s summary
+and a checkbox or exact phrase. The 2026-07-28 flow uses `input_required` and a single-use retry
+bound to the tool and arguments. Declining or cancelling a prompt rejects the proposal. A timeout
+leaves it waiting. Check `change` before retrying.
 
-- The tool takes the change's number and `allows`: what the change does and why it needs the owner. That
-  has to be Trine's own text, word for word, or nothing happens. So the question shows what will be
-  done, and not what an agent says of it.
-- When the change would do something else by now, the text is another one, and it is asked again.
-- It isn't there for a change that takes more than some 1200 letters to describe, or for a secret that
-  has to be typed. That would be in the chat, and so with whoever runs the model. The agent gives the
-  owner the link to the page where they type it.
-- What touches no app is a change like any other: showing a secret that Trine made or the backup password,
-  noting that the owner kept that, letting in an agent and shutting one out. Only the answer to `approve`
-  holds the secret, and the record doesn't. A secret that the owner typed is never shown to an agent.
-- Turning a waiting change down takes no approval, since nothing happens then.
-- An agent that Trine woke can't use it: nobody is there to ask.
-- The record says `claude@ana says the owner approved it in the chat`, because that is all Trine knows.
+Without forms, an interactive host started with `--approve` can relay eligible decisions using the
+change ID, exact `allows`, review digest and any required `confirm_text`. Otherwise, follow the change
+link. The engine authenticates the requester, checks the review again and refuses stale confirmations.
+A client can simulate a click or type the phrase itself. Set `approve = "dashboard"` in
+`/etc/trine/config.toml` to require private decisions for all waiting changes.
 
-| Agent | How the owner decides |
-|---|---|
-| Claude Code | It asks before any MCP tool that the user hasn't allowed |
-| Codex | It asks before a tool that is marked as destructive. It shows only the first words of `allows`, so those are what needs the owner |
-| Grok Build | Auto mode can allow calls on its own. Trine registers `trine mcp --as grok` without `--approve`. The owner decides in the dashboard. |
-| OpenCode | It runs every tool. `~/.config/opencode/plugin/trine.js` adds Trine's tools, and has it ask before `trine_approve`. The one file works in OpenCode 1 (1.18.29 or newer) and 2 |
-| Pi | It has no such question. `~/.pi/agent/extensions/trine.js` adds Trine's tools and asks |
+Private requests can open an owner page through URL elicitation. Accepting the URL only opens
+the page. Neither a form nor the agent socket can approve T3 or supply a credential. Only the
+authenticated owner receives a requested secret. Under **Agents → Owner authenticator** or with
+`trine owner totp setup` on the server, enroll a desktop or mobile authenticator and save the
+single-use recovery codes offline. Once enabled, T3 confirmation also requires a fresh six-digit
+code or recovery code. The time code proves possession. The engine checks which change and review
+the owner is confirming and records consumed time steps across restarts.
 
-For the last two, the tools and the question come from one file, so that there is never only the first.
+### One review for several apps
 
-**What this doesn't stop.** Trine can't see who answered. A program told to ask nothing, or whose owner
-chose "always allow", lets an agent approve its own changes. So does a shell on the box, for an agent
-that was talked into it: it can speak to `engine.sock` itself. It gains all that an owner could allow in
-the chat, and that includes erasing apps and their backup. A disk that isn't connected, or a backup store
-that keeps old versions by itself, is out of its reach. With `approve = "dashboard"` in `/etc/trine/config.toml`, which only root can change, there is none of this.
+Use `preview` with `do=plan`, then submit `plan` with the same ordered `actions` and one `why`.
+Choose up to eight distinct apps with one apply, start, stop, restart, remove or undo each.
+Set up required credentials privately first. The highest tier governs the whole plan. For example,
+installing an identity provider with its internal service and connecting three apps needs one
+private review because the link carries identity traffic.
 
-Unless the owner approves it in the chat, no reply of Trine's gives an agent the value of a secret, and
-known values are cut out of logs and errors. That is no wall against what an agent decides to run. For
-an app without network access and without a secret that the owner typed, an agent may change the
-command, environment and files by itself, and so have the app print a generated secret in a form that
-isn't recognised, or show it on its page. Changing how an app runs needs the owner once it has a typed
-secret, or another app is connected to it.
+Follow the parent with `wait` or `change`. Inspect `children` for individual outcomes. Failure stops
+later steps and preserves earlier successes. `plan_cancel` stops before the next step. After completion
+or interruption, `plan_rollback` proposes a new plan to undo eligible successes in reverse order.
 
 ## From elsewhere
 
@@ -172,9 +161,9 @@ has no address there, and nothing on the home network should be opened. So both 
 and from then on directly where their networks allow it. The relay sees who is connected and how much is
 sent. All of it is encrypted between the two ends.
 
-1. The owner has Trine pair something: `trine pair laptop`, the dashboard, or their agent with the tool
-   `pair`. They get a code, which works once, for ten minutes. It holds the box's public key.
-2. On the other computer, `trine join CODE` or the tool `join` trades it for a key that lasts. That stays in
+1. The owner pairs a computer privately in the dashboard or with `trine pair laptop --owner`.
+   An agent can propose `pair`. The owner receives a single-use code valid for ten minutes.
+2. On the other computer, the owner runs `trine join CODE` to obtain a lasting key stored in
    `~/.config/trine/key`. From then on `trine`, `trine mcp` and `trine connect` work there.
 3. A cloud session begins on a new computer each time, so for those the owner gets a lasting key at once.
    It goes in the variable `TRINE_KEY` in the settings of their environment.
@@ -196,7 +185,7 @@ send. It decides nothing:
 
 | | A paired computer | A cloud session |
 |---|---|---|
-| What its agents may do | The same as those on the box | The same, but `approve` there never erases for good or shows a password: the owner does that in the dashboard |
+| What its agents may do | Within the device grant and review rules | Within the same rules. Private decisions require a separate owner connection |
 | The dashboard and the apps | `trine connect` brings them to its browser. The owner signs in as always | No |
 | Who can use its key | Whatever runs as that user | Whoever can read the environment's settings, or runs in a session there |
 

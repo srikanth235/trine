@@ -8,7 +8,7 @@ Confirm the intended server with `status`, then read `agents` and `permissions`.
 
 ## Act within the request
 
-For a new device, preview `pair`, obtain owner consent and redeem the short-lived code once with `join` on the intended client. Supply cloud keys only through private environment settings. For a lost device preview `shut_out`. Preserve a known working owner path.
+For a new device, preview `pair`, ask the owner to approve privately and have them run `trine join CODE` on the intended client. Supply cloud keys only through private environment settings. For a lost device preview `shut_out`. Preserve a known working owner path.
 
 ## Verify and hand off
 

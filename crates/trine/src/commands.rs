@@ -239,9 +239,16 @@ fn as_before(client: &Client, app: &str) -> String {
 fn done(client: &Client, change: &Change) -> String {
     let mut out = String::from("Done.");
     if change.can_undo
-        && change.preview.review.as_ref().is_some_and(|r| r.risk_tier == trine_core::api::RiskTier::T0)
+        && change
+            .preview
+            .review
+            .as_ref()
+            .is_some_and(|r| r.risk_tier == trine_core::api::RiskTier::T0)
     {
-        out.push_str(&format!(" To undo, run trine undo {} --why \"Reverse this change\".", change.id));
+        out.push_str(&format!(
+            " To undo, run trine undo {} --why \"Reverse this change\".",
+            change.id
+        ));
     }
     if matches!(change.action, Action::Remove { .. }) {
         out.push_str(" Removal keeps the app's data and existing backups. Even a later erase keeps repository backups unless the owner explicitly includes them.");

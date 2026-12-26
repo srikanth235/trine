@@ -40,7 +40,7 @@ Ask a connected agent to pair a laptop, use Agents in the dashboard, or run
 gives you on the laptop. With Trine already installed, that command is `trine join CODE`. A
 code works once for ten minutes. The command offers to register Trine with the agents it finds.
 To connect one agent later, run `trine connect-agents codex` or `trine connect-agents grok`
-on that laptop. An agent with Trine's `join` tool can also redeem the code.
+on that laptop. Keep the code out of chat.
 
 **For Codex and other agents**, start a fresh conversation and ask which Trine server and
 identity they see in `status`. A paired Codex client should see `codex@laptop` and Grok Build
@@ -119,16 +119,15 @@ environment before starting Grok. The registration uses variable names so Grok c
 key and `XDG_CONFIG_HOME` to Trine at launch. Keep the key out of chat and configuration files.
 Use `grok mcp doctor trine` to check tool discovery, then ask Grok for Trine's `status` in a
 fresh chat. Check for `grok@phone`. A successful tool listing alone cannot confirm pairing.
-When a change needs approval, Grok gives you a link to decide in Trine.
+For private decisions, follow the change link on the server or a connected computer.
 
 **For OpenCode**, run `trine connect-agents opencode` in setup. Set `TRINE_KEY` in the cloud
 environment before starting OpenCode. Ask it to call `trine_status` and check for
 `opencode@phone`. Keep the key out of chat and the plugin file.
 
 **Dangers.** Everyone who can see the settings of that environment has the key, and so has everything
-that runs in its sessions. So make an environment of its own for this if you share yours. With the key an
-agent can do what your agents can, but `approve` there never erases anything for good or shows a
-password. `trine shut-out phone --owner` ends the key.
+that runs in its sessions. So make an environment of its own for this if you share yours. The key grants agent access.
+Every agent needs private owner approval for permanent deletion and pairing. `trine shut-out phone --owner` ends the key.
 
 ## Home network
 

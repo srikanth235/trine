@@ -117,30 +117,25 @@ for good, with `--backup` from the backup too, and needs the owner. Only erase w
 
 ## When the owner has to decide
 
-Exit code 3 means that nothing has happened yet. Tell the owner in one message: what you want to do, why, what it
-allows, and how they decide. Trine's reasons say "you" and mean the owner.
+Read `preview.review` and explain the effect, risk and recovery path. Report T0 outcomes with their
+change IDs. For T1 and T2 let the host ask once. A client can simulate a click or typed phrase.
+Use the fallback `approve` only for a review Trine offers in an interactive host that prompts every
+time. Pass the exact `allows`, `digest` and any required `confirm_text`. Respect a rejection.
 
-- With Trine's MCP tools, the answer may tell you to call `approve`. Do that once and at once, with its words
-  exactly: that call is what makes your app ask the owner, so don't wait for a yes before it. If they say no,
-  `reject` the change.
-- When it needs a secret that they type, give them the link from the answer. Never take a secret in the chat.
-- Otherwise they decide in the dashboard. Stop there. When they say that it is approved, run `trine wait ID`.
+Exit code 3 means the decision is pending. For T3 or private input, give the change link. Localhost
+opens on the server or a paired computer running `trine connect`. The owner decides privately.
+Opening the link alone grants nothing. Use `wait` with the original ID to check the result.
 
-Either way:
-
-- Don't look for a way around it: no other image, no split changes, no `sudo`, no direct edits on the box.
-- Don't run `trine approve`, `trine set-up` or anything with `--owner`, or start `trine mcp` yourself. They are
-  the owner's.
-- Never ask for a password, token or key in the chat, and never repeat one that you come across.
-  Declare it as a secret with `about` and without `generate`: the dashboard then asks the owner.
-- For a generated password, give the owner the private app settings link. If they explicitly want it in chat,
-  warn that the model provider will see it too. Propose `show_secret` with the right app and secret name.
-  Only relay an approved value once. Never use it yourself.
-- `show_backup_password`, `pair` and `shut_out` are only for when they asked for that.
-- An address with localhost opens on the server itself, and on a computer where the owner runs `trine connect`.
-  Say so with it: they may be reading on their phone.
-- When a tool says that this computer isn't paired, ask the owner for a code and call `join` with it. A code
-  is the one thing of this kind that may be in the chat: it works once.
+- Never ask for or relay credentials, authenticator codes or pairing keys in chat. For passwords
+  the owner supplies, declare a secret with `about` and without `generate`. For a generated password,
+  point the owner to the app’s private settings. The owner runs `trine join CODE` on a new device.
+- Never run `trine approve`, `trine set-up`, `--owner` or `sudo`, edit the host directly or split work
+  to avoid a review.
+- For related changes to distinct apps, preview `do=plan` with ordered `actions`, then send the
+  same list to `plan` with one `why`. Use up to eight apply, start, stop, restart, remove or undo
+  actions. The highest tier applies. Use `change` to inspect `children`. Earlier successes remain on
+  failure. `plan_cancel` stops before the next step. `plan_rollback` requests a new review of undo
+  steps in reverse order. Check each affected app before declaring recovery.
 
 ## When Trine woke you
 

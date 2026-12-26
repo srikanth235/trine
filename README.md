@@ -26,35 +26,28 @@ you can't lose.
   Trine enforces approved rules locally, even after the agent disconnects.
 - Every change is on record, with who did it and why. An app that is unwell after a change is put
   back, data included.
-- What can't be undone, or lets an app reach further than before, waits until you approve it. Your
-  agent's own app asks you, in Trine's words, or you decide in Trine's dashboard.
+- Your client can ask about routine changes. You decide privately on permanent deletion, new network
+  access, pairing and credentials.
 - Your agents get Trine's tools over MCP, with one command and no token: those on the server, those on
   your laptop, and Claude Code on your phone. Nothing on your network is opened for it.
 
 ## What it protects against, and what it doesn't
 
-It protects against an agent's mistakes, and against an agent that was talked into something by a
-web page or a log: the harm it can do without you can be undone, from the copies Trine keeps
-[for a week](docs/design.md#a-change). It protects your box and your apps from an app that
-misbehaves.
+Trine checks changes even when a page or log misleads the agent. It keeps [local copies](docs/design.md#a-change)
+for recovery and reserves sensitive decisions for the owner.
 
 It does not protect against:
 
 - **An agent with root.** If your agent runs on the box as a user who can `sudo` without a password,
   or as root, it can do anything, and none of the above holds. Give it a user without that.
-- **An agent that you let run without asking.** Trine can't see who pressed "Allow" in the agent's app.
-  If you switch those questions off, or choose "always allow" for Trine's `approve`, the agent approves
-  its own changes, also erasing an app and its backup for good. So can one that was tricked and has a
-  shell on the box. To rule that out, set `approve = "dashboard"` in `/etc/trine/config.toml`.
-- **What you have shown in the chat.** An agent can tell you a password that Trine made, if you allow it.
-  Whoever runs the AI model then has it too. The dashboard shows the same without that.
+- **A client that always allows tools.** It can confirm eligible routine changes, including removal
+  with data kept. For independent review set `approve = "dashboard"` in `/etc/trine/config.toml`.
+- **What you share in chat.** Keep passwords, pairing keys and recovery codes private.
 - **Anyone who knows your password.** Don't tell it to an agent or type it in a chat.
 - **A flaw** in Linux, macOS, the way they run virtual machines, or Trine itself that lets an app out of
   its virtual machine.
 - **What you allow.** An app you let reach the internet can send your data there.
-- **An agent reading an app's own data.** An agent chooses what an app without network access runs,
-  so it can have it print or show its data and the secrets Trine generated for it. A secret you
-  typed is safe from this: changing how such an app runs needs you.
+- **Untrusted app code.** An app you install can read the data and credentials you give it.
 - **What an app's page does in your browser.** The limits on what an app reaches hold for the app on
   the box. A page it serves you can still load things from, and send things to, the internet.
 - **Losing the disk.** The copies Trine makes before a change are on the same disk. Set up
@@ -157,8 +150,7 @@ Start the agent again, and ask it something.
 
 **Grok Build.** To connect just Grok, run `trine connect-agents grok`. Check the connection with
 `grok mcp doctor trine`. In a fresh chat, ask Grok to check your server. Grok's automatic mode
-can allow tools on its own, so Trine leaves approval with you in the dashboard. Follow the link
-Grok gives you, then ask it to check the result.
+can allow tools on its own. For private decisions, follow the change link and ask Grok to check the result.
 
 **OpenCode.** Run `trine connect-agents opencode`, start a new session and ask OpenCode to call
 `trine_status`. Check the server name and agent identity. OpenCode 2.6.7 can report no servers
@@ -198,11 +190,12 @@ Some steps belong to you. When an app needs a password you supply, the agent giv
 link to enter it. Keep it out of chat. If you use dashboard-only approval, follow the link to
 decide, then ask the agent to check the result. See [what agents can do](docs/agent-workflows.md).
 
-**Approve in the chat.** When the agent wants something that needs you, its app asks whether it may run
-Trine's `approve`, and shows what that allows. Say yes, and it goes ahead. Take "once", not "always":
-always means that it is never asked again. Claude Code and Codex ask by themselves. OpenCode and Pi
-run every tool without asking, so `trine connect-agents` puts a small file in their settings folder that
-makes them ask for this one.
+**Review changes.** Trine can ask in your client for one click or a typed phrase. If no prompt appears,
+follow the change link. For related work, ask your agent for one [reviewable plan](docs/design.md#one-review-for-several-apps).
+
+For sensitive actions, sign in privately. For an extra check, open **Agents → Owner authenticator**
+or run `trine owner totp setup` on the server. Use a desktop or mobile authenticator offline,
+save the single-use recovery codes somewhere safe and keep all codes out of chat.
 
 ## Try it without a server
 

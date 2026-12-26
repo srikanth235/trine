@@ -53,7 +53,10 @@ pub fn run(args: &[String]) -> Result<(), String> {
     let why = format!("{app} ran out of memory.");
     let (exit, _) = trine(&["apply", "-", "--why", &why], Some(&more))?;
     if exit == Some(3) {
-        println!("{app} ran out of memory. I proposed doubling it to {}M.", mib * 2);
+        println!(
+            "{app} ran out of memory. I proposed doubling it to {}M.",
+            mib * 2
+        );
     } else if exit == Some(0) {
         println!(
             "{app} ran out of memory. I doubled it to {}M, and it works now.",

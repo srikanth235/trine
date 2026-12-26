@@ -1,5 +1,6 @@
 //! Tests of the whole engine on the simulated machine.
 mod alerts;
+mod approvals;
 mod backup;
 mod chat;
 mod crash;

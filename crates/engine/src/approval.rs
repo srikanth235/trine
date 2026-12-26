@@ -309,7 +309,10 @@ impl Engine {
         let requires_totp = tier == T3 && self.factor_enabled()?;
         if requires_totp && *by == Actor::Owner {
             if let Action::SetSecret { secret, .. } = &plan.action {
-                plan.preview.asks.entry(secret.clone()).or_insert_with(|| "New value".into());
+                plan.preview
+                    .asks
+                    .entry(secret.clone())
+                    .or_insert_with(|| "New value".into());
             }
             plan.preview
                 .needs_approval

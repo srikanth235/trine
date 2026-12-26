@@ -778,12 +778,7 @@ impl Store {
     }
 
     /// Gives the change its number.
-    pub fn add_change(
-        &self,
-        change: &mut Change,
-        hidden: &Hidden,
-        origin: Origin,
-    ) -> Result {
+    pub fn add_change(&self, change: &mut Change, hidden: &Hidden, origin: Origin) -> Result {
         let agent = match &change.by {
             Actor::Agent { name } => Some(name),
             _ => None,
@@ -809,7 +804,7 @@ impl Store {
                 .execute(
                     "update change set shown = json_insert(shown, '$.children[#]', ?2)
                      where id = ?1 and state = 'running' and json_extract(shown, '$.action.do') = 'plan'",
-                    params![parent, change.id],
+                    params![parent as i64, change.id as i64],
                 )
                 .map_err(fail)?;
             if changed != 1 {

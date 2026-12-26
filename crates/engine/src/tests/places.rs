@@ -20,15 +20,25 @@ fn only_a_user_that_the_owner_let_in_needs_no_token() {
         error(home.as_user(ROOT, "claude", Request::LetIn { owner_code: None })).0,
         Code::SignIn
     );
-    assert_eq!(error(home.agent(Request::LetIn { owner_code: None })).0, Code::OwnerOnly);
+    assert_eq!(
+        error(home.agent(Request::LetIn { owner_code: None })).0,
+        Code::OwnerOnly
+    );
     // As it comes from the web server: the owner is signed in, but it is no user's own program.
-    assert_eq!(error(home.owner(Request::LetIn { owner_code: None })).0, Code::Invalid);
+    assert_eq!(
+        error(home.owner(Request::LetIn { owner_code: None })).0,
+        Code::Invalid
+    );
     let envelope = |token: &str, agent: Option<&str>, request| Envelope {
         token: token.into(),
         agent: agent.map(String::from),
         request,
     };
-    let let_in = envelope(&home.owner, Some("shell"), Request::LetIn { owner_code: None });
+    let let_in = envelope(
+        &home.owner,
+        Some("shell"),
+        Request::LetIn { owner_code: None },
+    );
     assert_eq!(home.engine.handle(let_in, ROOT), Reply::Done);
 
     let Reply::Status(seen) = status(ROOT, "claude") else {

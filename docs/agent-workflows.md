@@ -26,7 +26,7 @@ workflow, `app_files` for authoring and `fixing` for a repair.
 | “Change the image or remote backup limit.” | Read `readiness.storage.image_quota` or [`storage.backup`](backup-vault.md). Call `preview` with `do=storage_quota`, `store=images` or `vault`, the observed `expected_mib` and proposed `limit_mib`. Submit `storage_quota` with a reason. | Wait for private owner approval, check `change` and re-read capacity. Images grow in 128 MiB steps on Linux. A vault can also shrink within the server's allowed range. |
 | “Which disk is full?” | Read `status`, `readiness.storage` and `readiness.apps`. Compare the app filesystem, scratch limits, image cache, captured logs, local copies and backup destination. | Explain the [affected limit](containers.md#shared-storage). Check `recovery` for skips and retain the last good copy. Verify both free space and app health after a repair. |
 | “Could I recover after losing this disk?” | Inspect `status.backup`, skipped apps and each app's copies. Run `backup` if needed. Only record `kept_backup_password` on the owner's word. | Check the last good copy for each app. Use `restore_drill` to test reading a copy in isolation. Use `restore_box` for the complete recovery rehearsal on a fresh server. |
-| “Let my laptop in. I lost the old one.” | Check `agents`, request `pair`, then use the single-use code with `join` on the new computer. Propose `shut_out` for the lost device. | Check the resulting list and the new client's identity. A revoked device must lose access on its next request. |
+| “Let my laptop in. I lost the old one.” | Check `agents`, propose `pair` and have the owner run `trine join CODE` privately on the new computer. Propose `shut_out` for the lost device. | Check the resulting list and the new client's identity. A revoked device must lose access on its next request. |
 | “Take this app down.” | Distinguish `stop`, `remove` with retained data and permanent `erase`. Ask which copies to keep when the intent is unclear. | Verify the retained or removed state and what remains in the backup. Never infer permission to erase backups from removal. |
 
 Preview takes the action name as `do` and its usual fields without `why`. Passing just `file`
@@ -43,13 +43,10 @@ Closing the input lets accepted calls finish.
 
 - The owner sets up access and signs in privately. Browser sessions and refresh requests are
   specific to the dashboard. Agents authenticate through the socket or pairing.
-- Enable `--approve` only in a client that asks the owner on **each** call. Use Trine's exact
-  approval text. An auto-allow rule can answer for the owner. For mandatory independent review
-  choose [dashboard-only approval](../README.md#connect-an-agent).
-- Typed credentials stay out of the model's input. For a generated password, offer the private
-  link. Only propose disclosure in chat at the owner's explicit request. The model provider
-  would receive the value. Cloud agents cannot approve disclosure or erasure. Unattended agents
-  cannot approve changes.
+- Check [the tier and required decision](design.md#what-an-agent-may-do) in `preview.review`.
+  Use `--approve` only when the host asks on every eligible call. A client can simulate a click or a phrase.
+- Owners enter and view secrets privately. Never request or relay passwords, pairing codes or authenticator
+  codes in chat. A woken agent cannot approve a change.
 - When sharing a localhost link, say where to open it. Use the server itself or run
   `trine connect` on a computer paired with a code. A cloud key lets an agent reach the
   server but cannot open a dashboard for the owner's browser.

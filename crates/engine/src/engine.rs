@@ -286,7 +286,10 @@ impl Engine {
         };
         let owners = matches!(
             request,
-            Request::OwnerFactor { .. } | Request::LetIn { .. } | Request::SignOut | Request::WakeTest
+            Request::OwnerFactor { .. }
+                | Request::LetIn { .. }
+                | Request::SignOut
+                | Request::WakeTest
         );
         if owners && you != Actor::Owner {
             return fail(Code::OwnerOnly, "Only the owner can do this. Ask them to.");
@@ -1038,10 +1041,16 @@ impl Engine {
             given
         };
         let plan = self.plan(&busy, action, &you, supplied, quota)?;
-        if !given.is_empty() && supplied.is_empty()
-            && given.keys().any(|name| !plan.preview.asks.contains_key(name))
+        if !given.is_empty()
+            && supplied.is_empty()
+            && given
+                .keys()
+                .any(|name| !plan.preview.asks.contains_key(name))
         {
-            return fail(Code::Invalid, "Change this secret separately in private review.");
+            return fail(
+                Code::Invalid,
+                "Change this secret separately in private review.",
+            );
         }
         self.check_revision(&plan.app, expected_revision)?;
         let reason = Redactor::new(given.values().map(String::as_str)).cut(&clean(reason, 300));
