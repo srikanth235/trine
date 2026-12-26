@@ -6,9 +6,12 @@ use std::{
     sync::LazyLock,
     time::{SystemTime, UNIX_EPOCH},
 };
-use trine_core::api::{
-    Actor, AppDetail, BackupState, CatalogEntry, Change, Health, Kept, LogLine, Place, PlaceKind,
-    Preview, Reply, State, Status, Step, Usage,
+use trine_core::{
+    api::{
+        Actor, AppDetail, BackupState, CatalogEntry, Change, Health, Kept, LogLine, Place,
+        PlaceKind, Preview, Reply, State, Status, Step, Usage,
+    },
+    paths::Paths,
 };
 
 /// Colours only for a person: never into a pipe or for MCP.
@@ -273,8 +276,10 @@ pub fn status(s: &Status) -> String {
 }
 fn backup(out: &mut String, state: Option<&BackupState>) {
     let Some(b) = state else {
-        out.push_str(
-            "Nothing is backed up elsewhere: there is no [backup] in /etc/trine/config.toml.\n",
+        let _ = writeln!(
+            out,
+            "Nothing is backed up elsewhere: there is no [backup] in {}.",
+            Paths::default().config.display()
         );
         return;
     };
@@ -554,6 +559,34 @@ mod tests {
         assert_eq!(
             date_time(1_798_761_599),
             ("2026-12-31".into(), "23:59:59".into())
+        );
+    }
+    #[test]
+    fn status_names_the_active_config_file() {
+        let report = Status {
+            host: "box".into(),
+            simulated: true,
+            version: "0".into(),
+            you: Actor::Owner,
+            memory: Usage {
+                used_mib: 1,
+                total_mib: 2,
+            },
+            disk: Usage {
+                used_mib: 1,
+                total_mib: 2,
+            },
+            backup: None,
+            apps: vec![],
+            problems: vec![],
+            runs: vec![],
+            waiting: vec![],
+        };
+        let text = status(&report);
+        let config = Paths::default().config;
+        assert!(
+            text.contains(&format!("there is no [backup] in {}.", config.display())),
+            "{text}"
         );
     }
     #[test]

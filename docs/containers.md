@@ -21,6 +21,7 @@ Choose rootful Podman with pods and overlay storage, or install `docker`, `docke
 and `containerd` locally with overlay2 support. Trine starts private Docker and containerd
 processes, or supplies Podman with private storage and configuration. Both need local network
 namespaces, Bash, util-linux (including `nsenter` and `losetup`), mount and e2fsprogs.
+The installer adds those disk packages when they are missing.
 Allow root with CAP_SYS_ADMIN, extended attributes and a free Linux loop device for the
 image store plus one per mounted app disk. A restricted container or remote Docker daemon
 cannot supply these. On Fedora install `rpm2cpio` and `cpio` first.

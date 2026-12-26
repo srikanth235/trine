@@ -245,11 +245,18 @@ struct Control {
     listener: UnixListener,
     socket: PathBuf,
     pid: PathBuf,
+    engine: PathBuf,
 }
 impl Drop for Control {
     fn drop(&mut self) {
         let _ = fs::remove_file(&self.socket);
         let _ = fs::remove_file(&self.pid);
+        stale_socket(&self.engine);
+    }
+}
+fn stale_socket(path: &Path) {
+    if fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_socket()) {
+        let _ = fs::remove_file(path);
     }
 }
 // A concurrent fork can keep a descriptor alive until exec. Release the
@@ -292,7 +299,9 @@ impl Control {
         let data = lock(&paths.state.join(".serve.lock"))?;
         let pid = paths.pid();
         let mut file = lock(&pid)?;
-        unused(&paths.engine())?;
+        if unused(&paths.engine())? {
+            fs::remove_file(paths.engine())?;
+        }
         let socket = paths.run.join("serve.sock");
         if unused(&socket)? {
             fs::remove_file(&socket)?;
@@ -305,6 +314,7 @@ impl Control {
             listener: UnixListener::bind(&socket)?,
             socket,
             pid,
+            engine: paths.engine(),
         };
         fs::set_permissions(&control.socket, Permissions::from_mode(0o600))?;
         control.listener.set_nonblocking(true)?;
@@ -564,6 +574,7 @@ fn supervise(
         thread::sleep(Duration::from_millis(100));
     }
     drop(children);
+    stale_socket(&paths.engine());
     #[cfg(target_os = "linux")]
     private.shutdown()?;
     Ok(pending)
@@ -726,11 +737,14 @@ mod tests {
             thread::sleep(Duration::from_millis(10));
         };
         let inherited = control._data.0.try_clone().unwrap();
+        let engine = UnixListener::bind(paths.engine()).unwrap();
+        drop(engine);
         drop(control);
         reply.write_all(b"done\n").unwrap();
         client.join().unwrap().unwrap();
         assert!(!paths.pid().exists());
         assert!(!paths.run.join("serve.sock").exists());
+        assert!(!paths.engine().exists());
         Control::start(&paths).unwrap();
         drop(inherited);
     }

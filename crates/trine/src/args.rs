@@ -96,6 +96,7 @@ fn own() -> impl Iterator<Item = Command> {
             "Gives your agents on this computer Trine's tools.",
             "Run it as the user your agents run as, without sudo. It finds Claude Code, Codex, Grok Build,
 OpenCode and Pi and adds Trine to each as an MCP server. With Grok, approve changes in the dashboard.
+If none of those is installed, it still lets this user in so a custom MCP client can run `trine mcp`.
 
 On the server, this asks for your Trine password the first time, to let in what runs as this user.
 No agent gets a password. Another computer is paired instead: see `trine join --help`.",
@@ -148,7 +149,7 @@ runs this. An older copy is replaced. Start the agent again afterwards.",
             "test-wake",
             "",
             "Starts the agent that Trine wakes, once, to see that it works.",
-            "Trine wakes your agent when restarting doesn't cure a problem, if /etc/trine/config.toml says
+            "Trine wakes your agent when restarting doesn't cure a problem, if the server's config.toml says
 who and how:
 
 [wake]

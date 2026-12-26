@@ -185,6 +185,35 @@ Raspberry Pi OS (64-bit)."
     fi
     command -v timeout >/dev/null || die "Install coreutils for the runtime health check."
     command -v bash >/dev/null || die "Install bash for container network setup."
+    disk_tool_package() {
+        case $1 in
+            nsenter | losetup) echo util-linux ;;
+            mount | umount)
+                if command -v apt-get >/dev/null; then echo mount; else echo util-linux; fi ;;
+            mkfs.ext4 | resize2fs | e2fsck) echo e2fsprogs ;;
+        esac
+    }
+    missing_packages=
+    for tool in nsenter losetup mount umount mkfs.ext4 resize2fs e2fsck; do
+        if ! command -v "$tool" >/dev/null; then
+            package=$(disk_tool_package "$tool")
+            case " $missing_packages " in
+                *" $package "*) ;;
+                *) missing_packages="$missing_packages $package" ;;
+            esac
+        fi
+    done
+    if [ -n "$missing_packages" ]; then
+        if command -v apt-get >/dev/null; then
+            apt-get update -q || :
+            # Word splitting is intended: each name is a package.
+            # shellcheck disable=SC2086
+            apt-get install -y $missing_packages || :
+        elif command -v dnf >/dev/null; then
+            # shellcheck disable=SC2086
+            dnf install -y $missing_packages || :
+        fi
+    fi
     for tool in nsenter losetup mount umount mkfs.ext4 resize2fs e2fsck; do
         command -v "$tool" >/dev/null || die "Missing $tool. Install util-linux, mount and e2fsprogs for container disk limits."
     done

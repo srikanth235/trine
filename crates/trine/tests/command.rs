@@ -509,6 +509,40 @@ fn connecting_agents_asks_once_and_uses_their_own_commands() {
     assert_eq!(said(connect(&["vim"]).output().unwrap()).0, 2);
 }
 #[test]
+fn connecting_without_a_known_agent_still_lets_this_user_in() {
+    let known = std::sync::Mutex::new(false);
+    let (folder, socket) = engine(move |ask| {
+        let mut known = known.lock().unwrap();
+        match ask["request"]["op"].as_str().unwrap() {
+            "status" if !*known => json!({"reply": "error", "code": "sign_in", "message": "Who?"}),
+            "sign_in" => json!({"reply": "token", "token": "owner"}),
+            "let_in" => {
+                assert_eq!(ask["token"], "owner");
+                *known = true;
+                json!({"reply": "done"})
+            }
+            "status" => json!({"reply": "done"}),
+            _ => json!({"reply": "done"}),
+        }
+    });
+    let mut command = trine(&socket, "");
+    command.arg("connect-agents").env("PATH", "/usr/bin:/bin");
+    let (exit, _, err) = said(command.output().unwrap());
+    assert!(exit == 1 && err.contains("only the owner"), "{err}");
+    let mut command = trine(&socket, "");
+    command.arg("connect-agents").env("PATH", "/usr/bin:/bin");
+    let (exit, screen) = in_terminal(command, &[("password: ", "x")]);
+    assert_eq!(exit, 0, "{screen}");
+    assert!(screen.contains("This user may use Trine."), "{screen}");
+    assert!(screen.contains("trine mcp --as NAME"), "{screen}");
+    let mut again = trine(&socket, "");
+    again.arg("connect-agents").env("PATH", "/usr/bin:/bin");
+    let (exit, out, err) = said(again.output().unwrap());
+    assert_eq!(exit, 0, "{out}{err}");
+    assert!(out.contains("This user may use Trine."), "{out}");
+    let _ = folder;
+}
+#[test]
 fn doctor_looks_without_rights_and_without_a_token() {
     let folder = Folder::new();
     let socket = folder.0.join("nobody-listens");
