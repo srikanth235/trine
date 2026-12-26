@@ -41,6 +41,21 @@ impl Owner {
         let client = nobody.with(token);
         Ok(Self { client, terminal })
     }
+    pub fn let_in(&mut self) -> Result<()> {
+        let status = Request::OwnerFactor {
+            mode: "status".into(),
+            password: String::new(),
+            code: String::new(),
+        };
+        let Reply::Report { data } = self.client.send(status)? else {
+            return Err(unexpected().into());
+        };
+        let owner_code = (data["enabled"] == true)
+            .then(|| self.terminal.ask_hidden("Authenticator or recovery code: "))
+            .transpose()?;
+        self.client.send(Request::LetIn { owner_code })?;
+        Ok(())
+    }
     /// Shows a waiting change and asks whether to go ahead.
     pub fn look_at(&mut self, change: &Change) -> Result<()> {
         let id = change.id;

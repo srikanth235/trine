@@ -230,6 +230,10 @@ fn mcp_speaks_with_old_and_new_clients() {
         {
             continue;
         }
+        if tool["name"] == "plan_rollback" {
+            assert!(takes.contains_key("id"));
+            continue;
+        }
         assert!(actions.contains(&tool["name"]));
         for guard in ["request_id", "expected_revision"] {
             assert!(takes.contains_key(guard));

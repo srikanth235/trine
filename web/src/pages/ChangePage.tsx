@@ -52,7 +52,7 @@ export function ChangePage({ id }: { id: number }) {
         )}
       </section>
       {told && <Told action={c.action} told={told} done={() => setTold(null)} />}
-      {waiting ? <Decide change={c} approved={(now) => setTold(now.told ?? null)} /> : <Record change={c} />}
+      {waiting ? <Decide key={c.id} change={c} approved={(now) => setTold(now.told ?? null)} /> : <Record change={c} />}
       <TheFile change={c} />
     </>
   );
@@ -61,12 +61,14 @@ export function ChangePage({ id }: { id: number }) {
 /** What Trine worked out comes first. What the agent says comes after it and looks different. */
 type Deciding = { change: Change; approved: (now: Change) => void };
 function Decide({ change: c, approved }: Deciding) {
+  const [firstDigest] = useState(c.preview.review?.digest);
   const { needs_approval: why, effects, undoable } = c.preview;
   return (
     <div className="two decide">
       <div className="stack">
         <section>
           <h2>If you approve</h2>
+          {firstDigest !== c.preview.review?.digest && <Problem>The app changed in the meantime, so this does something else now. Look at it again.</Problem>}
           <Effects effects={effects} />
           <p className={undoable ? "mute" : "problem"}>{undoable ? "You can undo it afterwards." : "This can’t be undone."}</p>
         </section>
@@ -127,6 +129,7 @@ function Decision({ change: c, approved }: Deciding) {
       aria-label="Your decision"
       onSubmit={async (e) => {
         e.preventDefault();
+        if (sending || !ready) return;
         setSending(true);
         setError("");
         try {
@@ -142,7 +145,6 @@ function Decision({ change: c, approved }: Deciding) {
           approved(now);
           void refresh();
           if (now.state === "waiting") {
-            setError("The app changed in the meantime, so this does something else now. Look at it again.");
             setSending(false);
           } else follow(c.id);
         } catch (e) {
@@ -241,6 +243,10 @@ function Record({ change: c }: { change: Change }) {
       <div className="two">
         <section>
           <h2>{c.state === "running" ? "What’s happening" : "What happened"}</h2>
+          {c.preview.review && (
+            <p><Says>{c.preview.review.risk_tier.toUpperCase() + " · " + c.preview.review.reasons.join(" ")}</Says></p>
+          )}
+          {c.preview.review?.delegated_by && <p>Authorized by <Says>{c.preview.review.delegated_by}</Says></p>}
           <Steps change={c} />
           {lines.map((l, i) => (
             <p key={i}>{l}</p>
@@ -300,6 +306,24 @@ export function Undo({ change: c }: { change: Change }) {
   );
 }
 function TheFile({ change: c }: { change: Change }) {
+  if (c.action.do === "plan") {
+    return (
+      <section>
+        <h2>Plan steps</h2>
+        {c.action.actions.map((action, index) => {
+          const child = c.children?.[index];
+          const scope = "app" in action ? action.app : action.do === "undo" ? "change " + action.id : "";
+          return (
+            <div className="stack tight" key={index}>
+              <h3>{index + 1}. {action.do} {scope}</h3>
+              {action.do === "apply" && <FileText file={action.file} label={"Proposed app file for step " + (index + 1)} />}
+              {child ? <a href={link("changes", child)}>View change {child}</a> : <p className="mute">Not started</p>}
+            </div>
+          );
+        })}
+      </section>
+    );
+  }
   if (c.action.do !== "apply") return null;
   const fresh = c.before === null;
   return (

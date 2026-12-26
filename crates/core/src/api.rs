@@ -245,7 +245,10 @@ pub enum Request {
     /// Lets in whatever runs as the box's user who sends this. Only on the engine's own socket, and
     /// with the owner's token.
     #[schemars(extend("private" = "`trine connect-agents` does this, with the owner's password"))]
-    LetIn,
+    LetIn {
+        #[serde(default)]
+        owner_code: Option<String>,
+    },
     /// Starts the configured agent once to see that it works.
     #[schemars(extend("private" = "the owner does this once, while setting it up"))]
     WakeTest,
@@ -508,17 +511,17 @@ pub enum Action {
         /// Where the backup is: a full path such as /mnt/usb/trine, or an address such as sftp:user@host:/backups
         to: String,
     },
-    /// Shows the owner a password or key that Trine made for an app. Only when they ask for it. Whoever approves it sees it.
+    /// Shows the owner a password or key that Trine made for an app. Only when they ask for it. The owner sees it privately. Never request the value in chat.
     ShowSecret {
         app: String,
         /// The secret's name, as in `app`
         secret: String,
     },
-    /// Shows the owner the password that opens the backup on a new server. Only when they ask for it. Whoever approves it sees it.
+    /// Shows the owner the password that opens the backup on a new server. Only when they ask for it. The owner sees it privately. Never request the value in chat.
     ShowBackupPassword,
     /// Notes that the owner keeps the backup password somewhere other than this server. Only when they say so.
     KeptBackupPassword,
-    /// Lets in the agents on another computer, from anywhere. The owner gets a code, which works once and for ten minutes. There they run `trine join CODE`, or give the code to an agent that has the tool `join`.
+    /// Lets in the agents on another computer, from anywhere. The owner gets a code, which works once and for ten minutes. There they run `trine join CODE` privately. Keep the code out of chat.
     Pair {
         /// What to call it, such as `laptop`: lowercase letters, digits and dashes
         name: String,
@@ -1048,7 +1051,6 @@ pub struct Change {
     /// Whether `Undo` works on it now.
     pub can_undo: bool,
     /// Child IDs in execution order. A missing suffix was never started.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub children: Vec<u64>,
     /// What the owner allows with it, for an agent that passes on their approval. Absent when only
     /// the owner's own approval in the dashboard will do.

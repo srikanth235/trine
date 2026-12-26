@@ -10,7 +10,7 @@ use std::{
     time::{Duration, Instant},
 };
 use trine_core::{
-    api::{Action, Failure, Fault, Reply, Request},
+    api::{Action, Failure, Fault, Reply, Request, State},
     config::{Backup, Config, Wake},
     paths::Paths,
 };
@@ -22,7 +22,7 @@ const USAGE: &str = "Usage: trine dev [--port N] [--dir FOLDER] [--pages FOLDER]
   --dir    keeps everything in this folder, instead of one that is deleted at the end
   --pages  the built dashboard, web/dist unless said
   --demo   begins with some apps, a change to decide on, a problem and a backup
-  --wake   wakes a pretend agent when something stays broken, which repairs lack of memory
+  --wake   wakes a pretend agent when something stays broken, which proposes a memory increase
   --relay  the address of a relay for paired devices, instead of iroh's public ones
 
 Backups go to a folder inside, with the real restic.";
@@ -222,6 +222,21 @@ fn seed(paths: &Paths, password: &str) -> Result<(), Failure> {
             reason: reason.into(),
             secrets: Default::default(),
         })?;
+        // Simulate the owner's independent review for the seeded history only.
+        // Leave the request for a new mail password waiting for the demo user.
+        let change = if change.state == State::Waiting && change.preview.asks.is_empty() {
+            let review = change.preview.review.ok_or_else(unexpected)?;
+            owner.expect_change(Request::Approve {
+                id: change.id,
+                allows: None,
+                confirm_text: review.confirm_text,
+                digest: Some(review.digest),
+                owner_code: None,
+                secrets: Default::default(),
+            })?
+        } else {
+            change
+        };
         who.follow(change, PATIENCE, |_| {})
     };
     if matches!(owner.send(Request::Status)?, Reply::Status(status) if !status.apps.is_empty()) {
@@ -229,7 +244,7 @@ fn seed(paths: &Paths, password: &str) -> Result<(), Failure> {
     }
     // From here on it is an agent of whoever runs this.
     call_me("claude");
-    owner.send(Request::LetIn)?;
+    owner.send(Request::LetIn { owner_code: None })?;
     let apply = |file: String, reason: &str| does(&agent, Action::Apply { file }, reason);
 
     let feeds = "docker.io/miniflux/miniflux:2.2.12";

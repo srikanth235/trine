@@ -350,13 +350,7 @@ impl Engine {
             }
             _ => unreachable!(),
         };
-        let mut plan = policy::plain(
-            action,
-            Target::Nothing,
-            by,
-            &effect,
-            &["The owner decides privately."],
-        );
+        let mut plan = policy::plain(action, Target::Nothing, by, &effect, &[]);
         plan.app = action.app().unwrap_or_default().into();
         Ok(plan)
     }

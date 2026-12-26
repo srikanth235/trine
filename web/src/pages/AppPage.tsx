@@ -242,7 +242,7 @@ function Overview({ detail, app }: { detail: AppDetail; app: App }) {
                   </Secret>
                 ))}
               </div>
-              <small>An agent never sees a value that you typed, and one that Trine made only when you approve it in the chat.</small>
+              <small>Only you can reveal a secret here. Never send it to an agent.</small>
             </section>
           )}
         </div>

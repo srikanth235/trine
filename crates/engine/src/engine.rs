@@ -10,7 +10,7 @@ use crate::{
     policy::{self, Past, Plan, Target, World},
     quotas::{Reading, VaultCache},
     record::{App, Saved, copy_id},
-    store::{Hidden, Store, place_of},
+    store::{Hidden, Origin, Store, place_of},
     text::{Redactor, clean, quoted},
     wake::Memory,
     watch::Seen,
@@ -250,7 +250,7 @@ impl Engine {
                 | Request::Submit { .. }
                 | Request::Approve { .. }
                 | Request::Reject { .. }
-                | Request::LetIn
+                | Request::LetIn { .. }
                 | Request::Join { .. }
                 | Request::SignOut
         )
@@ -286,7 +286,7 @@ impl Engine {
         };
         let owners = matches!(
             request,
-            Request::OwnerFactor { .. } | Request::LetIn | Request::SignOut | Request::WakeTest
+            Request::OwnerFactor { .. } | Request::LetIn { .. } | Request::SignOut | Request::WakeTest
         );
         if owners && you != Actor::Owner {
             return fail(Code::OwnerOnly, "Only the owner can do this. Ask them to.");
@@ -393,11 +393,16 @@ impl Engine {
                 Ok(Reply::Agents { places })
             }
             // From the web server, this would let in everyone who reaches it.
-            Request::LetIn if agent.is_none() => fail(
+            Request::LetIn { .. } if agent.is_none() => fail(
                 Code::Invalid,
                 "Run `trine connect-agents` on the server, as the user your agents run as.",
             ),
-            Request::LetIn => self.let_in(from),
+            Request::LetIn { owner_code } => {
+                if self.factor_enabled()? {
+                    self.verify_owner_code(owner_code.as_deref().unwrap_or_default())?;
+                }
+                self.let_in(from)
+            }
             Request::SignOut => {
                 self.store
                     .end_session(&auth::hash(&token))
@@ -1033,6 +1038,11 @@ impl Engine {
             given
         };
         let plan = self.plan(&busy, action, &you, supplied, quota)?;
+        if !given.is_empty() && supplied.is_empty()
+            && given.keys().any(|name| !plan.preview.asks.contains_key(name))
+        {
+            return fail(Code::Invalid, "Change this secret separately in private review.");
+        }
         self.check_revision(&plan.app, expected_revision)?;
         let reason = Redactor::new(given.values().map(String::as_str)).cut(&clean(reason, 300));
         let (id, ready) = self.record(
@@ -1040,7 +1050,7 @@ impl Engine {
             &you,
             plan,
             &reason,
-            (receipt, None),
+            Origin::Submitted(receipt),
             expected_revision,
         )?;
         drop(busy);
@@ -1143,7 +1153,7 @@ impl Engine {
             &window.by,
             plan,
             &reason,
-            (None, Some(window.id)),
+            Origin::Window(window.id),
             revision,
         )?;
         drop(busy);
@@ -1158,7 +1168,7 @@ impl Engine {
         by: &Actor,
         plan: Plan,
         reason: &str,
-        origin: (Option<(String, String)>, Option<u64>),
+        origin: Origin,
         expected_revision: Option<u64>,
     ) -> Result<(u64, Option<Ready>), Failure> {
         if !plan.action.at_once() {
@@ -1230,7 +1240,7 @@ impl Engine {
             ..Hidden::default()
         };
         self.store
-            .add_change(&mut change, &hidden, origin.0, origin.1)
+            .add_change(&mut change, &hidden, origin)
             .map_err(internal)?;
         for old in replaced {
             self.turn_down(old, &format!("Change {} replaces it.", change.id))
@@ -1242,7 +1252,13 @@ impl Engine {
     /// Waiting changes by the same agent, or the owner, that a new one replaces. Refuses when an
     /// agent has too many others.
     fn make_room(&self, new: &Change) -> Result<Vec<u64>, Failure> {
-        let waiting = self.waiting_of(&new.by).map_err(internal)?;
+        let mut waiting = self.waiting_of(&new.by).map_err(internal)?;
+        let cutoff = now() - crate::approval::TTL;
+        for old in waiting.iter().filter(|c| c.created < cutoff) {
+            self.turn_down(old.id, "Review expired. Request a fresh preview.")
+                .map_err(internal)?;
+        }
+        waiting.retain(|c| c.created >= cutoff);
         let (same, others): (Vec<_>, Vec<_>) = waiting.into_iter().partition(|c| {
             let kind = |change: &Change| std::mem::discriminant(&change.action);
             c.by == new.by
@@ -1467,16 +1483,16 @@ impl Engine {
             .review
             .as_ref()
             .ok_or_else(|| internal("Missing review.".into()))?;
+        let bound = review.requires_totp || review.confirm_text.is_some() || agent.is_some();
         if proof.digest.as_ref().is_some_and(|d| d != &review.digest)
-            || ((review.requires_totp || agent.is_some()) && proof.digest.is_none())
+            || (bound && proof.digest.is_none())
         {
             return fail(Code::Conflict, "Review changed. Reload this change.");
         }
         if agent.is_some() && (review.private || review.risk_tier >= api::RiskTier::T3) {
             return fail(Code::OwnerOnly, "Only the owner can approve this change.");
         }
-        if (agent.is_some() || proof.digest.is_some()) && review.confirm_text != proof.confirm_text
-        {
+        if review.confirm_text != proof.confirm_text {
             return fail(Code::Invalid, "Type the exact confirmation phrase.");
         }
         for (name, value) in given {

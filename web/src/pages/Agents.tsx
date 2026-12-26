@@ -100,8 +100,7 @@ function Here({ first }: { first: boolean }) {
         <li>
           <h3>Say hello</h3>
           <p className="mute">
-            Start your agent again and ask it something. When a change needs you, Grok Build gives you a link to decide here. Other agents can ask in
-            chat. Always enter passwords in this dashboard.
+            Start your agent again. Supported clients can ask about routine changes. Use Trine’s private review for passwords, verification codes and sensitive changes.
           </p>
           <Tell>How is my Trine server doing?</Tell>
         </li>

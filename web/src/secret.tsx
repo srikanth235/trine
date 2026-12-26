@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { ask, type Action, type Change } from "./api";
+import { go, link } from "./route";
 import { Button, Command, CopyButton, Says } from "./ui";
 import { plainly } from "./words";
 
@@ -7,7 +8,16 @@ import { plainly } from "./words";
 export function Secret({ name, what = name, about, by, children }: { name: string; what?: string; about?: string; by: Action | null; children?: ReactNode }) {
   const [value, setValue] = useState<string | null>(null);
   const [error, setError] = useState("");
-  const tell = async (action: Action) => value ?? (await ask("change", { op: "propose", action, reason: "From the dashboard." })).told?.text ?? "";
+  const tell = async (action: Action) => {
+    if (value !== null) return value;
+    const result = await ask("change", { op: "propose", action, reason: "From the dashboard." });
+    if (result.state === "waiting") {
+      go(link("changes", result.id));
+      throw Error("Complete the private review to see the value.");
+    }
+    if (!result.told) throw Error("The value is unavailable. Check the change.");
+    return result.told.text;
+  };
   return (
     <div className="line secret">
       <span>

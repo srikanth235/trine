@@ -82,7 +82,7 @@ fn application(
                 "Change commands, files, environment or service startup.",
             );
         }
-        if !trusted || !pinned(m) || n != prior {
+        if !trusted || !pinned(m) || n != prior || app.links != target.links {
             return (
                 T3,
                 "Run unverified or mutable software, or change its access.",
@@ -122,12 +122,14 @@ fn application(
                 "Change a sensitive link, a shared service or an indirect network path.",
             );
         }
+    }
+    if m.memory != old.memory || m.cpus != old.cpus {
+        return (T2, "Change resource allocation and restart the app.");
+    }
+    if prior != n || app.links != target.links {
         return (T1, "Change local connections between isolated apps.");
     }
-    if m.disk != old.disk || m.memory != old.memory || m.cpus != old.cpus {
-        if m.memory != old.memory || m.cpus != old.cpus {
-            return (T2, "Change resource allocation and restart the app.");
-        }
+    if m.disk != old.disk {
         return (T1, "Grow this app's data disk. Trine cannot shrink it.");
     }
     if old.web != m.web || old.first_use != m.first_use || old.website != m.website {
@@ -200,13 +202,6 @@ impl Engine {
             }
             Action::RecoveryTarget { hours, .. } if *hours > 0 => {
                 (T2, "Change the backup-age warning.")
-            }
-            Action::StorageQuota {
-                store,
-                expected_mib,
-                limit_mib,
-            } if store == "images" && limit_mib > expected_mib => {
-                (T2, "Raise the shared image storage ceiling.")
             }
             Action::Erase { .. } => (T3, "Permanently delete data and the selected copies."),
             Action::Restore { .. }
@@ -298,9 +293,7 @@ impl Engine {
         }
         let confirm_text = (tier == T2).then(|| match &plan.action {
             Action::Remove { app } => format!("remove {app}"),
-            Action::StorageQuota {
-                store, limit_mib, ..
-            } => format!("grow {store} {limit_mib}"),
+            Action::RecoveryTarget { app, hours } => format!("alert {app} {hours}h"),
             _ => format!("change {}", plan.app),
         });
         let mut versions = BTreeMap::new();
@@ -315,6 +308,9 @@ impl Engine {
         }
         let requires_totp = tier == T3 && self.factor_enabled()?;
         if requires_totp && *by == Actor::Owner {
+            if let Action::SetSecret { secret, .. } = &plan.action {
+                plan.preview.asks.entry(secret.clone()).or_insert_with(|| "New value".into());
+            }
             plan.preview
                 .needs_approval
                 .push("Confirm with your owner authenticator.".into());

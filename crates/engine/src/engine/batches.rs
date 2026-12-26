@@ -43,15 +43,14 @@ impl Engine {
                         coming: &coming(busy),
                         copy: None,
                         in_backup: false,
-                        recent: 0,
+                        recent: self.recent(&match action {
+                            Action::Apply { file } => trine_core::manifest::Manifest::parse(file)
+                                .map(|m| m.name)
+                                .unwrap_or_default(),
+                            _ => action.app().unwrap_or_default().into(),
+                        })?,
                     };
-                    let mut draft = policy::plan(&world, action, by, &Typed::new())?;
-                    let current = World {
-                        recent: self.recent(&draft.app)?,
-                        ..world
-                    };
-                    draft = policy::plan(&current, action, by, &Typed::new())?;
-                    draft
+                    policy::plan(&world, action, by, &Typed::new())?
                 }
                 Action::Undo { id } => self.plan_undo(busy, *id, by)?,
                 _ => {
@@ -170,11 +169,14 @@ impl Engine {
                     return fail(Code::Conflict, "Cancelled before the next step.");
                 }
                 let mut plan = self.plan(&busy, action, &parent.by, &Typed::new(), None)?;
-                if plan.preview.effects != shown.effects
-                    || plan.preview.asks != shown.asks
-                    || plan.preview.review.as_ref().map(|r| r.risk_tier)
-                        > shown.review.as_ref().map(|r| r.risk_tier)
-                {
+                // Earlier steps receive real revision numbers only upon admission.
+                // Compare every review field except the projected digest. The
+                // committed revisions are checked independently above.
+                let mut expected = shown.clone();
+                if let (Some(review), Some(actual)) = (&mut expected.review, &plan.preview.review) {
+                    review.digest.clone_from(&actual.digest);
+                }
+                if plan.preview != expected {
                     return fail(
                         Code::Conflict,
                         format!("Step {} changed. Preview the remaining work.", index + 1),
@@ -186,15 +188,12 @@ impl Engine {
                 }
                 let reason = format!("Plan {id}, step {}. {}", index + 1, parent.reason);
                 let (child, ready) =
-                    self.record(&mut busy, &parent.by, plan, &reason, (None, None), None)?;
+                    self.record(&mut busy, &parent.by, plan, &reason, Origin::Plan(id), None)?;
                 (
                     child,
                     ready.ok_or_else(|| internal("Child requires another decision.".into()))?,
                 )
             };
-            self.store
-                .edit_change(id, |change, _| change.children.push(child))
-                .map_err(internal)?;
             let held = ready
                 .held
                 .ok_or_else(|| internal("Plan only supports app changes.".into()))?;

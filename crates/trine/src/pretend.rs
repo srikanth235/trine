@@ -5,7 +5,7 @@ use std::{
     process::{Command, Stdio},
 };
 
-fn trine(args: &[&str], input: Option<&str>) -> Result<(bool, String), String> {
+fn trine(args: &[&str], input: Option<&str>) -> Result<(Option<i32>, String), String> {
     let program = std::env::current_exe().map_err(|e| e.to_string())?;
     let mut child = Command::new(program)
         .args(args)
@@ -22,7 +22,7 @@ fn trine(args: &[&str], input: Option<&str>) -> Result<(bool, String), String> {
     }
     let out = child.wait_with_output().map_err(|e| e.to_string())?;
     let text = String::from_utf8_lossy(&out.stdout).into_owned();
-    Ok((out.status.success(), text))
+    Ok((out.status.code(), text))
 }
 
 pub fn run(args: &[String]) -> Result<(), String> {
@@ -51,8 +51,10 @@ pub fn run(args: &[String]) -> Result<(), String> {
     .map_err(|e| e.to_string())?;
     let more = file.replacen(line, &format!("memory = \"{}M\"", mib * 2), 1);
     let why = format!("{app} ran out of memory.");
-    let (done, _) = trine(&["apply", "-", "--why", &why], Some(&more))?;
-    if done {
+    let (exit, _) = trine(&["apply", "-", "--why", &why], Some(&more))?;
+    if exit == Some(3) {
+        println!("{app} ran out of memory. I proposed doubling it to {}M.", mib * 2);
+    } else if exit == Some(0) {
         println!(
             "{app} ran out of memory. I doubled it to {}M, and it works now.",
             mib * 2

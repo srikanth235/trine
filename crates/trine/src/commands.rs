@@ -238,14 +238,19 @@ fn as_before(client: &Client, app: &str) -> String {
 /// Saves the caller from asking for the app right after.
 fn done(client: &Client, change: &Change) -> String {
     let mut out = String::from("Done.");
+    if change.can_undo
+        && change.preview.review.as_ref().is_some_and(|r| r.risk_tier == trine_core::api::RiskTier::T0)
+    {
+        out.push_str(&format!(" To undo, run trine undo {} --why \"Reverse this change\".", change.id));
+    }
     if matches!(change.action, Action::Remove { .. }) {
         out.push_str(" Removal keeps the app's data and existing backups. Even a later erase keeps repository backups unless the owner explicitly includes them.");
     }
     if let Some(told) = &change.told {
-        out = match client.is_agent {
-            true => "For the owner alone: tell it to them once, and don't use it or write it anywhere.\n".into(),
-            false => String::new(),
-        };
+        if client.is_agent {
+            return out;
+        }
+        out.clear();
         if told.steps.is_empty() {
             out.push_str(&format!("\n{}\n", told.text));
         }

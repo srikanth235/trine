@@ -146,15 +146,16 @@ fn recovering_an_interrupted_backup_settles_the_original_child_and_stops_the_pla
     child.finished = None;
     child.steps.clear();
     let hidden = crate::store::Hidden::default();
+    let link = || crate::store::Origin::Window(plan);
     h.engine
         .store
-        .add_change(&mut child, &hidden, None, Some(plan))
+        .add_change(&mut child, &hidden, link())
         .unwrap();
     let mut duplicate = child.clone();
     assert!(
         h.engine
             .store
-            .add_change(&mut duplicate, &hidden, None, Some(plan))
+            .add_change(&mut duplicate, &hidden, link())
             .is_err()
     );
     assert_eq!(h.newest(), child.id);

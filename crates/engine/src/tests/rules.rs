@@ -361,7 +361,9 @@ fn two_changes_to_one_app_dont_mix() {
         &Paths::inside(&home.dir),
         0.05,
     )));
-    let first = home.agent(propose(apply(&swap(NOTES, ":1.0", ":1.1"))));
+    let pending = home.agent_does(apply(&swap(NOTES, ":1.0", ":1.1")));
+    assert_eq!(pending.state, State::Waiting);
+    let first = home.owner(super::approve(pending.id, &[]));
     let (code, message) = error(home.agent(propose(Action::Remove { app: app() })));
     assert_eq!(code, Code::Busy);
     assert!(message.contains("Wait"), "{message}");

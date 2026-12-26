@@ -217,7 +217,7 @@ fn let_in() -> Result<()> {
         ))
     })?;
     terminal.say("What runs as this user may then use Trine as an agent: look after apps, and ask you for the rest.\n");
-    Owner::with(terminal)?.client.send(Request::LetIn)?;
+    Owner::with(terminal)?.let_in()?;
     Ok(())
 }
 

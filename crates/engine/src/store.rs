@@ -23,6 +23,13 @@ use trine_core::{
     paths::Paths,
 };
 
+/// Link each admitted change to its source in the same transaction.
+pub(crate) enum Origin {
+    Submitted(Option<(String, String)>),
+    Window(u64),
+    Plan(u64),
+}
+
 const SCHEMA: &str = "
 create table if not exists recurring (id integer primary key, child integer, stopped text, progress text not null);
 create table if not exists maintenance (
@@ -775,8 +782,7 @@ impl Store {
         &self,
         change: &mut Change,
         hidden: &Hidden,
-        receipt: Option<(String, String)>,
-        window: Option<u64>,
+        origin: Origin,
     ) -> Result {
         let agent = match &change.by {
             Actor::Agent { name } => Some(name),
@@ -798,7 +804,19 @@ impl Store {
         )
         .map_err(fail)?;
         change.id = db.last_insert_rowid() as u64;
-        if let Some(window) = window
+        if let Origin::Plan(parent) = origin {
+            let changed = db
+                .execute(
+                    "update change set shown = json_insert(shown, '$.children[#]', ?2)
+                     where id = ?1 and state = 'running' and json_extract(shown, '$.action.do') = 'plan'",
+                    params![parent, change.id],
+                )
+                .map_err(fail)?;
+            if changed != 1 {
+                return Err("The parent plan is no longer running.".into());
+            }
+        }
+        if let Origin::Window(window) = origin
             && db.execute(
                 "update maintenance set child = ?2 where id = ?1 and child is null and result is null",
                 params![window as i64,change.id as i64],
@@ -807,7 +825,7 @@ impl Store {
         {
             return Err("This window has already closed.".into());
         }
-        if let Some((key, intent)) = receipt {
+        if let Origin::Submitted(Some((key, intent))) = origin {
             db.execute(
                 "insert into receipt values (?1,?2,?3)",
                 params![key, intent, change.id as i64],

@@ -257,7 +257,15 @@ impl Home {
         self.reviewed(Action::Undo { id })
     }
     fn approve(&self, id: u64, secrets: &[(&str, &str)]) -> Change {
-        self.follow(self.owner(approve(id, secrets)))
+        let review = self.change(id).preview.review.unwrap();
+        self.follow(self.owner(Request::Approve {
+            id,
+            digest: Some(review.digest),
+            confirm_text: review.confirm_text,
+            allows: None,
+            owner_code: None,
+            secrets: typed(secrets),
+        }))
     }
     /// What the owner gets to see when they ask for a secret or a token.
     fn told(&self, action: Action) -> String {

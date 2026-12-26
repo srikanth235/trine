@@ -89,7 +89,10 @@ fn newest(home: &Home) -> Run {
 fn repair(home: &Home, fake: &Fake) {
     let file = home.app("notes").file;
     let action = apply(&swap(&file, "256M", "512M"));
-    let change = home.when_free(&fake.token(), propose(action));
+    let pending = home.when_free(&fake.token(), propose(action));
+    assert_eq!(pending.state, State::Waiting);
+    assert!(pending.allows.is_none());
+    let change = home.approve(pending.id, &[]);
     assert_eq!(change.state, State::Done, "{change:#?}");
 }
 

@@ -395,7 +395,9 @@ fn a_changed_password_stops_the_backup_and_a_damaged_one_is_said() {
 fn only_one_backup_at_a_time_and_an_agent_once_an_hour() {
     let home = home();
     home.reviewed(apply(NOTES));
-    let first = home.agent(propose(Action::Backup));
+    let pending = home.agent_does(Action::Backup);
+    assert_eq!(pending.state, State::Waiting);
+    let first = home.owner(super::approve(pending.id, &[]));
     let (code, message) = error(home.owner(propose(Action::Backup)));
     assert_eq!(code, Code::Busy, "{message}");
     home.follow(first);

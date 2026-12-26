@@ -221,7 +221,7 @@ class Journey(unittest.TestCase):
 
     def test_plan_has_one_review_and_stops_on_failed_migration(self):
         self.home.install("mealie")
-        self.home.install("actual")
+        self.install("actual")
         actions = [{"do": "stop", "app": "actual"}, {"do": "remove", "app": "mealie"}]
         plan = self.propose("plan", "Retire these services.", actions=actions)
         self.assertEqual(plan["preview"]["review"]["risk_tier"], "t2")
@@ -827,7 +827,10 @@ class Journey(unittest.TestCase):
         self.home.visit(app, 3)
         self.done("backup", "Keep my feeds.")
         backup = self.call("status")["backup"]
-        password = self.done("show_backup_password", "I will save it offline.")["told"]["text"]
+        pending = self.propose("show_backup_password", "I will save it offline.")
+        self.assertFalse(pending.get("allows"))
+        password = self.home.api({"op": "approve", "id": pending["id"]})["told"]["text"]
+        self.assertNotIn("told", self.call("wait", id=pending["id"]))
         self.done("kept_backup_password", "I saved it.")
         inventory = self.call("recovery_kit")
         self.assertTrue(inventory["password_retention_confirmed"])
@@ -904,7 +907,10 @@ class Journey(unittest.TestCase):
         self.assertTrue(backup["last_good"])
         self.assertFalse(backup["password_saved"])
         self.call("backup", why="Duplicate request.", fails=True)
-        password = self.done("show_backup_password", "I want to save the password.")["told"]["text"]
+        pending = self.propose("show_backup_password", "I want to save the password.")
+        self.assertFalse(pending.get("allows"))
+        password = self.home.api({"op": "approve", "id": pending["id"]})["told"]["text"]
+        self.assertNotIn("told", self.call("wait", id=pending["id"]))
         self.done("kept_backup_password", "I saved my password.")
         self.assertTrue(self.call("status")["backup"]["password_saved"])
         self.call("preview", do="restore_box", to=backup["to"], fails=True)
