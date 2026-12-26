@@ -105,7 +105,8 @@ const AGENTS: [Agent; 5] = [
     },
 ];
 
-/// Those that are named, or all that are found. When there `must` be one, finding none is an error.
+/// Those that are named, or all that are found. When none is found, `must` still lets this user in
+/// on the server so a custom MCP client can run `trine mcp`.
 pub fn connect(names: &[String], must: bool) -> Result {
     let path = search_path();
     let mut chosen = vec![];
@@ -125,15 +126,8 @@ pub fn connect(names: &[String], must: bool) -> Result {
     }
     if names.is_empty() {
         chosen.extend(AGENTS.iter().filter_map(|a| Some((a, find(a.id, &path)?))));
-        if chosen.is_empty() && !must {
-            print("Found no agent here yet. Once there is one: trine connect-agents");
-            return Ok(ExitCode::SUCCESS);
-        }
         if chosen.is_empty() {
-            return Err(internal(
-                "Found none of Claude Code, Codex, Grok Build, OpenCode and Pi for this user. Install one, or add the command `trine mcp --as NAME` to an agent of yours that speaks MCP.".into(),
-            )
-            .into());
+            return admit_without_agent(must);
         }
         if std::io::stdin().is_terminal() {
             let found: Vec<_> = chosen.iter().map(|(a, _)| a.name).collect();
@@ -177,6 +171,36 @@ pub fn connect(names: &[String], must: bool) -> Result {
     } else {
         ExitCode::SUCCESS
     })
+}
+
+/// Lets this user in even when none of the known agent programs is installed.
+/// A custom MCP client can then run `trine mcp` directly.
+fn admit_without_agent(must: bool) -> Result {
+    let home = Home::find()?;
+    match &home {
+        Home::Here(_) => {
+            let_in()?;
+            print(
+                "This user may use Trine. For a custom MCP client, run `trine mcp --as NAME`. Once a known agent is installed: trine connect-agents",
+            );
+            Ok(std::process::ExitCode::SUCCESS)
+        }
+        Home::Paired(_) if !must => {
+            print("Found no agent here yet. Once there is one: trine connect-agents");
+            Ok(std::process::ExitCode::SUCCESS)
+        }
+        Home::Paired(_) => {
+            print(
+                "Found none of Claude Code, Codex, Grok Build, OpenCode and Pi. This computer is already paired. For a custom MCP client, run `trine mcp --as NAME`.",
+            );
+            Ok(std::process::ExitCode::SUCCESS)
+        }
+        Home::Nowhere if !must => {
+            print("Found no agent here yet. Once there is one: trine connect-agents");
+            Ok(std::process::ExitCode::SUCCESS)
+        }
+        Home::Nowhere => Err(internal(not_paired().message).into()),
+    }
 }
 
 /// Has the owner let in what runs as this user, unless they did before.

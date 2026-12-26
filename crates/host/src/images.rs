@@ -12,12 +12,15 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
     collections::BTreeMap,
+    env,
+    ffi::OsString,
     fs, io,
     io::Read,
-    os::unix::fs::OpenOptionsExt,
+    os::unix::fs::{MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    time::{Duration, Instant},
+    sync::Mutex,
+    time::{Duration, Instant, UNIX_EPOCH},
 };
 use trine_core::{
     host::{Fetched, Launch, Result},
@@ -658,6 +661,9 @@ pub(crate) fn readiness_root(runtime: Runtime) -> Result<PathBuf> {
 }
 
 fn query_root(runtime: Runtime, query: fn(&str, &[&str]) -> Result<String>) -> Result<PathBuf> {
+    if let Some(root) = cached_root(runtime) {
+        return Ok(root);
+    }
     let field = match runtime {
         Runtime::Docker => "{{.DockerRootDir}}",
         Runtime::Podman => "{{.Store.GraphRoot}}",
@@ -666,7 +672,88 @@ fn query_root(runtime: Runtime, query: fn(&str, &[&str]) -> Result<String>) -> R
     if !root.is_absolute() || !root.is_dir() {
         return Err("The container runtime must use an accessible local image store.".into());
     }
+    remember_root(runtime, root.clone());
     Ok(root)
+}
+
+/// `podman info` and `docker info` start a process and talk to the runtime.
+/// Readiness asks for the graph on every call, so keep the last live answer
+/// until the runtime selection or the graph directory itself changes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct RootKey {
+    runtime: Runtime,
+    docker_host: Option<OsString>,
+    container_host: Option<OsString>,
+    containers_storage: Option<OsString>,
+    containers_conf: Option<OsString>,
+    docker_config: Option<OsString>,
+    storage_stamp: Option<(u128, u64)>,
+    docker_stamp: Option<(u128, u64)>,
+}
+#[derive(Clone, Debug)]
+struct CachedRoot {
+    key: RootKey,
+    root: PathBuf,
+    dev: u64,
+    ino: u64,
+}
+static GRAPH_ROOT: Mutex<Option<CachedRoot>> = Mutex::new(None);
+
+fn env_os(name: &str) -> Option<OsString> {
+    env::var_os(name).filter(|value| !value.is_empty())
+}
+fn file_stamp(path: &Path) -> Option<(u128, u64)> {
+    let meta = fs::metadata(path).ok()?;
+    let modified = meta.modified().ok()?.duration_since(UNIX_EPOCH).ok()?;
+    Some((modified.as_nanos(), meta.len()))
+}
+fn root_key(runtime: Runtime) -> RootKey {
+    let containers_storage = env_os("CONTAINERS_STORAGE_CONF");
+    let docker_config = env_os("DOCKER_CONFIG");
+    RootKey {
+        runtime,
+        docker_host: env_os("DOCKER_HOST"),
+        container_host: env_os("CONTAINER_HOST"),
+        storage_stamp: containers_storage
+            .as_ref()
+            .and_then(|path| file_stamp(Path::new(path))),
+        docker_stamp: docker_config
+            .as_ref()
+            .and_then(|path| file_stamp(&Path::new(path).join("daemon.json")))
+            .or_else(|| {
+                docker_config
+                    .as_ref()
+                    .and_then(|path| file_stamp(Path::new(path)))
+            }),
+        containers_storage,
+        containers_conf: env_os("CONTAINERS_CONF"),
+        docker_config,
+    }
+}
+fn cached_root(runtime: Runtime) -> Option<PathBuf> {
+    let cache = GRAPH_ROOT.lock().unwrap_or_else(|e| e.into_inner());
+    let cached = cache.as_ref()?;
+    if cached.key != root_key(runtime) {
+        return None;
+    }
+    let meta = cached.root.symlink_metadata().ok()?;
+    (meta.is_dir() && meta.dev() == cached.dev && meta.ino() == cached.ino)
+        .then(|| cached.root.clone())
+}
+fn remember_root(runtime: Runtime, root: PathBuf) {
+    let Ok(meta) = root.symlink_metadata() else {
+        return;
+    };
+    *GRAPH_ROOT.lock().unwrap_or_else(|e| e.into_inner()) = Some(CachedRoot {
+        key: root_key(runtime),
+        root,
+        dev: meta.dev(),
+        ino: meta.ino(),
+    });
+}
+#[cfg(test)]
+fn clear_root_cache() {
+    *GRAPH_ROOT.lock().unwrap_or_else(|e| e.into_inner()) = None;
 }
 
 fn untag_unused(runtime: Runtime, reference: &str, digest: &str) -> Result {
@@ -770,6 +857,37 @@ pub fn pack(layers: &[PathBuf], to: &Path) -> Result {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    static ROOT_TEST: Mutex<()> = Mutex::new(());
+    static ROOT_CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    static ROOT_DIR: Mutex<PathBuf> = Mutex::new(PathBuf::new());
+
+    fn counted_root(_program: &str, _args: &[&str]) -> Result<String> {
+        ROOT_CALLS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(ROOT_DIR.lock().unwrap().to_string_lossy().into_owned())
+    }
+
+    #[test]
+    fn a_cached_runtime_graph_is_reused_until_the_store_changes() {
+        let _guard = ROOT_TEST.lock().unwrap();
+        clear_root_cache();
+        ROOT_CALLS.store(0, std::sync::atomic::Ordering::SeqCst);
+        let dir = tempfile::tempdir().unwrap();
+        *ROOT_DIR.lock().unwrap() = dir.path().to_path_buf();
+        let first = query_root(Runtime::Podman, counted_root).unwrap();
+        let second = query_root(Runtime::Podman, counted_root).unwrap();
+        assert_eq!(first, dir.path());
+        assert_eq!(second, first);
+        assert_eq!(ROOT_CALLS.load(std::sync::atomic::Ordering::SeqCst), 1);
+
+        let replacement = tempfile::tempdir().unwrap();
+        fs::remove_dir_all(dir.path()).unwrap();
+        *ROOT_DIR.lock().unwrap() = replacement.path().to_path_buf();
+        let third = query_root(Runtime::Podman, counted_root).unwrap();
+        assert_eq!(third, replacement.path());
+        assert_eq!(ROOT_CALLS.load(std::sync::atomic::Ordering::SeqCst), 2);
+        clear_root_cache();
+    }
 
     #[test]
     fn size_reports_agree_with_admission_and_do_not_use_old_metadata() {

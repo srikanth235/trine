@@ -794,7 +794,10 @@ impl Engine {
         if self.config.backup.is_none() {
             return fail(
                 Code::Invalid,
-                "Backups aren't set up. The owner adds `[backup]` with `to` to /etc/trine/config.toml.",
+                format!(
+                    "Backups aren't set up. The owner adds `[backup]` with `to` to {}.",
+                    self.paths.config.display()
+                ),
             );
         }
         // A reconnect can finish between the timer's check and admission.

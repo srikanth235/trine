@@ -151,7 +151,8 @@ trine connect-agents
 
 This finds Claude Code, Codex, Grok Build, OpenCode and Pi, asks your Trine password once, and adds Trine to each
 as an MCP server (OpenCode from 1.18.29 on, or 2). There is no token to keep: Trine knows agents on the box by
-the user they run as.
+the user they run as. If none of those programs is installed, `trine connect-agents` still lets this user in, and a
+custom MCP client can run `trine mcp --as NAME`.
 Start the agent again, and ask it something.
 
 **Grok Build.** To connect just Grok, run `trine connect-agents grok`. Check the connection with

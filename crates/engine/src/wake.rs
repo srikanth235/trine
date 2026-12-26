@@ -430,9 +430,10 @@ impl Engine {
     pub(crate) fn wake_test(self: &Arc<Self>) -> Result<Result<(), String>, String> {
         let mut memory = lock(&self.memory);
         let Some(wake) = &self.config.wake else {
-            return Ok(Err(
-                "Waking an agent isn't set up. Add `[wake]` to /etc/trine/config.toml and restart Trine.".into(),
-            ));
+            return Ok(Err(format!(
+                "Waking an agent isn't set up. Add `[wake]` to {} and restart Trine.",
+                self.paths.config.display()
+            )));
         };
         if memory.open_run().is_some() || self.outside.running() {
             return Ok(Err(
