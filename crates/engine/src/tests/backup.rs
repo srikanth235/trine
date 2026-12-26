@@ -97,7 +97,7 @@ impl Home {
 #[test]
 fn testing_an_unavailable_copy_leaves_the_working_app_and_undo_alone() {
     let home = home();
-    let installed = home.agent_does(apply(NOTES));
+    let installed = home.reviewed(apply(NOTES));
     home.visit("notes");
     home.backed_up();
     let copy = home.kept("notes", Kept::Backup).pop().unwrap();
@@ -122,7 +122,7 @@ fn testing_an_unavailable_copy_leaves_the_working_app_and_undo_alone() {
 #[test]
 fn a_backup_can_be_restored_and_the_restore_undone() {
     let home = home();
-    home.agent_does(apply(NOTES));
+    home.reviewed(apply(NOTES));
     home.visit("notes");
     let run = home.backed_up();
     assert_eq!(run.app, None);
@@ -141,7 +141,7 @@ fn a_backup_can_be_restored_and_the_restore_undone() {
         app: "notes".into(),
         copy: copies[0].clone(),
     };
-    let restored = home.agent_does(restore);
+    let restored = home.reviewed(restore);
     assert_eq!(restored.state, State::Done, "{restored:#?}");
     assert!(
         restored
@@ -207,8 +207,8 @@ fn one_broken_app_doesnt_stop_the_others_and_keeps_its_older_backups() {
     let host = Arc::new(Picky::new(&dir));
     let config = config(&dir.join("backup"));
     let home = Home::configured(dir, host.clone(), config);
-    home.agent_does(apply(NOTES));
-    home.agent_does(apply(OTHER));
+    home.reviewed(apply(NOTES));
+    home.reviewed(apply(OTHER));
     home.backed_up();
     assert_eq!(
         *host.pruned.lock().unwrap(),
@@ -246,8 +246,8 @@ fn an_oversized_upload_waits_its_turn_next_time_and_keeps_the_last_good_backup()
     let dir = new_dir();
     let host = Arc::new(Picky::new(&dir));
     let home = Home::configured(dir.clone(), host.clone(), config(&dir.join("backup")));
-    home.agent_does(apply(NOTES));
-    home.agent_does(apply(OTHER));
+    home.reviewed(apply(NOTES));
+    home.reviewed(apply(OTHER));
     home.backed_up();
     let before = home.kept("notes", Kept::Backup);
 
@@ -276,8 +276,8 @@ fn a_place_that_goes_away_halfway_ends_the_backup() {
     let host = Arc::new(Picky::new(&dir));
     let config = config(&dir.join("backup"));
     let home = Home::configured(dir, host.clone(), config);
-    home.agent_does(apply(NOTES));
-    home.agent_does(apply(OTHER));
+    home.reviewed(apply(NOTES));
+    home.reviewed(apply(OTHER));
     host.goes_away.store(true, Ordering::SeqCst);
     let run = home.back_up();
     assert_eq!(run.state, State::Failed);
@@ -307,7 +307,7 @@ fn a_place_that_is_gone_or_refuses_the_password_is_said_and_then_overdue() {
     fs::write(dir.join("file"), "").unwrap();
     let config = config(&dir.join("file/backup"));
     let home = Home::configured(dir, Arc::new(host), config);
-    home.agent_does(apply(NOTES));
+    home.reviewed(apply(NOTES));
     let run = home.back_up();
     assert_eq!(run.state, State::Failed);
     let state = home.state_of_backup();
@@ -336,7 +336,7 @@ fn a_place_that_is_gone_or_refuses_the_password_is_said_and_then_overdue() {
 #[test]
 fn a_changed_password_stops_the_backup_and_a_damaged_one_is_said() {
     let home = home();
-    home.agent_does(apply(NOTES));
+    home.reviewed(apply(NOTES));
     home.backed_up();
 
     let password = home.password();
@@ -394,7 +394,7 @@ fn a_changed_password_stops_the_backup_and_a_damaged_one_is_said() {
 #[test]
 fn only_one_backup_at_a_time_and_an_agent_once_an_hour() {
     let home = home();
-    home.agent_does(apply(NOTES));
+    home.reviewed(apply(NOTES));
     let first = home.agent(propose(Action::Backup));
     let (code, message) = error(home.owner(propose(Action::Backup)));
     assert_eq!(code, Code::Busy, "{message}");
@@ -408,7 +408,7 @@ fn only_one_backup_at_a_time_and_an_agent_once_an_hour() {
 #[test]
 fn an_overdue_backup_runs_by_itself() {
     let home = home();
-    home.agent_does(apply(NOTES));
+    home.reviewed(apply(NOTES));
     let mut engine = home;
     // As after a night when the box was off.
     let mut ledger = engine.engine.ledger().unwrap();
@@ -602,8 +602,8 @@ fn an_app_that_has_no_backup_is_named_and_can_be_tried_again() {
     host.broken.store(true, Ordering::SeqCst);
     let config = config(&dir.join("backup"));
     let old = Home::configured(dir, host, config);
-    old.agent_does(apply(NOTES));
-    old.agent_does(apply(OTHER));
+    old.reviewed(apply(NOTES));
+    old.reviewed(apply(OTHER));
     old.backed_up();
     let (to, password) = (old.dir.join("backup"), old.password());
 
@@ -757,7 +757,7 @@ fn killed_during_a_backup() {
             let config = config(&dir.join("backup"));
             let first = Mortal::new(&dir, i64::MAX, how);
             let mut home = Home::configured(dir, first.clone(), config);
-            home.agent_does(apply(NOTES));
+            home.reviewed(apply(NOTES));
             home.visit("notes");
 
             first.dead.store(true, Ordering::SeqCst);

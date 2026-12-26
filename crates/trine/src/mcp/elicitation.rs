@@ -2,7 +2,11 @@
 use super::{AWAY, Client, MAX_CALLS, Result, Value, follow, invalid, json, send};
 use std::{
     collections::HashMap,
-    sync::{LazyLock, Mutex, atomic::{AtomicBool, AtomicU8, Ordering::Relaxed}, mpsc},
+    sync::{
+        LazyLock, Mutex,
+        atomic::{AtomicBool, AtomicU8, Ordering::Relaxed},
+        mpsc,
+    },
     time::{Duration, Instant},
 };
 use trine_core::api::{Request, State};
@@ -12,8 +16,8 @@ const URL: u8 = 2;
 static CAPS: AtomicU8 = AtomicU8::new(0);
 static CLOSED: AtomicBool = AtomicBool::new(false);
 type Pending = (String, mpsc::Sender<Value>);
-static PENDING: LazyLock<Mutex<HashMap<String,Pending>>> = LazyLock::new(Mutex::default);
-static RETRIES: LazyLock<Mutex<HashMap<String,Retry>>> = LazyLock::new(Mutex::default);
+static PENDING: LazyLock<Mutex<HashMap<String, Pending>>> = LazyLock::new(Mutex::default);
+static RETRIES: LazyLock<Mutex<HashMap<String, Retry>>> = LazyLock::new(Mutex::default);
 
 struct Retry {
     prompt: Prompt,
@@ -29,36 +33,47 @@ pub(super) struct Prompt {
     request: Value,
 }
 
-fn caps(value:&Value) -> u8 {
-    let Some(modes) = value["elicitation"].as_object() else {return 0};
+fn caps(value: &Value) -> u8 {
+    let Some(modes) = value["elicitation"].as_object() else {
+        return 0;
+    };
     let mut supported = 0;
-    if modes.is_empty() || value["elicitation"]["form"].is_object() {supported |= FORM}
-    if value["elicitation"]["url"].is_object() {supported |= URL}
+    if modes.is_empty() || value["elicitation"]["form"].is_object() {
+        supported |= FORM
+    }
+    if value["elicitation"]["url"].is_object() {
+        supported |= URL
+    }
     supported
 }
 
-pub(super) fn initialize(params:&Value) {
+pub(super) fn initialize(params: &Value) {
     let supported = match params["protocolVersion"].as_str() {
         Some("2025-11-25") => caps(&params["capabilities"]),
         Some("2025-06-18") => caps(&params["capabilities"]) & FORM,
         _ => 0,
     };
-    CAPS.store(supported,Relaxed);
+    CAPS.store(supported, Relaxed);
 }
-pub(super) fn native()->bool {
-    CAPS.load(Relaxed)&FORM != 0
+pub(super) fn native() -> bool {
+    CAPS.load(Relaxed) & FORM != 0
 }
 
-fn ticket()->Option<String> {
-    let mut bytes = [0u8;24];
+fn ticket() -> Option<String> {
+    let mut bytes = [0u8; 24];
     getrandom::fill(&mut bytes).ok()?;
-    Some(format!("trine-{:x}",u128::from_le_bytes(bytes[..16].try_into().ok()?)))
+    Some(format!(
+        "trine-{:x}",
+        u128::from_le_bytes(bytes[..16].try_into().ok()?)
+    ))
 }
 
-pub(super) fn prompt(params:&Value, data:&Value, modern:bool) -> Option<Prompt> {
+pub(super) fn prompt(params: &Value, data: &Value, modern: bool) -> Option<Prompt> {
     let supported = if modern {
         caps(&params["_meta"]["io.modelcontextprotocol/clientCapabilities"])
-    } else {CAPS.load(Relaxed)};
+    } else {
+        CAPS.load(Relaxed)
+    };
     let id = data["id"].as_u64()?;
     let review = &data["preview"]["review"];
     let digest = review["digest"].as_str()?.to_string();
@@ -66,56 +81,75 @@ pub(super) fn prompt(params:&Value, data:&Value, modern:bool) -> Option<Prompt> 
     let question = if private {
         let link = data["link"].as_str()?;
         let uri = link.parse::<ureq::http::Uri>().ok()?;
-        let local = matches!(uri.host()?, "localhost"|"127.0.0.1"|"[::1]");
-        if supported & URL == 0 || (local && AWAY.load(Relaxed))
-            || (!local && uri.scheme_str() != Some("https")) {return None}
+        let local = matches!(uri.host()?, "localhost" | "127.0.0.1" | "[::1]");
+        if supported & URL == 0
+            || (local && AWAY.load(Relaxed))
+            || (!local && uri.scheme_str() != Some("https"))
+        {
+            return None;
+        }
         json!({"mode":"url","url":link,"elicitationId":ticket()?,
             "message":format!("Review Trine change {id} privately. Opening the page does not approve it. Never enter a credential in chat.")})
     } else {
-        if supported & FORM == 0 || !matches!(review["risk_tier"].as_str(),Some("t1"|"t2")) {
+        if supported & FORM == 0 || !matches!(review["risk_tier"].as_str(), Some("t1" | "t2")) {
             return None;
         }
         let message = data["allows"].as_str()?;
         let (field, title, kind) = if let Some(phrase) = review["confirm_text"].as_str() {
-            ("confirm_text",format!("Type {phrase} to confirm"),"string")
+            (
+                "confirm_text",
+                format!("Type {phrase} to confirm"),
+                "string",
+            )
         } else {
-            ("confirm","Approve once".to_string(),"boolean")
+            ("confirm", "Approve once".to_string(), "boolean")
         };
         json!({"message":format!("{message}\n{title}"),
             "requestedSchema":{"type":"object","properties":{(field):{"title":title,"type":kind}},"required":[field]}})
     };
-    Some(Prompt{id,digest,private,request:json!({"method":"elicitation/create","params":question})})
+    Some(Prompt {
+        id,
+        digest,
+        private,
+        request: json!({"method":"elicitation/create","params":question}),
+    })
 }
 
-pub(super) fn receive(message:&Value)->bool {
-    if message.get("method").is_some() || !(message.get("result").is_some() || message.get("error").is_some()) {
+pub(super) fn receive(message: &Value) -> bool {
+    if message.get("method").is_some()
+        || !(message.get("result").is_some() || message.get("error").is_some())
+    {
         return false;
     }
     if let Some(id) = message["id"].as_str()
-        && let Some((_,tx)) = PENDING.lock().unwrap().remove(id) {
+        && let Some((_, tx)) = PENDING.lock().unwrap().remove(id)
+    {
         let _ = tx.send(message["result"].clone());
     }
     true
 }
 
-pub(super) fn cancel(parent:&str) {
-    PENDING.lock().unwrap().retain(|_, (call,_)| call!=parent);
+pub(super) fn cancel(parent: &str) {
+    PENDING
+        .lock()
+        .unwrap()
+        .retain(|_, (call, _)| call != parent);
 }
 pub(super) fn close() {
     CLOSED.store(true, Relaxed);
     PENDING.lock().unwrap().clear();
 }
 
-pub(super) fn ask(parent:&Value,prompt:Prompt)->Result<(Value,String)> {
-    let id = ticket().ok_or_else(||invalid("Cannot allocate review. Check the change.".into()))?;
-    let (tx,rx) = mpsc::channel();
+pub(super) fn ask(parent: &Value, prompt: Prompt) -> Result<(Value, String)> {
+    let id = ticket().ok_or_else(|| invalid("Cannot allocate review. Check the change.".into()))?;
+    let (tx, rx) = mpsc::channel();
     {
         let mut active = PENDING.lock().unwrap();
-        if CLOSED.load(Relaxed) || active.len() >= MAX_CALLS/2 {
+        if CLOSED.load(Relaxed) || active.len() >= MAX_CALLS / 2 {
             drop(active);
-            return finish(prompt,&Value::Null);
+            return finish(prompt, &Value::Null);
         }
-        active.insert(id.clone(),(parent.to_string(),tx));
+        active.insert(id.clone(), (parent.to_string(), tx));
     }
     let mut message = prompt.request.clone();
     message["jsonrpc"] = "2.0".into();
@@ -123,46 +157,81 @@ pub(super) fn ask(parent:&Value,prompt:Prompt)->Result<(Value,String)> {
     send(message);
     let response = rx.recv_timeout(Duration::from_secs(45)).unwrap_or_default();
     PENDING.lock().unwrap().remove(&id);
-    finish(prompt,&response)
+    finish(prompt, &response)
 }
 
-pub(super) fn begin(params:&Value,prompt:Prompt)->Option<Value>{
+pub(super) fn begin(params: &Value, prompt: Prompt) -> Option<Value> {
     let key = ticket()?;
     let mut retries = RETRIES.lock().unwrap();
-    retries.retain(|_,r|r.issued.elapsed()<Duration::from_secs(300));
-    if retries.len()>=MAX_CALLS {return None}
-    let result=json!({"resultType":"input_required","inputRequests":{"review":prompt.request},"requestState":key});
-    retries.insert(key,Retry{prompt,name:params["name"].clone(),arguments:params["arguments"].clone(),issued:Instant::now()});
+    retries.retain(|_, r| r.issued.elapsed() < Duration::from_secs(300));
+    if retries.len() >= MAX_CALLS {
+        return None;
+    }
+    let result = json!({"resultType":"input_required","inputRequests":{"review":prompt.request},"requestState":key});
+    retries.insert(
+        key,
+        Retry {
+            prompt,
+            name: params["name"].clone(),
+            arguments: params["arguments"].clone(),
+            issued: Instant::now(),
+        },
+    );
     Some(result)
 }
 
-pub(super) fn resume(params:&Value)->Result<(Value,String)> {
-    let stale = ||invalid("Unknown or expired review. Read the change before retrying.".into());
-    let key=params["requestState"].as_str().ok_or_else(stale)?;
-    let retry=RETRIES.lock().unwrap().remove(key).ok_or_else(stale)?;
-    if retry.issued.elapsed()>=Duration::from_secs(300) || retry.name!=params["name"] || retry.arguments!=params["arguments"] {
+pub(super) fn resume(params: &Value) -> Result<(Value, String)> {
+    let stale = || invalid("Unknown or expired review. Read the change before retrying.".into());
+    let key = params["requestState"].as_str().ok_or_else(stale)?;
+    let retry = RETRIES.lock().unwrap().remove(key).ok_or_else(stale)?;
+    if retry.issued.elapsed() >= Duration::from_secs(300)
+        || retry.name != params["name"]
+        || retry.arguments != params["arguments"]
+    {
         return Err(stale());
     }
-    finish(retry.prompt,&params["inputResponses"]["review"])
+    finish(retry.prompt, &params["inputResponses"]["review"])
 }
 
-fn finish(prompt:Prompt,response:&Value)->Result<(Value,String)> {
-    let client=Client::agent()?;
-    let id=prompt.id;
-    let change=client.change(id)?;
-    if change.state!=State::Waiting || change.preview.review.as_ref().is_none_or(|r|r.digest!=prompt.digest) {
-        return follow(&client,change);
+fn finish(prompt: Prompt, response: &Value) -> Result<(Value, String)> {
+    let client = Client::agent()?;
+    let id = prompt.id;
+    let change = client.change(id)?;
+    if change.state != State::Waiting
+        || change
+            .preview
+            .review
+            .as_ref()
+            .is_none_or(|r| r.digest != prompt.digest)
+    {
+        return follow(&client, change);
     }
-    let review=change.preview.review.as_ref().unwrap();
-    let request=match response["action"].as_str() {
-        Some("decline"|"cancel")=> Request::Reject{id,why:"Review dismissed by requesting client.".into()},
-        Some("accept") if !prompt.private && !review.private && change.allows.is_some()
-            && (review.confirm_text.is_some() || response["content"]["confirm"]==true) =>
-                Request::Approve{id,allows:change.allows,confirm_text:response["content"]["confirm_text"].as_str().map(String::from),
-                owner_code:None,digest:Some(prompt.digest),secrets:Default::default()},
-        _ =>return follow(&client,change),
+    let review = change.preview.review.as_ref().unwrap();
+    let request = match response["action"].as_str() {
+        Some("decline" | "cancel") => Request::Reject {
+            id,
+            why: "Review dismissed by requesting client.".into(),
+        },
+        Some("accept")
+            if !prompt.private
+                && !review.private
+                && change.allows.is_some()
+                && (review.confirm_text.is_some() || response["content"]["confirm"] == true) =>
+        {
+            Request::Approve {
+                id,
+                allows: change.allows,
+                confirm_text: response["content"]["confirm_text"]
+                    .as_str()
+                    .map(String::from),
+                owner_code: None,
+                digest: Some(prompt.digest),
+                secrets: Default::default(),
+            }
+        }
+        _ => return follow(&client, change),
     };
-    follow(&client,client.expect_change(request)?)
+    follow(&client, client.expect_change(request)?)
 }
 
 #[cfg(test)]
@@ -170,9 +239,12 @@ mod tests {
     use super::*;
     #[test]
     fn never_offer_a_form_to_a_url_only_client() {
-        assert_eq!(caps(&json!({})),0);
-        assert_eq!(caps(&json!({"elicitation":{}})),FORM);
-        assert_eq!(caps(&json!({"elicitation":{"url":{}}})),URL);
-        assert_eq!(caps(&json!({"elicitation":{"url":{},"form":{}}})),URL|FORM);
+        assert_eq!(caps(&json!({})), 0);
+        assert_eq!(caps(&json!({"elicitation":{}})), FORM);
+        assert_eq!(caps(&json!({"elicitation":{"url":{}}})), URL);
+        assert_eq!(
+            caps(&json!({"elicitation":{"url":{},"form":{}}})),
+            URL | FORM
+        );
     }
 }

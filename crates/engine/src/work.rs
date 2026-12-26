@@ -102,6 +102,14 @@ impl Engine {
 
     pub(crate) fn carry_out(self: Arc<Self>, held: Held, id: u64, plan: Plan) {
         let app = plan.app.clone();
+        if let Target::Batch(previews, versions) = &plan.target {
+            let result = guarded(|| self.run_batch(id, previews, versions.clone()).map_err(|e|e.message));
+            match result {
+                Err(message) => self.end(id,State::Failed,&format!("Stopped the plan. Earlier successful changes remain. {message}")),
+                Ok(()) => self.end(id,State::Done,"Completed all plan steps."),
+            }
+            return;
+        }
         if let Action::StorageQuota {
             store,
             expected_mib,
@@ -156,7 +164,7 @@ impl Engine {
                 Target::App(target) => self.attempt(id, &plan, *target),
                 Target::Erased => self.erase(id, &app, &plan.action),
                 Target::Backup | Target::RestoreBox(_) => unreachable!("they ran above"),
-                Target::Nothing => unreachable!("it is done at once"),
+                Target::Batch(..) | Target::Nothing => unreachable!("it is done at once"),
             });
             if let Err(why) = &done {
                 self.note(id, why);
@@ -720,6 +728,7 @@ impl Engine {
         let id = change.id;
         self.note(id, "Trine was stopped in the middle of this.");
         match &change.action {
+            Action::Plan {..} => self.end(id, State::Failed, "Plan interrupted. Inspect child changes for recovery. Remaining steps were not started."),
             Action::StorageQuota { .. } => self.end(id, State::Failed, "Quota change interrupted. Check readiness before proposing another change."),
             Action::RestoreDrill { .. } => self.settle(id, app, &change.action),
             // Another run does it. The apps are started again as their records say.

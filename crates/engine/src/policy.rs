@@ -61,6 +61,7 @@ pub struct Plan {
 #[derive(Debug, Clone)]
 pub enum Target {
     App(Box<App>),
+    Batch(Vec<Preview>, BTreeMap<String, (u64, u64)>),
     Erased,
     Backup,
     RestoreBox(Box<Repository>),

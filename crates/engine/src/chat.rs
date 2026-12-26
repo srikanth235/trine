@@ -62,8 +62,7 @@ pub(crate) fn asker(you: &Actor) -> Result<&str, Failure> {
 fn one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
-/// Whether an agent passed on Trine's own words. They tend to change quotes and spaces as they copy,
-/// and to leave out the beginning. That alters nothing for who reads it. Another number does.
+/// Normalize typography but preserve the change number and full impact summary.
 pub(crate) fn same(given: &str, right: &str) -> bool {
     let plain = |text: &str| {
         one_line(text)
@@ -71,6 +70,5 @@ pub(crate) fn same(given: &str, right: &str) -> bool {
             .replace(['\u{201c}', '\u{201d}'], "\"")
     };
     let (given, right) = (plain(given), plain(right));
-    let words = right.split_once(": ").map(|(_, words)| words);
-    given == right || words == Some(&given)
+    given == right
 }

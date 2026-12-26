@@ -45,7 +45,9 @@ fn a_reconnected_client_gets_the_original_change_even_after_a_restart() {
         },
         installed.id,
     );
-    let done = home.follow(home.agent(request.clone()));
+    let pending = home.follow(home.agent(request.clone()));
+    assert_eq!(pending.state, State::Waiting);
+    let done = home.approve(pending.id, &[]);
     home.restart(home.engine.host.clone());
     assert_eq!(change(home.agent(request)).id, done.id);
     assert_eq!(home.newest(), done.id);
@@ -268,7 +270,7 @@ fn review_freeze_and_revoke_apply_across_sessions() {
     let request = home.agent_does(guard("normal"));
     assert_eq!(request.state, State::Waiting);
     home.approve(request.id, &[]);
-    assert_eq!(home.agent_does(restart()).state, State::Done);
+    assert_eq!(home.reviewed(restart()).state, State::Done);
     home.owner_does(guard("revoke"));
     assert!(matches!(home.agent(Request::Status), Reply::Error(_)));
     assert!(matches!(home.owner(Request::Status), Reply::Status(_)));
@@ -329,7 +331,7 @@ fn digest_policy_preserves_existing_images_and_rejects_new_tags() {
     });
     assert!(pending.allows.is_none());
     home.approve(pending.id, &[]);
-    assert_eq!(home.agent_does(restart()).state, State::Done);
+    assert_eq!(home.reviewed(restart()).state, State::Done);
     let next = NOTES.replace("notes:1.0", "notes:1.1");
     assert_eq!(error(home.owner(propose(apply(NOTES)))).0, Code::Invalid);
     assert_eq!(error(home.owner(propose(apply(&next)))).0, Code::Invalid);
@@ -460,7 +462,7 @@ fn readiness_reuses_only_configuration_and_sees_replacements_and_erasure() {
     use trine_core::vm::Vitals;
 
     let mut home = Home::new();
-    home.agent_does(apply(NOTES));
+    home.reviewed(apply(NOTES));
     // No watcher on this connection. Each live observation below is deliberate.
     home.engine = super::engine_in(&home.dir, home.engine.host.clone(), &home.config);
     let store = &home.engine.store;

@@ -240,11 +240,21 @@ impl Home {
     pub fn agent_does(&self, action: Action) -> Change {
         self.when_free(&self.agent, propose(action))
     }
+    /// Exercise the agent proposal and the separate owner decision for fixture work.
+    fn reviewed(&self, action: Action) -> Change {
+        let next = self.agent_does(action);
+        if next.state == State::Waiting {
+            assert!(next.preview.asks.is_empty());
+            self.approve(next.id, &[])
+        } else {
+            next
+        }
+    }
     pub fn owner_does(&self, action: Action) -> Change {
         self.when_free(&self.owner, propose(action))
     }
     pub fn agent_undoes(&self, id: u64) -> Change {
-        self.follow(self.agent(undo(id)))
+        self.reviewed(Action::Undo { id })
     }
     fn approve(&self, id: u64, secrets: &[(&str, &str)]) -> Change {
         self.follow(self.owner(approve(id, secrets)))
@@ -412,8 +422,10 @@ fn a_day_with_an_agent_through_the_socket() {
     ) else {
         panic!("no preview");
     };
-    assert_eq!(preview.needs_approval, Vec::<String>::new());
-    let mut installed = change(ask(agent, propose(apply(NOTES))));
+    assert!(!preview.needs_approval.is_empty());
+    let pending = change(ask(agent, propose(apply(NOTES))));
+    assert_eq!(pending.state, State::Waiting);
+    let mut installed = change(ask(&owner, approve(pending.id, &[])));
     while !installed.state.is_final() {
         installed = change(ask(agent, Request::Change { id: installed.id }));
     }
@@ -490,9 +502,9 @@ fn check_fresh_connections(paths: &Paths, owner: &str, agent: &str) {
 #[test]
 fn an_update_can_be_undone_and_the_undo_undone() {
     let home = Home::new();
-    assert_eq!(home.agent_does(apply(NOTES)).state, State::Done);
+    assert_eq!(home.reviewed(apply(NOTES)).state, State::Done);
     assert_eq!(home.visit("notes"), 1);
-    let update = home.agent_does(apply(&swap(NOTES, ":1.0", ":1.1")));
+    let update = home.reviewed(apply(&swap(NOTES, ":1.0", ":1.1")));
     assert_eq!(update.state, State::Done, "{update:#?}");
     assert_eq!(update.before.as_deref(), Some(NOTES));
     assert_eq!(home.visit("notes"), 2);
@@ -578,18 +590,18 @@ fn what_goes_wrong_is_put_right() {
     assert_eq!(restart.state, State::Done, "{restart:#?}");
 
     home.fault("notes", Fault::BadUpdate);
-    let bad = home.agent_does(apply(&swap(NOTES, ":1.0", ":1.1")));
+    let bad = home.reviewed(apply(&swap(NOTES, ":1.0", ":1.1")));
     assert_eq!(bad.state, State::RolledBack, "{bad:#?}");
     assert_eq!(home.app("notes").app.version, "1.0");
     assert_eq!(home.app("notes").copies, []);
     assert_eq!(home.visit("notes"), 2);
 
-    home.agent_does(apply(&swap(NOTES, "1G", "2G")));
+    home.reviewed(apply(&swap(NOTES, "1G", "2G")));
     home.fault("notes", Fault::DamagedData);
     home.wait_for("notes", Health::Unwell);
     assert_eq!(home.status().problems[0].app, Some(app.clone()));
     let copy = home.app("notes").copies[0].id.clone();
-    let restored = home.agent_does(Action::Restore { app, copy });
+    let restored = home.reviewed(Action::Restore { app, copy });
     assert_eq!(restored.state, State::Done, "{restored:#?}");
     assert_eq!(home.visit("notes"), 3);
 
@@ -597,6 +609,6 @@ fn what_goes_wrong_is_put_right() {
     home.wait_for("notes", Health::Down);
     let installed = home.app("notes");
     assert_eq!(installed.manifest.disk.mib, 2048);
-    let more = home.agent_does(apply(&swap(&installed.file, "256M", "512M")));
+    let more = home.reviewed(apply(&swap(&installed.file, "256M", "512M")));
     assert_eq!(more.state, State::Done, "{more:#?}");
 }

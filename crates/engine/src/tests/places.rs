@@ -328,18 +328,18 @@ fn a_cloud_key_never_erases_and_never_shows_a_secret() {
             name: "claude@phone".into()
         }
     );
-    home.follow(allow(key, &harmless));
+    assert_eq!(error(allow(key, &harmless)).0, Code::OwnerOnly);
+    home.approve(harmless.id, &[]);
 
     for grave in [show("notes", "session"), pair("more", true)] {
         let asked = ask(key, grave.clone());
         assert_eq!(asked.allows, None);
         // Nor does it pass on an approval of what another asked for.
         let asked = ask(&laptop, grave);
-        assert!(asked.allows.is_some());
-        let (code, why) = error(allow(key, &asked));
-        assert_eq!(code, Code::OwnerOnly);
-        assert!(why.contains("/changes/"), "{why}");
-        assert!(change(allow(&laptop, &asked)).told.is_some());
+        assert!(asked.allows.is_none());
+        assert_eq!(error(allow(key, &asked)).0, Code::OwnerOnly);
+        assert_eq!(error(allow(&laptop, &asked)).0, Code::OwnerOnly);
+        assert!(home.approve(asked.id, &[]).told.is_some());
     }
     home.owner_does(Action::Remove {
         app: "notes".into(),

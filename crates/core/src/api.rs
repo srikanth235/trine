@@ -197,6 +197,12 @@ pub enum Request {
         #[serde(default)]
         code: String,
     },
+    /// Stop a plan before its next step. The current step finishes safely.
+    #[schemars(extend("destructive" = false))]
+    PlanCancel { id: u64 },
+    /// Request a fresh review of the reverse of completed application steps.
+    #[schemars(extend("destructive" = true))]
+    PlanRollback { id: u64, why: String },
     /// Turns down a change that waits for the owner, when they don't want it. Then nothing of it happens.
     #[schemars(extend("destructive" = false))]
     Reject {
@@ -1041,6 +1047,9 @@ pub struct Change {
     pub undone_by: Option<u64>,
     /// Whether `Undo` works on it now.
     pub can_undo: bool,
+    /// Child IDs in execution order. A missing suffix was never started.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub children: Vec<u64>,
     /// What the owner allows with it, for an agent that passes on their approval. Absent when only
     /// the owner's own approval in the dashboard will do.
     #[serde(default)]

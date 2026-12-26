@@ -372,7 +372,7 @@ fn a_saved_disk_size_is_independent_of_later_growth_and_the_drill_needs_consent(
         copy: saved["copy"].as_str().unwrap().into(),
     });
     assert_eq!(drill.state, State::Waiting);
-    assert!(drill.allows.is_none());
+    assert!(drill.allows.is_some());
     assert_eq!(h.approve(drill.id, &[]).state, State::Done);
     assert_eq!(h.app("notes").app.revision, growth.id);
     assert!(h.engine.recovery_kit().unwrap()["apps"]["notes"]["last_successful_drill"].is_number());

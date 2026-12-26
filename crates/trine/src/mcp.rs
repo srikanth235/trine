@@ -260,12 +260,17 @@ fn answer(id: Value, message: &Value) -> Value {
                 Some(Value::Object(args)) => args.clone(),
                 _ => return error(id, -32602, "Tool arguments must be an object."),
             };
-            let called = if version.is_some() && (params.get("inputResponses").is_some() || params.get("requestState").is_some()) {
+            let called = if version.is_some()
+                && (params.get("inputResponses").is_some() || params.get("requestState").is_some())
+            {
                 elicitation::resume(params)
             } else {
                 let proposed = call(tool, given);
-                if tool.is_action && let Ok((data,_)) = &proposed && data["state"] == "waiting"
-                    && let Some(prompt) = elicitation::prompt(params, data,version.is_some()) {
+                if tool.is_action
+                    && let Ok((data, _)) = &proposed
+                    && data["state"] == "waiting"
+                    && let Some(prompt) = elicitation::prompt(params, data, version.is_some())
+                {
                     if version.is_some() {
                         if let Some(mut input) = elicitation::begin(params, prompt) {
                             input["_meta"] = json!({"io.modelcontextprotocol/serverInfo": me()});

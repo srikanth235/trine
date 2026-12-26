@@ -1,5 +1,7 @@
 //! Answers requests. Every decision is made while holding `busy`, so two requests can't each be
 //! fine alone and wrong together.
+mod batches;
+
 use crate::{
     auth::{self, Attempts},
     catalog, chat, now,
@@ -240,7 +242,7 @@ impl Engine {
         } = envelope;
         let _access = matches!(
             &request,
-            Request::OwnerFactor { .. }
+            Request::PlanCancel { .. } | Request::PlanRollback { .. } | Request::OwnerFactor { .. }
                 | Request::RecoverOwner { .. }
                 | Request::Propose { .. }
                 | Request::Submit { .. }
@@ -297,6 +299,8 @@ impl Engine {
             );
         }
         match request {
+            Request::PlanCancel {id} => self.cancel_plan(&you,id),
+            Request::PlanRollback {id,why} => self.undo_plan(you,id,&why),
             Request::Status => self.status(you).map_err(internal),
             Request::Readiness
             | Request::Permissions
@@ -731,6 +735,10 @@ impl Engine {
             self.objective_permits(task, app.as_deref())?;
         }
         self.check_recovery(action)?;
+        if let Action::Plan {actions} = action {
+            if !given.is_empty() {return fail(Code::Invalid,"Enter credentials separately.");}
+            return self.batch(busy,by,actions);
+        }
         let mut plan = if matches!(action, Action::StorageQuota { .. }) {
             free(busy, "")?;
             self.plan_quota(action, by, quota)?
@@ -1194,6 +1202,7 @@ impl Engine {
             undoes: plan.undoes,
             undone_by: None,
             can_undo: false,
+            children: vec![],
             allows: None,
             told: None,
         };
@@ -1455,7 +1464,7 @@ impl Engine {
             .as_ref()
             .ok_or_else(|| internal("Missing review.".into()))?;
         if proof.digest.as_ref().is_some_and(|d| d != &review.digest)
-            || ((review.requires_totp || (agent.is_some() && review.confirm_text.is_some()))
+            || ((review.requires_totp || agent.is_some())
                 && proof.digest.is_none())
         {
             return fail(Code::Conflict, "Review changed. Reload this change.");

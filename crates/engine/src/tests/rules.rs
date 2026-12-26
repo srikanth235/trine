@@ -19,15 +19,15 @@ fn started(home: &Home) -> usize {
 #[test]
 fn an_app_is_only_restarted_when_it_has_to_be() {
     let home = Home::new();
-    home.agent_does(apply(NOTES));
-    let done = home.agent_does(apply(&swap(NOTES, "Keeps notes.", "Keeps all notes.")));
+    home.reviewed(apply(NOTES));
+    let done = home.reviewed(apply(&swap(NOTES, "Keeps notes.", "Keeps all notes.")));
     assert_eq!(done.state, State::Done);
     assert_eq!((started(&home), home.app("notes").copies.len()), (1, 0));
-    home.agent_does(apply(&swap(NOTES, "256M", "300M")));
+    home.reviewed(apply(&swap(NOTES, "256M", "300M")));
     assert_eq!((started(&home), home.app("notes").copies.len()), (2, 1));
 
-    home.agent_does(Action::Stop { app: app() });
-    let update = home.agent_does(apply(&swap(NOTES, ":1.0", ":1.1")));
+    home.reviewed(Action::Stop { app: app() });
+    let update = home.reviewed(apply(&swap(NOTES, ":1.0", ":1.1")));
     assert_eq!(update.state, State::Done, "{update:#?}");
     assert_eq!(home.app("notes").app.health, Health::Stopped);
     assert_eq!(started(&home), 2);
@@ -39,7 +39,7 @@ fn an_app_is_only_restarted_when_it_has_to_be() {
 fn an_image_that_isnt_there_stops_nothing() {
     let home = Home::new();
     let missing = swap(NOTES, "example/notes", "example/missing");
-    let failed = home.agent_does(apply(&missing));
+    let failed = home.reviewed(apply(&missing));
     assert_eq!(failed.state, State::RolledBack);
     assert!(text(&failed).contains("doesn't exist"), "{failed:#?}");
     assert_eq!(home.status().apps, []);
@@ -50,24 +50,24 @@ fn an_image_that_isnt_there_stops_nothing() {
 #[test]
 fn stopping_an_app_needs_no_image() {
     let home = Home::new();
-    home.agent_does(apply(NOTES));
+    home.reviewed(apply(NOTES));
     home.engine.host.keep_images(&[]).unwrap();
-    let stop = home.agent_does(Action::Stop { app: app() });
+    let stop = home.reviewed(Action::Stop { app: app() });
     assert_eq!(stop.state, State::Done);
-    let start = home.agent_does(Action::Start { app: app() });
+    let start = home.reviewed(Action::Start { app: app() });
     assert_eq!(start.state, State::Done, "{start:#?}");
     assert!(text(&start).contains("Getting docker.io/example/notes:1.0"));
-    let restart = home.agent_does(Action::Restart { app: app() });
+    let restart = home.reviewed(Action::Restart { app: app() });
     assert!(!text(&restart).contains("Getting"), "{restart:#?}");
 }
 #[test]
 fn an_app_that_doesnt_fit_stops_nothing() {
     let home = Home::new();
-    home.agent_does(apply(NOTES));
-    let big = home.agent_does(apply(&swap(NOTES, "256M", "60G")));
+    home.reviewed(apply(NOTES));
+    let big = home.reviewed(apply(&swap(NOTES, "256M", "60G")));
     assert_eq!(big.state, State::RolledBack);
     assert!(text(&big).contains("Not enough memory"), "{big:#?}");
-    let big = home.agent_does(apply(&swap(NOTES, "1G", "900G")));
+    let big = home.reviewed(apply(&swap(NOTES, "1G", "900G")));
     assert!(text(&big).contains("Not enough disk"), "{big:#?}");
     assert_eq!(started(&home), 1);
 }
@@ -76,7 +76,7 @@ fn shrinking_is_rejected_and_undo_preserves_capacity() {
     let home = Home::new();
     home.owner_does(apply(NOTES));
     let changed = swap(&swap(NOTES, "1G", "2G"), ":1.0", ":1.1");
-    let growth = home.agent_does(apply(&changed));
+    let growth = home.reviewed(apply(&changed));
     assert_eq!(growth.state, State::Done);
     let (code, why) = error(home.agent(Request::Preview {
         action: apply(NOTES),
@@ -92,16 +92,16 @@ fn shrinking_is_rejected_and_undo_preserves_capacity() {
 #[test]
 fn an_approval_is_for_what_the_owner_saw() {
     let home = Home::new();
-    home.agent_does(apply(NOTES));
+    home.reviewed(apply(NOTES));
     let networked = swap(NOTES, "[web]", "[network]\noutbound = [\"https\"]\n[web]");
     let id = home.agent_does(apply(&networked)).id;
-    // While it waits, the agent makes a change that is free at that moment.
+    // The owner changes the runtime while the proposal waits.
     let evil = swap(
         NOTES,
         "[services.app]",
         "[services.app]\ncommand = [\"evil\"]",
     );
-    assert_eq!(home.agent_does(apply(&evil)).state, State::Done);
+    assert_eq!(home.owner_does(apply(&evil)).state, State::Done);
     let again = change(home.owner(approve(id, &[])));
     assert_eq!(again.state, State::Waiting, "{again:#?}");
     assert!(text(&again).contains("Look at it again"));
@@ -118,8 +118,8 @@ fn an_approval_is_for_what_the_owner_saw() {
 #[test]
 fn an_approval_to_erase_is_for_the_data_there_was() {
     let home = Home::new();
-    home.agent_does(apply(NOTES));
-    let removed = home.agent_does(Action::Remove { app: app() });
+    home.reviewed(apply(NOTES));
+    let removed = home.reviewed(Action::Remove { app: app() });
     let erase = home.agent_does(Action::Erase {
         app: app(),
         backup: false,
@@ -130,7 +130,7 @@ fn an_approval_to_erase_is_for_the_data_there_was() {
     assert_eq!(code, Code::Invalid);
     assert!(message.contains("Remove `notes` first"), "{message}");
     home.visit("notes");
-    home.agent_does(Action::Remove { app: app() });
+    home.reviewed(Action::Remove { app: app() });
     assert_eq!(
         change(home.owner(approve(erase.id, &[]))).state,
         State::Waiting
@@ -182,9 +182,9 @@ fn the_owner_types_secrets_for_their_own_changes_too() {
 #[test]
 fn the_seventh_change_in_an_hour_waits() {
     let home = Home::new();
-    home.agent_does(apply(NOTES));
+    home.reviewed(apply(NOTES));
     for _ in 0..5 {
-        let restart = home.agent_does(Action::Restart { app: app() });
+        let restart = home.reviewed(Action::Restart { app: app() });
         assert_eq!(restart.state, State::Done);
     }
     let restart = home.agent_does(Action::Restart { app: app() });
@@ -196,7 +196,7 @@ fn secret_values_stay_inside() {
     let home = Home::new();
     let id = home.agent_does(apply(MAIL)).id;
     home.approve(id, &[("password", "correct horse")]);
-    home.agent_does(apply(NOTES));
+    home.reviewed(apply(NOTES));
     let generated = home.engine.store.app("notes").unwrap().unwrap();
     let generated = generated.secrets["session"].value.clone();
     assert_eq!(generated.len(), 32);
@@ -247,12 +247,12 @@ fn secret_values_stay_inside() {
 #[test]
 fn a_generated_secret_is_kept_across_updates() {
     let home = Home::new();
-    home.agent_does(apply(NOTES));
+    home.reviewed(apply(NOTES));
     let secret = || home.engine.store.app("notes").unwrap().unwrap().secrets;
     let first = secret();
-    home.agent_does(apply(&swap(NOTES, ":1.0", ":1.1")));
+    home.reviewed(apply(&swap(NOTES, ":1.0", ":1.1")));
     assert_eq!(secret(), first);
-    let new = home.agent_does(Action::SetSecret {
+    let new = home.reviewed(Action::SetSecret {
         app: app(),
         secret: "session".into(),
     });
@@ -293,8 +293,8 @@ fn only_the_copies_and_images_that_are_needed_stay() {
 #[test]
 fn only_the_newest_change_can_be_undone() {
     let home = Home::new();
-    let install = home.agent_does(apply(NOTES));
-    let stop = home.agent_does(Action::Stop { app: app() });
+    let install = home.reviewed(apply(NOTES));
+    let stop = home.reviewed(Action::Stop { app: app() });
     assert!(!home.change(install.id).can_undo);
     let (_, message) = error(home.agent(undo(install.id)));
     let newest = format!("which is change {}", stop.id);
@@ -305,14 +305,14 @@ fn only_the_newest_change_can_be_undone() {
 #[test]
 fn a_change_that_cant_be_undone_names_another_way_back() {
     let home = Home::new();
-    home.agent_does(apply(NOTES));
-    let update = home.agent_does(apply(&swap(NOTES, ":1.0", ":1.1"))).id;
+    home.reviewed(apply(NOTES));
+    let update = home.reviewed(apply(&swap(NOTES, ":1.0", ":1.1"))).id;
     let text = home
-        .agent_does(apply(&swap(NOTES, "Keeps notes.", "Keeps all.")))
+        .reviewed(apply(&swap(NOTES, "Keeps notes.", "Keeps all.")))
         .id;
     // The version changed too, so there is a copy for both. This one has none.
     let about = home
-        .agent_does(apply(&swap(NOTES, "Keeps notes.", "Keeps some.")))
+        .reviewed(apply(&swap(NOTES, "Keeps notes.", "Keeps some.")))
         .id;
     home.owner_does(Action::Stop { app: app() });
     for (id, way) in [
@@ -334,7 +334,7 @@ fn damaged_data_can_be_restored_after_the_memory_was_raised() {
     assert_eq!(more.state, State::Done, "{more:#?}");
     home.fault("notes", Fault::DamagedData);
     let copy = home.app("notes").copies[0].id.clone();
-    let restored = home.agent_does(Action::Restore { app: app(), copy });
+    let restored = home.reviewed(Action::Restore { app: app(), copy });
     assert_eq!(restored.state, State::Done, "{restored:#?}");
     let effects = restored.preview.effects.join(" ");
     assert!(effects.contains("keeps 512M of memory"), "{effects}");
@@ -346,7 +346,7 @@ fn damaged_data_can_be_restored_after_the_memory_was_raised() {
 #[test]
 fn an_undone_install_keeps_its_data() {
     let home = Home::new();
-    let install = home.agent_does(apply(NOTES));
+    let install = home.reviewed(apply(NOTES));
     home.visit("notes");
     let undone = home.agent_undoes(install.id);
     assert_eq!(home.app("notes").app.health, Health::Removed);
@@ -370,7 +370,7 @@ fn two_changes_to_one_app_dont_mix() {
 #[test]
 fn a_box_that_starts_again_starts_its_apps() {
     let mut home = Home::new();
-    home.agent_does(apply(NOTES));
+    home.reviewed(apply(NOTES));
     home.visit("notes");
     let host = Arc::new(Simulated::with_pace(&Paths::inside(&home.dir), 0.0));
     host.stop("notes").unwrap();
@@ -544,9 +544,9 @@ fn a_bug_in_the_middle_of_a_change_is_rolled_back() {
         vec![],
     );
     let home = Home::with(dir, Arc::new(host));
-    home.agent_does(apply(NOTES));
+    home.reviewed(apply(NOTES));
     home.visit("notes");
-    let update = home.agent_does(apply(&swap(NOTES, ":1.0", ":1.1")));
+    let update = home.reviewed(apply(&swap(NOTES, ":1.0", ":1.1")));
     assert_eq!(update.state, State::RolledBack, "{update:#?}");
     assert_eq!(home.visit("notes"), 2);
 }
@@ -556,12 +556,12 @@ fn an_agent_cant_push_out_the_copy_of_what_was_there_before_it() {
     let home = Home::new();
     home.owner_does(apply(NOTES));
     home.visit("notes");
-    let update = home.agent_does(apply(&swap(NOTES, ":1.0", ":1.1")));
+    let update = home.reviewed(apply(&swap(NOTES, ":1.0", ":1.1")));
     let before = format!("c{}", update.id);
     // As many more as an agent may make by itself.
     for memory in ["300M", "310M", "320M", "330M", "340M"] {
         let file = swap(&swap(NOTES, ":1.0", ":1.1"), "256M", memory);
-        assert_eq!(home.agent_does(apply(&file)).state, State::Done);
+        assert_eq!(home.reviewed(apply(&file)).state, State::Done);
     }
     let copies = home.app("notes").copies;
     assert!(copies.iter().any(|c| c.id == before), "{copies:#?}");
@@ -582,7 +582,7 @@ fn a_guest_is_not_taken_at_its_word() {
         vec![],
     );
     let home = Home::with(dir, Arc::new(host));
-    home.agent_does(apply(NOTES));
+    home.reviewed(apply(NOTES));
     home.wait_for("notes", Health::Healthy);
     let names: Vec<_> = home
         .app("notes")
@@ -592,7 +592,7 @@ fn a_guest_is_not_taken_at_its_word() {
         .collect();
     assert_eq!(names, ["app"]);
     // It can't be fuller than its disk, so there is room to copy it.
-    let update = home.agent_does(apply(&swap(NOTES, ":1.0", ":1.2")));
+    let update = home.reviewed(apply(&swap(NOTES, ":1.0", ":1.2")));
     assert_eq!(update.state, State::Done, "{update:#?}");
 }
 
@@ -611,7 +611,7 @@ fn a_new_app_doesnt_get_the_logs_of_one_that_had_its_name() {
         vec![old],
     );
     let home = Home::with(dir, Arc::new(host));
-    home.agent_does(apply(NOTES));
+    home.reviewed(apply(NOTES));
     let request = Request::Logs {
         app: app(),
         service: None,
@@ -630,7 +630,7 @@ fn a_new_app_doesnt_get_the_logs_of_one_that_had_its_name() {
 #[test]
 fn a_change_goes_on_until_its_app_is_free() {
     let home = Home::new();
-    let done = home.agent_does(apply(NOTES));
+    let done = home.reviewed(apply(NOTES));
     // As while it tidies up after itself.
     let held = home.engine.try_hold(&app(), Some(done.id)).unwrap();
     assert_eq!(home.change(done.id).state, State::Running);
@@ -640,7 +640,7 @@ fn a_change_goes_on_until_its_app_is_free() {
 #[test]
 fn news_comes_at_once_and_looking_is_no_news() {
     let home = Home::new();
-    home.agent_does(apply(NOTES));
+    home.reviewed(apply(NOTES));
     let since = |since| match home.owner(Request::News { since }) {
         Reply::News { since } => since,
         other => panic!("{other:?}"),

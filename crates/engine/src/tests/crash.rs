@@ -247,12 +247,12 @@ impl Home {
     }
 }
 fn installed(home: &Home) {
-    assert_eq!(home.agent_does(apply(NOTES)).state, State::Done);
+    assert_eq!(home.reviewed(apply(NOTES)).state, State::Done);
     home.visit("notes");
 }
 fn updated(home: &Home) {
     installed(home);
-    home.agent_does(apply(&swap(NOTES, ":1.0", ":1.1")));
+    home.reviewed(apply(&swap(NOTES, ":1.0", ":1.1")));
     home.visit("notes");
 }
 fn app() -> String {
@@ -303,7 +303,7 @@ fn during_a_removal_and_its_undo() {
     hit_at_every_step(
         |home| {
             installed(home);
-            home.agent_does(Action::Remove { app: app() });
+            home.reviewed(Action::Remove { app: app() });
         },
         |home| undo(home.newest()),
     );
@@ -313,7 +313,7 @@ fn during_an_erasure() {
     hit_at_every_step(
         |home| {
             updated(home);
-            home.agent_does(Action::Remove { app: app() });
+            home.reviewed(Action::Remove { app: app() });
         },
         |_| {
             propose(Action::Erase {
@@ -329,7 +329,7 @@ fn during_a_stop_a_start_and_a_restart() {
     hit_at_every_step(
         |home| {
             installed(home);
-            home.agent_does(Action::Stop { app: app() });
+            home.reviewed(Action::Stop { app: app() });
         },
         |_| propose(Action::Start { app: app() }),
     );

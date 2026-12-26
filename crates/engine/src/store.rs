@@ -897,7 +897,7 @@ impl Store {
         self.db()
             .query_row(
                 "select count(*) from change where agent is not null and created > ?1
-                 and json_extract(shown, '$.action.do') = 'backup'",
+                 and state not in ('waiting', 'rejected') and json_extract(shown, '$.action.do') = 'backup'",
                 [since],
                 |r| r.get(0),
             )

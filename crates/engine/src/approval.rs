@@ -286,6 +286,9 @@ impl Engine {
         {
             delegated = Some(format!("{mode} grant for {name} until {until}"));
         }
+        if tier == T3 && matches!(plan.action, Action::Apply { .. }) && let Target::App(app) = &mut plan.target {
+            app.unseen = false;
+        }
         let private = tier == T3 || self.config.approve == Approve::Dashboard;
         if agent && tier != T0 && delegated.is_none() && plan.preview.needs_approval.is_empty() {
             plan.preview.needs_approval.extend(reasons.clone());

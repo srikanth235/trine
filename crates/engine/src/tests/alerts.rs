@@ -19,7 +19,7 @@ fn ask(mode: &str, incident: Option<u64>) -> Action {
 fn approve_alert(home: &Home, mode: &str, incident: Option<u64>) {
     let pending = home.agent_does(ask(mode, incident));
     assert_eq!(pending.state, State::Waiting);
-    assert!(pending.allows.is_none());
+    assert_eq!(pending.allows.is_some(), mode == "test");
     assert!(
         !serde_json::to_string(&pending)
             .unwrap()

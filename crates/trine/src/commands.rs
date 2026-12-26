@@ -173,20 +173,36 @@ pub fn next(client: &Client, change: &Change, way: Way) -> String {
         State::Done => done(client, change),
         State::Waiting => {
             let how = match &change.allows {
-                Some(allows) if way == Way::Tools { asks: true } && change.preview.review.as_ref().is_some_and(|r| r.confirm_text.is_some()) => format!(
-                    "Request an interactive typed review with `approve` with id {id}, the review digest, exact confirm_text and these words as allows. If the host cannot ask, use {link}. Never request a password or code.\n{}",
-                    show::clean(allows)
-                ),
+                Some(allows)
+                    if way == Way::Tools { asks: true }
+                        && change
+                            .preview
+                            .review
+                            .as_ref()
+                            .is_some_and(|r| r.confirm_text.is_some()) =>
+                {
+                    format!(
+                        "Request an interactive typed review with `approve` with id {id}, the review digest, exact confirm_text and these words as allows. If the host cannot ask, use {link}. Never request a password or code.\n{}",
+                        show::clean(allows)
+                    )
+                }
                 Some(allows) if way == Way::Tools { asks: true } => format!(
-                    "Say in a sentence what you want and why, and go on at once: call `approve` with id {id} and these words, exactly, as `allows`. It is this call that asks the owner, so don't wait for a yes before it:\n{}\nThey can also decide at {link}. If they say no, call `reject`.",
+                    "Say in a sentence what you want and why, and go on at once: call `approve` with id {id}, the review digest as `digest`, and these exact words as `allows`. It is this call that asks the owner, so don't wait for a yes before it:\n{}\nThey can also decide at {link}. If they say no, call `reject`.",
                     show::clean(allows)
                 ),
                 _ if !change.preview.asks.is_empty() => format!(
                     "The owner has to type a secret for this, and that never goes through the chat. Give them this link, where they type it and approve: {link}\nThen: {wait}."
                 ),
-                _ if change.preview.review.as_ref().is_some_and(|r|r.requires_totp) => format!(
-                    "The owner confirms privately at {link}. Never ask for a code in chat. Then {wait}."
-                ),
+                _ if change
+                    .preview
+                    .review
+                    .as_ref()
+                    .is_some_and(|r| r.requires_totp) =>
+                {
+                    format!(
+                        "The owner confirms privately at {link}. Never ask for a code in chat. Then {wait}."
+                    )
+                }
                 _ => format!(
                     "Tell the owner what you want and why, and to decide at {link}. Don't look for a way around it. Then: {wait}."
                 ),
