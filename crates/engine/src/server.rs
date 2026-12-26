@@ -12,7 +12,7 @@ use std::{
         },
     },
     panic::{AssertUnwindSafe, catch_unwind},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, Weak, mpsc},
     time::{Duration, Instant},
 };
 use trine_core::{
@@ -45,6 +45,7 @@ pub fn listen(paths: &Paths) -> Result<UnixListener, String> {
 
 pub fn serve(engine: &Arc<Engine>, listener: &UnixListener) {
     let open: Arc<Mutex<HashMap<u32, usize>>> = Arc::default();
+    let idle = Arc::new(Idle::default());
     for stream in listener.incoming() {
         let Ok(mut stream) = stream else {
             // Out of file descriptors, most likely. Others will finish.
@@ -67,15 +68,58 @@ pub fn serve(engine: &Arc<Engine>, listener: &UnixListener) {
             let _ = send(&mut stream, &busy);
             continue;
         }
-        let engine = engine.clone();
         let place = Place {
             open: open.clone(),
             user,
         };
-        // Without a thread the connection just closes.
-        let _ = std::thread::Builder::new().spawn(move || talk(&engine, &mut stream, &place));
+        let mut connection = (stream, place);
+        let worker = lock(&idle).pop();
+        if let Some(worker) = worker {
+            match worker.send(connection) {
+                Ok(()) => continue,
+                Err(closed) => connection = closed.0,
+            }
+        }
+        // A slow or long-lived connection must never queue new clients behind it.
+        let engine = engine.clone();
+        let idle = Arc::downgrade(&idle);
+        let _ = std::thread::Builder::new().spawn(move || {
+            loop {
+                {
+                    let (mut stream, place) = connection;
+                    let _ = talk(&engine, &mut stream, &place);
+                }
+                let Some(next) = next_connection(&idle) else {
+                    break;
+                };
+                connection = next;
+            }
+        });
     }
 }
+
+type Connection = (UnixStream, Place);
+type Idle = Mutex<Vec<mpsc::Sender<Connection>>>;
+const MAX_IDLE: usize = 8;
+
+/// Local MCP and the door open short connections. Keep a few threads warm,
+/// after dropping the socket, peer, partial input and connection allowance.
+/// Each sender is handed out once. Only the listener owns the idle list, so
+/// dropping it wakes every waiting thread without retaining the engine.
+fn next_connection(idle: &Weak<Idle>) -> Option<Connection> {
+    let receiver = {
+        let idle = idle.upgrade()?;
+        let mut available = lock(&idle);
+        if available.len() >= MAX_IDLE {
+            return None;
+        }
+        let (sender, receiver) = mpsc::channel();
+        available.push(sender);
+        receiver
+    };
+    receiver.recv().ok()
+}
+
 /// A connection's place in the count.
 struct Place {
     open: Arc<Mutex<HashMap<u32, usize>>>,
@@ -179,5 +223,32 @@ fn next_line(stream: &mut UnixStream, rest: &mut Vec<u8>) -> io::Result<Option<V
             0 => return Ok(None),
             n => rest.extend_from_slice(&buffer[..n]),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn idle_workers_are_bounded_and_leave_when_the_listener_drops() {
+        let idle = Arc::new(Idle::default());
+        let weak = Arc::downgrade(&idle);
+        let (done, finished) = mpsc::channel();
+        std::thread::spawn(move || {
+            assert!(next_connection(&weak).is_none());
+            done.send(()).unwrap();
+        });
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while lock(&idle).is_empty() {
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        for _ in 1..MAX_IDLE {
+            lock(&idle).push(mpsc::channel().0);
+        }
+        assert!(next_connection(&Arc::downgrade(&idle)).is_none());
+        drop(idle);
+        finished.recv_timeout(Duration::from_secs(5)).unwrap();
     }
 }

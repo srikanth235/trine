@@ -444,6 +444,9 @@ fn a_day_with_an_agent_through_the_socket() {
     };
     assert_eq!(changes, [installed]);
 
+    // Leave the original connection open while short calls reuse other workers.
+    check_fresh_connections(&paths, &owner, agent);
+
     // Nonsense gets an answer, and the connection goes on.
     let mut other = UnixStream::connect(paths.engine()).unwrap();
     other.write_all(b"nonsense\n").unwrap();
@@ -453,6 +456,32 @@ fn a_day_with_an_agent_through_the_socket() {
     assert_eq!(ask(&owner, Request::SignOut), Reply::Done);
     assert_eq!(error(ask(&owner, Request::Status)).0, Code::SignIn);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn check_fresh_connections(paths: &Paths, owner: &str, agent: &str) {
+    use trine_core::api::Actor;
+
+    let status = |token: &str| {
+        let request = serde_json::json!({"token":token,"request":{"op":"status"}});
+        format!("{request}\n")
+    };
+    let fresh = |input: &str| -> Reply {
+        let mut stream = UnixStream::connect(paths.engine()).unwrap();
+        let limit = Some(Duration::from_secs(3));
+        stream.set_read_timeout(limit).unwrap();
+        stream.set_write_timeout(limit).unwrap();
+        stream.write_all(input.as_bytes()).unwrap();
+        stream.shutdown(std::net::Shutdown::Write).unwrap();
+        let mut answer = String::new();
+        stream.read_to_string(&mut answer).unwrap();
+        serde_json::from_str(&answer).unwrap()
+    };
+    assert!(matches!(fresh(&status(owner)), Reply::Status(s) if s.you == Actor::Owner));
+    assert_eq!(error(fresh("bad request\n{\"token\":")).0, Code::Invalid);
+    assert_eq!(error(fresh(&status("wrong"))).0, Code::SignIn);
+    assert!(
+        matches!(fresh(&status(agent)), Reply::Status(s) if matches!(s.you, Actor::Agent { .. }))
+    );
 }
 
 #[test]
