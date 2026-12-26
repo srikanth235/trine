@@ -100,10 +100,7 @@ fn replacing_a_section_preserves_the_others_and_stale_approvals_are_refused() {
         json!({"users":["pat"],"session_minutes":5}),
     ));
     assert_eq!(update.state, State::Done);
-    assert_eq!(
-        error(home.owner(approve(&pending, &[]))).0,
-        Code::Conflict
-    );
+    assert_eq!(error(home.owner(approve(&pending, &[]))).0, Code::Conflict);
     let data = report(&home);
     let notes = &data["apps"]["notes"];
     assert_eq!(notes["versions"]["identity"], update.id);

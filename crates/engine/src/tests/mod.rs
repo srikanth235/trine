@@ -558,7 +558,10 @@ fn the_owner_approves_reach_and_types_secrets() {
     let id = waiting.id;
     assert_eq!(error(home.agent(approve(&waiting, &[]))).0, Code::OwnerOnly);
     let typed = &[("password", "known to the agent")];
-    assert_eq!(error(home.agent(approve(&waiting, typed))).0, Code::OwnerOnly);
+    assert_eq!(
+        error(home.agent(approve(&waiting, typed))).0,
+        Code::OwnerOnly
+    );
     let (code, message) = error(home.owner(approve(&waiting, &[])));
     assert_eq!(code, Code::Invalid);
     assert!(message.contains("`password`"), "{message}");

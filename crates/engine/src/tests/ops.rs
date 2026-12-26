@@ -74,10 +74,7 @@ fn a_guarded_approval_cannot_overwrite_the_new_revision() {
     let newer = home.owner_does(Action::Stop {
         app: "notes".into(),
     });
-    assert_eq!(
-        error(home.owner(approve(&waiting, &[]))).0,
-        Code::Conflict
-    );
+    assert_eq!(error(home.owner(approve(&waiting, &[]))).0, Code::Conflict);
     assert_eq!(change(home.agent(request)).id, waiting.id);
     assert_eq!(home.app("notes").app.revision, newer.id);
 }
@@ -260,10 +257,7 @@ fn review_freeze_and_revoke_apply_across_sessions() {
     let blocked = home.agent_does(restart());
     assert_eq!(blocked.state, State::Waiting);
     assert!(blocked.allows.is_none());
-    assert_eq!(
-        error(home.agent(approve(&blocked, &[]))).0,
-        Code::OwnerOnly
-    );
+    assert_eq!(error(home.agent(approve(&blocked, &[]))).0, Code::OwnerOnly);
     home.owner_does(guard("frozen"));
     assert_eq!(error(home.agent(propose(restart()))).0, Code::OwnerOnly);
     assert!(matches!(home.agent(Request::Status), Reply::Status(_)));

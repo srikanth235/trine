@@ -76,10 +76,7 @@ fn only_private_approval_receives_the_key_and_rotation_survives_restart() {
     let change = home.agent_does(emergency("prepare", None));
     assert_eq!(change.state, State::Waiting);
     assert!(change.allows.is_none() && change.told.is_none());
-    assert_eq!(
-        error(home.agent(approve(&change, &[]))).0,
-        Code::OwnerOnly
-    );
+    assert_eq!(error(home.agent(approve(&change, &[]))).0, Code::OwnerOnly);
     assert_eq!(status(&home)["key_ready"], false);
     let approved = home.approve(change.id, &[]);
     assert_eq!(approved.state, State::Done);
