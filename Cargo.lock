@@ -4366,7 +4366,7 @@ dependencies = [
 
 [[package]]
 name = "trine"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "getrandom 0.4.4",
  "iroh-relay",
@@ -4388,7 +4388,7 @@ dependencies = [
 
 [[package]]
 name = "trine-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "schemars",
  "serde",
@@ -4398,7 +4398,7 @@ dependencies = [
 
 [[package]]
 name = "trine-door"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "getrandom 0.4.4",
  "iroh",
@@ -4415,7 +4415,7 @@ dependencies = [
 
 [[package]]
 name = "trine-engine"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "argon2",
  "data-encoding",
@@ -4434,7 +4434,7 @@ dependencies = [
 
 [[package]]
 name = "trine-guest"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "libc",
  "serde",
@@ -4444,7 +4444,7 @@ dependencies = [
 
 [[package]]
 name = "trine-host"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "data-encoding",
  "ext4-view",
@@ -4462,7 +4462,7 @@ dependencies = [
 
 [[package]]
 name = "trine-runner"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "env_logger",
  "libkrun",
@@ -4472,7 +4472,7 @@ dependencies = [
 
 [[package]]
 name = "trine-web"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "argon2",
  "data-encoding",
