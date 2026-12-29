@@ -7,10 +7,7 @@ use crate::{
 };
 use serde_json::{Value, json};
 use std::time::Duration;
-use ureq::{
-    Agent,
-    tls::{RootCerts, TlsConfig},
-};
+use ureq::Agent;
 
 const JSON: &str = "application/vnd.github+json";
 const TEXT: &str = "application/vnd.github.raw+json";
@@ -57,11 +54,7 @@ pub fn inspect(url: &str, revision: Option<&str>, path: Option<&str>) -> Result<
         .max_redirects(0)
         .http_status_as_error(false)
         .user_agent("trine")
-        .tls_config(
-            TlsConfig::builder()
-                .root_certs(RootCerts::PlatformVerifier)
-                .build(),
-        )
+        .tls_config(trine_host::tls())
         .timeout_global(Some(Duration::from_secs(10)))
         .build()
         .into();

@@ -36,6 +36,7 @@ mod system;
 #[cfg(target_os = "macos")]
 #[path = "mac.rs"]
 mod system;
+mod trust;
 #[cfg(target_os = "macos")]
 #[path = "launchd.rs"]
 mod unit;
@@ -80,6 +81,7 @@ pub use isolation::{
 pub use keep_linux::keep;
 pub use outbound::{network_activity, proxy, proxy_with, public};
 pub use registry::{check_image, inspect_image};
+pub use trust::tls;
 #[cfg(target_os = "macos")]
 pub use unit::keep;
 

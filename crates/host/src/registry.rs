@@ -1,6 +1,6 @@
 //! Downloads from container registries, without an account. Everything is checked against the digest
 //! that named it.
-use crate::outbound::public;
+use crate::{outbound::public, trust::tls};
 use serde::Deserialize;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -15,7 +15,6 @@ use ureq::{
     Agent, Body,
     config::Config,
     http::{Response, StatusCode, Uri, header},
-    tls::{RootCerts, TlsConfig},
     unversioned::{
         resolver::{DefaultResolver, ResolvedSocketAddrs, Resolver},
         transport::{DefaultConnector, NextTimeout},
@@ -85,10 +84,9 @@ impl Resolver for PublicOnly {
     }
 }
 fn agent() -> Agent {
-    let tls = TlsConfig::builder().root_certs(RootCerts::PlatformVerifier);
     // The proxy settings in the environment apply by themselves.
     let config = Agent::config_builder()
-        .tls_config(tls.build())
+        .tls_config(tls())
         .https_only(true)
         .http_status_as_error(false)
         .user_agent("trine")

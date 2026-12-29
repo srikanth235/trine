@@ -97,8 +97,9 @@ the installed file before using the advice.
 **Projects outside the catalog.** The [projects guide](../skill/trine/references/projects.md)
 works without an app-specific guide. `github_project` makes unauthenticated reads from
 `api.github.com` on the MCP client. `check_image` asks the server for its architecture, then
-reads public registry metadata on the client. Both need outbound access there. Keep
-credentials and server data out of these queries. Neither tool installs or runs repository
+reads public registry metadata on the client. Both need outbound access there, and trust that
+computer's certificates. A bundle named by `SSL_CERT_FILE`, as behind a company proxy, counts too.
+Keep credentials and server data out of these queries. Neither tool installs or runs repository
 code. A custom file goes through the same preview, approval, verification and rollback as
 a catalog install. Use the installed file for subsequent repairs.
 
