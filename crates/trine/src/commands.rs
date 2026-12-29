@@ -276,6 +276,9 @@ fn done(client: &Client, change: &Change) -> String {
             out.push_str(&format!(" at {url}"));
         }
         out.push('.');
+        if let Some(problem) = &a.page_problem {
+            out.push_str(&format!(" {}", show::clean(problem)));
+        }
         let installed = matches!(change.action, Action::Apply { .. }) && change.before.is_none();
         let generated = detail
             .manifest

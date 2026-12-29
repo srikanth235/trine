@@ -16,6 +16,7 @@ disk = "2G"                       # can grow later, so start small
 [web]                             # leave out if it has no web page
 port = 8080                       # the port inside the container
 health = "/healthcheck"           # answers below 400 without signing in; "/" if not given
+# needs_https = "always"          # only when its page doesn't work at an http:// address, see below
 
 [network]                         # leave out if it needs nothing outside
 outbound = ["https"]              # any public site on port 443, or "smtp.example.com:587" for one place
@@ -69,6 +70,13 @@ Unknown fields are errors. `trine check FILE` finds mistakes without asking the 
 - Only folders in `data` are kept. Look through the image's docs for every path it writes to that matters.
   Postgres: `/var/lib/postgresql/data` up to 17, `/var/lib/postgresql` from 18 on. Check where its image puts `PGDATA`.
 - `web.health` is asked with `Host: localhost` and without signing in. A protected API answers 401; pick another path.
+- `web.needs_https` is for a page that doesn't work at an `http://` address. Use `"always"` when the page itself
+  refuses `http://`, also at `http://NAME.localhost:7474`. Use `"except_localhost"` when it only needs what browsers
+  keep for secure pages, such as Web Crypto or SharedArrayBuffer: browsers count `*.localhost` as secure, but not
+  `http://NAME.home.lan`. Leave it out when only extras such as passkeys or copy buttons need https. It blocks
+  nothing. If the server's `url` doesn't suit the page, Trine says so in the preview, `catalog`, `status` and `app`.
+  Pass that on before installing. The way out is an `https://` `url`: see the `gateway` guide. A healthy app
+  doesn't prove that its page works in a browser.
 - Everything outside is blocked until `outbound` lists it. An app that works alone needs no network.
   List single places when they are known, `https` when the app fetches from anywhere.
 - To use another app's port: that app has `provides = { smtp = 587 }`, this one `uses = ["smtp"]` and connects to

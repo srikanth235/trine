@@ -1,5 +1,8 @@
 //! `/etc/trine/config.toml`: the few settings the box's owner makes. All are optional.
-use crate::wake::Tool;
+use crate::{
+    manifest::{Manifest, NeedsHttps},
+    wake::Tool,
+};
 use serde::Deserialize;
 use std::{
     net::SocketAddr,
@@ -117,6 +120,20 @@ impl Config {
         let (scheme, host) = self.split().unwrap_or(("http", "localhost:7474"));
         format!("{scheme}://{app}.{host}")
     }
+    /// Why people can't use the app's page at its address here, and the way out. `None` when they
+    /// can, or when its file doesn't say.
+    pub fn page_problem(&self, app: &Manifest) -> Option<String> {
+        let needs = app.web.as_ref()?.needs_https?;
+        let (host, _) = self.app_host_port(&app.name);
+        let works = self.url.starts_with("https://")
+            || needs == NeedsHttps::ExceptLocalhost && host.ends_with(".localhost");
+        (!works).then(|| {
+            format!(
+                "Its web page won't work at {}, because it needs an https:// address. To use it, set up Trine's built-in HTTPS (docs/https.md) or your own reverse proxy (docs/access.md).",
+                self.app_url(&app.name)
+            )
+        })
+    }
     /// Host and TCP port of [`Self::app_url`].
     pub fn app_host_port(&self, app: &str) -> (String, u16) {
         let (scheme, host) = self.split().unwrap_or(("http", "localhost:7474"));
@@ -154,6 +171,36 @@ mod tests {
         assert!(check("[wake]\nuser = \"root\"\nrun = \"claude\"").is_err());
         assert!(check("[wake]\nuser = \"ana\"").is_err());
         assert!(check("[wake]\nuser = \"ana\"\nrun = \"pi\"\ncommand = [\"x\"]").is_err());
+    }
+    #[test]
+    fn a_page_that_needs_https_is_told_apart_from_one_that_needs_a_secure_browser_page() {
+        let app = |needs: &str| {
+            let text = format!(
+                "name = \"notes\"\ntitle = \"Notes\"\nabout = \"Notes.\"\nmemory = \"64M\"\ndisk = \"16M\"\n[web]\nport = 80\n{needs}\n[services.app]\nimage = \"docker.io/a/notes:1.0\""
+            );
+            Manifest::parse(&text).unwrap()
+        };
+        let silent = app("");
+        assert!(!silent.to_toml().contains("needs_https"));
+        let always = app("needs_https = \"always\"");
+        assert_eq!(Manifest::parse(&always.to_toml()).unwrap(), always);
+        let secure = app("needs_https = \"except_localhost\"");
+        for (url, refuses, insecure) in [
+            ("http://localhost:7474", true, false),
+            ("http://home.lan:7474", true, true),
+            ("http://localhost.example.org", true, true),
+            ("https://home.example.org", false, false),
+        ] {
+            let config = Config {
+                url: url.into(),
+                ..Config::default()
+            };
+            assert_eq!(config.page_problem(&silent), None, "{url}");
+            assert_eq!(config.page_problem(&always).is_some(), refuses, "{url}");
+            assert_eq!(config.page_problem(&secure).is_some(), insecure, "{url}");
+        }
+        let said = Config::default().page_problem(&always).unwrap();
+        assert!(said.contains("http://notes.localhost:7474"), "{said}");
     }
     #[test]
     fn apps_get_a_name_below_the_box() {

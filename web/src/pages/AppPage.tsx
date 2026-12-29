@@ -4,7 +4,7 @@ import { glyphs } from "../art";
 import { link, useRoute } from "../route";
 import { Secret } from "../secret";
 import { useAsk, useTrine } from "../state";
-import { AppIcon, Back, Button, Facts, Field, FileText, Glyph, HealthWord, Input, Meter, OpenApp, Question, Quote, Tell, Website, appLink, Says } from "../ui";
+import { AppIcon, Back, Button, Facts, Field, FileText, Glyph, HealthWord, Input, Meter, OpenApp, PageProblem, Question, Quote, Tell, Website, appLink, Says } from "../ui";
 import { capital, list, plainly, when, written } from "../words";
 import { ChangeList } from "./Activity";
 import { Steps, Undo } from "./ChangePage";
@@ -157,6 +157,7 @@ function Overview({ detail, app }: { detail: AppDetail; app: App }) {
           <Tell>{"The app " + app.name + " on my Trine server has a problem. Find out why and fix it."}</Tell>
         </section>
       )}
+      <PageProblem name={app.name}>{app.page_problem}</PageProblem>
       {m.first_use && (
         <section>
           <h2>The first time</h2>

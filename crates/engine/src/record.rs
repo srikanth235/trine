@@ -79,6 +79,7 @@ impl App {
         manifest.first_use = None;
         if let Some(web) = &mut manifest.web {
             web.health.clear();
+            web.needs_https = None;
         }
         manifest.secrets.clear();
         (manifest, &self.secrets, &self.links)

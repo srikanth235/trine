@@ -39,6 +39,7 @@ impl Engine {
                 | Action::Stop { .. }
                 | Action::Remove { .. } => {
                     let world = World {
+                        config: &self.config,
                         apps: &inventory,
                         coming: &coming(busy),
                         copy: None,

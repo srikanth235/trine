@@ -12,6 +12,8 @@ The app has no outbound network access.
 
 ## First use
 
+The page works at `*.localhost` and at `https://` addresses. At another `http://` name it stops with a SharedArrayBuffer error. `page_problem` in `catalog` and `app` says when that applies here.
+
 The owner enters the server password from Secrets and creates a disposable budget. Keep financial data and any encryption passphrase private.
 
 ## Prove the workflow

@@ -243,6 +243,36 @@ fn the_owner_does_everything_from_a_terminal_too() {
     assert!(screen.contains("typed by the owner"), "{screen}");
 }
 #[test]
+fn an_owner_and_an_agent_hear_that_a_page_needs_https_before_and_after_installing() {
+    let a = Server::start();
+    let file = NOTES.replace("[web]", "[web]\nneeds_https = \"always\"");
+    let path = a.folder.write("apps/notes.toml", &file);
+    let refused = "won't work at http://notes.localhost:7474, because it needs an https:// address";
+    assert!(a.wants(0, &["catalog"]).contains(refused));
+    assert_eq!(a.wants(0, &["catalog", "notes"]), file);
+    assert!(a.wants(0, &["apply", &path, "--preview"]).contains(refused));
+    let mut mcp = Mcp::start(trine(&a.paths.engine(), &a.access.agent_token), &[]);
+    let (_, text, list) = mcp.call("catalog", json!({}));
+    let (_, _, entry) = mcp.call("catalog", json!({"name": "notes"}));
+    for said in [&list["apps"][0]["page_problem"], &entry["page_problem"]] {
+        assert!(said.as_str().unwrap().contains(refused), "{said}");
+    }
+    assert!(text.contains(refused), "{text}");
+    let (_, text, _) = mcp.call("preview", json!({"file": file}));
+    assert!(text.contains(refused), "{text}");
+
+    mcp.call("apply", json!({"file": file, "why": "Wanted"}));
+    a.approve("1");
+    let (_, text, data) = mcp.call("wait", json!({"id": 1}));
+    assert_eq!(data["state"], "done");
+    assert!(text.contains("healthy") && text.contains(refused), "{text}");
+    for (tool, with) in [("status", json!({})), ("app", json!({"app": "notes"}))] {
+        let (_, text, _) = mcp.call(tool, with);
+        assert!(text.contains(refused), "{tool}: {text}");
+    }
+    mcp.end();
+}
+#[test]
 fn the_same_over_mcp() {
     let a = Server::start();
     let mut mcp = Mcp::start(trine(&a.paths.engine(), &a.access.agent_token), &[]);

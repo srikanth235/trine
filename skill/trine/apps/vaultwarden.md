@@ -12,6 +12,8 @@ The app has no outbound network access.
 
 ## First use
 
+Its web vault refuses every `http://` address, also `http://vaultwarden.localhost:7474`, with “All URLs must use HTTPS”. Read `page_problem` in `catalog` or `app`. If it is there, tell the owner before installing and set up HTTPS first with the `gateway` guide.
+
 The owner opens `/admin` privately with the token from Secrets and invites their own address, then chooses Create account. Keep registration closed. Verify a secure browser context before entrusting real credentials.
 
 ## Prove the workflow

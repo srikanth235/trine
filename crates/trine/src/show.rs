@@ -237,6 +237,8 @@ pub fn status(s: &Status) -> String {
             i.checked_sub(1)
                 .map_or("", |i| health_colour(s.apps[i].health))
         }));
+        let pages = s.apps.iter().map(|a| (&a.name, &a.page_problem));
+        page_problems(&mut out, pages);
     }
     if s.problems.is_empty() {
         // Said, so that nobody has to go through every app's logs to be sure.
@@ -273,6 +275,16 @@ pub fn status(s: &Status) -> String {
         out.push_str(&changes(&s.waiting));
     }
     out
+}
+fn page_problems<'a>(
+    out: &mut String,
+    apps: impl Iterator<Item = (&'a String, &'a Option<String>)>,
+) {
+    for (name, problem) in apps {
+        if let Some(problem) = problem {
+            let _ = writeln!(out, "\n{name}: {}", clean(problem));
+        }
+    }
 }
 fn backup(out: &mut String, state: Option<&BackupState>) {
     let Some(b) = state else {
@@ -316,6 +328,9 @@ pub fn app(d: &AppDetail) -> String {
         usage(&a.memory),
         usage(&a.disk),
     );
+    if let Some(problem) = &a.page_problem {
+        let _ = writeln!(out, "{}", clean(problem));
+    }
     if let Some(id) = a.change {
         let _ = writeln!(out, "Change {id} is being made to it now.");
     }
@@ -436,7 +451,10 @@ pub fn catalog(apps: &[CatalogEntry]) -> String {
     if rows.is_empty() {
         return "The catalog is empty.\n".into();
     }
-    table(&rows, "", |_| "32")
+    let mut out = table(&rows, "", |_| "32");
+    let pages = apps.iter().map(|a| (&a.manifest.name, &a.page_problem));
+    page_problems(&mut out, pages);
+    out
 }
 pub fn changes(changes: &[Change]) -> String {
     if changes.is_empty() {

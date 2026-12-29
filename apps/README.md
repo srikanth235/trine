@@ -16,6 +16,9 @@ examples, in `skill/trine/references/app-files.md`.
   has a line that starts `# No network.`
 - `health` is a path that answers below 400 without signing in.
 - `first_use` is what the owner does first, and it is true.
+- `needs_https` is what a browser showed. Open the page and sign in at `http://NAME.localhost` and at
+  another `http://` name. `always` is for a page that fails at both, `except_localhost` for one that
+  fails only at the other name. `check.sh` has no browser, so it can't find this out.
 
 `cargo test` checks what it can of this.
 

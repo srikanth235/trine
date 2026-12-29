@@ -2,13 +2,15 @@ name = "vaultwarden"
 title = "Vaultwarden"
 about = "A password manager that works with the Bitwarden apps and browser add-ons."
 website = "https://github.com/dani-garcia/vaultwarden"
-first_use = "Nobody can sign up until you invite them. Open /admin at this address, sign in with the admin token under Secrets, and invite your email address. Then choose Create account."
+first_use = "It only works at an https:// address, so set that up first. Nobody can sign up until you invite them. Open /admin at this address, sign in with the admin token under Secrets, and invite your email address. Then choose Create account."
 memory = "256M"
 disk = "2G"
 
 [web]
 port = 80
 health = "/alive"
+# The web vault refuses http:// itself: "All URLs must use HTTPS."
+needs_https = "always"
 
 # No network. Website icons aren't downloaded, and no mail or push messages are sent.
 

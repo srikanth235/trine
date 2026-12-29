@@ -37,6 +37,17 @@ pub struct Web {
     /// Answers below 400 when the app is healthy.
     #[serde(default = "root", skip_serializing_if = "is_root")]
     pub health: String,
+    /// When its page doesn't work at an `http://` address. It informs, and blocks nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub needs_https: Option<NeedsHttps>,
+}
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum NeedsHttps {
+    /// The page itself refuses `http://`, wherever it is opened.
+    Always,
+    /// The page uses what browsers keep for secure pages. They count `*.localhost` as secure.
+    ExceptLocalhost,
 }
 #[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq, Default)]
 #[serde(deny_unknown_fields)]

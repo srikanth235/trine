@@ -11,6 +11,7 @@ use crate::{
 use std::collections::{BTreeMap, BTreeSet};
 use trine_core::{
     api::{Action, Actor, Code, Failure, Preview},
+    config::Config,
     host::{Fetched, Repository},
     manifest::{Image, Manifest, Service},
     vm::Reach,
@@ -23,6 +24,7 @@ const UNSEEN: &str = "An agent chose what the app runs, and you haven't approved
 
 /// What the box looks like now.
 pub struct World<'a> {
+    pub config: &'a Config,
     pub apps: &'a BTreeMap<String, App>,
     /// Names that changes in progress will provide, and by which app.
     pub coming: &'a BTreeMap<String, String>,
@@ -815,7 +817,10 @@ fn effects(world: &World, action: &Action, current: Option<&App>, target: &App) 
             return out;
         }
         (true, true) => return vec!["It stays removed.".into()],
-        (true, false) => out.push(format!("Brings back `{name}` with the data it had.")),
+        (true, false) => {
+            out.push(format!("Brings back `{name}` with the data it had."));
+            out.extend(world.config.page_problem(&target.manifest));
+        }
         (false, false) => {}
     }
     let (old, new) = (&current.manifest, &target.manifest);
@@ -903,6 +908,13 @@ fn effects(world: &World, action: &Action, current: Option<&App>, target: &App) 
     if old.web.as_ref().map(|w| &w.health) != new.web.as_ref().map(|w| &w.health) {
         out.push("Changes how its health is checked.".into());
     }
+    let needs = |m: &Manifest| m.web.as_ref().and_then(|web| web.needs_https);
+    if needs(old) != needs(new) {
+        out.push("Changes what its file says about needing an https:// address.".into());
+        if !current.removed {
+            out.extend(world.config.page_problem(new));
+        }
+    }
 
     let refreshed = matches!(action, Action::Apply { .. }) && old == new && !current.removed;
     if refreshed && out.is_empty() {
@@ -934,13 +946,16 @@ fn installing(world: &World, target: &App) -> Vec<String> {
         .values()
         .map(|s| s.image.clone())
         .collect();
-    let mut out = vec![
-        format!("Installs `{}` from {}.", manifest.name, from.join(", ")),
-        format!(
-            "It gets up to {} of memory and {} of disk.",
-            manifest.memory, manifest.disk
-        ),
-    ];
+    let mut out = vec![format!(
+        "Installs `{}` from {}.",
+        manifest.name,
+        from.join(", ")
+    )];
+    out.extend(world.config.page_problem(manifest));
+    out.push(format!(
+        "It gets up to {} of memory and {} of disk.",
+        manifest.memory, manifest.disk
+    ));
     let reach = reach_changes(world, None, target);
     if manifest.network.outbound.is_empty() && target.links.is_empty() {
         out.push("It can't reach the internet or other apps.".into());

@@ -3,7 +3,7 @@ import type { CatalogEntry } from "../api";
 import { lookOf } from "../art";
 import { link } from "../route";
 import { useAsk, useTrine } from "../state";
-import { AppIcon, Back, Button, Facts, FileText, Problem, Shapes, Tell, Website, appLink, Says } from "../ui";
+import { AppIcon, Back, Button, Facts, FileText, PageProblem, Problem, Shapes, Tell, Website, appLink, Says } from "../ui";
 import { list, written } from "../words";
 
 function Banner({ name }: { name: string }) {
@@ -141,6 +141,7 @@ export function CatalogApp({ name }: { name: string }) {
         )}
       </section>
       <Problem>{error}</Problem>
+      <PageProblem name={name}>{entry.page_problem}</PageProblem>
       <Banner name={name} />
       <div className="two">
         <section>

@@ -9,6 +9,8 @@ disk = "2G"
 [web]
 port = 5006
 health = "/health"
+# Its storage uses SharedArrayBuffer, which browsers keep for secure pages.
+needs_https = "except_localhost"
 
 # No network. Bank sync would need the bank service's host here.
 

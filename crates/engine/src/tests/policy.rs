@@ -4,9 +4,10 @@ use crate::{
     policy::{Past, Plan, Target, World, plan, plan_undo},
     record::{App, Held, Saved},
 };
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::LazyLock};
 use trine_core::{
     api::{Action, Actor, Code, Failure},
+    config::Config,
     host::Fetched,
 };
 
@@ -23,7 +24,9 @@ fn agent() -> Actor {
 impl Box {
     fn world(&self) -> World<'_> {
         static NONE: BTreeMap<String, String> = BTreeMap::new();
+        static CONFIG: LazyLock<Config> = LazyLock::new(Config::default);
         World {
+            config: &CONFIG,
             apps: &self.apps,
             coming: &NONE,
             copy: None,
@@ -412,6 +415,47 @@ fn a_change_in_progress_has_its_names_already() {
     };
     let error = plan(&world, &apply(MAIL), &Actor::Owner, &BTreeMap::new()).unwrap_err();
     assert!(error.message.contains("`other` already provides `smtp`"));
+}
+#[test]
+fn a_page_that_needs_https_is_told_before_installing_and_blocks_nothing() {
+    let refusing = swap(NOTES, "[web]", "[web]\nneeds_https = \"always\"");
+    let refused = "won't work at http://notes.localhost:7474";
+    let quiet = |plan: &Plan| {
+        let effects = &plan.preview.effects;
+        assert!(!effects.iter().any(|e| e.contains(refused)), "{effects:#?}");
+    };
+    let mut home = Box::default();
+    quiet(&home.agent(&apply(NOTES)));
+    let plan = home.agent(&apply(&refusing));
+    says(&plan, refused);
+    is_free(&plan);
+    let https = Config {
+        url: "https://home.example.org".into(),
+        ..Config::default()
+    };
+    let world = World {
+        config: &https,
+        ..home.world()
+    };
+    quiet(&crate::policy::plan(&world, &apply(&refusing), &agent(), &BTreeMap::new()).unwrap());
+    let secure = swap(NOTES, "[web]", "[web]\nneeds_https = \"except_localhost\"");
+    quiet(&home.agent(&apply(&secure)));
+
+    // An installed app hears it once, without a restart.
+    home.agent_does(&apply(NOTES));
+    let plan = home.agent(&apply(&refusing));
+    says(&plan, refused);
+    says(&plan, "It keeps running meanwhile.");
+    is_free(&plan);
+    home.agent_does(&apply(&refusing));
+    let more = home.agent(&apply(&swap(&refusing, "256M", "512M")));
+    says(&more, "Changes its memory");
+    quiet(&more);
+    home.agent_does(&remove("notes"));
+    says(
+        &home.plan(&apply(&refusing), &Actor::Owner).unwrap(),
+        refused,
+    );
 }
 #[test]
 fn data_that_is_left_behind_is_told() {

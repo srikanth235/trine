@@ -12,6 +12,8 @@ The app may reach `https`.
 
 ## First use
 
+The page works at `*.localhost` and at `https://` addresses. At another `http://` name it says “Can't reach OpenCode” instead of asking for the password. `page_problem` in `catalog` and `app` says when that applies here.
+
 Choose Use password with the value in Secrets. Keep access private. The owner connects a provider privately and sets spending limits. Never put model credentials into a chat or app file.
 
 ## Prove the workflow

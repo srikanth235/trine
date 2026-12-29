@@ -86,6 +86,16 @@ export const Problem = ({ children }: { children: string }) =>
       <Says>{children}</Says>
     </p>
   ) : null;
+/** The app can be healthy while its page can't be used at this server's address. */
+export const PageProblem = ({ name, children }: { name: string; children?: string | null }) =>
+  children ? (
+    <section className="needs-you">
+      <p>
+        <Says>{children}</Says>
+      </p>
+      <Tell>{"Help me set up HTTPS on my Trine server, so that I can use the app " + name + "."}</Tell>
+    </section>
+  ) : null;
 export const Back = ({ to, children }: { to: string; children: ReactNode }) => (
   <a className="back" href={to}>
     <Glyph d={glyphs.back} size={16} />

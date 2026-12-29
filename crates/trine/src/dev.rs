@@ -372,6 +372,7 @@ disk = "2G"
 [web]
 port = 80
 health = "/alive"
+needs_https = "always"
 
 [services.vaultwarden]
 image = "IMAGE"

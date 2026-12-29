@@ -30,6 +30,12 @@ Two things hold for every way:
 - Each app needs its own name below `url`. Use a DNS name for the box and point each app name
   you want to use at it. A wildcard DNS record can cover all the app names.
 
+**Some apps need an `https://` address.** Vaultwarden's page refuses every `http://` one, also
+`http://vaultwarden.localhost:7474`, so it needs [built-in HTTPS](https.md) or a
+[reverse proxy](#reverse-proxy-with-your-own-domain-and-https). The pages of Actual Budget and OpenCode work at
+`*.localhost`, but not at a plain `http://` name on a home network or VPN. Trine says so before it installs such
+an app, and beside its address afterwards. You can install it first and set up HTTPS later.
+
 Trine refuses what one app's page tries to write to another app. Over plain HTTP your browser says
 less, so a page can still make it open another app's pages, though not see them.
 
@@ -175,7 +181,8 @@ Tailscale's own names (`box.your-tailnet.ts.net`) have no names below them, so a
 Use `sslip.io` as above, or a domain of yours with a `*` record pointing at the VPN address.
 
 **Dangers.** Everyone and everything on your VPN can reach the sign-in page. The VPN encrypts the
-way; the browser still calls it "not secure", and some apps refuse features without HTTPS.
+way; the browser still calls it "not secure", and [some apps](#reaching-trine-from-other-devices) don't work
+without HTTPS.
 
 ## Built-in HTTPS
 

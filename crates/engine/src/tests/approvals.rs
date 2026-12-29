@@ -228,6 +228,40 @@ fn shipped_isolated_catalog_installs_are_routine() {
 }
 
 #[test]
+fn what_a_file_says_about_https_changes_neither_the_review_nor_the_running_app() {
+    let home = catalog_home(new_dir(), shipped_apps());
+    let file = shipped("vaultwarden");
+    let older = file.replace("needs_https = \"always\"\n", "");
+    assert_ne!(older, file);
+    home.owner_does(apply(&older));
+    let boots = || {
+        let logs = home.engine.host.logs("vaultwarden", 1000).unwrap();
+        logs.iter()
+            .filter(|l| l.text.starts_with("Booting"))
+            .count()
+    };
+    let before = boots();
+    assert!(before > 0);
+    assert_eq!(home.app("vaultwarden").app.page_problem, None);
+    assert_eq!(tier(&home, apply(&file)), RiskTier::T0);
+
+    let done = home.agent_does(apply(&file));
+    assert_eq!(done.state, State::Done, "{done:#?}");
+    assert_eq!(boots(), before);
+    let problem = home.app("vaultwarden").app.page_problem.unwrap();
+    assert!(problem.contains("needs an https:// address"), "{problem}");
+    let Reply::Catalog { apps } = home.agent(Request::Catalog { name: None }) else {
+        panic!("no catalog");
+    };
+    let said: Vec<_> = apps
+        .iter()
+        .filter(|entry| entry.page_problem.is_some())
+        .map(|entry| entry.manifest.name.as_str())
+        .collect();
+    assert_eq!(said, ["vaultwarden"]);
+}
+
+#[test]
 fn catalog_trust_keeps_untrusted_and_exposed_installs_private() {
     let home = catalog_home(new_dir(), shipped_apps());
     let vaultwarden = shipped("vaultwarden");

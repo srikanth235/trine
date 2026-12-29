@@ -563,6 +563,10 @@ impl Engine {
                 .as_ref()
                 .filter(|_| !app.removed)
                 .map(|_| self.config.app_url(&manifest.name)),
+            page_problem: match app.removed {
+                true => None,
+                false => self.config.page_problem(manifest),
+            },
             version: app.version(),
             memory: vitals.as_ref().map(|v| api::Usage {
                 total_mib: v.memory_total_kib / 1024,
@@ -659,6 +663,7 @@ impl Engine {
             .filter(|(manifest, _)| name.is_none_or(|name| manifest.name == name))
             .map(|(manifest, file)| CatalogEntry {
                 installed: installed.get(&manifest.name).is_some_and(|a| !a.removed),
+                page_problem: self.config.page_problem(&manifest),
                 manifest,
                 file,
             })
@@ -813,6 +818,7 @@ impl Engine {
             _ => None,
         };
         let world = World {
+            config: &self.config,
             apps: &apps,
             coming: &coming(busy),
             copy: copy.as_ref(),
@@ -956,6 +962,7 @@ impl Engine {
             at: change.created,
         };
         let world = World {
+            config: &self.config,
             apps: &apps,
             coming: &coming(busy),
             copy: None,

@@ -132,7 +132,9 @@ fn application(
     if m.disk != old.disk {
         return (T1, "Grow this app's data disk. Trine cannot shrink it.");
     }
-    if old.web != m.web || old.first_use != m.first_use || old.website != m.website {
+    // The port was compared above. `needs_https` only informs, in Trine's own words.
+    let health = |m: &Manifest| m.web.as_ref().map(|w| w.health.clone());
+    if health(old) != health(m) || old.first_use != m.first_use || old.website != m.website {
         return (T1, "Change the health probe or setup instructions.");
     }
     (T0, "Only the app's display text changes.")

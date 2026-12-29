@@ -9,6 +9,8 @@ disk = "10G"
 [web]
 port = 4096
 health = "/"
+# On an insecure page 2.6.7 says "Can't reach OpenCode" instead of asking for the password.
+needs_https = "except_localhost"
 
 # The models it uses are on the internet, and so is what it reads there.
 [network]

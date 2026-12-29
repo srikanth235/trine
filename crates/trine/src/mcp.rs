@@ -529,10 +529,12 @@ fn call(tool: &Tool, mut given: Map<String, Value>) -> Result<(Value, String)> {
     match (client.send(request)?, tool.destructive) {
         (Reply::Catalog { mut apps }, _) if named => {
             let app = apps.pop().ok_or_else(unexpected)?;
-            Ok((
-                json!({"file": app.file, "installed": app.installed}),
-                app.file,
-            ))
+            let mut data = json!({"file": app.file, "installed": app.installed});
+            // The text is the file alone, to be used as it is.
+            if let Some(problem) = app.page_problem {
+                data["page_problem"] = problem.into();
+            }
+            Ok((data, app.file))
         }
         (Reply::Change(change), Some(_)) => follow(&client, change),
         (Reply::Change(change), None) if change.state == State::Waiting => {
@@ -604,6 +606,9 @@ fn both(reply: Reply) -> Result<(Value, String)> {
                 row["name"] = a.manifest.name.into();
                 row["about"] = a.manifest.about.into();
                 row["installed"] = a.installed.into();
+                if let Some(problem) = a.page_problem {
+                    row["page_problem"] = problem.into();
+                }
                 row
             })
             .collect();

@@ -28,7 +28,7 @@ title = "Linkding"
 about = "Bookmarks that you can find again."
 memory = "256M"
 disk = "1G"
-web = { port = 9090 }
+web = { port = 9090, needs_https = "always" }
 
 [services.linkding]
 image = "docker.io/sissbruecker/linkding:1.44.1"
@@ -422,6 +422,17 @@ async function flows() {
     await button("Restart", dialog).click();
     await over("Restarted Vaultwarden.");
     await until("vaultwarden", well);
+  });
+  await step("a page that needs https says so before installing, and after", async () => {
+    const refused = (app) => page.getByText(`won't work at http://${app}.localhost:${PORT}, because it needs an https:// address`);
+    await open("/catalog/linkding");
+    await refused("linkding").waitFor();
+    assert(await button("Install").isEnabled());
+    await open("/catalog/listmonk");
+    await button("Install").waitFor();
+    assert.equal(await page.getByText("https:// address").count(), 0);
+    await open("/apps/vaultwarden");
+    await refused("vaultwarden").waitFor();
   });
   await step("installing from the catalog", async () => {
     await open("/catalog");

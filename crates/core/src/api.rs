@@ -880,6 +880,9 @@ pub struct App {
     pub health: Health,
     /// Where people open it.
     pub url: Option<String>,
+    /// Why its page can't be used at `url`, in a sentence. The app itself may be healthy.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page_problem: Option<String>,
     /// The main image's tag.
     pub version: String,
     pub memory: Option<Usage>,
@@ -945,6 +948,9 @@ pub struct CatalogEntry {
     pub manifest: Manifest,
     pub file: String,
     pub installed: bool,
+    /// Why its page couldn't be used at the address it has or would get here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page_problem: Option<String>,
 }
 /// From where agents are let in. What they do is on record as `claude@ana` or `claude@laptop`: the
 /// place is certain, and the name before it is what the program says.

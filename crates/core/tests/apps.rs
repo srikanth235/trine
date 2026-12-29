@@ -1,6 +1,6 @@
 //! The app files Trine ships keep to the rules in `apps/README.md`.
 use std::{fs, path::PathBuf};
-use trine_core::manifest::{Image, Manifest};
+use trine_core::manifest::{Image, Manifest, NeedsHttps};
 
 /// Each file with its name, without `.toml`.
 fn apps() -> Vec<(String, String)> {
@@ -61,6 +61,30 @@ fn every_web_page_names_its_health_path() {
             "{name} doesn't say its health path"
         );
     }
+}
+/// Seen in a browser, see `apps/README.md`. A page that needs https says it to the owner first.
+#[test]
+fn a_page_that_refuses_http_says_so_in_first_use() {
+    let mut needing = vec![];
+    for (name, _, app) in parsed() {
+        let Some(needs) = app.web.unwrap().needs_https else {
+            continue;
+        };
+        let first_use = app.first_use.unwrap();
+        assert!(
+            needs != NeedsHttps::Always || first_use.contains("https://"),
+            "{name}: {first_use}"
+        );
+        needing.push((name, needs));
+    }
+    assert_eq!(
+        needing,
+        [
+            ("actual".into(), NeedsHttps::ExceptLocalhost),
+            ("opencode".into(), NeedsHttps::ExceptLocalhost),
+            ("vaultwarden".into(), NeedsHttps::Always),
+        ]
+    );
 }
 #[test]
 fn every_file_says_why_it_reaches_what_it_does() {
