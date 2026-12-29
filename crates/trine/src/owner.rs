@@ -87,7 +87,10 @@ impl Owner {
         let review = change.preview.review.as_ref();
         let confirm_text = review
             .and_then(|r| r.confirm_text.as_ref())
-            .map(|phrase| self.terminal.ask(&format!("Type {phrase} to confirm: ")))
+            .map(|phrase| {
+                self.terminal
+                    .ask(&format!("Type \"{phrase}\" to confirm: "))
+            })
             .transpose()?;
         let owner_code = review
             .is_some_and(|r| r.requires_totp)

@@ -347,7 +347,7 @@ function Erase({ app, backedUp }: { app: App; backedUp: boolean }) {
           </span>
         }
       >
-        <Input autoFocus value={typed} onChange={(e) => setTyped(e.target.value)} />
+        <Input autoFocus autoCapitalize="none" value={typed} onChange={(e) => setTyped(e.target.value)} />
       </Field>
       {backedUp && (
         <label className="tick">

@@ -112,7 +112,7 @@ reasons in `preview.review` alongside the effects and any additional policy warn
 | --- | --- | --- |
 | T0 | Automatic, recorded in history | Display text, or whether the page needs https. Restart a down or unhealthy app within the retry limit. |
 | T1 | Confirm once | Start, stop or restart an independent app. Install an isolated catalog app with the exact image digests recorded in the catalog. Connect isolated apps over a low-risk internal link. Grow an app disk, change a probe, run a backup or restore drill, or test alerts. |
-| T2 | Type the exact phrase shown | Remove an app while keeping its data, switch to a different pinned catalog image, change CPU or memory, or set a backup age warning. |
+| T2 | Type the phrase shown. Capitals and spaces around it don't matter | Remove an app while keeping its data, switch to a different pinned catalog image, change CPU or memory, or set a backup age warning. |
 | T3 | Private owner review | Erase, restore, replace newer data, interrupt a shared service, install unverified software, change executable configuration or credentials, widen outbound access even to one host, or change sensitive links, exposure, gateway protection or containment. |
 | T3 | Private owner review | Pair or revoke devices, grant authority, schedule work, change policy, objectives, shared storage limits or backup protection, confirm checks, access recovery material or use emergency controls. |
 
@@ -126,7 +126,7 @@ operations. Maintenance uses its approved task and revision. A new private decis
 ### Approving in the chat
 
 An MCP host advertising form elicitation receives `elicitation/create` with the engine’s summary
-and a checkbox or exact phrase. The 2026-07-28 flow uses `input_required` and a single-use retry
+and a checkbox or the phrase to type. The 2026-07-28 flow uses `input_required` and a single-use retry
 bound to the tool and arguments. A retry with a different tool, different arguments or a missing
 review response is refused. The original `requestState` stays usable until a matching retry, expiry
 or process end.

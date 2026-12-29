@@ -121,7 +121,7 @@ function Decision({ change: c, approved }: Deciding) {
   const phrase = review?.confirm_text;
   const [confirmation, type] = useState("");
   const [code, enter] = useState("");
-  const ready = asks.every(([name]) => values[name]) && (!phrase || confirmation === phrase) && (!review?.requires_totp || !!code);
+  const ready = asks.every(([name]) => values[name]) && (!phrase || confirmation.trim().toLowerCase() === phrase) && (!review?.requires_totp || !!code);
   return (
     <form
       className="decision"
@@ -157,7 +157,7 @@ function Decision({ change: c, approved }: Deciding) {
       {review && <p>{review.risk_tier.toUpperCase()} · {review.reasons.join(" ")}</p>}
       {phrase && (
         <Field label={<>Type <code>{phrase}</code> to confirm</>}>
-          <Input autoComplete="off" required value={confirmation} onChange={(e) => type(e.target.value)} />
+          <Input autoComplete="off" autoCapitalize="none" required value={confirmation} onChange={(e) => type(e.target.value)} />
         </Field>
       )}
       {review?.requires_totp && (

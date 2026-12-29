@@ -103,7 +103,7 @@ pub(super) fn prompt(params: &Value, data: &Value, modern: bool) -> Option<Promp
         let (field, title, kind) = if let Some(phrase) = review["confirm_text"].as_str() {
             (
                 "confirm_text",
-                format!("Type {phrase} to confirm"),
+                format!("Type \"{phrase}\" to confirm"),
                 "string",
             )
         } else {

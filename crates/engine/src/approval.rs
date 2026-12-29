@@ -15,6 +15,17 @@ use trine_core::{
 
 pub(crate) const TTL: i64 = 1800;
 
+/// Whether the owner typed the phrase that the review asks for. A phone starts it with a capital
+/// letter and adds a space, and people copy the quotes. App names have no capitals, so none of that
+/// can mean another change.
+pub(crate) fn confirms(phrase: Option<&str>, typed: Option<&str>) -> bool {
+    let plain = |text: &str| {
+        let quote = |c: char| c.is_whitespace() || "\"'`\u{201c}\u{201d}".contains(c);
+        text.trim_matches(quote).to_lowercase()
+    };
+    phrase.map(plain) == typed.map(plain)
+}
+
 fn pinned(m: &Manifest) -> bool {
     m.services
         .values()

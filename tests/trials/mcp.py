@@ -147,7 +147,9 @@ class Journey(unittest.TestCase):
             for action in ("decline", "cancel"):
                 prompt, result = ask(tool, action)
                 self.assertEqual(prompt["requestedSchema"]["required"], [field])
-                self.assertEqual(result["structuredContent"]["state"], "rejected")
+                # A client cancels when nobody answered. Only an explicit no is one.
+                state = {"decline": "rejected", "cancel": "waiting"}[action]
+                self.assertEqual(result["structuredContent"]["state"], state)
         _, result = ask("stop", confirm=True)
         self.assertEqual(result["structuredContent"]["state"], "done")
         prompt, result = ask("remove", confirm_text="wrong")

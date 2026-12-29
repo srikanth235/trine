@@ -44,14 +44,27 @@ fn confirm(home: &Home, c: &Change, phrase: &str) -> Reply {
 }
 
 #[test]
-fn a_destructive_change_needs_the_exact_review_and_phrase() {
+fn a_destructive_change_needs_the_exact_review_and_the_phrase() {
     let home = set_up();
     let c = waiting(&home, remove());
     let words = c.allows.as_deref().unwrap();
     assert!(words.starts_with("Trine change 2:"));
     assert!(!words.contains("A test."));
     assert_eq!(error(in_chat(&home, c.id, words)).0, Code::Invalid);
-    assert_eq!(error(confirm(&home, &c, "remove Notes")).0, Code::Invalid);
+    for typed in [
+        "",
+        "remove",
+        "remove note",
+        "remove notes to confirm",
+        "notes",
+    ] {
+        let (code, said) = error(confirm(&home, &c, typed));
+        assert_eq!(code, Code::Invalid, "{typed}");
+        assert!(
+            said.contains("\"remove notes\"") && said.contains("change 2 still waits"),
+            "{said}"
+        );
+    }
     let mut edited = c.clone();
     edited.allows = Some("A small fix.".into());
     assert_eq!(
@@ -69,6 +82,20 @@ fn a_destructive_change_needs_the_exact_review_and_phrase() {
         State::Done
     );
     assert_eq!(error(confirm(&home, &c, "remove notes")).0, Code::Invalid);
+}
+
+#[test]
+fn the_phrase_counts_the_way_a_phone_types_it() {
+    for typed in [
+        "Remove notes ",
+        "REMOVE NOTES",
+        "\u{201c}remove notes\u{201d}",
+    ] {
+        let home = set_up();
+        let c = waiting(&home, remove());
+        let change = home.follow(confirm(&home, &c, typed));
+        assert_eq!(change.state, State::Done, "{typed}");
+    }
 }
 
 #[test]

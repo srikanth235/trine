@@ -1507,8 +1507,15 @@ impl Engine {
         if agent.is_some() && (review.private || review.risk_tier >= api::RiskTier::T3) {
             return fail(Code::OwnerOnly, "Only the owner can approve this change.");
         }
-        if review.confirm_text != proof.confirm_text {
-            return fail(Code::Invalid, "Type the exact confirmation phrase.");
+        let typed = proof.confirm_text.as_deref();
+        if !crate::approval::confirms(review.confirm_text.as_deref(), typed) {
+            let phrase = review.confirm_text.as_deref().unwrap_or_default();
+            return fail(
+                Code::Invalid,
+                format!(
+                    "What was typed isn't \"{phrase}\". Nothing has changed, and change {id} still waits."
+                ),
+            );
         }
         for (name, value) in given {
             if !plan.preview.asks.contains_key(name) {
