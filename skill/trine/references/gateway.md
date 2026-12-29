@@ -44,7 +44,7 @@ below shows the decoded content. For example, to enable only the WAF on a fresh 
 
 Use `https` with the exact `url` from `gateway.https`, listener `port`, `mode` and optional
 comma-separated `hosts` copied from `eligible_hosts` (e.g. `notes:17`). Include every intended
-app. Omitting hosts selects only the dashboard. Require the owner's agreement to exposure
+app, and the one that others sign people in at. Omitting hosts selects only the dashboard. Require the owner's agreement to exposure
 and disclosure of names to the CA. Use `local` for owner-installed certificates or `staging`
 then `production` for automatic Let's Encrypt issuance and renewal. Confirm DNS and forwarding
 of raw TCP 443 first. Staging certificates are untrusted. To stop the listener use `disabled`

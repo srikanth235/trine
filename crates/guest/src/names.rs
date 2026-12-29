@@ -259,11 +259,25 @@ mod tests {
             Some(trine_core::vm::Alias {
                 host: "pocket-id.localhost".into(),
                 port: 7474,
+                tls: false,
             }),
         )]);
         assert!(oidc.address("pocket-id.localhost").is_some());
         assert!(oidc.address("oidc.trine.internal").is_some());
         assert_eq!(oidc.address("other.localhost"), None);
+        let secure = names(&[Reach::app(
+            "oidc",
+            1411,
+            Some(trine_core::vm::Alias {
+                host: "pocket-id.home.example.org".into(),
+                port: 443,
+                tls: true,
+            }),
+        )]);
+        assert!(secure.address("pocket-id.home.example.org").is_some());
+        for other in ["home.example.org", "notes.home.example.org"] {
+            assert_eq!(secure.address(other), None, "{other}");
+        }
         assert_eq!(some.name([11, 0, 0, 0].into()), None);
         assert_eq!(some.name([11, 0, 9, 9].into()), None);
     }

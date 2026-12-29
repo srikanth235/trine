@@ -50,6 +50,7 @@ impl Engine {
                                 .unwrap_or_default(),
                             _ => action.app().unwrap_or_default().into(),
                         })?,
+                        pages: &self.https_pages(&inventory)?,
                     };
                     policy::plan(&world, action, by, &Typed::new())?
                 }

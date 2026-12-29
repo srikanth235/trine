@@ -3,6 +3,7 @@
 //! Each app has a folder with a socket that only its own VM can see, so which socket a connection
 //! arrives on says which app is asking. The app's list is next to it, written by the engine.
 use crate::{disks::failed, system::Changes};
+use rustls::server::Acceptor;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, HashMap},
@@ -100,6 +101,8 @@ pub fn network_activity(paths: &Paths, app: &str) -> Option<serde_json::Value> {
 
 const SOCKET: &str = "dial.sock";
 const LIST: &str = "reach.json";
+/// Next to the apps' folders. No app can have a name with a dot.
+const LISTENER: &str = "https.json";
 const SUFFIX: &str = ".trine.internal";
 /// Connections one app may have open.
 const MOST: usize = 256;
@@ -117,9 +120,16 @@ pub struct Place {
     pub app: String,
     pub port: u16,
 }
-/// The approved shared socket for `<service>.trine.internal` or a provider's web alias.
-fn shared<'a>(list: &'a List, host: &str, port: u16) -> Option<&'a Place> {
-    let place = if let Some(service) = host.strip_suffix(SUFFIX) {
+/// Trine's own HTTPS listener on this box, and the names it has a certificate for. It only shows the
+/// way: whether an app may go there is in its own list.
+#[derive(Serialize, Deserialize)]
+struct Listener {
+    port: u16,
+    names: Vec<String>,
+}
+/// Who provides `<service>.trine.internal` or this web alias, and whether the alias needs TLS.
+fn shared<'a>(list: &'a List, host: &str, port: u16) -> Option<(&'a Place, bool)> {
+    let (place, tls) = if let Some(service) = host.strip_suffix(SUFFIX) {
         let allowed = list.reach.iter().any(|reach| {
             matches!(
                 reach,
@@ -130,18 +140,20 @@ fn shared<'a>(list: &'a List, host: &str, port: u16) -> Option<&'a Place> {
                 } if name == service && *offered == port
             )
         });
-        allowed.then(|| list.uses.get(service)).flatten()
+        (allowed.then(|| list.uses.get(service)).flatten()?, false)
     } else {
         list.reach.iter().find_map(|reach| match reach {
             Reach::App {
                 service,
                 alias: Some(alias),
                 ..
-            } if alias.host == host && alias.port == port => list.uses.get(service),
+            } if alias.host == host && alias.port == port => {
+                Some((list.uses.get(service)?, alias.tls))
+            }
             _ => None,
-        })
+        })?
     };
-    place.filter(|place| is_name(&place.app) && place.port != 0)
+    (is_name(&place.app) && place.port != 0).then_some((place, tls))
 }
 fn aliased(list: &List, host: &str) -> bool {
     list.reach.iter().any(|reach| {
@@ -196,6 +208,36 @@ pub fn close(paths: &Paths, app: &str) -> Result {
         Err(e) if e.kind() != io::ErrorKind::NotFound => Err(failed(&dir)(e)),
         _ => Ok(()),
     }
+}
+
+/// Says where Trine's own HTTPS listener is now. The proxy looks at each connection, so running apps
+/// follow a change at once. Without `names` there is no listener.
+pub fn https_listener(paths: &Paths, port: u16, names: Vec<String>) -> Result {
+    let dir = folder(paths);
+    let file = dir.join(LISTENER);
+    let write = || -> io::Result<()> {
+        if names.is_empty() {
+            return match fs::remove_file(&file) {
+                Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+                _ => Ok(()),
+            };
+        }
+        let text = serde_json::to_vec(&Listener { port, names })?;
+        if fs::read(&file).is_ok_and(|old| old == text) {
+            return Ok(());
+        }
+        fs::create_dir_all(&dir)?;
+        let part = dir.join(format!(".{LISTENER}"));
+        fs::write(&part, text)?;
+        // Any user of the box can see these names in the certificate.
+        fs::set_permissions(&part, fs::Permissions::from_mode(0o644))?;
+        fs::rename(&part, &file)
+    };
+    write().map_err(|e| {
+        // Without it, names are looked up. An old port could be someone else's by now.
+        let _ = fs::remove_file(&file);
+        failed(&file)(e)
+    })
 }
 
 /// Runs the proxy until the process is told to stop.
@@ -267,6 +309,8 @@ fn listen(paths: &Paths, app: &str, allowed: fn(IpAddr) -> bool) -> io::Result<U
 enum Way {
     Out(TcpStream),
     App(UnixStream),
+    /// Where the approved name has its certificate.
+    Front(TcpStream),
 }
 fn answer(
     mut stream: UnixStream,
@@ -284,7 +328,7 @@ fn answer(
     let way = way(&dial, paths, app, allowed);
     let _ = activity.record(Some(match &way {
         Ok(Way::Out(_)) => 2,
-        Ok(Way::App(_)) => 3,
+        Ok(Way::App(_) | Way::Front(_)) => 3,
         Err(_) => 4,
     }));
     let reply = Dialled {
@@ -295,23 +339,69 @@ fn answer(
     match way {
         Ok(Way::Out(to)) => relay::run(stream, to, relay::IDLE),
         Ok(Way::App(to)) => relay::run(stream, to, relay::IDLE),
+        Ok(Way::Front(mut to)) => {
+            let hello = greeting(&stream, &dial.host).inspect_err(|_| {
+                let _ = activity.record(Some(4));
+            })?;
+            to.set_write_timeout(Some(PATIENCE))?;
+            to.write_all(&hello)?;
+            relay::run(stream, to, relay::IDLE)
+        }
         Err(_) => Ok(()),
     }
+}
+/// Reads the start of a TLS connection and gives it back when it asks for `name`. The dashboard and
+/// other apps are behind the same port, and only this name was approved.
+fn greeting(mut stream: &UnixStream, name: &str) -> io::Result<Vec<u8>> {
+    const LONGEST: usize = 64 << 10;
+    let refused = || io::Error::from(io::ErrorKind::PermissionDenied);
+    let mut acceptor = Acceptor::default();
+    let (mut all, mut buffer) = (vec![], [0; 4096]);
+    while all.len() < LONGEST {
+        let n = stream.read(&mut buffer)?;
+        if n == 0 {
+            break;
+        }
+        all.extend_from_slice(&buffer[..n]);
+        let mut new = &buffer[..n];
+        while !new.is_empty() {
+            // An alert can end it before any greeting.
+            if acceptor.read_tls(&mut new)? == 0 {
+                return Err(refused());
+            }
+            if let Some(hello) = acceptor.accept().map_err(|_| refused())? {
+                let asked = hello.client_hello().server_name().map(str::to_owned);
+                return asked
+                    .filter(|asked| asked.eq_ignore_ascii_case(name))
+                    .map(|_| all)
+                    .ok_or_else(refused);
+            }
+        }
+    }
+    Err(refused())
 }
 fn way(dial: &Dial, paths: &Paths, app: &str, allowed: fn(IpAddr) -> bool) -> Result<Way> {
     let list = folder(paths).join(app).join(LIST);
     let list = fs::read(&list).map_err(failed(&list))?;
     let list: List = serde_json::from_slice(&list).map_err(|e| e.to_string())?;
     let (host, port) = (dial.host.as_str(), dial.port);
-    if let Some(place) = shared(&list, host, port) {
+    if let Some((place, tls)) = shared(&list, host, port) {
         let socket = paths
             .run
             .join("apps")
             .join(&place.app)
             .join(shared_socket(place.port));
+        let gone = || format!("{}, which provides it, isn't running.", place.app);
+        if tls {
+            // Something may still answer at the name of an app that was removed.
+            return match socket.exists() {
+                true => front(paths, host, port).map(Way::Front),
+                false => Err(gone()),
+            };
+        }
         return UnixStream::connect(socket)
             .map(Way::App)
-            .map_err(|_| format!("{}, which provides it, isn't running.", place.app));
+            .map_err(|_| gone());
     }
     if host.strip_suffix(SUFFIX).is_some() || aliased(&list, host) {
         return Err("The app may not reach this.".into());
@@ -322,24 +412,51 @@ fn way(dial: &Dial, paths: &Paths, app: &str, allowed: fn(IpAddr) -> bool) -> Re
     if !listed {
         return Err("The app may not reach this. Its file has to list it under `outbound`.".into());
     }
+    let none = "It has no public address, and apps may not reach private ones.";
+    connect(host, port, allowed, none).map(Way::Out)
+}
+fn connect(host: &str, port: u16, allowed: fn(IpAddr) -> bool, none: &str) -> Result<TcpStream> {
     let found = (host, port)
         .to_socket_addrs()
         .map_err(|_| "There is no such name.")?;
     let found: Vec<_> = found.filter(|a| allowed(a.ip())).collect();
-    let mut error = "It has no public address, and apps may not reach private ones.".to_string();
+    let mut error = none.to_string();
     // The very address that was checked, so that asking twice can't give another one.
     for address in found.iter().take(4) {
         match TcpStream::connect_timeout(address, PATIENCE) {
             Ok(stream) => {
                 let _ = stream.set_nodelay(true);
-                return Ok(Way::Out(stream));
+                return Ok(stream);
             }
             Err(e) => error = format!("It doesn't answer: {e}."),
         }
     }
     Err(error)
 }
-
+/// Connects to where a browser finds this name. The app behind it speaks plain HTTP, so only there is
+/// the certificate that the app who asks will check.
+fn front(paths: &Paths, host: &str, port: u16) -> Result<TcpStream> {
+    let ours = fs::read(folder(paths).join(LISTENER))
+        .ok()
+        .and_then(|text| serde_json::from_slice::<Listener>(&text).ok())
+        .filter(|listener| listener.names.iter().any(|name| name == host));
+    let none = "Its name leads to no server.";
+    match ours {
+        // It may have another port than the outside, and few home routers lead back in.
+        Some(listener) => connect("127.0.0.1", listener.port, |ip| ip.is_loopback(), none),
+        None => connect(host, port, may_be_front, none),
+    }
+}
+/// The owner's own proxy can be on this box, at home or on the internet. It is never at an address
+/// that only means something on one link, where clouds hand out credentials.
+fn may_be_front(address: IpAddr) -> bool {
+    let address = address.to_canonical();
+    let link_local = match address {
+        IpAddr::V4(ip) => ip.is_link_local() || ip.is_broadcast(),
+        IpAddr::V6(ip) => ip.is_unicast_link_local(),
+    };
+    !(link_local || address.is_unspecified() || address.is_multicast())
+}
 /// Whether an address is on the internet, and not on this box or the network it is in.
 pub fn public(address: IpAddr) -> bool {
     let global = match address {
@@ -437,10 +554,281 @@ unsafe fn read(from: *const libc::sockaddr, kind: i32) -> Option<IpAddr> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+    use rustls::{
+        ClientConfig, ClientConnection, RootCertStore, ServerConfig, ServerConnection,
+        crypto::{CryptoProvider, ring},
+        pki_types::{CertificateDer, PrivatePkcs8KeyDer},
+    };
     use std::net::TcpListener;
     use trine_core::vm::Alias;
+
+    #[expect(
+        deprecated,
+        reason = "rustls 0.23 marks ring as lacking post-quantum support"
+    )]
+    fn crypto() -> Arc<CryptoProvider> {
+        Arc::new(ring::default_provider())
+    }
+    /// An HTTPS page on loopback that answers `text`, with a certificate for `name`.
+    pub(crate) fn secure_page(name: &str, text: &'static str) -> (u16, CertificateDer<'static>) {
+        let pair = rcgen::generate_simple_self_signed(vec![name.into()]).unwrap();
+        let cert = pair.cert.der().clone();
+        let key = PrivatePkcs8KeyDer::from(pair.signing_key.serialize_der());
+        let config = ServerConfig::builder_with_provider(crypto())
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(vec![cert.clone()], key.into())
+            .unwrap();
+        let config = Arc::new(config);
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                let mut tls = ServerConnection::new(config.clone()).unwrap();
+                let mut page = rustls::Stream::new(&mut tls, &mut stream);
+                let _ = page.write_all(text.as_bytes());
+                page.conn.send_close_notify();
+                let _ = page.flush();
+            }
+        });
+        (port, cert)
+    }
+    /// What an app reads at `https://<name>` when it trusts only `cert`.
+    pub(crate) fn visit(
+        mut stream: impl Read + Write,
+        name: &str,
+        cert: &CertificateDer<'static>,
+    ) -> io::Result<String> {
+        let mut roots = RootCertStore::empty();
+        roots.add(cert.clone()).unwrap();
+        let config = ClientConfig::builder_with_provider(crypto())
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_root_certificates(roots)
+            .with_no_client_auth();
+        let name = name.to_owned().try_into().unwrap();
+        let mut tls = ClientConnection::new(Arc::new(config), name).unwrap();
+        let mut text = String::new();
+        rustls::Stream::new(&mut tls, &mut stream).read_to_string(&mut text)?;
+        Ok(text)
+    }
+    /// The list of an app that may use `pocket-id` as `oidc`.
+    pub(crate) fn signs_in_at(alias: Alias) -> List {
+        let place = Place {
+            app: "pocket-id".into(),
+            port: 1411,
+        };
+        List {
+            reach: vec![Reach::app("oidc", 1411, Some(alias))],
+            uses: [("oidc".into(), place)].into(),
+        }
+    }
+    /// The provider's own port, which speaks plain HTTP.
+    pub(crate) fn pocket_id(paths: &Paths) -> PathBuf {
+        let socket = paths.run.join("apps/pocket-id").join(shared_socket(1411));
+        fs::create_dir_all(socket.parent().unwrap()).unwrap();
+        let provider = UnixListener::bind(&socket).unwrap();
+        thread::spawn(move || {
+            for mut stream in provider.incoming().flatten() {
+                let _ = stream.write_all(b"HTTP/1.1 400 Bad Request\r\n\r\n");
+            }
+        });
+        socket
+    }
+    pub(crate) fn write_list(paths: &Paths, app: &str, list: &List) {
+        let dir = folder(paths).join(app);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join(LIST), serde_json::to_vec(list).unwrap()).unwrap();
+    }
+    /// The app's side of a connection, or why there is none.
+    fn dial(paths: &Paths, app: &str, host: &str, port: u16) -> Result<UnixStream> {
+        let (mut client, server) = UnixStream::pair().unwrap();
+        client.set_read_timeout(Some(PATIENCE)).unwrap();
+        let (paths, app) = (paths.clone(), app.to_string());
+        thread::spawn(move || {
+            let activity = Activity::open(&paths, &app).unwrap();
+            answer(server, &paths, &app, public, &activity)
+        });
+        let dial = Dial {
+            host: host.into(),
+            port,
+        };
+        writeln!(client, "{}", serde_json::to_string(&dial).unwrap()).unwrap();
+        let mut line = String::new();
+        BufReader::with_capacity(1, &client)
+            .read_line(&mut line)
+            .unwrap();
+        let reply: Dialled = serde_json::from_str(&line).unwrap();
+        reply.error.map_or(Ok(client), Err)
+    }
+
+    const SIGN_IN: &str = "pocket-id.home.example.org";
+    fn secure(host: &str, port: u16) -> Alias {
+        Alias {
+            host: host.into(),
+            port,
+            tls: true,
+        }
+    }
+    fn place() -> (tempfile::TempDir, Paths) {
+        // macOS may provide a TMPDIR too long for a nested Unix socket.
+        let dir = tempfile::tempdir_in("/tmp").unwrap();
+        let paths = Paths::inside(dir.path());
+        (dir, paths)
+    }
+
+    #[test]
+    fn an_https_alias_ends_at_the_listener_with_its_certificate() {
+        let (_dir, paths) = place();
+        let socket = pocket_id(&paths);
+        write_list(&paths, "vault", &signs_in_at(secure(SIGN_IN, 443)));
+        write_list(&paths, "other", &List::default());
+        let (port, cert) = secure_page(SIGN_IN, "sign in");
+        https_listener(
+            &paths,
+            port,
+            vec!["home.example.org".into(), SIGN_IN.into()],
+        )
+        .unwrap();
+
+        let stream = dial(&paths, "vault", SIGN_IN, 443).unwrap();
+        assert_eq!(visit(stream, SIGN_IN, &cert).unwrap(), "sign in");
+        // The name inside still leads to the app itself.
+        let mut stream = dial(&paths, "vault", "oidc.trine.internal", 1411).unwrap();
+        let mut text = String::new();
+        stream.read_to_string(&mut text).unwrap();
+        assert!(text.starts_with("HTTP/1.1 400"));
+
+        // The listener serves the dashboard too, and is on a port of this box.
+        for (app, host, port) in [
+            ("vault", "home.example.org", 443),
+            ("vault", SIGN_IN, port),
+            ("vault", SIGN_IN, 80),
+            ("vault", "127.0.0.1", port),
+            ("vault", "localhost", port),
+            ("other", SIGN_IN, 443),
+        ] {
+            let refused = dial(&paths, app, host, port).unwrap_err();
+            assert!(refused.contains("may not"), "{app} {host}:{port} {refused}");
+        }
+        // An app that was removed gives nothing, even if its name still leads somewhere.
+        fs::remove_file(socket).unwrap();
+        let gone = dial(&paths, "vault", SIGN_IN, 443).unwrap_err();
+        assert!(gone.contains("isn't running"), "{gone}");
+    }
+    #[test]
+    fn an_https_alias_carries_only_tls_for_the_approved_name() {
+        let (_dir, paths) = place();
+        pocket_id(&paths);
+        write_list(&paths, "vault", &signs_in_at(secure(SIGN_IN, 443)));
+        // As if it were the dashboard's. It would answer anyone who gets through.
+        let (port, cert) = secure_page("home.example.org", "dashboard");
+        https_listener(&paths, port, vec![SIGN_IN.into()]).unwrap();
+        let stream = dial(&paths, "vault", SIGN_IN, 443).unwrap();
+        assert!(visit(stream, "home.example.org", &cert).is_err());
+        assert_eq!(
+            network_activity(&paths, "vault").unwrap()["denied_or_failed"],
+            1
+        );
+        for plain in [
+            &b"GET / HTTP/1.1\r\nHost: home.example.org\r\n\r\n"[..],
+            // It says goodbye before it says hello.
+            b"\x15\x03\x03\0\x02\x01\0\x16\x03\x01",
+            b"",
+        ] {
+            let mut stream = dial(&paths, "vault", SIGN_IN, 443).unwrap();
+            stream.write_all(plain).unwrap();
+            stream.shutdown(std::net::Shutdown::Write).unwrap();
+            let mut text = vec![];
+            let _ = stream.read_to_end(&mut text);
+            assert!(text.is_empty(), "{text:?}");
+        }
+    }
+    #[test]
+    fn a_greeting_in_pieces_is_passed_on_whole() {
+        struct Slow(UnixStream);
+        impl Read for Slow {
+            fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+                self.0.read(buffer)
+            }
+        }
+        impl Write for Slow {
+            fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+                for byte in bytes {
+                    self.0.write_all(&[*byte])?;
+                }
+                Ok(bytes.len())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                self.0.flush()
+            }
+        }
+        let (_dir, paths) = place();
+        pocket_id(&paths);
+        write_list(&paths, "vault", &signs_in_at(secure(SIGN_IN, 443)));
+        let (port, cert) = secure_page(SIGN_IN, "sign in");
+        https_listener(&paths, port, vec![SIGN_IN.into()]).unwrap();
+        let stream = Slow(dial(&paths, "vault", SIGN_IN, 443).unwrap());
+        assert_eq!(visit(stream, SIGN_IN, &cert).unwrap(), "sign in");
+    }
+    #[test]
+    fn a_running_app_follows_the_https_setting() {
+        let (_dir, paths) = place();
+        pocket_id(&paths);
+        // Where a browser on this box finds the name: the owner's own proxy.
+        let (outside, own) = secure_page("localhost", "own proxy");
+        write_list(&paths, "vault", &signs_in_at(secure("localhost", outside)));
+        let visit = |cert: &CertificateDer<'static>| {
+            let stream = dial(&paths, "vault", "localhost", outside)?;
+            visit(stream, "localhost", cert).map_err(|e| e.to_string())
+        };
+        assert_eq!(visit(&own).unwrap(), "own proxy");
+        for text in ["one listener", "on another port"] {
+            let (port, cert) = secure_page("localhost", text);
+            https_listener(&paths, port, vec!["localhost".into()]).unwrap();
+            assert_eq!(visit(&cert).unwrap(), text);
+        }
+        // The listener stays, but no longer serves this app.
+        let (port, _) = secure_page("home.example.org", "dashboard");
+        https_listener(&paths, port, vec!["home.example.org".into()]).unwrap();
+        assert_eq!(visit(&own).unwrap(), "own proxy");
+        // Closed ports aren't replaced by a guess.
+        let closed = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = closed.local_addr().unwrap().port();
+        drop(closed);
+        https_listener(&paths, port, vec!["localhost".into()]).unwrap();
+        assert!(visit(&own).unwrap_err().contains("doesn't answer"));
+        https_listener(&paths, port, vec![]).unwrap();
+        assert!(!folder(&paths).join(LISTENER).exists());
+        assert_eq!(visit(&own).unwrap(), "own proxy");
+    }
+    #[test]
+    fn a_front_door_is_never_at_a_link_local_address() {
+        for ip in [
+            "127.0.0.1",
+            "192.168.1.5",
+            "100.64.9.1",
+            "1.1.1.1",
+            "fd00::1",
+        ] {
+            assert!(may_be_front(ip.parse().unwrap()), "{ip}");
+        }
+        for ip in [
+            "0.0.0.0",
+            "169.254.169.254",
+            "::ffff:169.254.169.254",
+            "224.0.0.1",
+            "255.255.255.255",
+            "::",
+            "fe80::1",
+            "ff02::1",
+        ] {
+            assert!(!may_be_front(ip.parse().unwrap()), "{ip}");
+        }
+    }
 
     #[test]
     fn only_the_internet_is_public() {
@@ -595,6 +983,7 @@ mod tests {
         let alias = Alias {
             host: "pocket-id.localhost".into(),
             port: 7474,
+            tls: false,
         };
         let oidc = Reach::app("oidc", 1411, Some(alias.clone()));
         for (app, reach, uses) in [

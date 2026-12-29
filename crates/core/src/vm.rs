@@ -89,11 +89,15 @@ pub struct File {
     pub text: String,
 }
 /// A provider's public web address. An approved consumer may use it as well as
-/// `<service>.trine.internal`; both lead to the same shared socket.
+/// `<service>.trine.internal`. Over plain HTTP both lead to the same shared socket. Over HTTPS this
+/// one leads to where a browser goes, since the provider itself has no certificate for the name.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Alias {
     pub host: String,
     pub port: u16,
+    /// Whether the address is HTTPS.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub tls: bool,
 }
 /// One thing an app may reach.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]

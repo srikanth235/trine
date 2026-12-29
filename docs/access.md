@@ -213,6 +213,11 @@ A certificate for `*` needs the DNS challenge.
 With [Caddy](https://caddyserver.com/docs/caddyfile), built with your DNS provider's module:
 
 ```
+{
+    servers {
+        strict_sni_host on
+    }
+}
 home.example.org, *.home.example.org {
     tls {
         dns <provider> <api token>
@@ -231,6 +236,7 @@ server {
     ssl_certificate     /etc/letsencrypt/live/home.example.org/fullchain.pem;
     ssl_certificate_key /etc/letsencrypt/live/home.example.org/privkey.pem;
     client_max_body_size 0;
+    if ($ssl_server_name != $host) { return 421; }
     location / {
         proxy_pass http://127.0.0.1:7474;
         proxy_set_header Host $host;
@@ -241,6 +247,21 @@ server {
     }
 }
 ```
+
+An app that signs people in at another app, such as Pocket ID, opens that app's address from the
+server. Trine looks the name up there and connects to your proxy, wherever it is. Try it on the server:
+
+```sh
+curl -I https://pocket-id.home.example.org
+```
+
+Many home routers don't lead back in. If this fails, add the name to `/etc/hosts` on the server with
+your proxy's address, such as `127.0.0.1 pocket-id.home.example.org`. This works for every app that
+is linked to it.
+
+Trine lets such an app send only TLS for that one name. What it asks for inside is up to your proxy.
+`strict_sni_host` and the `421` line above refuse a request for any other site. Keep them if the
+proxy serves more than this app.
 
 **Dangers.** If the internet can reach it, so can everyone on the internet. They can try passwords
 on your dashboard, and attack every app's sign-in and its bugs. Trine slows wrong passwords down,

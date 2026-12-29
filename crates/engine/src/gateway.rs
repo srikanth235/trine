@@ -290,6 +290,39 @@ impl Engine {
         }
         Ok((HttpsPolicy::default(), vec![]))
     }
+    /// What a linked app can expect of each web app's own address, when that is HTTPS. Over plain
+    /// HTTP it leads straight to the app, so there is nothing to say.
+    pub(crate) fn https_pages(
+        &self,
+        apps: &BTreeMap<String, App>,
+    ) -> Result<BTreeMap<String, String>> {
+        if !self.config.url.starts_with("https://") {
+            return Ok(BTreeMap::new());
+        }
+        let (policy, served) = self.listener(apps)?;
+        let page = |name: &String| {
+            let url = self.config.app_url(name);
+            match policy.mode.as_str() {
+                "disabled" => format!(
+                    "It can also open `{url}`, where this server finds that name. Check that the server itself can open it."
+                ),
+                _ if !served.contains(name) => format!(
+                    "Trine's HTTPS listener doesn't serve `{url}`, so the app can't open it until the owner adds `{name}`."
+                ),
+                "production" => {
+                    format!("It can also open `{url}`, through Trine's HTTPS listener.")
+                }
+                mode => format!(
+                    "It can also open `{url}`, through Trine's HTTPS listener. That is in `{mode}` mode, so the app has to be told to trust its certificate."
+                ),
+            }
+        };
+        Ok(apps
+            .iter()
+            .filter(|(_, app)| !app.removed && app.manifest.web.is_some())
+            .map(|(name, _)| (name.clone(), page(name)))
+            .collect())
+    }
     pub(crate) fn gateway_effect(&self, action: &Action) -> Result<String> {
         if let Action::Https {
             mode,

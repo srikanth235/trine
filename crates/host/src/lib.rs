@@ -79,7 +79,7 @@ pub use isolation::{
 };
 #[cfg(target_os = "linux")]
 pub use keep_linux::keep;
-pub use outbound::{network_activity, proxy, proxy_with, public};
+pub use outbound::{https_listener, network_activity, proxy, proxy_with, public};
 pub use registry::{check_image, inspect_image};
 pub use trust::tls;
 #[cfg(target_os = "macos")]

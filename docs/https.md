@@ -83,6 +83,26 @@ arguments. The owner handles renewal in local mode. Restart the web service
 after replacing the files. Check for `certificate: local` in the observed
 status and verify trust from the client.
 
+## Let apps sign people in at another app
+
+An app that uses a sign-in app such as Pocket ID must reach it at the address the browser
+uses. Once you approve the link between them, Trine opens that one address to the app. The
+app sees the same certificate as a browser and has to trust it.
+
+- **Trine's listener serves the sign-in app.** Include it in `hosts`. The connection stays on
+  the server. It needs no DNS and doesn't depend on your router.
+- **The listener is on, but leaves the sign-in app out.** The address doesn't work for other
+  apps, and the preview of an app that needs it says so.
+- **The listener is off.** Trine looks the name up on the server and connects there. See
+  [your own reverse proxy](access.md#reverse-proxy-with-your-own-domain-and-https).
+
+Running apps follow a change of the `https` setting within a second or two. They learn a new
+`url` only when they start, so restart them after you change it.
+
+Apps refuse `staging` certificates, and `local` ones from an issuer they don't know. The web
+rules of the sign-in app hold for other apps too. If you close its page or put a gateway login
+in front of it, they can't sign anyone in.
+
 ## Troubleshooting and shutdown
 
 If an order fails, check all selected DNS names, forwarding, firewall rules,

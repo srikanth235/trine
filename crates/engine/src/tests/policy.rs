@@ -32,6 +32,7 @@ impl Box {
             copy: None,
             in_backup: false,
             recent: 0,
+            pages: &NONE,
         }
     }
     fn plan(&self, action: &Action, by: &Actor) -> Result<Plan, Failure> {

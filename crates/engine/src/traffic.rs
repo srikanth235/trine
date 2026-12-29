@@ -116,6 +116,11 @@ impl Engine {
         }
         sample.apps.retain(|name, _| rules.contains_key(name));
         let (https, hosts) = self.listener(&apps)?;
+        // The web service asks this every second, so the proxy hears of a change when it does.
+        let served = https.domains(&self.config, &hosts).unwrap_or_default();
+        if let Err(e) = trine_host::https_listener(&self.paths, https.port, served) {
+            eprintln!("Apps can't find the HTTPS listener: {e}");
+        }
         let mut data = lock(&self.traffic);
         data.observations = std::mem::take(&mut sample.gateway);
         data.streaks.retain(|_, (_, last, _)| at - *last <= 15);

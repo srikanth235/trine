@@ -34,6 +34,8 @@ pub struct World<'a> {
     pub in_backup: bool,
     /// Changes by agents to this app in the last hour.
     pub recent: u32,
+    /// What an app that is linked to this one can expect of its HTTPS address.
+    pub pages: &'a BTreeMap<String, String>,
 }
 /// A change that is done, for undoing it.
 pub struct Past {
@@ -982,10 +984,13 @@ fn reach_changes(world: &World, current: Option<&App>, target: &App) -> Vec<Stri
     for name in &target.manifest.network.uses {
         let before = current.and_then(|app| app.links.get(name));
         match target.links.get(name) {
-            Some(link) if before != Some(link) => out.push(format!(
-                "It can reach `{name}`, which `{}` provides.",
-                link.app
-            )),
+            Some(link) if before != Some(link) => {
+                out.push(format!(
+                    "It can reach `{name}`, which `{}` provides.",
+                    link.app
+                ));
+                out.extend(world.pages.get(&link.app).cloned());
+            }
             Some(_) => {}
             None => out.push(format!(
                 "It asks for `{name}`, which no app provides. It isn't connected, also not when an app provides it later, until its file is applied again."

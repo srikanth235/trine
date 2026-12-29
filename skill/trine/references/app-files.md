@@ -81,7 +81,8 @@ Unknown fields are errors. `trine check FILE` finds mistakes without asking the 
   List single places when they are known, `https` when the app fetches from anywhere.
 - To use another app's port: that app has `provides = { smtp = 587 }`, this one `uses = ["smtp"]` and connects to
   `smtp.trine.internal:587`. If the provider has a web page, its public URL is reachable too, so a client that
-  must use that URL (for example an OIDC issuer) can keep it.
+  must use that URL (for example an OIDC issuer) can keep it. When that URL is HTTPS, the client gets the same
+  certificate as a browser. The preview says whether Trine serves it. `NAME.trine.internal` leads straight to the app.
 - Anything outside needs the owner's approval once. Say what it is for in `--why`.
 - For authenticated mail, use the app's documented settings for the server, port, encryption and account.
   Check the installed version. For example, Immich 2.4.1 reads `notifications.smtp` from the file named

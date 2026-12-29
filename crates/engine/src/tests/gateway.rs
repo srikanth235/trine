@@ -325,3 +325,127 @@ fn automatic_limits_expire_wait_through_cooldown_and_respect_manual_rules() {
     }
     assert_eq!(count(), 2);
 }
+
+/// `notes` signs people in, and `reader` sends them there.
+fn sign_in(url: &str) -> Home {
+    let dir = new_dir();
+    let host = Simulated::with_pace(&Paths::inside(&dir), 0.0);
+    let config = Config {
+        url: url.into(),
+        ..Default::default()
+    };
+    let home = Home::configured(dir, Arc::new(host), config);
+    let provider = swap(
+        NOTES,
+        "[secrets]",
+        "[network.provides]\noidc = 1411\n[secrets]",
+    );
+    assert_eq!(home.owner_does(apply(&provider)).state, State::Done);
+    home
+}
+fn reader() -> Action {
+    let named = swap(NOTES, "name = \"notes\"", "name = \"reader\"");
+    apply(&swap(
+        &named,
+        "[secrets]",
+        "[network]\nuses = [\"oidc\"]\n[secrets]",
+    ))
+}
+fn expects(home: &Home) -> Vec<String> {
+    let Reply::Preview(preview) = home.agent(Request::Preview { action: reader() }) else {
+        panic!("Expected a preview")
+    };
+    let mut effects = preview.effects;
+    assert!(effects.contains(&"It can reach `oidc`, which `notes` provides.".into()));
+    effects.retain(|text| text.contains("https://"));
+    effects
+}
+
+#[test]
+fn an_approved_link_says_whether_the_address_is_https() {
+    for (url, host, port, tls) in [
+        ("http://localhost:7474", "notes.localhost", 7474, false),
+        (URL, "notes.home.example.org", 443, true),
+    ] {
+        let home = sign_in(url);
+        assert_eq!(home.owner_does(reader()).state, State::Done);
+        let apps = home.engine.store.apps().unwrap();
+        let alias = home.engine.launch(&apps["reader"]).unwrap().uses["oidc"]
+            .alias
+            .clone()
+            .unwrap();
+        assert_eq!(
+            (alias.host.as_str(), alias.port, alias.tls),
+            (host, port, tls)
+        );
+    }
+}
+
+#[test]
+fn the_proxy_hears_where_https_is_served_whenever_that_changes() {
+    let home = sign_in(URL);
+    let file = home.dir.join("run/proxy/https.json");
+    let told = || {
+        sample(&home, crate::now(), 1, 0);
+        let text = std::fs::read(&file).ok()?;
+        Some(serde_json::from_slice::<Value>(&text).unwrap())
+    };
+    assert_eq!(told(), None);
+    let born = |home: &Home| home.engine.store.apps().unwrap()["notes"].born;
+    approved(&home, https(URL, &format!("notes:{}", born(&home))));
+    let both = json!({"port":8443,"names":["home.example.org","notes.home.example.org"]});
+    assert_eq!(told(), Some(both.clone()));
+
+    // An app that is gone, or another one of the same name, isn't served.
+    let notes = || "notes".to_string();
+    home.owner_does(Action::Remove { app: notes() });
+    let alone = json!({"port":8443,"names":["home.example.org"]});
+    assert_eq!(told(), Some(alone.clone()));
+    home.owner_does(Action::Erase {
+        app: notes(),
+        backup: false,
+    });
+    home.owner_does(apply(NOTES));
+    assert_eq!(told(), Some(alone));
+    approved(&home, https(URL, &format!("notes:{}", born(&home))));
+    assert_eq!(told(), Some(both));
+    approved(
+        &home,
+        Action::Https {
+            mode: "disabled".into(),
+            port: 8443,
+            url: None,
+            hosts: None,
+        },
+    );
+    assert_eq!(told(), None);
+}
+
+#[test]
+fn a_preview_says_what_a_linked_app_can_expect_of_an_https_address() {
+    assert_eq!(expects(&sign_in("http://localhost:7474")), [""; 0]);
+    let home = sign_in(URL);
+    let expected = |part: &str| {
+        let said = expects(&home);
+        assert!(
+            said.len() == 1 && said[0].contains(part),
+            "{part}: {said:?}"
+        );
+    };
+    expected("Check that the server itself can open it.");
+    let born = home.engine.store.apps().unwrap()["notes"].born;
+    for (mode, served, part) in [
+        ("production", false, "until the owner adds `notes`"),
+        ("staging", true, "told to trust its certificate"),
+        ("production", true, "through Trine's HTTPS listener."),
+    ] {
+        let setting = Action::Https {
+            mode: mode.into(),
+            port: 8443,
+            url: Some(URL.into()),
+            hosts: served.then(|| format!("notes:{born}")),
+        };
+        approved(&home, setting);
+        expected(part);
+    }
+}

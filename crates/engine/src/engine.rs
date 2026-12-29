@@ -826,6 +826,7 @@ impl Engine {
                 && self.config.backup.is_some()
                 && !self.store.remote(&name).map_err(internal)?.is_empty(),
             recent: self.recent(&name)?,
+            pages: &self.https_pages(&apps)?,
         };
         if let Action::Reconnect { app, revision } = action {
             return self.plan_reconnect(&world, app, *revision, by, given);
@@ -968,6 +969,7 @@ impl Engine {
             copy: None,
             in_backup: false,
             recent: self.recent(&name)?,
+            pages: &self.https_pages(&apps)?,
         };
         policy::plan_undo(&world, &past, by)
     }
@@ -1587,7 +1589,8 @@ impl Engine {
                 let port = *provider.manifest.network.provides.get(name)?;
                 let alias = provider.manifest.web.as_ref().map(|_| {
                     let (host, port) = self.config.app_host_port(&link.app);
-                    Alias { host, port }
+                    let tls = self.config.url.starts_with("https://");
+                    Alias { host, port, tls }
                 });
                 Some((
                     name.clone(),

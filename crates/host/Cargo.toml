@@ -13,12 +13,17 @@ serde_json.workspace = true
 data-encoding = "2"
 libc.workspace = true
 ureq = { workspace = true, features = ["platform-verifier"] }
+rustls = { version = "0.23", default-features = false, features = ["std"] }
 sha2 = "0.11"
 tar = { version = "0.4.45", default-features = false }
 tempfile = "3"
 ext4-view = { version = "1", features = ["std"] }
 flate2 = "1.1"
 zstd = { version = "0.14", default-features = false }
+
+[dev-dependencies]
+rcgen = "0.14"
+rustls = { version = "0.23", default-features = false, features = ["ring", "tls12"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 openssl-probe = "0.2"

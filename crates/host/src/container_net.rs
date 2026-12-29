@@ -698,6 +698,7 @@ mod tests {
                 Some(Alias {
                     host: "pocket-id.localhost".into(),
                     port: 7474,
+                    tls: false,
                 }),
             )],
             ..Names::default()
@@ -893,6 +894,7 @@ mod tests {
                 Some(Alias {
                     host: "pocket-id.localhost".into(),
                     port: 7474,
+                    tls: false,
                 }),
             )],
             dial: Some("unused".into()),
@@ -922,5 +924,47 @@ mod tests {
         assert_eq!(names.outgoing[1].target.port, 1411);
         let other = names.answer(&ask("other.localhost", 1)).unwrap();
         assert_eq!((other[3] & 15, other[7]), (3, 0));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_container_reaches_an_https_alias_where_its_certificate_is() {
+        use crate::outbound::{self, tests as front};
+        const NAME: &str = "pocket-id.home.test";
+        let place = Place::new("front");
+        let paths = place.0.clone();
+        front::pocket_id(&paths);
+        let (port, cert) = front::secure_page(NAME, "sign in");
+        outbound::https_listener(&paths, port, vec![NAME.into()]).unwrap();
+        // In local mode the port in the address is the listener's own.
+        let list = front::signs_in_at(Alias {
+            host: NAME.into(),
+            port,
+            tls: true,
+        });
+        front::write_list(&paths, "mail", &list);
+        let proxy = paths.clone();
+        thread::spawn(move || outbound::proxy(&proxy));
+        let dial = outbound::socket(&paths, "mail");
+        let start = Instant::now();
+        while !dial.exists() {
+            assert!(start.elapsed() < crate::PATIENCE);
+            thread::sleep(Duration::from_millis(5));
+        }
+
+        let mut forwards = Forwards::default();
+        forwards.names.dial = Some(dial);
+        forwards.names.reach = list.reach;
+        for other in ["home.test", "notes.home.test"] {
+            let reply = forwards.names.answer(&ask(other, 1)).unwrap();
+            assert_eq!((reply[3] & 15, reply[7]), (3, 0), "{other}");
+        }
+        let reply = forwards.names.answer(&ask(NAME, 1)).unwrap();
+        let address: [u8; 4] = reply[reply.len() - 4..].try_into().unwrap();
+        let app = TcpStream::connect((Ipv4Addr::from(address), port)).unwrap();
+        app.set_read_timeout(Some(crate::PATIENCE)).unwrap();
+        let dns = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        forwards.poll(&dns, 1000).unwrap();
+        assert_eq!(front::visit(app, NAME, &cert).unwrap(), "sign in");
     }
 }
