@@ -203,6 +203,9 @@ pub fn next(client: &Client, change: &Change, way: Way) -> String {
                         "The owner confirms privately at {link}. Never ask for a code in chat. Then {wait}."
                     )
                 }
+                Some(_) if way != Way::Shell => format!(
+                    "Tell the owner what you want and why. They can decide at {link}. Don't look for a way around it. When they are ready: {wait}, which also asks them in the chat if this client can show a form."
+                ),
                 _ => format!(
                     "Tell the owner what you want and why, and to decide at {link}. Don't look for a way around it. Then: {wait}."
                 ),

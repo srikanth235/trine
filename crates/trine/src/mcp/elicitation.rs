@@ -29,7 +29,7 @@ struct Retry {
 pub(super) struct Prompt {
     id: u64,
     digest: String,
-    private: bool,
+    pub(super) private: bool,
     request: Value,
 }
 
@@ -226,9 +226,10 @@ fn decision(prompt: Prompt, change: &Change, response: &Value) -> Option<Request
     }
     let id = prompt.id;
     match response["action"].as_str() {
-        Some("decline" | "cancel") if !prompt.private && !review.private => Some(Request::Reject {
+        // A client also cancels when its own time runs out, so only an explicit no is one.
+        Some("decline") if !prompt.private && !review.private => Some(Request::Reject {
             id,
-            why: "Review dismissed by requesting client.".into(),
+            why: "The review was declined in the requesting client.".into(),
         }),
         Some("accept")
             if !prompt.private
@@ -295,18 +296,26 @@ mod tests {
     }
 
     #[test]
-    fn dismissing_a_form_rejects_only_a_public_review() {
+    fn declining_a_form_rejects_only_a_public_review() {
+        let reply = json!({"action": "decline"});
         for tier in ["t1", "t2"] {
             let change = waiting(tier);
-            for action in ["decline", "cancel"] {
-                let reply = json!({"action":action});
-                assert!(matches!(
-                    decision(question(&change), &change, &reply),
-                    Some(Request::Reject { id: 7, .. })
-                ));
-                let private = waiting("t3");
-                assert!(decision(question(&private), &change, &reply).is_none());
-                assert!(decision(question(&change), &private, &reply).is_none());
+            assert!(matches!(
+                decision(question(&change), &change, &reply),
+                Some(Request::Reject { id: 7, .. })
+            ));
+            let private = waiting("t3");
+            assert!(decision(question(&private), &change, &reply).is_none());
+            assert!(decision(question(&change), &private, &reply).is_none());
+        }
+    }
+
+    #[test]
+    fn closing_a_form_or_running_out_of_time_leaves_the_change_waiting() {
+        for tier in ["t1", "t2"] {
+            let change = waiting(tier);
+            for reply in [json!({"action": "cancel"}), Value::Null] {
+                assert!(decision(question(&change), &change, &reply).is_none());
             }
         }
     }

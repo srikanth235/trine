@@ -266,10 +266,13 @@ fn answer(id: Value, message: &Value) -> Value {
                 elicitation::resume(params)
             } else {
                 let proposed = call(tool, given);
-                if (tool.is_action || name == "plan_rollback")
+                let proposes = tool.is_action || name == "plan_rollback";
+                // `wait` repeats a question that got no answer. It never opens a private page again.
+                if (proposes || name == "wait")
                     && let Ok((data, _)) = &proposed
                     && data["state"] == "waiting"
                     && let Some(prompt) = elicitation::prompt(params, data, version.is_some())
+                    && (proposes || !prompt.private)
                 {
                     if version.is_some() {
                         if let Some(mut input) = elicitation::begin(params, prompt) {
@@ -369,7 +372,7 @@ static MORE: LazyLock<[Tool; 9]> = LazyLock::new(|| {
         preview_tool(),
         Tool::extra(
             "wait",
-            "Follows a change for up to 45 seconds, until it is finished or waits for the owner.",
+            "Follows a change for up to 45 seconds, until it is finished or waits for the owner. If the owner didn't answer a question in the chat, asks it again.",
             json!({"id": {"type": "integer", "description": "The change's number"}}),
             "id",
         ),

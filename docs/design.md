@@ -131,9 +131,9 @@ bound to the tool and arguments. A retry with a different tool, different argume
 review response is refused. The original `requestState` stays usable until a matching retry, expiry
 or process end.
 
-Declining or cancelling a form rejects the proposal. Dismissing a private URL prompt leaves the
-change waiting at its dashboard link. A timeout also leaves it waiting. Check `change` before
-retrying.
+Declining a form rejects the proposal. Closing it or running out of time leaves the change waiting,
+since a client cancels a form that nobody answered. `wait` on that change shows the form again.
+Dismissing a private URL prompt also leaves the change waiting at its dashboard link.
 
 Without forms, an interactive host started with `--approve` can relay eligible decisions using the
 change ID, exact `allows`, review digest and any required `confirm_text`. Otherwise, follow the change
