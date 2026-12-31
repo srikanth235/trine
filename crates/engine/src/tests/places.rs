@@ -266,6 +266,17 @@ fn a_code_pairs_one_device_once() {
     assert!(home.door().devices.is_empty());
 }
 #[test]
+fn a_pairing_just_after_a_start_waits_for_the_door() {
+    let home = Home::new();
+    std::thread::scope(|scope| {
+        let told = scope.spawn(|| home.told(pair("laptop", false)));
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert!(!told.is_finished());
+        home.door();
+        assert!(told.join().unwrap().ends_with("BOX"));
+    });
+}
+#[test]
 fn the_door_stays_open_while_the_last_code_becomes_a_device() {
     let home = Home::new();
     let store = &home.engine.store;

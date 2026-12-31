@@ -8,7 +8,10 @@ use crate::{
     store::Known,
     text::clean,
 };
-use std::time::{Duration, Instant};
+use std::{
+    thread,
+    time::{Duration, Instant},
+};
 use trine_core::{
     api::{Actor, Code, Failure, Joined, Place, PlaceKind, Reply, ToDo, Told},
     manifest::is_name,
@@ -105,14 +108,22 @@ impl Engine {
                 "Trine's page for phones can't use a relay of your own. Put a copy of the page somewhere and name it as `phone_page` in the server's settings: docs/access.md tells how.",
             );
         }
-        // It asks again all the time.
-        let door = lock(&self.door);
-        match &*door {
-            Some(at) if at.seen.elapsed() < NEWS + Duration::from_secs(5) => Ok(at.id.clone()),
-            _ => fail(
-                Code::Internal,
-                "The part of Trine that lets devices in doesn't run. On the server, `trine doctor` tells more.",
-            ),
+        // It asks again all the time. Just after a start it may not have asked yet.
+        let patience = Instant::now() + Duration::from_secs(5);
+        loop {
+            match &*lock(&self.door) {
+                Some(at) if at.seen.elapsed() < NEWS + Duration::from_secs(5) => {
+                    return Ok(at.id.clone());
+                }
+                None if Instant::now() < patience => {}
+                _ => {
+                    return fail(
+                        Code::Internal,
+                        "The part of Trine that lets devices in doesn't run. On the server, `trine doctor` tells more.",
+                    );
+                }
+            }
+            thread::sleep(Duration::from_millis(50));
         }
     }
     /// The code, or the key for cloud sessions. Both end with where to find this box.
