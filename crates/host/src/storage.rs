@@ -5,7 +5,7 @@ use std::{
     collections::BTreeMap,
     fs, io,
     os::unix::fs::MetadataExt,
-    path::Path,
+    path::{Path, PathBuf},
     sync::{Mutex, MutexGuard},
 };
 use trine_core::{api::Usage, host::Result, manifest::Manifest, paths::Paths};
@@ -49,6 +49,51 @@ pub(crate) fn check_inodes(path: &Path, entries: u64) -> Result {
 pub(crate) fn writer() -> MutexGuard<'static, ()> {
     static LOCK: Mutex<()> = Mutex::new(());
     LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// An image download takes minutes, so it doesn't hold `writer`: other apps go on starting and being
+/// copied. What it may still fill is set aside instead, and everyone counts that as gone.
+/// Downloads take turns.
+pub(crate) struct Download<'a> {
+    state: &'a Path,
+    _turn: MutexGuard<'static, ()>,
+}
+struct Aside {
+    state: PathBuf,
+    dev: u64,
+    mib: u64,
+}
+fn aside() -> MutexGuard<'static, Option<Aside>> {
+    static ASIDE: Mutex<Option<Aside>> = Mutex::new(None);
+    ASIDE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+pub(crate) fn download(state: &Path) -> Download<'_> {
+    static TURN: Mutex<()> = Mutex::new(());
+    Download {
+        state,
+        _turn: TURN.lock().unwrap_or_else(|poisoned| poisoned.into_inner()),
+    }
+}
+impl Download<'_> {
+    /// In place of what it set aside before.
+    pub(crate) fn set_aside(&self, path: &Path, mib: u64, purpose: &str) -> Result {
+        let _permit = writer();
+        *aside() = None;
+        budget_at(self.state, path)?.require(mib, purpose)?;
+        *aside() = Some(Aside {
+            state: self.state.into(),
+            dev: path.metadata().map_err(failed(path))?.dev(),
+            mib,
+        });
+        Ok(())
+    }
+}
+impl Drop for Download<'_> {
+    fn drop(&mut self) {
+        *aside() = None;
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, serde::Serialize)]
@@ -121,6 +166,10 @@ impl Charges {
         // The sparse image filesystem is another promise on the host disk.
         if let Some(m) = file(&state.join("image-store.ext4"))? {
             charges.add(&m);
+        }
+        if let Some(download) = aside().as_ref().filter(|a| a.state == state) {
+            let bytes = charges.growth.entry(download.dev).or_default();
+            *bytes = bytes.saturating_add(download.mib.saturating_mul(MIB));
         }
         let apps = state.join("apps");
         let dirs = match fs::read_dir(&apps) {
@@ -480,6 +529,24 @@ mod tests {
         std::os::unix::fs::symlink(dir.join("volume.ext4"), dir.join("disk")).unwrap();
         assert!(measure().budget.is_none());
         assert!(budget(&paths.state).is_err());
+    }
+    #[test]
+    fn a_download_sets_room_aside_without_keeping_others_waiting() {
+        let root = tempfile::tempdir().unwrap();
+        let state = root.path();
+        let promised = || budget(state).unwrap().sparse_growth_mib;
+        let running = download(state);
+        running.set_aside(state, 70, "layers").unwrap();
+        drop(writer());
+        assert_eq!(promised(), 70);
+        // The next step's need takes the place of the last one's.
+        running.set_aside(state, 40, "layers").unwrap();
+        assert_eq!(promised(), 40);
+        assert!(running.set_aside(state, u64::MAX, "layers").is_err());
+        assert_eq!(promised(), 0);
+        running.set_aside(state, 40, "layers").unwrap();
+        drop(running);
+        assert_eq!(promised(), 0);
     }
     #[test]
     fn runtime_space_requires_the_reported_root_on_the_private_device() {

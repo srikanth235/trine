@@ -146,6 +146,12 @@ impl Images {
         self.provision(image, None, &mut BTreeMap::new(), progress)
     }
 
+    fn home(&self) -> Result<&Path> {
+        self.state
+            .as_deref()
+            .or(self.dir.parent())
+            .ok_or("Missing image store parent.".into())
+    }
     pub(crate) fn ensure_container(&self, launch: &Launch, runtime: Runtime) -> Result {
         let mut charged = BTreeMap::new();
         for (name, service) in &launch.manifest.services {
@@ -167,11 +173,7 @@ impl Images {
         charged: &mut BTreeMap<String, u64>,
         progress: &dyn Fn(&str),
     ) -> Result<Fetched> {
-        let _permit = storage::writer();
-        let state = self
-            .state
-            .as_deref()
-            .unwrap_or(self.dir.parent().ok_or("Missing image store parent.")?);
+        let state = self.home()?;
         #[cfg(target_os = "linux")]
         let limit = if self.state.is_some() {
             storage::verify_images(state)?
@@ -230,6 +232,12 @@ impl Images {
         if let Some(hit) = cached(&digest, charged)? {
             return Ok(hit);
         }
+        // An image that is there is found above, so the download of one app doesn't keep the
+        // others from starting. This one may have arrived while its turn was awaited.
+        let download = storage::download(state);
+        if let Some(hit) = cached(&digest, charged)? {
+            return Ok(hit);
+        }
 
         let mut stored = read(digest.clone(), &source.settings(&contents.config)?);
         let name = format!("{}:{}", image.source(), image.tag);
@@ -247,8 +255,7 @@ impl Images {
             charge(charged, &digest, size)?;
             storage::budget_at(state, &self.dir)?.require(16, "image metadata")?;
         } else {
-            storage::budget_at(state, &self.dir)?
-                .require(compressed + 16, "staging the image download")?;
+            download.set_aside(&self.dir, compressed + 16, "staging the image download")?;
             let mut expanded = 0;
             let mut entries = 0;
             let (mut before, mut told) = (0, Instant::now());
@@ -310,12 +317,12 @@ impl Images {
                 if self.state.is_some() && required > room.available_mib {
                     return Err(full(&name, required, room.available_mib, limit));
                 }
-                room.require(required, "container image layers")?;
+                download.set_aside(&root, required, "container image layers")?;
                 storage::check_inodes(&root, entries)?;
                 containers::pull(rt, &image.source(), &digest, progress)?;
                 stored.managed = Some(reference);
             } else {
-                storage::budget_at(state, &self.dir)?.require(cost + 64, "packing a VM image")?;
+                download.set_aside(&self.dir, cost + 64, "packing a VM image")?;
                 let packed = part.0.join("squashfs");
                 pack(&layers, &packed)?;
                 let file = self.file(&digest)?;
@@ -346,6 +353,7 @@ impl Images {
         self.retain(digests, None)
     }
     pub(crate) fn retain(&self, digests: &[String], runtime: Option<Runtime>) -> Result {
+        let _download = storage::download(self.home()?);
         let _permit = storage::writer();
         #[cfg(target_os = "linux")]
         if let Some(state) = &self.state {
