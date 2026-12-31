@@ -62,29 +62,42 @@ impl Engine {
                 "Trine stops reminding you to keep the backup password.".into(),
                 "Only you know that you keep it somewhere other than this server. Without it, a backup can't be read once the server is gone.",
             ),
-            Action::Pair { name, cloud, phone } => {
-                let kind = kind(name.as_deref(), *cloud, *phone)?;
+            Action::Pair {
+                name,
+                cloud,
+                phone,
+                person,
+            } => {
+                let kind = kind(name.as_deref(), *cloud, *phone, person.as_deref())?;
                 let name = name.as_deref().unwrap_or(CHAT);
                 self.may_pair(name, kind)?;
-                match kind {
-                    PlaceKind::Chat => (
+                match (kind, self.whose(person.as_deref())?) {
+                    (_, Some(person)) => (
+                        format!(
+                            "Shows you a picture to scan with {}'s phone, which becomes `{name}`. It opens the apps for {}, from anywhere, and shows nothing else of this server.",
+                            person.title,
+                            person.role.group()
+                        ),
+                        "Whoever uses the code first, within ten minutes, is signed in to those apps as them, until you disconnect it.",
+                    ),
+                    (PlaceKind::Chat, _) => (
                         "Shows you a message to paste in a chat of your Claude, ChatGPT or Grok app. That chat can then look after this server."
                             .into(),
                         "Whoever uses the message first, within ten minutes, can do all that an agent may, until you disconnect it. What can't be undone still asks you here.",
                     ),
-                    PlaceKind::Phone => (
+                    (PlaceKind::Phone, _) => (
                         format!(
                             "Shows you a picture to scan with your phone, which becomes `{name}`. There you can see how things are and approve changes from anywhere, after you sign in with your password."
                         ),
                         "Your phone can then approve anything, each time with your fingerprint or face.",
                     ),
-                    PlaceKind::Device | PlaceKind::User => (
+                    (PlaceKind::Device | PlaceKind::User, _) => (
                         format!(
                             "Shows you a code that pairs one computer, as `{name}`. Agents there can then use this server from anywhere, and you can open this dashboard there."
                         ),
                         "Whoever uses the code first, within ten minutes, can do all that an agent may, until you disconnect it.",
                     ),
-                    PlaceKind::Cloud => (
+                    (PlaceKind::Cloud, _) => (
                         format!(
                             "Shows you a key for cloud sessions, as `{name}`. Agents there can then use this server from anywhere."
                         ),
@@ -139,10 +152,15 @@ impl Engine {
             Action::ShowSecret { app, secret } => self.secret(app, secret, by).map(plainly),
             Action::ShowBackupPassword => self.backup_password().map(plainly).map_err(internal),
             Action::KeptBackupPassword => self.password_saved().map(|()| None).map_err(internal),
-            Action::Pair { name, cloud, phone } => {
-                let name = name.as_deref();
-                kind(name, *cloud, *phone)
-                    .and_then(|kind| self.pair(name.unwrap_or(CHAT), kind))
+            Action::Pair {
+                name,
+                cloud,
+                phone,
+                person,
+            } => {
+                let (name, person) = (name.as_deref(), person.as_deref());
+                kind(name, *cloud, *phone, person)
+                    .and_then(|kind| self.pair(name.unwrap_or(CHAT), kind, person))
                     .map(Some)
             }
             Action::Invite { .. } | Action::SetRole { .. } | Action::RemovePerson { .. } => {

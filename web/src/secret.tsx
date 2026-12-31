@@ -129,12 +129,13 @@ export function Told({ action, told, done }: { action: Action; told: ToldText; d
       </section>
     );
   const phone = action.do === "pair" && action.phone;
+  const whose = action.do === "pair" && action.person ? "their" : "your";
   const guest = action.do === "invite" ? action.title || action.person : null;
   const title = guest
     ? "The link for " + guest
     : action.do === "pair"
       ? phone
-        ? "Scan this with your phone"
+        ? `Scan this with ${whose} phone`
         : action.cloud
           ? "Connect your cloud sessions"
           : "Pair " + action.name
@@ -146,14 +147,14 @@ export function Told({ action, told, done }: { action: Action; told: ToldText; d
       <h2>{title}</h2>
       <p className="mute">
         {phone
-          ? "This is the only time you see it. Your phone can be anywhere, also away from your network."
+          ? `This is the only time you see it. ${whose === "their" ? "Their" : "Your"} phone can be anywhere, also away from your network.`
           : guest
             ? "This is the only time you see it. Whoever opens it first gets this sign-in."
             : told.steps?.length
               ? "This is the only time you see it. Whoever has it can do what your agents can."
               : "Only you see this. Your agent doesn’t."}
       </p>
-      {!!told.qr?.length && <Picture rows={told.qr} label={phone ? "Code that connects your phone" : guest ? "Code with the link" : "QR code"} />}
+      {!!told.qr?.length && <Picture rows={told.qr} label={phone ? `Code that connects ${whose} phone` : guest ? "Code with the link" : "QR code"} />}
       {told.steps?.length ? (
         told.steps.map((step) => (
           <div className="stack tight" key={step.copy}>

@@ -172,8 +172,12 @@ impl Home {
     }
     /// The code in the message that the owner pastes.
     fn message(&self) -> String {
-        let (name, cloud, phone) = (None, false, false);
-        let told = self.told(Action::Pair { name, cloud, phone });
+        let told = self.told(Action::Pair {
+            name: None,
+            cloud: false,
+            phone: false,
+            person: None,
+        });
         let words = told.split(" join ").nth(1).unwrap();
         let code = words.strip_suffix("BOX --as NAME").unwrap();
         code.into()
@@ -195,7 +199,12 @@ impl Home {
 }
 fn pair(name: &str, cloud: bool) -> Action {
     let (name, phone) = (Some(name.into()), false);
-    Action::Pair { name, cloud, phone }
+    Action::Pair {
+        name,
+        cloud,
+        phone,
+        person: None,
+    }
 }
 #[test]
 fn a_code_pairs_one_device_once() {

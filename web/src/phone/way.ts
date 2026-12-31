@@ -5,6 +5,8 @@ import init, { Phone, type Home } from "./link/link.js";
 import wasm from "./link/link_bg.wasm?url";
 import { forget, held, keep, makeLock, ownRelay, signer } from "./lock";
 
+/** The website that apps are shown at. An app that shared this page's address could do all that this page can. */
+export const shows = WINDOW === location.origin ? "" : WINDOW;
 const loaded = init({ module_or_path: wasm });
 /** Longer than this without use, it may have ended without a word. */
 const STALE = 15000;
@@ -12,8 +14,8 @@ const PONG = 2500;
 /** How long to look for the server where it was last, and how long everywhere. */
 const HINT = 6000;
 const DIAL = 20000;
-const later = (ms: number) => new Promise<void>((go) => setTimeout(go, ms));
-const within = <T>(ms: number, what: Promise<T>) => Promise.race([what, later(ms).then(() => Promise.reject(Error("no answer in time")))]);
+export const later = (ms: number) => new Promise<void>((go) => setTimeout(go, ms));
+export const within = <T>(ms: number, what: Promise<T>) => Promise.race([what, later(ms).then(() => Promise.reject(Error("no answer in time")))]);
 const named = (e: unknown, name: string) => e instanceof Error && e.name === name;
 
 let phone: { relay: string | null; end: Promise<Phone> } | null = null;
@@ -39,11 +41,16 @@ function shutOut() {
   home = null;
   on.shutOut();
 }
+/** The server answers, or at least something else of it comes. On a slow line an answer can wait long. */
+async function ping(at: Home) {
+  const before = at.heard();
+  await within(PONG, at.ping()).catch((e) => at.heard() > before || Promise.reject(e));
+}
 async function reach(): Promise<Home> {
   if (home && !home.is_over()) {
     if (Date.now() - used < STALE) return home;
     try {
-      await within(PONG, home.ping());
+      await ping(home);
       used = Date.now();
       return home;
     } catch {
@@ -77,7 +84,7 @@ async function there<T>(at: Home, answer: Promise<T>): Promise<T> {
   const gone = async () => {
     for (let error: unknown; ; ) {
       await later(2000);
-      if (!done) await within(PONG, at.ping()).catch((e) => (error = e));
+      if (!done) await ping(at).catch((e) => (error = e));
       if (done) return new Promise<never>(() => {});
       if (!error) continue;
       at.end();
@@ -108,11 +115,26 @@ export async function connect(code: string) {
     }
   }
   used = Date.now();
-  await keep({ key: home.key(), relay: home.relay() ?? null, signedIn: false });
+  const family = home.is_family();
+  await keep({ key: home.key(), relay: home.relay() ?? null, signedIn: family, family });
+}
+
+/** Opens the way when it isn't, once for all who wait for it. */
+const reached = () => (opening ??= reach().finally(() => (opening = null)));
+/** What the app in the window asks of its server, and the head of the answer: see window.ts. */
+export async function talk(app: string, asked: string) {
+  const at = await reached();
+  const talk = await at.talk(app, shows, asked);
+  const head = there(at, talk.head()).then((head) => {
+    used = Date.now();
+    return JSON.parse(head) as { status: number; headers: [string, string][] };
+  });
+  return { talk, head };
 }
 
 export const onPhone: Way = {
   onPhone: true,
+  opens: !!shows,
   // The server knows this phone by its token, which goes with everything it asks. The page only remembers
   // whether that is enough by now.
   session: {
@@ -121,10 +143,15 @@ export const onPhone: Way = {
     clear: () => void (held() && keep({ signedIn: false })),
   },
   async ask(request, _, ms) {
-    const at = await (opening ??= reach().finally(() => (opening = null)));
+    const at = await reached();
     try {
       const { status, text } = await within(ms, there(at, at.ask(request)));
       used = Date.now();
+      if (status === 401 && held()?.signedIn) {
+        // The server forgets a phone a moment before it hangs up on it.
+        await later(1000);
+        if (at.is_shut_out()) throw Error("shut out");
+      }
       return { status, text };
     } catch (e) {
       if (at.is_shut_out() && at === home) shutOut();

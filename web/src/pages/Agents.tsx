@@ -10,8 +10,11 @@ import { capital, when, yourPhone } from "../words";
 type Place = Extract<Reply, { reply: "agents" }>["places"][number];
 const apps: Record<string, string> = { claude: "Claude", chatgpt: "ChatGPT", grok: "Grok" };
 /** `claude`, or `claude-chat` where a computer was called `claude` first. */
-const nameOf = ({ name, kind }: Place) =>
-  kind === "chat" ? (apps[name.replace(/-chat$/, "")] ?? "Another chat app") : kind === "phone" ? yourPhone(name) : name;
+const nameOf = ({ name, kind, person }: Place) => {
+  if (kind === "chat") return apps[name.replace(/-chat$/, "")] ?? "Another chat app";
+  if (person) return capital(person) + "’s phone" + (/-phone(-\d+)$/.exec(name)?.[1].replace("-", " ") ?? "");
+  return kind === "phone" ? yourPhone(name) : name;
+};
 const kinds: Record<Place["kind"], { about: string; gone: string }> = {
   chat: { about: "", gone: "It can’t reach your server any more. Your apps keep running. To connect it again, paste a new message." },
   phone: { about: "", gone: "It can’t open Trine any more, until you connect it again." },
@@ -32,7 +35,7 @@ export function Agents() {
       </section>
       <Chat known={data?.places} />
       <Connected places={data?.places} problem={error?.message} />
-      {data && <BigChanges phone={data.places.some(({ kind }) => kind === "phone")} taken={data.places.map(({ name }) => name)} />}
+      {data && <BigChanges phone={data.places.some(({ kind, person }) => kind === "phone" && !person)} taken={data.places.map(({ name }) => name)} />}
     </>
   );
 }
@@ -110,7 +113,7 @@ function Connected({ places, problem }: { places?: Place[]; problem?: string }) 
               <span>
                 <strong>{place.kind === "phone" ? capital(nameOf(place)) : nameOf(place)}</strong>
                 <small>
-                  {place.name === here ? "The phone you’re on." : kinds[place.kind].about} {place.last_seen ? "Used " + when(place.last_seen) : "Not used yet"}
+                  {place.name === here ? "The phone you’re on." : place.person ? "For their apps." : kinds[place.kind].about} {place.last_seen ? "Used " + when(place.last_seen) : "Not used yet"}
                 </small>
               </span>
               <Button kind="outline" aria-label={"Disconnect " + nameOf(place)} onClick={() => ask(place)}>

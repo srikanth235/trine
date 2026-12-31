@@ -648,8 +648,7 @@ fn with_next(client: &Client, mut change: Change) -> (Value, String) {
     data["next"] = next.into();
     (data, text)
 }
-/// Pairing the agent doesn't give the owner's browser a route to localhost. Their phone has one of its
-/// own, but only for changes: the apps don't open there yet.
+/// Pairing the agent doesn't give the owner's browser a route to localhost. Their phone has its own.
 fn from_elsewhere(change: &Change) -> String {
     let Ok(uri) = change.link.parse::<ureq::http::Uri>() else {
         return String::new();

@@ -3,7 +3,6 @@ use crate::{Body, connect, full, pages};
 use http_body_util::{BodyExt, Limited};
 use hyper::{
     Method, Request, Response, StatusCode,
-    body::Incoming,
     header::{ALLOW, AUTHORIZATION, CACHE_CONTROL, CONTENT_TYPE, HeaderMap, HeaderValue, ORIGIN},
 };
 use serde::Deserialize;
@@ -27,7 +26,7 @@ impl Api {
     pub fn new(engine: PathBuf) -> Self {
         Self { engine }
     }
-    pub async fn answer(&self, request: Request<Incoming>, origin: &str) -> Response<Body> {
+    pub async fn answer(&self, request: Request<Body>, origin: &str) -> Response<Body> {
         if request.method() != Method::POST {
             let mut response = pages::text(StatusCode::METHOD_NOT_ALLOWED, "Use POST.\n");
             response
@@ -85,11 +84,11 @@ impl Api {
                 "Use a private terminal on the server.",
             );
         }
-        if matches!(request, Ask::WebSample { .. }) {
+        if matches!(request, Ask::WebSample { .. } | Ask::Vouch) {
             return refuse(
                 StatusCode::FORBIDDEN,
                 Code::OwnerOnly,
-                "Only the web process can report traffic.",
+                "Only the web process itself can ask this.",
             );
         }
         let envelope = Envelope {

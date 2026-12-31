@@ -129,13 +129,22 @@ export const HealthWord = ({ app }: { app: App }) => {
     </span>
   );
 };
-/** An app has an address on the owner's network only, which a phone may not be on. */
-export const OpenApp = ({ app, kind = "outline" }: { app: App; kind?: Kind }) =>
-  !way.onPhone && app.url && app.health === "healthy" ? (
-    <a className={"btn " + kind} href={app.url} target="_blank" rel="noopener noreferrer" aria-label={"Open " + app.called + " in a new tab"}>
+/** An app has an address on the owner's network only, which a phone may not be on. So there it opens inside
+    Trine, where nobody needs Pocket ID's own page. */
+export function OpenApp({ app, kind = "outline" }: { app: App; kind?: Kind }) {
+  if (!way.opens || !app.url || app.health !== "healthy") return null;
+  if (!way.onPhone)
+    return (
+      <a className={"btn " + kind} href={app.url} target="_blank" rel="noopener noreferrer" aria-label={"Open " + app.called + " in a new tab"}>
+        Open
+      </a>
+    );
+  return app.name === "pocket-id" ? null : (
+    <a className={"btn " + kind} href={link("open", app.name)} aria-label={"Open " + app.called}>
       Open
     </a>
-  ) : null;
+  );
+}
 
 export function Meter({ label, use }: { label: string; use: Usage }) {
   const part = share(use);

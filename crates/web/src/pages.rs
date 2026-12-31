@@ -117,9 +117,12 @@ pub fn text(status: StatusCode, message: &str) -> Response<Body> {
     headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
     response
 }
+/// On an answer that isn't the app's, because the app can't give one.
+#[derive(Clone)]
+pub(crate) struct Absent;
 /// Stands in for an app that can't answer. It tries again by itself.
 pub fn absent(app: &str, dashboard: &str) -> Response<Body> {
-    notice(
+    let mut response = notice(
         StatusCode::BAD_GATEWAY,
         dashboard,
         &Notice {
@@ -129,7 +132,9 @@ pub fn absent(app: &str, dashboard: &str) -> Response<Body> {
             label: "See it in Trine",
             again: true,
         },
-    )
+    );
+    response.extensions_mut().insert(Absent);
+    response
 }
 pub struct Notice<'a> {
     pub title: &'a str,

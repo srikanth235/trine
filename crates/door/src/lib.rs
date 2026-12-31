@@ -67,6 +67,9 @@ pub struct Welcome {
     /// The owner reads what is said here in a chat of an app such as Claude, and answers there.
     #[serde(default)]
     pub chat: bool,
+    /// It is the phone of someone in the household, and opens their apps. The page needs to know.
+    #[serde(default)]
+    pub person: Option<String>,
     /// For a new device.
     token: Option<String>,
 }

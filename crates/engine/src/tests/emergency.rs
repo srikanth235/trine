@@ -335,6 +335,7 @@ fn racing_owner_writes_cannot_reopen_access_after_recovery() {
                 name: Some("cloud".into()),
                 cloud: true,
                 phone: false,
+                person: None,
             })
         });
         scope.spawn(|| {

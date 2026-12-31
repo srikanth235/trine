@@ -234,14 +234,14 @@ impl Directory {
         self.send("DELETE", &format!("/api/admin/users/{user}"), None)
             .map(drop)
     }
-    /// What signs them in once, so that they can make a passkey.
-    pub fn one_time(&self, user: &str, hours: u32) -> Result<String> {
+    /// What signs them in once. It works for as long as `ttl` says, such as `24h`.
+    pub fn one_time(&self, user: &str, ttl: &str) -> Result<String> {
         #[derive(Deserialize)]
         struct Token {
             token: String,
         }
         let path = format!("/api/admin/users/{user}/one-time-access-token");
-        let ttl = json!({"ttl": format!("{hours}h")});
+        let ttl = json!({ "ttl": ttl });
         let made: Token = Self::read(&self.send("POST", &path, Some(&ttl))?)?;
         Ok(made.token)
     }

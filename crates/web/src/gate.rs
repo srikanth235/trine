@@ -53,9 +53,10 @@ struct Session {
     /// What was opened with this ends when this goes.
     open: watch::Sender<()>,
 }
-/// Tells a connection to end, as soon as whoever opened it has to go.
+/// Tells a connection to end, as soon as whoever opened it has to go. A request that comes with one
+/// is of someone who is known already.
 #[derive(Clone)]
-pub(crate) struct Over(watch::Receiver<()>);
+pub(crate) struct Over(pub watch::Receiver<()>);
 impl Over {
     pub async fn wait(over: Option<Self>) {
         match over {
@@ -183,6 +184,9 @@ impl Gates {
         let prefix = if secure { HOST } else { "" };
         let inside = cookies::take(request.headers_mut(), prefix, INSIDE);
         let entry = cookies::take(request.headers_mut(), prefix, ENTRY);
+        if request.extensions().get::<Over>().is_some() {
+            return None;
+        }
         let gate = gate?;
         let session = inside.and_then(|held| {
             let sessions = self.sessions();
@@ -413,4 +417,4 @@ async fn who(visit: &Visit<'_>, gate: &Gate, entry: &Entry, code: &str) -> Resul
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

@@ -18,13 +18,19 @@ const roles: Record<Role, { is: string; about: string }> = {
 
 export function People() {
   const { data, error } = useAsk("people", {});
+  const places = useAsk("agents", {}).data?.places ?? [];
   const { change } = useTrine();
   const [made, setMade] = useState<Made | null>(null);
-  const invite = async (guest: Guest) => {
-    const action: Action = { do: "invite", ...guest };
+  const make = async (action: Action) => {
     const { told } = await change(action);
     if (told) setMade({ action, told });
     scrollTo(0, 0);
+  };
+  const invite = (guest: Guest) => make({ do: "invite", ...guest });
+  const connect = (person: string) => {
+    const names = Array.from({ length: places.length + 1 }, (_, i) => person.slice(0, 22) + "-phone" + (i ? "-" + (i + 1) : ""));
+    const name = names.find((name) => !places.some((place) => place.name === name))!;
+    return make({ do: "pair", name, phone: true, person });
   };
   return (
     <>
@@ -56,7 +62,7 @@ export function People() {
           <h2>They can sign in</h2>
           <div>
             {data.people.map((person) => (
-              <Line key={person.name} person={person} opens={data.opens} invite={invite} />
+              <Line key={person.name} person={person} opens={data.opens} invite={invite} connect={data.phones ? connect : undefined} />
             ))}
           </div>
         </section>
@@ -66,9 +72,10 @@ export function People() {
   );
 }
 type Inviting = { opens: Everyone["opens"]; invite: (guest: Guest) => Promise<void> };
-function Line({ person, opens, invite }: Inviting & { person: Person }) {
+function Line({ person, opens, invite, connect }: Inviting & { person: Person; connect?: (person: string) => Promise<void> }) {
   const { show, change, setNotice } = useTrine();
   const { name, title, role, ready } = person;
+  const says = (e: Error) => setNotice({ text: e.message });
   return (
     <div className="line person">
       <span className="agent-icon">
@@ -84,10 +91,19 @@ function Line({ person, opens, invite }: Inviting & { person: Person }) {
         <Button
           aria-label={"New link for " + title}
           title="For a first passkey, or one for another device"
-          onClick={() => void invite({ person: name, title }).catch((e: Error) => setNotice({ text: e.message }))}
+          onClick={() => void invite({ person: name, title }).catch(says)}
         >
           New link
         </Button>
+        {connect && (
+          <Button
+            aria-label={"Connect " + title + "’s phone"}
+            title="Then their apps open on it from anywhere, signed in"
+            onClick={() => void connect(name).catch(says)}
+          >
+            Connect phone
+          </Button>
+        )}
         <Button aria-label={"Change what " + title + " can do"} onClick={() => show(<Change person={person} opens={opens} />)}>
           Change
         </Button>

@@ -5,6 +5,10 @@
 # The page only talks to iroh's public relays. For a server with a relay of its own, build a copy with
 # TRINE_RELAY=https://relay.example.org and set `phone_page` in the server's settings to where you put it.
 #
+# Apps open inside the page when it is built with TRINE_WINDOW=https://apps.example.org, the address of a
+# second website with nothing else on it. Put web/window there, at the top and not in a folder. The two
+# addresses must differ: that is what keeps an app away from the phone's key.
+#
 # Needs: rustup target add wasm32-unknown-unknown, clang, and wasm-bindgen in the version of Cargo.lock.
 set -eu
 cd "$(dirname "$0")"

@@ -157,7 +157,7 @@ export function Arrive({ children }: { children: ReactNode }) {
           if (missed(e)) return again;
           if (e instanceof OwnRelay)
             return "Your server has a relay of its own, which this page doesn’t know. Make a copy of the page for your relay, put it on a website of yours and set `phone_page` to it.";
-          if (e.name === "Stranger") return "That code was used already, or its ten minutes are over. Get a new one in your server’s dashboard, under Agents.";
+          if (e.name === "Stranger") return "That code was used already, or its ten minutes are over. Get a new one where you got this one.";
           if (e.name === "Refused") return e.message;
           return "This phone couldn’t get to your server. See that both are online and that the code isn’t older than ten minutes, then try again.";
         }}
@@ -170,7 +170,7 @@ export function Arrive({ children }: { children: ReactNode }) {
         ]}
       >
         <p>You do this once. After that it works wherever you are, and only your phone and your server can read what they say.</p>
-        <p>Your fingerprint or face locks it, and approves serious changes.</p>
+        <p>Your fingerprint or face locks it.</p>
       </Step>
     );
   return <Scan gone={gone} found={setCode} />;

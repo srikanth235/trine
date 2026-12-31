@@ -1,0 +1,26 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>Trine</title>
+<script>
+  // Sits unseen beside the app's page. What the helper in sw.js catches goes through here to Trine's page.
+  // There is a new one for each app that is opened, and it wipes what the last one left in the browser.
+  const helper = navigator.serviceWorker;
+  helper.onmessage = (e) => parent.postMessage(e.data, "*", [...e.ports]);
+  const gone = (asked) => new Promise((go) => (asked.onsuccess = asked.onerror = asked.onblocked = go));
+  async function wipe() {
+    localStorage.clear();
+    sessionStorage.clear();
+    for (const { name } of await indexedDB.databases()) await gone(indexedDB.deleteDatabase(name));
+    for (const name of await caches.keys()) await caches.delete(name);
+    const files = await navigator.storage.getDirectory().catch(() => null);
+    if (files) for await (const name of files.keys()) await files.removeEntry(name, { recursive: true });
+  }
+  async function start() {
+    await wipe();
+    const { active, waiting, installing } = await helper.register("/sw.js", { updateViaCache: "none" });
+    const one = active ?? waiting ?? installing;
+    while (one.state !== "activated") await new Promise((go) => one.addEventListener("statechange", go, { once: true }));
+    parent.postMessage({ ready: true }, "*");
+  }
+  void start();
+</script>

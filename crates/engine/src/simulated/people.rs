@@ -122,6 +122,16 @@ impl Household {
             ("POST", ["api", "oidc", "token"]) => {
                 self.token(&fields(&String::from_utf8_lossy(asked.body)))
             }
+            // The same as a link, without a page and without a passkey.
+            ("POST", ["api", "one-time-access-token"]) => {
+                let body: Value = serde_json::from_slice(asked.body).unwrap_or_default();
+                let Some(user) = self.links.remove(text(&body, "token")) else {
+                    return refuse("401 Unauthorized", "Token is invalid or expired");
+                };
+                let mut said = json("204 No Content", &Value::Null);
+                said.headers += &self.begin(&user);
+                said
+            }
             ("GET", ["authorize"]) => self.authorize(query, asked.cookie),
             ("GET", ["lc", token]) => self.enter(token),
             ("GET", ["as", name]) => self.enter_as(name, &fields(query)),

@@ -199,8 +199,10 @@ pub fn reply(reply: &Reply) -> Option<String> {
             people,
             there,
             opens,
+            ..
         } => self::people(people, *there, opens),
         Reply::Token { .. }
+        | Reply::Mine { .. }
         | Reply::Joined(_)
         | Reply::Door(_)
         | Reply::News { .. }
@@ -591,16 +593,17 @@ fn places(places: &[Place]) -> String {
         return "No agent is let in yet.\n".into();
     }
     let row = |place: &Place| {
-        let kind = match place.kind {
-            PlaceKind::User => "a user of this server",
-            PlaceKind::Device => "a paired device",
-            PlaceKind::Cloud => "cloud sessions",
-            PlaceKind::Chat => "chats in the owner's app",
-            PlaceKind::Phone => "the owner's phone",
+        let kind = match (place.kind, &place.person) {
+            (PlaceKind::User, _) => "a user of this server".into(),
+            (PlaceKind::Device, _) => "a paired device".into(),
+            (PlaceKind::Cloud, _) => "cloud sessions".into(),
+            (PlaceKind::Chat, _) => "chats in the owner's app".into(),
+            (PlaceKind::Phone, None) => "the owner's phone".into(),
+            (PlaceKind::Phone, Some(person)) => format!("{person}'s phone, for their apps"),
         };
         vec![
             place.name.clone(),
-            kind.into(),
+            kind,
             format!("added {}", ago(place.added)),
             place
                 .last_seen

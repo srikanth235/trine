@@ -28,12 +28,12 @@ Trine has no chat and no agent of its own.
 | `crates/engine` | Changes, rules, history, supervision. The only thing that decides | root |
 | `crates/host` | The real `Host`: images, disks, starting apps, the outbound proxy | root, proxy unprivileged |
 | `crates/door` | Lets paired devices in from anywhere, over iroh, and is their way to the box | unprivileged |
-| `crates/phone` | The same way to the box for the page on the owner's phone | the phone's browser |
+| `crates/phone` | The same way to the box for the page on a phone | the phone's browser |
 | `crates/web` | Serves the dashboard and app requests, enforces gateway policies and passes `/api` to the engine | unprivileged, with private web state |
 | `crates/trine` | The `trine` program: every subcommand, the MCP server, `trine dev` | whoever runs it |
 | `crates/runner` | One app's microVM, with libkrun | a throwaway user per app |
 | `crates/guest` | The first program in each VM: mounts, names, services | root in the VM |
-| `web` | The dashboard's pages, also for the owner's phone | |
+| `web` | The dashboard's pages, also for phones, and the window in which those show apps | |
 | `skill` | What an agent reads to use Trine well | |
 | `apps` | App files Trine ships | |
 | `kernel`, `packaging`, `tests` | The guest kernel, packages, tests that boot VMs | |
@@ -118,7 +118,8 @@ apps already understand, and one that is small enough to run beside them.
 - **An app that can't ask has the web server ask for it.** The engine sends the rule along with the others each
   second, with a number that goes up when someone lost something. A session holds for the number it began with,
   so a removed person is out within a second, open connections included.
-- **A person isn't a place.** People never reach the engine. A role opens apps and nothing of Trine's, and
+- **A person isn't a place.** A role opens apps and nothing of Trine's. All that [someone's
+  phone](#apps-on-a-phone) may ask the engine is which apps those are, and
   whether someone may decide about a change stays a question of [who is asking](#who-is-asking).
 - **The owner's own way in doesn't depend on it.** The dashboard keeps its password, so a broken Pocket ID can
   be put right from there.
@@ -249,7 +250,7 @@ send. It decides nothing:
 | | A chat app | A paired computer | A cloud session | The owner's phone |
 |---|---|---|---|---|
 | What its agents may do | Within the place's grant and review rules. Private decisions require a separate owner connection | Within the same rules | Within the same rules. Private decisions as from a chat | No agent can ask from there |
-| The dashboard and the apps | No | `trine connect` brings them to its browser. The owner signs in as always | No | The dashboard, as a page of its own. The apps are planned |
+| The dashboard and the apps | No | `trine connect` brings them to its browser. The owner signs in as always | No | The dashboard, as a page of its own, and the apps in [its window](#apps-on-a-phone) |
 | Who can use its key | That chat, and the maker of the app | Whatever runs as that user | Whoever can read the environment's settings, or runs in a session there | The page, once the owner unlocked it |
 
 Disconnect under Agents, or `trine shut-out NAME`, ends all of it at once, also what is connected.
@@ -257,7 +258,7 @@ Disconnect under Agents, or `trine shut-out NAME`, ends all of it at once, also 
 The public relays are those of iroh's makers. They are free, come without a promise, and
 pass on about 50 KB a second. That is plenty for an agent, and little for pages. `relay` in
 `/etc/trine/config.toml` names one of the owner's own, and then nothing of anyone else's is used. `phone_page`
-does the same for the page on the owner's phone.
+does the same for the page on a phone.
 
 ### The owner's phone
 
@@ -296,6 +297,37 @@ Read [passkey.rs](../crates/engine/src/passkey.rs) for what is checked, [places.
 for pairing and sign-in, and [auth.rs](../crates/engine/src/auth.rs) for whom a token stands for. The facts
 above have tests in the [engine](../crates/engine/src/tests/phone.rs), the [door](../crates/door/src/tests.rs)
 and [from an agent's side](../crates/trine/tests/paired.rs).
+
+### Apps on a phone
+
+Away from home an app has no address that a phone could open. So [the page for phones shows it](access.md#your-apps-on-the-phone),
+and each request of the app goes through the door that the page has open anyway.
+
+- **The box is the browser's other half.** The page sends a path of the app, with the phone's token. The
+  [web server](../crates/web/src/window.rs) keeps the app's cookies, translates between the app's address and the
+  window's, and follows the sign-in. Then the request takes the same path as one from any browser, with the
+  same filter, limits and sessions. An app needs nothing in its file for this.
+- **Two websites keep an app from the phone's key.** All apps are shown at `phone_window`, and the key, the token
+  and what Trine draws are at `phone_page`. A browser lets neither read the other. The window's own helper gets
+  one thing from the page, a line on which it asks for paths of the app that is open. It can't name another app.
+  The window has one app at a time and forgets it before the next, because a browser would mix up what they keep.
+- **An app's programs stay on the phone, with the page and not the window.** Relays are slow, and most of what an app
+  loads is the same each time. [The page](../web/src/phone/kept.ts) keeps that for each app and gives it back,
+  so the next app can't change it. It never runs there. All of it goes when the phone is disconnected.
+- **The web server vouches.** Whoever has the phone is known, so Pocket ID gets a one-time code for that person and
+  the app sees an ordinary sign-in. Only the web server may ask the engine for one, and it never passes it on:
+  with it a phone could make itself a passkey that outlasts it.
+- **Losing the role or the phone ends it within a second.** The rules go to the web server each second, and with them
+  which phone opens what. What isn't there any more loses its cookies and its open connections, also in apps that sign
+  people in themselves.
+- **Someone else's phone is a place that decides nothing.** The owner pairs it for a person. Its token stands for
+  nobody who may look at or change anything, and the owner's password doesn't work there. Removing the person
+  shuts it out.
+
+The page has the window's address built in, because its own rules say which website it may show. `phone_window` tells the
+box the same, so that Trine offers phones to the others only when they are of use. The facts have tests in the
+[web server](../crates/web/src/window/tests.rs), the [engine](../crates/engine/src/tests/phone.rs) and
+[a browser](../web/phone.mjs).
 
 ## A change
 

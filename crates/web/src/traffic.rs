@@ -208,6 +208,7 @@ pub async fn exchange(server: &Server, slots: &Semaphore) {
                 .map(|gateway| (*gateway).clone())
         };
         server.gates.keep(now);
+        server.windows.keep(rules.phones, now);
     }
 }
 

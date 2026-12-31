@@ -1,5 +1,5 @@
 name = "paperless"
-title = "Paperless-ngx"
+title = "Paperless"
 about = "Scans and documents, searchable."
 website = "https://docs.paperless-ngx.com"
 first_use = "Sign in with Pocket ID. Admins manage it, members add documents and viewers only read. Add documents with Upload. Only you see them until you share them, under Permissions on the document. Text is recognised in English, German, French, Italian and Spanish."

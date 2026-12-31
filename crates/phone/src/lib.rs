@@ -4,11 +4,16 @@
 //! A browser lets a page go through relays only. They pass on what they can't read.
 #![cfg(target_arch = "wasm32")]
 
+mod talk;
+
 use iroh::{
     Endpoint, EndpointAddr, EndpointId, RelayMode, RelayUrl, TransportAddr,
     endpoint::{Connection, ConnectionError, presets},
 };
 use serde_json::{Value, json};
+use std::sync::Arc;
+use talk::Talk;
+use tokio::sync::Semaphore;
 use url::Url;
 use wasm_bindgen::prelude::*;
 
@@ -21,6 +26,9 @@ const SHUT_OUT: u32 = 1;
 /// What a stream is for: its first byte.
 const WEB: &[u8] = b"w";
 const PING: &[u8] = b"p";
+/// The door carries 64 streams for one device at a time. An app that keeps many open must leave some for
+/// Trine itself.
+const TALKS: usize = 48;
 
 fn failed(why: impl std::fmt::Display) -> JsValue {
     JsError::new(&format!("{why:#}")).into()
@@ -113,8 +121,10 @@ impl Phone {
         Ok(Home {
             token: welcome["token"].as_str().map_or(secret, Into::into),
             port: welcome["port"].as_u64().unwrap_or_default(),
+            family: welcome["person"].is_string(),
             id,
             own: relay,
+            talks: Arc::new(Semaphore::new(TALKS)),
             connection,
         })
     }
@@ -133,8 +143,10 @@ pub struct Home {
     token: String,
     /// The server's web server answers to `localhost` with this port.
     port: u64,
+    family: bool,
     id: EndpointId,
     own: Option<RelayUrl>,
+    talks: Arc<Semaphore>,
     connection: Connection,
 }
 #[wasm_bindgen(getter_with_clone)]
@@ -148,6 +160,10 @@ impl Home {
     pub fn key(&self) -> String {
         let relay = self.own.iter().map(|r| format!("@{r}")).collect::<String>();
         format!("{}{}{relay}", self.token, self.id)
+    }
+    /// Whether this phone is someone else's than the owner's.
+    pub fn is_family(&self) -> bool {
+        self.family
     }
     /// Where the server was found.
     pub fn relay(&self) -> Option<String> {
@@ -168,6 +184,11 @@ impl Home {
     }
     pub async fn ping(&self) -> Result<(), JsValue> {
         exchange(&self.connection, PING, PING.len()).await.map(drop)
+    }
+    /// How much has come from the server so far. When there is more, it is there, also when its answer
+    /// has to wait behind much else on a slow line.
+    pub fn heard(&self) -> f64 {
+        self.connection.stats().udp_rx.datagrams as f64
     }
     /// One request to Trine, as the owner on this phone. To the web server it is a browser's.
     pub async fn ask(&self, request: String) -> Result<Answer, JsValue> {
@@ -192,6 +213,20 @@ impl Home {
             Some(Answer { status, text })
         };
         read().ok_or_else(|| failed("The answer was cut off."))
+    }
+    /// What the app in the window asks of its server. `asked` comes from the app's own page, so nothing
+    /// in it says which app or which phone this is.
+    pub async fn talk(&self, app: String, window: String, asked: String) -> Result<Talk, JsValue> {
+        let to = format!(
+            "Host: {app}.localhost:{}\r\nTrine-Phone: {}\r\nTrine-Window: {window}\r\n",
+            self.port, self.token
+        );
+        let head = talk::head(&asked, &to).ok_or_else(|| failed("That isn’t a request."))?;
+        let slot = self.talks.clone().acquire_owned().await.map_err(failed)?;
+        let (mut send, recv) = self.connection.open_bi().await.map_err(failed)?;
+        let say = [WEB, head.as_bytes()].concat();
+        send.write_all(&say).await.map_err(failed)?;
+        Ok(Talk::new(send, recv, slot))
     }
     pub fn end(&self) {
         self.connection.close(0u32.into(), b"");

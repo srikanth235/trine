@@ -21,6 +21,9 @@ pub struct Config {
     /// phone and this box say to each other. Whoever can change that file could, so it is Trine's own
     /// unless the owner puts it somewhere else.
     pub phone_page: String,
+    /// The website at which that page shows apps, if it was built with one. Whoever else lives here has a
+    /// use for their own phone only then.
+    pub phone_window: Option<String>,
     /// A relay of the owner's own, by which paired devices find this box. Otherwise iroh's public ones.
     pub relay: Option<String>,
     /// Without it nothing is backed up elsewhere.
@@ -76,6 +79,7 @@ impl Default for Config {
             url: "http://localhost:7474".into(),
             approve: Approve::Chat,
             phone_page: PHONE_PAGE.into(),
+            phone_window: None,
             relay: None,
             backup: None,
             wake: None,
@@ -112,6 +116,11 @@ impl Config {
         if self.phone_page_parts().is_none() {
             return Err(
                 "`phone_page` must be the address of a folder, such as https://example.org/trine/. Browsers only keep a phone's key on an https:// page.",
+            );
+        }
+        if !self.window_is_apart() {
+            return Err(
+                "`phone_window` must be the address of a website of its own, such as https://apps.example.org, and not the one of `phone_page`: that is what keeps apps away from the phone's key.",
             );
         }
         if let Some(wake) = &self.wake {
@@ -189,6 +198,22 @@ impl Config {
         let port = port.bytes().all(|b| b.is_ascii_digit());
         let origin = &self.phone_page[..scheme.len() + 3 + at.len()];
         (named && folder && safe && port).then_some((origin, host))
+    }
+    fn window_is_apart(&self) -> bool {
+        let Some(window) = &self.phone_window else {
+            return true;
+        };
+        let window = window.strip_suffix('/').unwrap_or(window);
+        let here = |host: &&str| host.starts_with("localhost:") || host.starts_with("127.0.0.1:");
+        let host = window
+            .strip_prefix("https://")
+            .or_else(|| window.strip_prefix("http://").filter(here));
+        let plain =
+            |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'.' | b':');
+        host.is_some_and(|host| !host.is_empty() && host.bytes().all(plain))
+            && self
+                .phone_page_parts()
+                .is_some_and(|(page, _)| page != window)
     }
 }
 /// Whether restic would take this as a place for backups.
@@ -279,6 +304,25 @@ mod tests {
             "http://example.org/",
         ] {
             assert!(of(wrong).check().is_err(), "{wrong}");
+        }
+    }
+    #[test]
+    fn apps_on_a_phone_have_a_website_apart_from_its_page() {
+        let at = |window: &str| Config {
+            phone_window: Some(window.into()),
+            ..Config::default()
+        };
+        for right in ["https://apps.example.org", "http://127.0.0.1:7703/"] {
+            assert_eq!(at(right).check(), Ok(()), "{right}");
+        }
+        for wrong in [
+            "",
+            "https://",
+            "https://srikanth235.github.io",
+            "https://example.org/apps/",
+            "http://example.org",
+        ] {
+            assert!(at(wrong).check().is_err(), "{wrong}");
         }
     }
     #[test]

@@ -32,7 +32,7 @@ async fn engine(listener: UnixListener, rules: Rules) {
     }
 }
 /// The head of a request, and its body.
-async fn read(stream: &mut BufReader<UnixStream>) -> (String, String) {
+pub(crate) async fn read(stream: &mut BufReader<UnixStream>) -> (String, String) {
     let mut head = String::new();
     while !head.ends_with("\r\n\r\n") {
         if stream.read_line(&mut head).await.unwrap() == 0 {
@@ -180,7 +180,7 @@ impl Home {
 fn asked(to: &str, name: &str) -> String {
     given(to.split_once('?').unwrap().1, name).unwrap()
 }
-fn header(answer: &str, name: &str) -> String {
+pub(crate) fn header(answer: &str, name: &str) -> String {
     let found = answer.lines().find_map(|line| {
         let (found, value) = line.split_once(": ")?;
         found.eq_ignore_ascii_case(name).then(|| value.to_owned())

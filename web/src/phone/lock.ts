@@ -1,6 +1,7 @@
 // What this phone keeps, and the lock on it. The lock is a passkey. The phone makes it, never shows it and
 // only uses it when it has just seen its owner. It gives a secret that it alone can give again (PRF),
 // which opens what is kept here. It also signs what the owner approves.
+import { forgetApps } from "./kept";
 import type { Signed } from "../api";
 
 export type Kept = {
@@ -9,6 +10,8 @@ export type Kept = {
   /** The relay that the server was last at. */
   relay: string | null;
   signedIn: boolean;
+  /** This is the phone of someone in the household. It has their apps, and no password opens more. */
+  family?: boolean;
 };
 /** As it is stored. Only what is sealed would be of use to anyone else. */
 type Lock = { credential: string; salt: string; passkey: string };
@@ -33,6 +36,7 @@ export function forget() {
   const gone = stored()?.credential;
   localStorage.removeItem(place);
   kept = lock = null;
+  void forgetApps().catch(() => {});
   type Tidy = { signalUnknownCredential?: (which: { rpId: string; credentialId: string }) => Promise<void> };
   if (gone) void (PublicKeyCredential as Tidy).signalUnknownCredential?.({ rpId: location.hostname, credentialId: gone }).catch(() => {});
 }

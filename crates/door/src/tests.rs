@@ -139,6 +139,7 @@ impl Home {
                 name: Some(name.into()),
                 cloud,
                 phone: false,
+                person: None,
             });
             told.is_some()
         });
@@ -285,6 +286,7 @@ fn a_chat_goes_by_its_apps_name_and_opens_no_pages() {
             name: None,
             cloud: false,
             phone: false,
+            person: None,
         });
         told.is_some()
     });
@@ -310,6 +312,7 @@ fn an_owners_phone_browses_and_lets_no_agent_ask() {
             name: Some("pixel".into()),
             cloud: false,
             phone: true,
+            person: None,
         });
         code.is_some()
     });

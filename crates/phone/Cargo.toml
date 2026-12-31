@@ -12,7 +12,9 @@ crate-type = ["cdylib"]
 # Only a browser runs this. For anything else the crate is empty, so that it needs nothing.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 iroh = { version = "1.7", default-features = false, features = ["tls-ring"] }
+serde.workspace = true
 serde_json.workspace = true
+tokio = { version = "1", default-features = false, features = ["macros", "sync"] }
 url = "2"
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"

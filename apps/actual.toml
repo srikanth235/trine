@@ -1,5 +1,5 @@
 name = "actual"
-title = "Actual Budget"
+title = "Actual"
 about = "Budgeting with envelopes, in the browser."
 website = "https://actualbudget.org"
 first_use = "An admin signs in first and becomes the owner. Share a budget from its menu, under User Access Management."

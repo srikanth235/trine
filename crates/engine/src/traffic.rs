@@ -89,19 +89,19 @@ impl Engine {
         rule.closed |= self.objective_closed(born)? || self.recovery_closed(born)?;
         Ok(rule)
     }
+    pub(crate) fn is_web(&self, from: u32) -> Result<(), Failure> {
+        // SAFETY: geteuid takes no arguments and cannot fail.
+        let itself = self.simulated && from == unsafe { libc::geteuid() };
+        if itself || auth::user_name(from).as_deref() == Some(trine_host::WEB_USER) {
+            return Ok(());
+        }
+        fail(Code::OwnerOnly, "Only the local web service asks this.")
+    }
     pub(crate) fn web_sample(&self, sample: WebSample, from: u32) -> Answer {
         self.web_sample_at(sample, from, now())
     }
     pub(crate) fn web_sample_at(&self, mut sample: WebSample, from: u32, at: i64) -> Answer {
-        // SAFETY: geteuid takes no arguments and cannot fail.
-        if !(self.simulated && from == unsafe { libc::geteuid() })
-            && auth::user_name(from).as_deref() != Some(trine_host::WEB_USER)
-        {
-            return fail(
-                Code::OwnerOnly,
-                "Only the local web service reports traffic.",
-            );
-        }
+        self.is_web(from)?;
         let apps = self.store.apps().map_err(internal)?;
         let mut rules = BTreeMap::new();
         let mut gateways = BTreeMap::new();
@@ -201,7 +201,8 @@ impl Engine {
                 rules,
                 gateways,
                 https,
-                hosts
+                hosts,
+                phones: self.phones(&apps).map_err(internal)?,
             }),
         })
     }

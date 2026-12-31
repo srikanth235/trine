@@ -49,6 +49,11 @@ impl Site {
             names,
         }
     }
+    /// The app's own address, as [`Config::app_url`] has it.
+    pub fn app_url(&self, app: &str) -> String {
+        let (scheme, host) = self.url.split_once("://").unwrap_or(("http", &self.url));
+        format!("{scheme}://{app}.{host}")
+    }
     pub fn place(&self, host: &str) -> Option<Place> {
         self.names.iter().find_map(|name| {
             let host = plain(name.scheme, host);
