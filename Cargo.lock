@@ -4506,6 +4506,7 @@ name = "trine-web"
 version = "0.3.0"
 dependencies = [
  "data-encoding",
+ "flate2",
  "futures-util",
  "getrandom 0.4.4",
  "http-body-util",

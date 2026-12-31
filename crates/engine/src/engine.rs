@@ -462,6 +462,7 @@ impl Engine {
             Request::RecoverOwner { .. }
             | Request::SignIn { .. }
             | Request::SignInPhone { .. }
+            | Request::Vouch
             | Request::SetUp { .. }
             | Request::Join { .. }
             | Request::WebSample { .. }

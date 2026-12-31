@@ -60,4 +60,15 @@ pub struct Dispatch {
     pub gateways: BTreeMap<String, Gateway>,
     pub https: HttpsPolicy,
     pub hosts: Vec<String>,
+    /// By the hash of each one's token.
+    #[serde(default)]
+    pub phones: BTreeMap<String, Phone>,
+}
+/// A phone that opens apps in Trine's own page, wherever it is.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct Phone {
+    /// Whose it is. When that changes, all that was open there ends.
+    pub person: Option<String>,
+    /// What they may open.
+    pub apps: Vec<String>,
 }

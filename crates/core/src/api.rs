@@ -245,6 +245,10 @@ pub enum Request {
         /// The public key of the passkey it made, as the browser gives it, in base64url.
         passkey: String,
     },
+    /// Only the web server, with a phone's token: whoever has that phone is known, so they needn't
+    /// sign in at Pocket ID. Replies the [`Reply::Token`] that signs them in there, once and soon.
+    #[schemars(extend("private" = "only Trine's web server asks this"))]
+    Vouch,
     /// Sets the owner's password. Works once, with the code the installer prints.
     #[schemars(extend("private" = "a password never goes through a chat"))]
     SetUp { code: String, password: String },

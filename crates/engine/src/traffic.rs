@@ -201,7 +201,8 @@ impl Engine {
                 rules,
                 gateways,
                 https,
-                hosts
+                hosts,
+                phones: BTreeMap::new(),
             }),
         })
     }

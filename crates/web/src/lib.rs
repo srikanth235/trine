@@ -16,6 +16,7 @@ mod site;
 mod sources;
 mod traffic;
 pub mod vault;
+mod window;
 
 use http_body_util::{BodyExt, Full, combinators::BoxBody};
 use hyper::{
@@ -62,6 +63,7 @@ struct Server {
     sources: sources::Datasets,
     cache: cache::Cache,
     gates: gate::Gates,
+    windows: window::Windows,
     https: https::Https,
     slots: Arc<Semaphore>,
     exchange: tokio::sync::Mutex<()>,
@@ -75,6 +77,7 @@ fn server(paths: &Paths, config: &Config, pages: &Path) -> Arc<Server> {
         sources: sources::Datasets::new(paths),
         cache: cache::Cache::default(),
         gates: gate::Gates::default(),
+        windows: window::Windows::default(),
         https: https::Https::new(paths, config),
         slots: Arc::new(Semaphore::new(CONNECTIONS)),
         exchange: tokio::sync::Mutex::new(()),
@@ -173,6 +176,19 @@ async fn answer(
     peer: SocketAddr,
     sni: Option<&str>,
 ) -> Response<Body> {
+    let request = request.map(BodyExt::boxed);
+    match sni.is_none() && window::asks(&request) {
+        true => window::answer(server, request).await,
+        false => pass(server, request, peer, sni).await,
+    }
+}
+/// What every request goes through, also one from a phone's window.
+async fn pass(
+    server: &Server,
+    mut request: Request<Body>,
+    peer: SocketAddr,
+    sni: Option<&str>,
+) -> Response<Body> {
     let place = host(&request).and_then(|host| server.site.place(host));
     if let Some(tls_name) = sni {
         let matches = host(&request)
@@ -239,7 +255,6 @@ async fn answer(
             let Some(policy) = server.traffic.gateway(&app) else {
                 return pages::absent(&app, &dashboard);
             };
-            let mut request = request.map(BodyExt::boxed);
             let ip = peer.ip().to_canonical();
             let key = format!("{app}:{}", policy.born);
             // Determine eligibility before the gateway strips private cookies.
@@ -296,7 +311,7 @@ async fn answer(
     reply
 }
 /// The one name the client asked for. Two different ones mean it is trying something.
-fn host(request: &Request<Incoming>) -> Option<&str> {
+fn host(request: &Request<Body>) -> Option<&str> {
     let mut hosts = request.headers().get_all(HOST).iter();
     let host = hosts.next()?.to_str().ok()?;
     let agrees = request
