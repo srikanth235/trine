@@ -110,8 +110,11 @@ impl Directory {
             return Ok(answer);
         }
         let why = serde_json::from_slice::<Value>(&answer).unwrap_or_default();
-        let why = why["detail"].as_str().unwrap_or("It gave no reason.");
-        Err(format!("Pocket ID refused this with {status}: {why}"))
+        Err(match why["detail"].as_str() {
+            Some(why) => format!("Pocket ID refused this with {status}: {why}"),
+            None if status == 503 => "Pocket ID is still starting. Try again in a moment.".into(),
+            None => format!("Pocket ID refused this with {status} and gave no reason."),
+        })
     }
     fn read<T: DeserializeOwned>(answer: &[u8]) -> Result<T> {
         serde_json::from_slice(answer)

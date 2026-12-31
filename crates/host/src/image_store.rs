@@ -209,7 +209,7 @@ pub fn verify(state: &Path, limit_mib: u64) -> Result {
         || disk::formatted(&image)? != n
         || live.inspect(state)? != n
     {
-        return Err("The image store does not match its configured limit. Finish preparing it before writing images.".into());
+        return Err("The space for app images has not finished growing. Restart Trine to finish it, then try again.".into());
     }
     Ok(())
 }

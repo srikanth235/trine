@@ -306,7 +306,11 @@ impl Images {
                     return Err("The runtime is outside the private image store.".into());
                 }
                 let required = (cost + compressed) * 2 + 64;
-                storage::budget_at(state, &root)?.require(required, "container image layers")?;
+                let room = storage::budget_at(state, &root)?;
+                if self.state.is_some() && required > room.available_mib {
+                    return Err(full(&name, required, room.available_mib, limit));
+                }
+                room.require(required, "container image layers")?;
                 storage::check_inodes(&root, entries)?;
                 containers::pull(rt, &image.source(), &digest, progress)?;
                 stored.managed = Some(reference);
@@ -511,6 +515,13 @@ fn download_size(layers: &[registry::Piece]) -> Result<u64> {
     })
 }
 
+/// The server may have room left when the bounded space for images does not.
+fn full(name: &str, need: u64, left: u64, limit: u64) -> String {
+    let enough = (limit + need.saturating_sub(left)).next_multiple_of(128);
+    format!(
+        "Not enough space for app images. {name} needs {need} MiB and {left} of {limit} MiB are left. Raise the limit to {enough} MiB or more with storage_quota, or remove an app."
+    )
+}
 fn charge(charged: &mut BTreeMap<String, u64>, digest: &str, size: u64) -> Result {
     let cost = size.max(charged.get(digest).copied().unwrap_or(0));
     let others: u64 = charged
@@ -1265,5 +1276,11 @@ mod tests {
                 &wrong[..wrong.len().min(12)]
             );
         }
+    }
+
+    #[test]
+    fn a_full_image_space_says_how_far_to_raise_it() {
+        let told = full("app:1", 3214, 2875, 5120);
+        assert!(told.contains("Raise the limit to 5504 MiB"), "{told}");
     }
 }
