@@ -1,4 +1,4 @@
-api() { web -u "admin:$SECRET_admin" "$@"; }
+api() { web -u "admin:$SECRET_admin" -H 'Content-Type: application/json' "$@"; }
 seed() {
     has "$(api -X POST -d '{"title":"kept"}' /v1/categories)" kept
 }
