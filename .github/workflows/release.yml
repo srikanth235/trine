@@ -5,7 +5,7 @@ on:
   push:
     tags: ["v*"]
   pull_request:
-    paths: ["docs/releases/*.md", "packaging/**", "kernel/**", "install.sh", ".github/workflows/release.yml"]
+    paths: ["docs/releases/*.md", "packaging/**", "plugin/**", "kernel/**", "install.sh", ".github/workflows/release.yml"]
 permissions:
   contents: write
 jobs:
@@ -35,6 +35,8 @@ jobs:
       - run: packaging/build.sh
       - run: MACHINE=aarch64 packaging/build.sh
       - run: packaging/macos/build.sh
+      - name: Pack the plugin for chat apps
+        run: packaging/plugin.sh
       - name: Build the page for the owner's phone, for whoever puts it on a website
         run: |
           rustup target add wasm32-unknown-unknown
@@ -54,6 +56,7 @@ jobs:
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([+-][A-Za-z0-9.-]+)?$ ]]
           test "$(node -p 'require("./web/package.json").version')" = "$version"
           test "$(build/packages/trine-linux-x86_64 --version)" = "trine $version"
+          test "$(build/plugin/trine-plugin/skills/trine/scripts/trine --version)" = "trine $version"
           for deb in build/packages/*.deb; do
             test "$(dpkg-deb -f "$deb" Version)" = "$version"
           done
@@ -63,7 +66,7 @@ jobs:
             tar -cf "$file" install.sh "$notes" -C build/packages SHA256SUMS \
               trine-amd64.deb trine-arm64.deb trine-x86_64.rpm trine-aarch64.rpm \
               trine-linux-x86_64 trine-linux-aarch64 trine-macos-arm64 trine-macos-arm64.tar.gz \
-              trine-phone-page.zip
+              trine-phone-page.zip trine-plugin.zip trine-skill.zip
             echo "file=$file" >> "$GITHUB_OUTPUT"
           fi
       - name: Keep the candidate for seven days

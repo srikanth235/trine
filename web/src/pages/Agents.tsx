@@ -15,6 +15,9 @@ const nameOf = ({ name, kind, person }: Place) => {
   if (person) return capital(person) + "’s phone" + (/-phone(-\d+)$/.exec(name)?.[1].replace("-", " ") ?? "");
   return kind === "phone" ? yourPhone(name) : name;
 };
+/** Where the apps get the plugin. */
+const home = "srikanth235/trine";
+const skill = <a href={`https://github.com/${home}/releases/latest/download/trine-skill.zip`}>this file</a>;
 const kinds: Record<Place["kind"], { about: string; gone: string }> = {
   chat: { about: "", gone: "It can’t reach your server any more. Your apps keep running. To connect it again, paste a new message." },
   phone: { about: "", gone: "It can’t open Trine any more, until you connect it again." },
@@ -64,19 +67,24 @@ function Chat({ known }: { known?: Place[] }) {
         </p>
       )}
       <details>
-        <summary>First time? Turn on one setting</summary>
+        <summary>First time? Set up your app once</summary>
+        <p className="mute">On the app’s website: a setting so that a chat can reach your server, and the plugin that tells it what Trine can do.</p>
         <dl className="settings">
           <div>
             <dt>Claude</dt>
             <dd>Settings, Capabilities: turn on “Allow network egress” and choose “All domains”.</dd>
+            <dd>
+              Plugins, Add marketplace: type <code>{home}</code>, then add Trine.
+            </dd>
           </div>
           <div>
             <dt>ChatGPT</dt>
             <dd>Settings, Data controls, Work network access: turn on “Allow public internet access”.</dd>
+            <dd>Plugins, Skills, Create: upload {skill}.</dd>
           </div>
           <div>
             <dt>Grok</dt>
-            <dd>Nothing to turn on.</dd>
+            <dd>Skills, Import: choose {skill}.</dd>
           </div>
         </dl>
       </details>

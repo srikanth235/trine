@@ -34,12 +34,16 @@ opt-level = 3
 strip = true
 lto = "thin"
 
-# For `crates/phone`, which a phone downloads: the smallest that does it.
-[profile.phone]
+# The smallest that does it, for the program in the plugin: chat apps limit what they take.
+[profile.small]
 inherits = "release"
 opt-level = "z"
 lto = true
 codegen-units = 1
 panic = "abort"
+
+# For `crates/phone`, which a phone downloads.
+[profile.phone]
+inherits = "small"
 # wasm-bindgen reads what the compiler noted in there, and strips it after.
 strip = "none"

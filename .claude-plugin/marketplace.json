@@ -1,0 +1,12 @@
+{
+  "name": "trine",
+  "owner": { "name": "Trine" },
+  "description": "Look after your own home server from a chat.",
+  "plugins": [
+    {
+      "name": "trine",
+      "source": "./plugin",
+      "description": "Install apps on your home server, keep them running, fix them and get data back."
+    }
+  ]
+}
