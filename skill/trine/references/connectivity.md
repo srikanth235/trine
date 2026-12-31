@@ -1,6 +1,6 @@
-# Connect a device and prove its identity
+# Connect a chat or a device and prove its identity
 
-**When** — A new client, a failed connection, a lost laptop or phone, or an owner who decides away from home.
+**When** — Another chat app, a new client, a failed connection, a lost laptop or phone, or an owner who decides away from home.
 
 ## Inspect
 
@@ -9,6 +9,12 @@ Confirm the intended server with `status`, then read `agents` and `permissions`.
 ## Act within the request
 
 For a new computer, preview `pair`, ask the owner to approve privately and have them run `trine join CODE` on the intended client. Supply cloud keys only through private environment settings. Preserve a known working owner path.
+
+## Connect a chat
+
+The owner can look after the server from a chat in the Claude, ChatGPT or Grok app, wherever they are. In Trine under Agents they copy a message and paste it in a new chat. It works once, for ten minutes, and each new chat needs its own. When they ask you for it, preview `pair` without a `name`, call it with a short `why` and give them the link. Only they see the message. Never ask for it here, and don't pass it on.
+
+If you are that chat, the message has the command to run, `join CODE --as NAME`, where NAME is your app: `claude`, `chatgpt` or `grok`. What it prints says how to go on. If the download or the connection is refused, the app keeps you off the internet: tell the owner to turn on “Allow network egress” with “All domains” under Settings, Capabilities in Claude, or “Allow public internet access” under Settings, Data controls, Work network access in ChatGPT. Then they copy a new message for a new chat. Don't look for another way in.
 
 ## Connect the owner's phone
 

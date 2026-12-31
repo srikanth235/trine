@@ -34,6 +34,8 @@ enum Hello {
     Token(String),
     /// A new device, with the code from the owner.
     Code(String),
+    /// A new chat, with the code from the owner and what its app calls itself.
+    Chat { code: String, app: String },
 }
 /// Why the door ends a connection to a device that the owner shut out.
 const SHUT_OUT: u32 = 1;
@@ -49,8 +51,11 @@ pub struct Welcome {
     /// What the owner calls this device.
     pub name: String,
     /// Where the web server listens. It answers to `localhost` with this port only. `None` for a cloud
-    /// key, which isn't let in there.
+    /// key and a chat, which aren't let in there.
     pub port: Option<u16>,
+    /// The owner reads what is said here in a chat of an app such as Claude, and answers there.
+    #[serde(default)]
+    pub chat: bool,
     /// For a new device.
     token: Option<String>,
 }
@@ -84,6 +89,10 @@ impl Key {
     /// It works once, for pairing.
     pub fn is_code(&self) -> bool {
         self.secret.len() < TOKEN_LETTERS
+    }
+    /// Whether both are for the same box.
+    pub fn leads_where(&self, other: &Self) -> bool {
+        self.at.id == other.at.id
     }
 }
 impl FromStr for Key {

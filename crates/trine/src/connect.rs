@@ -16,7 +16,7 @@ pub fn run() -> Result<()> {
     let link = link(key)?;
     let Some(port) = link.welcome()?.port else {
         return Err(internal(
-            "A key for cloud sessions doesn't open the dashboard. Pair this computer with a code instead: trine join CODE".into(),
+            "A chat, or a key for cloud sessions, doesn't open the dashboard. Pair this computer with a code instead: trine join CODE".into(),
         ));
     };
     link.serve_web(port, |broken| match broken {

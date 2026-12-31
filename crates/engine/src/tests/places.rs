@@ -164,7 +164,26 @@ impl Home {
         self.engine.handle(envelope, 1000)
     }
     fn join(&self, code: &str) -> Reply {
-        self.as_nobody(Request::Join { code: code.into() }, 1000)
+        self.join_as(code, None)
+    }
+    fn join_as(&self, code: &str, app: Option<&str>) -> Reply {
+        let (code, name) = (code.into(), app.map(Into::into));
+        self.as_nobody(Request::Join { code, name }, 1000)
+    }
+    /// The code in the message that the owner pastes.
+    fn message(&self) -> String {
+        let (name, cloud, phone) = (None, false, false);
+        let told = self.told(Action::Pair { name, cloud, phone });
+        let words = told.split(" join ").nth(1).unwrap();
+        let code = words.strip_suffix("BOX --as NAME").unwrap();
+        code.into()
+    }
+    /// The token of a new chat in that app, and the name it goes by.
+    fn chat(&self, app: Option<&str>) -> (String, String) {
+        match self.join_as(&self.message(), app) {
+            Reply::Joined(joined) => (joined.token, joined.name),
+            other => panic!("{other:?}"),
+        }
     }
     fn paired(&self, name: &str) -> String {
         let told = self.told(pair(name, false));
@@ -175,7 +194,7 @@ impl Home {
     }
 }
 fn pair(name: &str, cloud: bool) -> Action {
-    let (name, phone) = (name.into(), false);
+    let (name, phone) = (Some(name.into()), false);
     Action::Pair { name, cloud, phone }
 }
 #[test]
@@ -213,7 +232,10 @@ fn a_code_pairs_one_device_once() {
     let code = String::new();
     for request in [
         Request::Door { id, since: 0 },
-        Request::Join { code: code.clone() },
+        Request::Join {
+            code: code.clone(),
+            name: None,
+        },
         Request::SignIn {
             password: password.clone(),
         },
@@ -246,7 +268,7 @@ fn the_door_stays_open_while_the_last_code_becomes_a_device() {
         let writer = scope.spawn(|| {
             for _ in 0..32 {
                 assert_eq!(
-                    store.join("code", "token", now).unwrap().as_deref(),
+                    store.join("code", "", "token", now).unwrap().as_deref(),
                     Some("laptop")
                 );
                 store
@@ -263,6 +285,112 @@ fn the_door_stays_open_while_the_last_code_becomes_a_device() {
             }
         }
     });
+}
+
+#[test]
+fn every_chat_of_an_app_goes_by_its_name_until_the_owner_disconnects_it() {
+    let home = Home::new();
+    home.door();
+    // A new message ends the one before it.
+    let old = home.message();
+    let (first, name) = home.chat(Some("claude"));
+    assert_eq!(name, "claude");
+    assert_eq!(error(home.join(&old)).0, Code::SignIn);
+    let (second, _) = home.chat(Some("claude"));
+    let (other, name) = home.chat(Some("chatgpt"));
+    assert_eq!(name, "chatgpt");
+    let who = |token: &str| match home.device(token, Request::Status) {
+        Reply::Status(seen) => seen.you,
+        other => panic!("{other:?}"),
+    };
+    // What the program there calls itself is no news.
+    let agent = |name: &str| Actor::Agent { name: name.into() };
+    assert_eq!(who(&first), agent("chat@claude"));
+    assert_eq!(who(&second), agent("chat@claude"));
+    assert_eq!(who(&other), agent("chat@chatgpt"));
+    let places = home.places();
+    let kinds: Vec<_> = places.iter().map(|p| (p.name.as_str(), p.kind)).collect();
+    assert_eq!(
+        kinds,
+        [("chatgpt", PlaceKind::Chat), ("claude", PlaceKind::Chat)]
+    );
+    assert_eq!(home.door().devices.len(), 3);
+
+    home.owner_does(apply(NOTES));
+    let asked = change(home.device(&first, propose(online("example.com"))));
+    let name = "claude".into();
+    home.owner_does(Action::ShutOut { name });
+    for token in [&first, &second] {
+        assert_eq!(error(home.device(token, Request::Status)).0, Code::SignIn);
+    }
+    assert_eq!(home.change(asked.id).state, State::Rejected);
+    assert_eq!(who(&other), agent("chat@chatgpt"));
+}
+#[test]
+fn a_chat_never_takes_the_place_of_something_else() {
+    let home = Home::new();
+    home.door();
+    let laptop = home.paired("claude");
+    assert_eq!(home.chat(Some("claude")).1, "claude-chat");
+    assert_eq!(home.chat(Some("claude")).1, "claude-chat");
+    assert!(matches!(
+        home.device(&laptop, Request::Status),
+        Reply::Status(_)
+    ));
+    // An app that doesn't say what it is, or says something else.
+    let long = "a".repeat(30);
+    for app in [None, Some("NAME"), Some("a b"), Some(long.as_str())] {
+        assert_eq!(home.chat(app).1, "chat", "{app:?}");
+    }
+    // The name comes with the code for everything else.
+    let told = home.told(pair("ana", false));
+    let code = told.strip_suffix("BOX").unwrap();
+    let Reply::Joined(joined) = home.join_as(code, Some("claude")) else {
+        panic!("not paired");
+    };
+    assert_eq!(joined.name, "ana");
+}
+#[test]
+fn the_oldest_chat_of_an_app_makes_room() {
+    let home = Home::new();
+    home.door();
+    let tokens: Vec<_> = (0..21).map(|_| home.chat(Some("grok")).0).collect();
+    let is_in = |token: &str| matches!(home.device(token, Request::Status), Reply::Status(_));
+    assert!(!is_in(&tokens[0]));
+    assert!(tokens[1..].iter().all(|token| is_in(token)));
+}
+#[test]
+fn a_chat_passes_on_a_yes_but_not_to_what_only_the_owner_decides() {
+    let home = Home::new();
+    home.door();
+    home.owner_does(apply(NOTES));
+    let (token, _) = home.chat(Some("claude"));
+    let asked = |action: Action| change(home.device(&token, propose(action)));
+    let passes_on = |change: &Change, words: Option<&str>| {
+        let digest = change.preview.review.as_ref().unwrap().digest.clone();
+        let answer = Request::Approve {
+            id: change.id,
+            allows: change.allows.clone(),
+            confirm_text: words.map(Into::into),
+            digest: Some(digest),
+            owner_code: None,
+            signed: None,
+            secrets: Default::default(),
+        };
+        home.device(&token, answer)
+    };
+    let app = || "notes".to_owned();
+    let stop = asked(Action::Stop { app: app() });
+    assert_eq!(stop.state, State::Waiting);
+    assert_eq!(home.follow(passes_on(&stop, None)).state, State::Done);
+    let remove = asked(Action::Remove { app: app() });
+    assert!(matches!(passes_on(&remove, Some("yes")), Reply::Error(_)));
+    let words = remove.preview.review.as_ref().unwrap().confirm_text.clone();
+    let removed = home.follow(passes_on(&remove, words.as_deref()));
+    assert_eq!(removed.state, State::Done);
+    let (app, backup) = (app(), false);
+    let erase = asked(Action::Erase { app, backup });
+    assert_eq!(error(passes_on(&erase, None)).0, Code::OwnerOnly);
 }
 
 #[test]

@@ -151,13 +151,22 @@ pub fn place_of(agent: &str) -> Option<&str> {
 /// How a place is known.
 pub enum Known {
     User(u32),
-    Device { token: String, kind: PlaceKind },
+    /// Each chat in an app has a token of its own.
+    Device {
+        tokens: Vec<String>,
+        kind: PlaceKind,
+    },
 }
+/// So many chats of one app can use the server. A new one takes the place of the oldest.
+const CHATS: i64 = 20;
+/// What the invitation of a chat has for a name, until the chat says which app it is in.
+pub const CHAT: &str = "";
 fn kind_word(kind: PlaceKind) -> &'static str {
     match kind {
         PlaceKind::User => "user",
         PlaceKind::Device => "device",
         PlaceKind::Cloud => "cloud",
+        PlaceKind::Chat => "chat",
         PlaceKind::Phone => "phone",
     }
 }
@@ -383,12 +392,16 @@ impl Store {
                     "user" => PlaceKind::User,
                     "device" => PlaceKind::Device,
                     "phone" => PlaceKind::Phone,
+                    "chat" => PlaceKind::Chat,
                     _ => PlaceKind::Cloud,
                 };
                 let known = match r.get(4)? {
                     Some(uid) => Known::User(uid),
                     None => Known::Device {
-                        token: r.get(5)?,
+                        tokens: {
+                            let tokens: String = r.get(5)?;
+                            tokens.split(' ').map(Into::into).collect()
+                        },
                         kind,
                     },
                 };
@@ -411,7 +424,7 @@ impl Store {
     pub fn put_place(&self, name: &str, known: &Known, now: i64) -> Result {
         let (kind, uid, token) = match known {
             Known::User(uid) => (PlaceKind::User, Some(uid), None),
-            Known::Device { token, kind } => (*kind, None, Some(token)),
+            Known::Device { tokens, kind } => (*kind, None, Some(tokens.join(" "))),
         };
         let kind = kind_word(kind);
         self.run(
@@ -475,9 +488,12 @@ impl Store {
         let db = self.db();
         let devices = Self::read_places(&db)?
             .into_iter()
-            .filter_map(|(place, known)| match known {
-                Known::Device { token, .. } => Some((token, place)),
-                Known::User(_) => None,
+            .flat_map(|(place, known)| {
+                let tokens = match known {
+                    Known::Device { tokens, .. } => tokens,
+                    Known::User(_) => vec![],
+                };
+                tokens.into_iter().map(move |token| (token, place.clone()))
             })
             .collect();
         let codes = "select exists (select 1 from invite where expires > ?1)";
@@ -490,7 +506,8 @@ impl Store {
     }
     /// Lets in whatever came with the code, unless its name was taken meanwhile. The code is used
     /// up. Both at once: the door may close when it sees neither a code nor a device.
-    pub fn join(&self, code: &str, token: &str, now: i64) -> Result<Option<String>> {
+    /// A chat goes with the others of its `app`.
+    pub fn join(&self, code: &str, app: &str, token: &str, now: i64) -> Result<Option<String>> {
         let mut db = self.db();
         let tx = db.transaction().map_err(fail)?;
         tx.execute("delete from invite where expires <= ?1", [now])
@@ -503,18 +520,33 @@ impl Store {
             )
             .optional()
             .map_err(fail)?;
-        let mut added = 0;
-        if let Some((name, kind)) = &invited {
-            added = tx
-                .execute(
-                    "insert or ignore into place (name, kind, token, added)
-                     values (?1, ?2, ?3, ?4)",
-                    params![name, kind, token, now],
-                )
-                .map_err(fail)?;
+        let mut joined = None;
+        if let Some((name, kind)) = invited {
+            let names = match name.as_str() {
+                // Something else may have the app's name already.
+                CHAT => vec![app.into(), format!("{app}-chat")],
+                _ => vec![name],
+            };
+            // Hashes are as long as each other.
+            let longest = (token.len() as i64 + 1) * CHATS - 1;
+            for name in names {
+                let added = tx
+                    .execute(
+                        "insert into place (name, kind, token, added) values (?1, ?2, ?3, ?4)
+                         on conflict (name) do update
+                         set token = substr(token || ' ' || excluded.token, -?5), added = excluded.added
+                         where kind = 'chat' and excluded.kind = 'chat'",
+                        params![name, kind, token, now, longest],
+                    )
+                    .map_err(fail)?;
+                if added > 0 {
+                    joined = Some(name);
+                    break;
+                }
+            }
         }
         tx.commit().map_err(fail)?;
-        Ok(invited.filter(|_| added > 0).map(|(name, _)| name))
+        Ok(joined)
     }
     pub fn sessions(&self, now: i64) -> Result<Vec<String>> {
         self.all("select token from session where expires > ?1", [now], |r| {

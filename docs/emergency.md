@@ -28,7 +28,7 @@ and propose a lockdown without knowing the recovery key.
 ## If you can still sign in
 
 Inspect `trine agents --owner` and `trine emergency-status --owner` from a trusted
-terminal. If nobody can have used the lost device, shutting it out is enough. It ends
+terminal. If nobody can have used the lost device, disconnecting it is enough. It ends
 that device's access at once and leaves everything else as it is. A phone that you
 [approve from](access.md#from-your-phone) is a device like the others. This one is
 named `phone`.

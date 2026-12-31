@@ -74,7 +74,7 @@ pub fn who(
     }
     let known = |(_, known): &(_, Known)| match known {
         Known::User(user) => of_user && *user == uid,
-        Known::Device { token, .. } => !of_user && same(token, &hash),
+        Known::Device { tokens, .. } => !of_user && tokens.iter().any(|t| same(t, &hash)),
     };
     let Some((place, _)) = store.places()?.into_iter().find(known) else {
         return Ok(None);
@@ -93,7 +93,11 @@ pub fn who(
         return Ok(Some(Actor::Owner { phone }));
     }
     store.saw(&place.name, now())?;
-    let agent = agent.filter(|a| is_name(a)).unwrap_or("agent");
+    let agent = match place.kind {
+        // The place is the app already.
+        PlaceKind::Chat => "chat",
+        _ => agent.filter(|a| is_name(a)).unwrap_or("agent"),
+    };
     let name = format!("{agent}@{}", place.name);
     Ok(Some(Actor::Agent { name }))
 }

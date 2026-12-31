@@ -1,179 +1,170 @@
 import { useState } from "react";
-import type { Action, Reply } from "../api";
+import type { Reply } from "../api";
 import { OwnerFactor } from "../OwnerFactor";
-import { glyphs } from "../art";
-import { Told, type ToldText } from "../secret";
+import { Message, Told, type ToldText } from "../secret";
 import { useAsk, useTrine } from "../state";
-import { Button, Command, Field, Glyph, Input, Problem, Question, Tell, Says } from "../ui";
-import { when } from "../words";
+import { Button, Problem, Question, Says } from "../ui";
+import { way } from "../way";
+import { capital, when, yourPhone } from "../words";
 
 type Place = Extract<Reply, { reply: "agents" }>["places"][number];
-type Made = { action: Action; told: ToldText };
+const apps: Record<string, string> = { claude: "Claude", chatgpt: "ChatGPT", grok: "Grok" };
+/** `claude`, or `claude-chat` where a computer was called `claude` first. */
+const nameOf = ({ name, kind }: Place) =>
+  kind === "chat" ? (apps[name.replace(/-chat$/, "")] ?? "Another chat app") : kind === "phone" ? yourPhone(name) : name;
 const kinds: Record<Place["kind"], { about: string; gone: string }> = {
-  user: { about: "A user of this server.", gone: "Whatever runs as this user can’t use Trine any more." },
-  device: { about: "A paired computer.", gone: "It can’t reach Trine any more, nor open this dashboard." },
-  cloud: { about: "Cloud sessions.", gone: "Their key stops working at once." },
-  phone: { about: "Your phone.", gone: "It can’t open Trine any more, until you connect it again." },
+  chat: { about: "", gone: "It can’t reach your server any more. Your apps keep running. To connect it again, paste a new message." },
+  phone: { about: "", gone: "It can’t open Trine any more, until you connect it again." },
+  user: { about: "Agents on this server.", gone: "Whatever runs as this user can’t use Trine any more. Your apps keep running." },
+  device: { about: "A computer.", gone: "It can’t reach Trine any more, nor open this dashboard. Your apps keep running." },
+  cloud: { about: "Cloud sessions.", gone: "Their key stops working at once. Your apps keep running." },
 };
 
 export function Agents() {
   const { data, error } = useAsk("agents", {});
-  const { show, change, status } = useTrine();
-  const here = status.you.is === "owner" ? status.you.phone : null;
-  const [made, setMade] = useState<Made | null>(null);
-  const shutOut = ({ name, kind }: Place) =>
-    show(
-      <Question
-        title={name === here ? "Disconnect this phone?" : "Shut out " + name + "?"}
-        body={kinds[kind].gone + " What was done from there stays as it is, and stays on record."}
-        word={name === here ? "Disconnect" : "Shut out"}
-        danger
-        run={() => change({ do: "shut_out", name })}
-      />,
-    );
   return (
     <>
       <section className="title">
         <div>
           <h1>Agents</h1>
-          <p>They look after your apps, and ask you before anything that reaches further or can’t be undone. You can answer from your phone.</p>
+          <p>Look after your server from the Claude, ChatGPT or Grok app you already use.</p>
         </div>
       </section>
-      <OwnerFactor />
-      {made && <Told {...made} done={() => setMade(null)} />}
-      {error && (
-        <p>
-          <Says>{error.message}</Says>
-        </p>
-      )}
-      {data && data.places.length > 0 && (
-        <section className="narrow">
-          <h2>Connected</h2>
-          <div>
-            {data.places.map((place) => (
-              <Line key={place.name} place={place} here={place.name === here} shutOut={() => shutOut(place)} />
-            ))}
-          </div>
-        </section>
-      )}
-      {data && !made && (
-        <>
-          <Here first={!data.places.some((place) => place.kind === "user")} />
-          <Elsewhere added={setMade} />
-        </>
-      )}
+      <Chat known={data?.places} />
+      <Connected places={data?.places} problem={error?.message} />
+      {data && <BigChanges phone={data.places.some(({ kind }) => kind === "phone")} taken={data.places.map(({ name }) => name)} />}
     </>
   );
 }
-function Line({ place, here, shutOut }: { place: Place; here: boolean; shutOut: () => void }) {
+
+function Chat({ known }: { known?: Place[] }) {
+  const { change } = useTrine();
+  // Who was there when the code was made. Whoever is new since then came with it, also as one more chat.
+  const [before, setBefore] = useState<Place[] | null>(null);
+  const came = before && known?.find(({ name, kind, added }) => kind === "chat" && !before.some((place) => place.name === name && place.added === added));
+  const make = async () => {
+    const { told } = await change({ do: "pair" });
+    if (!told) throw Error("Decide on it on the page that has opened. The message is there afterwards.");
+    setBefore(known ?? []);
+    return told.text;
+  };
   return (
-    <div className="line">
-      <span className="agent-icon">
-        <Glyph d={place.kind === "phone" ? glyphs.phone : glyphs.agents} size={22} />
-      </span>
-      <span>
-        <strong>{place.name}</strong>
-        <small>
-          {here ? "The phone you’re on." : kinds[place.kind].about} {place.last_seen ? "Last seen " + when(place.last_seen) : "Never seen. Added " + when(place.added)}
-        </small>
-      </span>
-      <Button kind="danger" className="outline" aria-label={(here ? "Disconnect " : "Shut out ") + place.name} onClick={shutOut}>
-        {here ? "Disconnect" : "Shut out"}
-      </Button>
-    </div>
-  );
-}
-function Here({ first }: { first: boolean }) {
-  return (
-    <section className="connect" aria-label="Connect the agents on this server">
-      <h2>{first ? "Connect the agents on this server" : "Connect more agents on this server"}</h2>
-      <p className="mute">
-        Claude Code, Codex, Grok Build, OpenCode and Pi. Any other agent that speaks MCP can run <code>trine mcp</code>.
-      </p>
-      <ol>
-        <li>
-          <h3>Run this in a terminal on this server</h3>
-          <p className="mute">
-            As the user your agents run as, not as root. It finds your agents, asks for your Trine password once and adds Trine to each. There is no token to
-            keep.
-          </p>
-          <Command>trine connect-agents</Command>
-        </li>
-        <li>
-          <h3>Say hello</h3>
-          <p className="mute">
-            Start your agent again. Supported clients can ask about routine changes. Use Trine’s private review for passwords, verification codes and sensitive changes.
-          </p>
-          <Tell>How is my Trine server doing?</Tell>
-        </li>
-      </ol>
+    <section className="agents" aria-labelledby="paste">
+      <div>
+        <h2 id="paste">Paste this in a chat</h2>
+        <p className="mute">The same message works in all three apps.</p>
+      </div>
+      <Message make={make} used={!!came} />
+      {came && (
+        <p className="came" role="status">
+          {nameOf(came)} is connected. Ask it anything about your server.
+        </p>
+      )}
+      <details>
+        <summary>First time? Turn on one setting</summary>
+        <dl className="settings">
+          <div>
+            <dt>Claude</dt>
+            <dd>Settings, Capabilities: turn on “Allow network egress” and choose “All domains”.</dd>
+          </div>
+          <div>
+            <dt>ChatGPT</dt>
+            <dd>Settings, Data controls, Work network access: turn on “Allow public internet access”.</dd>
+          </div>
+          <div>
+            <dt>Grok</dt>
+            <dd>Nothing to turn on.</dd>
+          </div>
+        </dl>
+      </details>
     </section>
   );
 }
-const places = {
-  phone: { name: "Your phone", about: "See how things are and approve changes from anywhere, in its browser.", such: "phone", get: "Show the code" },
-  computer: { name: "Another computer", about: "Its agents can use this server, and you can open this dashboard and your apps there.", such: "laptop", get: "Get a code" },
-  cloud: { name: "Cloud sessions", about: "Such as Claude Code on the web. They can’t erase anything for good or see a password.", such: "cloud", get: "Get a key" },
-};
-type Where = keyof typeof places;
-function Elsewhere({ added }: { added: (made: Made) => void }) {
-  const { change } = useTrine();
-  const [where, setWhere] = useState<Where>("phone");
-  const [name, setName] = useState("");
-  const [error, setError] = useState("");
+
+function Connected({ places, problem }: { places?: Place[]; problem?: string }) {
+  const { show, change, status } = useTrine();
+  const here = status.you.is === "owner" ? status.you.phone : null;
+  const ask = (place: Place) =>
+    show(
+      <Question
+        title={place.name === here ? "Disconnect this phone?" : "Disconnect " + nameOf(place) + "?"}
+        body={kinds[place.kind].gone}
+        word="Disconnect"
+        danger
+        run={() => change({ do: "shut_out", name: place.name })}
+      />,
+    );
   return (
-    <section className="connect" aria-label="Connect a phone, a computer or cloud sessions">
-      <h2>Connect a phone, a computer or cloud sessions</h2>
-      <p className="mute">They find this server from anywhere, and nothing on your network is opened for it.</p>
-      <form
-        className="stack tight slender"
-        onSubmit={async (e) => {
-          e.preventDefault();
-          setError("");
-          const action: Action = { do: "pair", name, cloud: where === "cloud", phone: where === "phone" };
-          try {
-            const { told } = await change(action);
-            if (told) added({ action, told });
-          } catch (e) {
-            setError((e as Error).message);
-          }
-        }}
-      >
-        <fieldset>
-          <legend>What do you want to connect?</legend>
-          {(Object.keys(places) as Where[]).map((place) => (
-            <label key={place} className="tick">
-              <input type="radio" name="where" checked={where === place} onChange={() => setWhere(place)} />
-              <span>
-                {places[place].name}
-                <small>{places[place].about}</small>
-              </span>
-            </label>
-          ))}
-        </fieldset>
-        <Field label="Name" hint="You’ll see it next to everything done from there.">
-          <Input
-            required
-            maxLength={32}
-            placeholder={places[where].such}
-            value={name}
-            onChange={(e) =>
-              setName(
-                e.target.value
-                  .toLowerCase()
-                  .replace(/[^a-z0-9]+/g, "-")
-                  .replace(/^[-0-9]+/, ""),
-              )
-            }
-          />
-        </Field>
-        <Problem>{error}</Problem>
+    <section className="agents">
+      <h2>Connected</h2>
+      {problem && (
+        <p>
+          <Says>{problem}</Says>
+        </p>
+      )}
+      {places?.length === 0 && <p className="mute">Nothing is connected.</p>}
+      {!!places?.length && (
         <div>
-          <Button type="submit" kind="primary" disabled={!name}>
-            {places[where].get}
+          {places.map((place) => (
+            <div className="line" key={place.name}>
+              <span>
+                <strong>{place.kind === "phone" ? capital(nameOf(place)) : nameOf(place)}</strong>
+                <small>
+                  {place.name === here ? "The phone you’re on." : kinds[place.kind].about} {place.last_seen ? "Used " + when(place.last_seen) : "Not used yet"}
+                </small>
+              </span>
+              <Button kind="outline" aria-label={"Disconnect " + nameOf(place)} onClick={() => ask(place)}>
+                Disconnect
+              </Button>
+            </div>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
+/** What a chat can't answer for the owner. */
+function BigChanges({ phone, taken }: { phone: boolean; taken: string[] }) {
+  const { change } = useTrine();
+  const [told, setTold] = useState<ToldText | null>(null);
+  const [error, setError] = useState("");
+  // The first name that is free, as nobody has more than a few phones.
+  const name = ["phone", ...Array.from({ length: 98 }, (_, i) => "phone-" + (i + 2))].find((name) => !taken.includes(name))!;
+  if (told)
+    return (
+      <div className="agents">
+        <Told action={{ do: "pair", name, phone: true }} told={told} done={() => setTold(null)} />
+      </div>
+    );
+  return (
+    <section className="agents">
+      <h2>Changes only you can make</h2>
+      <p className="mute">
+        Some wait for you, such as erasing an app for good. Your chat gives you a link to them.{" "}
+        {phone || way.onPhone ? "Your phone opens it from anywhere." : "Connect your phone to open it from anywhere."}
+      </p>
+      <Problem>{error}</Problem>
+      {!way.onPhone && (
+        <div>
+          <Button
+            onClick={async () => {
+              setError("");
+              try {
+                setTold((await change({ do: "pair", name, phone: true })).told ?? null);
+              } catch (e) {
+                setError((e as Error).message);
+              }
+            }}
+          >
+            {phone ? "Connect another phone" : "Connect your phone"}
           </Button>
         </div>
-      </form>
+      )}
+      <details>
+        <summary>Also ask for an authenticator code</summary>
+        <OwnerFactor />
+      </details>
     </section>
   );
 }

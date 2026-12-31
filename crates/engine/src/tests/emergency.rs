@@ -62,7 +62,7 @@ fn device(home: &Home, name: &str) -> String {
         .put_place(
             name,
             &Known::Device {
-                token: auth::hash(&token),
+                tokens: vec![auth::hash(&token)],
                 kind: PlaceKind::Device,
             },
             1234,
@@ -332,7 +332,7 @@ fn racing_owner_writes_cannot_reopen_access_after_recovery() {
     std::thread::scope(|scope| {
         scope.spawn(|| {
             submit(Action::Pair {
-                name: "cloud".into(),
+                name: Some("cloud".into()),
                 cloud: true,
                 phone: false,
             })

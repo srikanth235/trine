@@ -228,9 +228,7 @@ async function flows() {
     await desk.goto(box + "/agents");
     await desk.getByLabel("Password").fill(password);
     await button("Sign in", desk).click();
-    assert(await desk.getByRole("radio", { name: /^Your phone/ }).isChecked());
-    await desk.getByLabel("Name").fill("Pixel");
-    await button("Show the code", desk).click();
+    await button("Connect your phone", desk).click();
     const shown = desk.getByRole("region", { name: "Only shown now" });
     link = await shown.locator(".command pre").textContent();
     assert(link.startsWith(site + "#pair="), link);
@@ -316,7 +314,7 @@ async function flows() {
     await pixel.newSensor();
     await button("Connect with fingerprint", pixel).click();
     await heading("Sign in", pixel);
-    await button("Shut out pixel", desk).waitFor();
+    await button("Disconnect your phone", desk).waitFor();
     await button("Done", desk).click();
   });
   await step("the code works once", async () => {
@@ -375,14 +373,14 @@ async function flows() {
     assert.equal(await state(change.id), "waiting");
     await button("Approve with fingerprint", p).click();
     await p.locator(".hero .state.done").waitFor();
-    await p.getByText("The owner approved the reviewed change on pixel, with their fingerprint or face.").waitFor();
+    await p.getByText("The owner approved the reviewed change on their phone, with their fingerprint or face.").waitFor();
     assert(await p.getByRole("region", { name: "Only shown now" }).locator("pre").textContent());
     await looks(p, "approved");
     const after = await asAgent({ op: "change", id: change.id });
     assert.equal(after.state, "done");
     assert(!after.told);
     await desk.goto(box + "/changes/" + change.id);
-    await desk.getByText("The owner approved the reviewed change on pixel").waitFor();
+    await desk.getByText("The owner approved the reviewed change on their phone").waitFor();
   });
   await step("a page that is open already goes to the next change it is sent to", async () => {
     const change = await asks({ do: "pair", name: "laptop" });
@@ -401,7 +399,7 @@ async function flows() {
     assert(await shown.locator("pre").textContent());
     await button("Done", pixel).click();
     await pixel.evaluate(() => (location.hash = "/activity"));
-    await pixel.getByText("You on pixel").first().waitFor();
+    await pixel.getByText("You on your phone").first().waitFor();
     // A small thing goes ahead at once.
     await pixel.evaluate(() => (location.hash = "/apps/forgejo"));
     await button("Restart Forgejo", pixel).click();
@@ -474,14 +472,14 @@ async function flows() {
     await p.evaluate(() => (location.hash = "/agents"));
     await p.getByText("The phone you’re on.").waitFor();
     await looks(p, "agents");
-    await button("Disconnect tablet", p).click();
+    await button("Disconnect your phone tablet", p).click();
     await button("Disconnect", p.getByRole("dialog")).click();
     await button("Approve with fingerprint", p).click();
     await heading("This phone was disconnected", p);
     assert(!(await kept(p)).includes("sealed"));
     await second.context.close();
   });
-  await step("shutting the phone out from the dashboard ends it", async () => {
+  await step("disconnecting the phone from the dashboard ends it", async () => {
     await open(pixel);
     await pixel.locator(".shell main h1").waitFor();
     // Someone else has the phone in their hand, open.
@@ -492,8 +490,8 @@ async function flows() {
     await pixel.getByText("Nothing was approved. The change still waits for you.").waitFor();
     assert.equal(await state(change.id), "waiting");
     await desk.goto(box + "/agents");
-    await button("Shut out pixel", desk).click();
-    await button("Shut out", desk.getByRole("dialog")).click();
+    await button("Disconnect your phone", desk).click();
+    await button("Disconnect", desk.getByRole("dialog")).click();
     await heading("This phone was disconnected", pixel);
     await looks(pixel, "shut-out");
     assert(!(await kept(pixel)).includes("sealed"));

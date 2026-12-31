@@ -65,7 +65,7 @@ impl Passkey {
 }
 fn pair_phone(name: &str) -> Action {
     Action::Pair {
-        name: name.into(),
+        name: Some(name.into()),
         cloud: false,
         phone: true,
     }
@@ -129,7 +129,7 @@ impl Home {
     }
     fn joins(&self, told: &Told) -> String {
         let code = told.text.strip_suffix("BOX").unwrap().into();
-        match self.ask("", Request::Join { code }) {
+        match self.ask("", Request::Join { code, name: None }) {
             Reply::Joined(Joined { token, .. }) => token,
             other => panic!("{other:?}"),
         }
@@ -210,7 +210,7 @@ fn a_phone_is_the_owners_once_they_sign_in_there() {
     assert_eq!(error(home.engine.handle(agent, 1000)).0, Code::SignIn);
     // A computer that is paired doesn't become a phone, whatever it knows.
     let told = change(home.owner(propose(Action::Pair {
-        name: "laptop".into(),
+        name: Some("laptop".into()),
         cloud: false,
         phone: false,
     })))
@@ -228,7 +228,7 @@ fn a_phone_is_for_the_owner_and_not_for_agents() {
     let home = Home::with_password();
     home.phone("pixel");
     let both = Action::Pair {
-        name: "other".into(),
+        name: Some("other".into()),
         cloud: true,
         phone: true,
     };
@@ -394,7 +394,7 @@ fn a_serious_change_takes_the_owners_finger_on_that_change() {
     assert!(
         done.steps[0]
             .text
-            .contains("on pixel, with their fingerprint")
+            .contains("on their phone pixel, with their fingerprint")
     );
     // It counted once.
     let again = home.ask(&token, approving(&waiting, Some(key.agrees(&waiting))));
@@ -574,14 +574,15 @@ fn an_agent_gets_the_phones_link_while_there_is_a_phone() {
 }
 #[test]
 fn a_code_makes_only_what_it_was_made_for() {
-    assert!(places::kind(true, true).is_err());
+    assert!(places::kind(Some("pixel"), true, true).is_err());
+    assert!(places::kind(None, false, true).is_err());
     let home = Home::with_password();
     for (name, phone, kind) in [
         ("pixel", true, PlaceKind::Phone),
         ("laptop", false, PlaceKind::Device),
     ] {
         let action = Action::Pair {
-            name: name.into(),
+            name: Some(name.into()),
             cloud: false,
             phone,
         };

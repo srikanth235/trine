@@ -90,19 +90,30 @@ impl Link {
             }),
         })
     }
-    /// Uses up the code. What it gives is this device's key from now on, and its name.
-    pub fn join(code: &Key) -> Result<(Key, String), Failure> {
+    /// Uses up the code. What it gives is this device's key from now on, and who it is there. A chat
+    /// says what its `app` calls itself.
+    pub fn join(code: &Key, app: Option<&str>) -> Result<(Key, Welcome), Failure> {
         runtime()?.block_on(async {
-            let hello = Hello::Code(code.secret.clone());
+            let secret = code.secret.clone();
+            let hello = match app {
+                Some(app) => Hello::Chat {
+                    code: secret,
+                    app: app.into(),
+                },
+                None => Hello::Code(secret),
+            };
             let Open {
-                endpoint, welcome, ..
+                endpoint,
+                mut welcome,
+                ..
             } = dial(code, &hello).await?;
             let _ = timeout(PONG, endpoint.close()).await;
             let secret = welcome
                 .token
+                .take()
                 .ok_or_else(|| away("The server gave no key."))?;
             let at = code.at.clone();
-            Ok((Key { secret, at }, welcome.name))
+            Ok((Key { secret, at }, welcome))
         })
     }
     /// The line that the engine answers, for the program that calls itself `agent`.
@@ -265,7 +276,7 @@ async fn dial(key: &Key, hello: &Hello) -> Result<Open, Failure> {
             match endpoint.connect(key.at.clone(), ALPN).await {
                 Ok(connection) => break connection,
                 // The server opened its door for this code only just now, and may not be known yet.
-                Err(_) if matches!(hello, Hello::Code(_)) => sleep(Duration::from_secs(1)).await,
+                Err(_) if !matches!(hello, Hello::Token(_)) => sleep(Duration::from_secs(1)).await,
                 Err(e) => return Err(format!("{e:#}")),
             }
         };

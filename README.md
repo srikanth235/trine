@@ -1,8 +1,8 @@
 # Trine
 
 Trine turns a Linux box, a Raspberry Pi or a Mac into a home server that your AI agent looks after. You
-ask the agent you already use, such as Claude Code, Codex, Grok Build, OpenCode or Pi, to install, update or fix an
-app. Trine is what makes that safe, and it keeps the apps running when no agent is around.
+ask in the app you already use, such as Claude, ChatGPT or Grok, to install, update or fix something.
+Trine is what makes that safe, and it keeps the apps running when no agent is around.
 
 It is for people who want to self-host and would rather not be the system administrator.
 
@@ -30,8 +30,8 @@ you can't lose.
   back, data included.
 - Your client can ask about routine changes. You decide privately on permanent deletion, new network
   access, pairing and credentials, in the dashboard or [on your phone](docs/access.md#from-your-phone).
-- Your agents get Trine's tools over MCP, with one command and no token: those on the server, those on
-  your laptop, and Claude Code on your phone. Nothing on your network is opened for it.
+- You talk to it from the Claude, ChatGPT or Grok app, wherever you are, after pasting one message. Agents on
+  the server or on your laptop get Trine's tools over MCP. Nothing on your network is opened for any of it.
 
 ## What it protects against, and what it doesn't
 
@@ -55,7 +55,7 @@ It does not protect against:
 - **Losing the disk.** The copies Trine makes before a change are on the same disk. Set up
   `[backup]` in `/etc/trine/config.toml`, to another disk or another place, and keep its password.
 - **Someone at a computer you paired.** What runs as you there can do what your agents can. If you lose
-  it, shut it out in the dashboard under Agents.
+  it, disconnect it in the dashboard under Agents.
 - **Someone who can change Trine's page for your phone.** It is a file on GitHub Pages, and while it is open it
   acts for you. [What that means](docs/access.md#from-your-phone), and how to use your own copy.
 - **Your network.** Trine listens only on the box itself unless you change that. Read
@@ -140,6 +140,12 @@ device to inspection or allow it to restart one app until a deadline.
 
 ## Connect an agent
 
+**In the Claude, ChatGPT or Grok app**, also on your phone. In the dashboard under Agents, copy the message and
+paste it in a new chat. [Two of the apps need a setting first](docs/access.md#from-the-claude-chatgpt-or-grok-app).
+This is newer than Trine 0.3.0 and comes with the next release.
+
+The rest is for agents that run on a computer, such as Claude Code or Codex.
+
 **On the server.** As the user your agents run as there:
 
 ```sh
@@ -161,7 +167,7 @@ can allow tools on its own. For private decisions, follow the change link and as
 in `opencode mcp list` even when the plugin works. Leave automatic approval off so OpenCode
 can ask you before it relays an approval to Trine.
 
-**On another computer**, wherever it is. Get a code in the dashboard under Agents, or on the server:
+**On another computer**, wherever it is. Get a code on the server:
 
 ```sh
 trine pair laptop --owner
@@ -171,13 +177,10 @@ It says what to run on the other computer, which is `trine join CODE`. That pair
 the agents it finds there. An agent that has the tools already can do it too: give it the code. Afterwards
 `trine connect` opens the dashboard and your apps on that computer.
 
-**To talk to an agent from your phone.** Two ways:
-
-- Codex CLI, Grok Build or Claude Code in a cloud environment. Under Agents, choose Cloud sessions. Trine gives
-  you a key and the setup command. [Set up the cloud session](docs/access.md#cloud-sessions-such-as-claude-code-on-your-phone)
-  and ask your agent to check its identity. A cloud agent cannot approve permanent erasure or password disclosure.
-- An agent that runs on the server or on your laptop, with its own way to reach it from the phone, such as
-  Remote Control in Claude Code.
+**In a cloud environment**, for Codex CLI, Grok Build or Claude Code. `trine pair cloud --cloud --owner` on the
+server gives you a key and the setup command.
+[Set up the cloud session](docs/access.md#cloud-sessions-such-as-those-of-claude-code) and ask your agent to check
+its identity. A cloud agent cannot approve permanent erasure or password disclosure.
 
 The computers find each other through a public relay, which can't read what they say.
 [docs/access.md](docs/access.md#from-a-paired-computer) has more.
@@ -201,7 +204,7 @@ For sensitive actions, sign in privately. To confirm them from anywhere with you
 [connect your phone](docs/access.md#from-your-phone) once: `trine pair phone --phone --owner`. This is
 newer than Trine 0.3.0 and comes with the next release.
 
-For an extra check in the dashboard, open **Agents → Owner authenticator**
+For an extra check in the dashboard, open **Agents → Also ask for an authenticator code**
 or run `trine owner totp setup` on the server. Use a desktop or mobile authenticator offline,
 save the single-use recovery codes somewhere safe and keep all codes out of chat.
 

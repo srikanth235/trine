@@ -77,7 +77,7 @@ a command that follows a change wait on that.
 | The owner | A session, from signing in with the password |
 | The owner on their phone | The key of that phone, which the owner paired and then signed in on. See [The owner's phone](#the-owners-phone) |
 | An agent on the box | The user it runs as, which the kernel tells for each connection to `engine.sock`. The owner has let that user in |
-| An agent elsewhere | The key of the device it runs on, which the owner paired. See [From elsewhere](#from-elsewhere) |
+| An agent elsewhere | The key of the chat, or of the device it runs on, which the owner let in. See [From elsewhere](#from-elsewhere) |
 
 `trine connect-agents` asks the password, lets in the user who runs it, and adds `trine mcp --as NAME`
 to that user's agents. In the record they are `claude@ana` or
@@ -158,6 +158,11 @@ Declining a form rejects the proposal. Closing it or running out of time leaves 
 since a client cancels a form that nobody answered. `wait` on that change shows the form again.
 Dismissing a private URL prompt also leaves the change waiting at its link.
 
+In a chat app the agent asks in the chat itself, since a command has no form to show. The command's answer has the
+question and the line that passes on a yes, `trine approve ID --digest DIGEST`, with `--words` for a phrase.
+The engine takes it only for T1 and T2, from the place that asked, and for the review that the digest names.
+For T3 the answer has a link to Trine instead.
+
 Without forms, an interactive host started with `--approve` can relay eligible decisions using the
 change ID, exact `allows`, review digest and any required `confirm_text`. Otherwise, follow the change
 link. The engine authenticates the requester, checks the review again and refuses stale confirmations.
@@ -169,7 +174,7 @@ The [MCP elicitation specification](https://modelcontextprotocol.io/specificatio
 prohibits requesting sensitive credentials in forms. Private requests can open an owner page through URL
 elicitation. The [MCP server](../crates/trine/src/mcp/elicitation.rs) picks the page by where the client's
 browser is, and says where else the owner can decide. Accepting the URL only opens the page. A form or agent socket cannot approve T3 or supply
-an owner credential. Only the authenticated owner receives a requested secret. Under **Agents → Owner authenticator** or with
+an owner credential. Only the authenticated owner receives a requested secret. Under **Agents → Also ask for an authenticator code** or with
 `trine owner totp setup` on the server, enroll a desktop or mobile authenticator and save the
 single-use recovery codes offline. The private setup response includes a manual key, a QR code
 and the same `otpauth://` URI labeled with the dashboard host. Keep all three private.
@@ -200,18 +205,30 @@ or interruption, `plan_rollback` proposes a new plan to undo eligible successes 
 
 ## From elsewhere
 
-Agents also run on the owner's laptop, or in a cloud session that they started from their phone. The box
-has no address there, and nothing on the home network should be opened. So both ends call out:
+The owner mostly talks to their agent in the Claude, ChatGPT or Grok app, wherever they are. Agents also run
+on their laptop, or in a cloud session. The box has no address there, and nothing on the home network should be opened. So both ends call out:
 [iroh](https://www.iroh.computer) lets two computers find each other by a public key, through a relay,
 and from then on directly where their networks allow it. The relay sees who is connected and how much is
 sent. All of it is encrypted between the two ends.
 
-1. The owner pairs a computer privately in the dashboard or with `trine pair laptop --owner`.
-   An agent can propose `pair`. The owner receives a single-use code valid for ten minutes.
-2. On the other computer, the owner runs `trine join CODE` to obtain a lasting key stored in
-   `~/.config/trine/key`. From then on `trine`, `trine mcp` and `trine connect` work there.
+1. For a [chat app](access.md#from-the-claude-chatgpt-or-grok-app), the dashboard has a message to paste, and
+   `trine pair --owner` gives the same one. It holds the command that installs `trine` where the chat runs and
+   joins with a single-use code valid for ten minutes. An agent can propose `pair`, but only the owner sees
+   what comes of it.
+2. For a computer, the owner runs `trine pair laptop --owner` and there `trine join CODE`. That leaves a lasting
+   key in `~/.config/trine/key`. From then on `trine`, `trine mcp` and `trine connect` work there.
 3. A cloud session begins on a new computer each time, so for those the owner gets a lasting key at once.
    It goes in the variable `TRINE_KEY` in the settings of their environment.
+
+A chat is a place of its own kind. The apps can add no MCP server that has no address, but all three let the
+agent run commands. So there it uses the `trine` command, and what the command prints says how to go on.
+
+- **The message carries the command itself.** An agent takes a page that a message points to for somebody
+  else's words, and what its owner pasted for theirs.
+- **One place for each app.** The owner thinks of “my Claude app”, not of chats. The app says what it is called,
+  which earns it nothing, and every chat has a key of its own under that name. The record says `chat@claude`.
+- **A key for each chat, because the app forgets.** Nothing on the chat's computer has to last, and a message
+  that someone finds in an old chat is worth nothing.
 
 Codex filters the environment of MCP processes. On a remote computer `trine connect-agents`
 uses Codex's app server to register Trine with the variable names `TRINE_KEY` and
@@ -226,16 +243,16 @@ send. It decides nothing:
   takes a password or a code only without a token, so nobody can start a session through the door. A phone
   that was paired as the owner's signs in with its own token, and only itself.
 - Only the door may tell the engine where the box is found, because the owner's codes contain that.
-- It calls nobody until a code is out or a device is paired, and stops when the last one is shut out. It
+- It calls nobody until a code is out or a device is paired, and stops when the last one is disconnected. It
   opens no port, and asks no router to.
 
-| | A paired computer | A cloud session | The owner's phone |
-|---|---|---|---|
-| What its agents may do | Within the device grant and review rules | Within the same rules. Private decisions require a separate owner connection | No agent can ask from there |
-| The dashboard and the apps | `trine connect` brings them to its browser. The owner signs in as always | No | The dashboard, as a page of its own. The apps are planned |
-| Who can use its key | Whatever runs as that user | Whoever can read the environment's settings, or runs in a session there | The page, once the owner unlocked it |
+| | A chat app | A paired computer | A cloud session | The owner's phone |
+|---|---|---|---|---|
+| What its agents may do | Within the place's grant and review rules. Private decisions require a separate owner connection | Within the same rules | Within the same rules. Private decisions as from a chat | No agent can ask from there |
+| The dashboard and the apps | No | `trine connect` brings them to its browser. The owner signs in as always | No | The dashboard, as a page of its own. The apps are planned |
+| Who can use its key | That chat, and the maker of the app | Whatever runs as that user | Whoever can read the environment's settings, or runs in a session there | The page, once the owner unlocked it |
 
-`trine shut-out NAME` ends all of it at once, also what is connected.
+Disconnect under Agents, or `trine shut-out NAME`, ends all of it at once, also what is connected.
 
 The public relays are those of iroh's makers. They are free, come without a promise, and
 pass on about 50 KB a second. That is plenty for an agent, and little for pages. `relay` in
@@ -272,7 +289,7 @@ the phone scans. The [guide](access.md#from-your-phone) has the steps and what t
 |---|---|---|
 | Sign out on the phone, or a new owner password | ends | stays |
 | Lockdown of another device | ends | stays |
-| Shut out, lockdown of this phone, or a full lockdown | ends | ends |
+| Disconnected, lockdown of this phone, or a full lockdown | ends | ends |
 | `agent_guard` with `revoke`, which is about agents | stays | stays |
 
 Read [passkey.rs](../crates/engine/src/passkey.rs) for what is checked, [places.rs](../crates/engine/src/places.rs)

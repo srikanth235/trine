@@ -2,6 +2,7 @@
 use crate::{
     advice,
     args::{Args, Command},
+    chat,
     client::{Client, unexpected},
     owner::Owner,
     show,
@@ -44,7 +45,8 @@ pub fn run(command: &Command, args: &Args) -> Result {
     if command.name == "check" {
         return check(json, &args.words[0]);
     }
-    let for_owner = args.has("owner") || command.name == "approve";
+    let passes_on = command.name == "approve" && args.has("digest") && !args.has("owner");
+    let for_owner = args.has("owner") || command.name == "approve" && !passes_on;
     let request = match command.tool {
         Some(tool) => {
             let mut given = command.given(tool, args)?;
@@ -76,6 +78,7 @@ pub fn run(command: &Command, args: &Args) -> Result {
             return answer(json, false, &client.send(Request::Preview { action })?);
         }
         Request::Propose { .. } => client.expect_change(request)?,
+        Request::Change { id } if passes_on => chat::approve(&client, id, args)?,
         _ if command.tool.is_none() => {
             let change = client.expect_change(request)?;
             match &mut owner {
@@ -173,6 +176,7 @@ pub fn next(client: &Client, change: &Change, way: Way) -> String {
         State::Done => done(client, change),
         State::Waiting => {
             let how = match &change.allows {
+                _ if way == Way::Shell && client.in_a_chat() => chat::asks(change),
                 Some(allows)
                     if way == Way::Tools { asks: true }
                         && change
@@ -214,6 +218,9 @@ pub fn next(client: &Client, change: &Change, way: Way) -> String {
             let screen = match &change.action {
                 Action::Pair { phone: true, .. } => {
                     " Trine shows them a picture there, which they scan with the new phone. So they open the link on another screen."
+                }
+                Action::Pair { name: None, .. } => {
+                    " Trine shows them a message there, which they paste in a new chat of that app."
                 }
                 _ => "",
             };

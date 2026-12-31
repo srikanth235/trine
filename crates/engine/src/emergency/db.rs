@@ -64,7 +64,7 @@ pub(super) fn matches(db: &Connection, digest: &str) -> Result<bool> {
 // or the stored verifier to an agent.
 pub(super) fn registration(db: &Connection, name: &str) -> Result<Option<String>> {
     db.query_row(
-        "select kind, token from place where name=?1 and kind in ('cloud','device','phone')",
+        "select kind, token from place where name=?1 and kind in ('chat','cloud','device','phone')",
         [name],
         |row| {
             let kind: String = row.get(0)?;
@@ -115,7 +115,7 @@ pub(super) fn lockdown(db: &Connection, device: Option<&str>, recovery: bool) ->
     let places = if let Some(name) = device {
         db.execute("delete from setting where name='grant:' || ?1", [name])?;
         let removed = db.execute(
-            "delete from place where name=?1 and kind in ('cloud','device','phone')",
+            "delete from place where name=?1 and kind in ('chat','cloud','device','phone')",
             [name],
         )?;
         if removed != 1 {

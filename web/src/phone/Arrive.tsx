@@ -259,7 +259,7 @@ function Scan({ gone, found }: { gone: boolean; found: (code: string) => void })
       )}
       <p>
         {asked && !gone ? (iPhone && !installed ? "If not, connect this phone first. " : "Connect it, and you get to the change. ") : ""}
-        In your server’s dashboard, open Agents and choose “Your phone”. Then scan the code it shows.
+        In your server’s dashboard, open Agents and choose “Connect your phone”. Then scan the code it shows.
       </p>
     </Step>
   );

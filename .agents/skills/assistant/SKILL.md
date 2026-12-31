@@ -31,6 +31,11 @@ The [server skill](../../../skill/trine/SKILL.md) is embedded by [skill.rs](../.
 When its files change, check the embedded list, MCP resources, `guide` and installation paths.
 Keep the repository's contributor skills separate.
 
+In a chat of the Claude, ChatGPT or Grok app there are no tools of Trine's, only a shell. What `trine join` and
+each command [print there](../../../crates/trine/src/chat.rs) is all that the agent has to go by, and the
+[message](../../../crates/engine/src/places.rs) is all it starts with. Read both as someone who never heard of
+Trine. The message has a published installer in it, so what it says works only from the next release on.
+
 Exercise the [owner's workflow](../../../docs/agent-workflows.md) over stdio. Compare tool inputs
 and effects with the dashboard. Test the default tool set as well as a client that asks before
 `approve`. Check that the agent hands over the phone's link once there is a phone, and never a code

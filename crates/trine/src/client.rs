@@ -70,7 +70,7 @@ impl Home {
             })?;
             if key.is_code() {
                 return Err(internal(
-                    "TRINE_KEY holds a code, which pairs one computer, once. For cloud sessions, the owner makes a key in Trine's dashboard under Agents.".into(),
+                    "TRINE_KEY holds a code, which pairs one computer, once. For cloud sessions, the owner makes a key on the server: trine pair NAME --cloud --owner.".into(),
                 ));
             }
             return Ok(Self::Paired(key));
@@ -144,7 +144,7 @@ pub fn not_paired() -> Failure {
         ),
     }
 }
-const HOW_TO_PAIR: &str = "The owner gets a code in Trine's dashboard under Agents, or on the server with: trine pair NAME --owner. With the code, run `trine join CODE` here, or call the tool `join`. For cloud sessions they get a key instead, for the variable TRINE_KEY in the settings of their environment.";
+const HOW_TO_PAIR: &str = "A chat in the Claude, ChatGPT or Grok app gets in with the message that the owner copies in Trine's dashboard under Agents. Another computer needs a code from the server: trine pair NAME --owner. With the code, run `trine join CODE` here, or call the tool `join`. For cloud sessions they get a key instead, with --cloud, for the variable TRINE_KEY in the settings of their environment.";
 /// The connection, which later requests of this process use too.
 pub fn link(key: Key) -> Result<Arc<Link>> {
     static LAST: Mutex<Option<(String, Arc<Link>)>> = Mutex::new(None);
@@ -223,7 +223,7 @@ impl Client {
         match self.way {
             Way::Socket { .. } => HOW_TO_BE_LET_IN,
             Way::Door(_) if set("TRINE_KEY").is_some() => {
-                "The owner makes a new key in Trine's dashboard under Agents, and puts it in TRINE_KEY in the settings of this environment."
+                "The owner makes a new key on the server, with `trine pair NAME --cloud --owner`, and puts it in TRINE_KEY in the settings of this environment."
             }
             Way::Door(_) => HOW_TO_PAIR,
         }
@@ -235,6 +235,14 @@ impl Client {
         match &self.way {
             Way::Socket { .. } => false,
             Way::Door(link) => link.welcome().is_ok_and(|w| w.port.is_none()),
+        }
+    }
+
+    /// Whether the owner reads and answers here, in a chat of an app such as Claude.
+    pub fn in_a_chat(&self) -> bool {
+        match &self.way {
+            Way::Socket { .. } => false,
+            Way::Door(link) => link.welcome().is_ok_and(|w| w.chat),
         }
     }
 

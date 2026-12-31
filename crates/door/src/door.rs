@@ -292,32 +292,35 @@ impl Door {
     /// Also gives the token that the device is known by.
     async fn greet(&self, hello: &[u8]) -> (Greeting, String) {
         let (token, new) = match serde_json::from_slice(hello) {
-            Ok(Hello::Token(token)) => (token, false),
-            Ok(Hello::Code(code)) => match self.join(code).await {
-                Ok(token) => (token, true),
-                Err(failure) => return (Err(failure), String::new()),
-            },
+            Ok(Hello::Token(token)) => (Ok(token), false),
+            Ok(Hello::Code(code)) => (self.join(code, None).await, true),
+            Ok(Hello::Chat { code, app }) => (self.join(code, Some(app)).await, true),
             Err(_) => {
                 let versions = "The server and this device speak different versions of Trine. Bring both to the newest one.";
                 return (Err(failure(Code::Invalid, versions)), String::new());
             }
+        };
+        let token = match token {
+            Ok(token) => token,
+            Err(failure) => return (Err(failure), String::new()),
         };
         let known = self.known();
         let greeting = match known.device(&hash(&token)) {
             Some(place) => Ok(Welcome {
                 name: place.name.clone(),
                 port: browses(place.kind).then(|| self.web.port()),
+                chat: place.kind == PlaceKind::Chat,
                 token: new.then(|| token.clone()),
             }),
             None => Err(shut_out()),
         };
         (greeting, token)
     }
-    async fn join(&self, code: String) -> Result<String, Failure> {
+    async fn join(&self, code: String, name: Option<String>) -> Result<String, Failure> {
         let envelope = Envelope {
             token: String::new(),
             agent: None,
-            request: Request::Join { code },
+            request: Request::Join { code, name },
         };
         let away = |_| failure(Code::Internal, "Trine's engine isn't answering.");
         let reply = self.ask(&envelope).await.map_err(away)?;

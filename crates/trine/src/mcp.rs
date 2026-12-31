@@ -488,7 +488,7 @@ fn call(tool: &Tool, mut given: Map<String, Value>) -> Result<(Value, String)> {
             );
         }
         "join" => {
-            let name = join::join(given["code"].as_str().unwrap_or_default())?;
+            let name = join::join(given["code"].as_str().unwrap_or_default(), None)?.name;
             let text = format!("Paired. The server knows this computer as {name}. Go on.");
             return Ok((json!({"name": name, "next": text}), text));
         }
@@ -660,7 +660,7 @@ fn from_elsewhere(change: &Change) -> String {
     let waits = change.state == State::Waiting && change.phone_link.is_none();
     let mut advice = String::new();
     if localhost && (waits || change.state == State::Done) {
-        advice.push_str("\nWhen sharing a localhost link, tell the owner to open it on the server or run `trine connect` on a computer paired with a code and open it there. A cloud key alone cannot open the dashboard.");
+        advice.push_str("\nWhen sharing a localhost link, tell the owner to open it on the server or run `trine connect` on a computer paired with a code and open it there. A cloud key or a chat alone cannot open the dashboard.");
     }
     let private = change.preview.review.as_ref().is_some_and(|r| r.private);
     let is_that = matches!(change.action, Action::Pair { phone: true, .. });

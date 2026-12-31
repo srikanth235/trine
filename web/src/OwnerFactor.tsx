@@ -23,8 +23,7 @@ export function OwnerFactor() {
     update(null);
   };
   return (
-    <section className="decision">
-      <h2>Owner authenticator</h2>
+    <section className="decision" aria-label="Authenticator">
       <p>Require a private code for sensitive changes. You can use a desktop authenticator offline. Never send these codes to an agent.</p>
       {recovery.length ? (
         <>

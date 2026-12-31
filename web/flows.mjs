@@ -551,45 +551,62 @@ async function flows() {
     await sam.waitFor({ state: "detached" });
     await page.getByText("Zoë Lee").waitFor();
   });
-  await step("another computer is paired with a code that works once, until it is shut out", async () => {
+  await step("a message pasted in a chat connects it, until it is disconnected", async () => {
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
     await open("/agents");
-    await page.getByRole("radio", { name: /^Another computer/ }).check();
-    await page.getByLabel("Name").fill("Kitchen Mac");
-    await button("Get a code").click();
-    const shown = page.getByRole("region", { name: "Only shown now" });
-    // Where the server is comes after the code.
-    const code = /^trine join (\w{24})\w{64}@http/.exec(await shown.locator(".command pre").last().textContent())[1];
-    const { token } = await direct({ op: "join", code });
-    assert.equal((await direct({ op: "join", code })).code, "sign_in");
-    assert.equal((await direct({ op: "status" }, token)).you.name, "claude@kitchen-mac");
-    await button("Shut out kitchen-mac").waitFor();
-    await button("Done").click();
-    assert(!(await page.content()).includes(code));
-    await button("Shut out kitchen-mac").click();
-    await button("Shut out", dialog).click();
+    const message = page.getByRole("group", { name: "The message" });
+    /** What a chat does with the message, under the name it has for itself. */
+    const paste = async (name) => {
+      await button("Copy message").click();
+      await button("Copied. Now paste it in a chat").waitFor();
+      const copied = await page.evaluate(() => navigator.clipboard.readText());
+      const shown = await message.innerText();
+      assert(copied.split("\n\n").every((part) => shown.includes(part)), shown);
+      // Where the server is comes after the code.
+      const code = / join (\w{24})\w{64}@http\S+ --as NAME$/.exec(copied)[1];
+      const joined = await direct({ op: "join", code, name });
+      assert.equal((await direct({ op: "join", code, name })).code, "sign_in");
+      // The next message needs a code of its own.
+      await button("Copy message").waitFor();
+      assert(!(await page.content()).includes(code));
+      return joined;
+    };
+    const first = await paste("chatgpt");
+    assert.equal(first.name, "chatgpt");
+    await page.getByText("ChatGPT is connected. Ask it anything about your server.").waitFor();
+    // Trine counts in seconds, and no owner is this fast.
+    await page.waitForTimeout(1100);
+    const second = await paste("chatgpt");
+    await page.getByText("ChatGPT is connected. Ask it anything about your server.").waitFor();
+    for (const { token } of [first, second]) assert.equal((await direct({ op: "status" }, token)).you.name, "chat@chatgpt");
+    await button("Disconnect ChatGPT").click();
+    await button("Disconnect", dialog).click();
     await dialog.waitFor({ state: "hidden" });
-    assert.equal((await direct({ op: "status" }, token)).code, "sign_in");
+    for (const { token } of [first, second]) assert.equal((await direct({ op: "status" }, token)).code, "sign_in");
+    await button("Disconnect ChatGPT").waitFor({ state: "detached" });
   });
-  await step("cloud sessions get a lasting key, and what to do with it", async () => {
-    await page.getByRole("radio", { name: /^Cloud sessions/ }).check();
-    await page.getByLabel("Name").fill("phone");
-    await button("Get a key").click();
-    const shown = page.getByRole("region", { name: "Only shown now" });
-    await shown.waitFor();
-    const steps = await shown.locator(".command pre").allTextContents();
-    const key = /^TRINE_KEY=(\w{48})/.exec(steps[0])[1];
-    assert(steps[1].endsWith("connect-agents"), steps[1]);
-    assert.equal((await direct({ op: "status" }, key)).you.name, "claude@phone");
-    await button("Done").click();
+  await step("computers and cloud sessions that a command let in can be disconnected here", async () => {
+    const pair = async (action) => (await send(await saved(), { op: "propose", action: { do: "pair", ...action }, reason: "A test." })).told;
+    const code = /^(\w{24})\w{64}@http/.exec((await pair({ name: "kitchen-mac" })).text)[1];
+    const { token } = await direct({ op: "join", code });
+    assert.equal((await direct({ op: "status" }, token)).you.name, "claude@kitchen-mac");
+    const key = /^TRINE_KEY=(\w{48})/.exec((await pair({ name: "cloud", cloud: true })).steps[0].copy)[1];
+    assert.equal((await direct({ op: "status" }, key)).you.name, "claude@cloud");
+    for (const [name, known] of Object.entries({ "kitchen-mac": token, cloud: key })) {
+      await button("Disconnect " + name).click();
+      await button("Disconnect", dialog).click();
+      await dialog.waitFor({ state: "hidden" });
+      assert.equal((await direct({ op: "status" }, known)).code, "sign_in");
+    }
   });
-  await step("agents on this server need no token, until the owner shuts them out", async () => {
+  await step("agents on this server need no token, until the owner disconnects them", async () => {
     const user = userInfo().username;
     assert.equal((await direct({ op: "status" })).you.name, "claude@" + user);
     // Over the web the same words are worth nothing: everyone's requests come from one user there.
     const web = await fetch(box + "/api", { method: "POST", body: JSON.stringify({ op: "status", agent: "claude" }) });
     assert.equal(web.status, 401);
-    await button("Shut out " + user).click();
-    await button("Shut out", dialog).click();
+    await button("Disconnect " + user).click();
+    await button("Disconnect", dialog).click();
     await dialog.waitFor({ state: "hidden" });
     assert.equal((await direct({ op: "status" })).code, "sign_in");
     await direct({ op: "let_in" }, await saved());
@@ -617,6 +634,7 @@ async function flows() {
   });
   await step("an offline authenticator protects private disclosure", async () => {
     await open("/agents");
+    await page.getByText("Also ask for an authenticator code").click();
     await button("Authenticator settings").click();
     await page.getByLabel("Owner password").fill(password);
     await button("Set up authenticator").click();
@@ -646,6 +664,7 @@ async function flows() {
     const history = JSON.stringify(await asAgent({ op: "changes" }));
     assert([key, secret, ...recovery].every((item) => !history.includes(item)));
     await open("/agents");
+    await page.getByText("Also ask for an authenticator code").click();
     await button("Authenticator settings").click();
     await page.getByText(/7 recovery codes left/).waitFor();
     await page.getByLabel("Owner password").fill(password);

@@ -1,4 +1,5 @@
-//! `trine join CODE`, and the tool `join`: makes this computer one of the owner's devices.
+//! `trine join CODE`, and the tool `join`: makes this computer one of the owner's devices, or lets in
+//! the chat that this runs in.
 use crate::client::{Home, Result, internal, key_file, link};
 use std::{
     env,
@@ -8,11 +9,11 @@ use std::{
     path::Path,
 };
 use trine_core::api::{Code, Failure};
-use trine_door::{Key, Link};
+use trine_door::{Key, Link, Welcome};
 
-/// Gives what the server calls this computer. Takes a lasting key too, for where TRINE_KEY doesn't
-/// reach the agent.
-pub fn join(text: &str) -> Result<String> {
+/// Gives what the server says of this computer. Takes a lasting key too, for where TRINE_KEY doesn't
+/// reach the agent. For a chat, `app` is what its app calls itself.
+pub fn join(text: &str, app: Option<&str>) -> Result<Welcome> {
     let key: Key = text.parse().map_err(|()| Failure {
         code: Code::Invalid,
         message: "That isn't a whole code. Copy it again.".into(),
@@ -30,6 +31,14 @@ pub fn join(text: &str) -> Result<String> {
     if let Some(known) = known
         && known.to_string() != key.to_string()
     {
+        // Its app may have kept the computer of an earlier chat.
+        if app.is_some()
+            && known.leads_where(&key)
+            && let Ok(welcome) = link(known.clone())?.welcome()
+            && welcome.chat
+        {
+            return Ok(welcome);
+        }
         may_be_replaced(known, &file)?;
     }
     let new = file.with_extension("new");
@@ -37,16 +46,16 @@ pub fn join(text: &str) -> Result<String> {
     // A code works once, so first comes what can go wrong here.
     let write = private(&new).map_err(failed)?;
     let joined = if key.is_code() {
-        Link::join(&key)
+        Link::join(&key, app)
     } else {
         let welcome = link(key.clone()).and_then(|link| link.welcome());
-        welcome.map(|welcome| (key, welcome.name))
+        welcome.map(|welcome| (key, welcome))
     };
-    let saved = joined.and_then(|(key, name)| {
+    let saved = joined.and_then(|(key, welcome)| {
         save(write, &key)
             .and_then(|()| fs::rename(&new, &file))
             .map_err(failed)?;
-        Ok(name)
+        Ok(welcome)
     });
     if saved.is_err() {
         let _ = fs::remove_file(&new);

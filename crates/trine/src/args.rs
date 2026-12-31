@@ -56,7 +56,7 @@ fn own() -> impl Iterator<Item = Command> {
                 required,
                 required.max(match name {
                     "observe" => 2,
-                    "recover-owner" => 1,
+                    "recover-owner" | "guide" => 1,
                     _ if usage.contains('…') => 4,
                     _ => 0,
                 }),
@@ -77,6 +77,13 @@ fn own() -> impl Iterator<Item = Command> {
         ),
         command(
             Part::Look,
+            "guide",
+            "[TOPIC]",
+            "How to do a job here, such as installing or repairing an app.",
+            "Without a topic it lists them all. Begin with `trine guide overview`.",
+        ),
+        command(
+            Part::Look,
             "check",
             "FILE",
             "Looks for mistakes in an app file, without asking the server.",
@@ -85,9 +92,12 @@ fn own() -> impl Iterator<Item = Command> {
         command(
             Part::Change,
             "approve",
-            "ID",
+            "ID [--digest DIGEST] [--words WORDS]",
             "Shows you a waiting change and asks whether to go ahead.",
             "It asks for your Trine password. To turn one down: trine reject ID --owner
+
+In a chat of the Claude, ChatGPT or Grok app, the agent passes on what you answered there, for a
+change that says so. It gives the digest of what you saw, and the words you typed if you had to.
 
 To decide from anywhere instead, connect your phone once: trine pair NAME --phone --owner",
         ),
@@ -107,14 +117,16 @@ No agent gets a password. Another computer is paired instead: see `trine join --
         command(
             Part::Connect,
             "join",
-            "CODE",
+            "CODE [--as NAME]",
             "On another computer: pairs it with your server, and gives its agents Trine's tools.",
-            "You get the code in the dashboard under Agents, or on the server with `trine pair NAME --owner`. It
-works once, for ten minutes. The two computers then find each other from anywhere, by a key that
+            "You get the code on the server with `trine pair NAME --owner`. It works once, for ten minutes. The two computers then find each other from anywhere, by a key that
 only this one has: it stays in ~/.config/trine/key. No port is opened, and nobody in between can
 read along.
 
-This is for computers. Your phone scans a picture instead: trine pair NAME --phone --owner
+A chat in the Claude, ChatGPT or Grok app runs this too. The message that you copy in the dashboard
+under Agents, or get with `trine pair --owner`, has it all. There --as is what the app is called.
+
+Your phone scans a picture instead: trine pair NAME --phone --owner
 
 To undo it: trine shut-out NAME",
         ),

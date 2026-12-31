@@ -84,8 +84,8 @@ export function Home() {
         ) : (
           <>
             <p className="mute">
-              Tell your agent what you’d like to host, or pick something from <a href="/catalog">the catalog</a>. If no agent is connected yet,{" "}
-              <a href="/agents">connect one</a> first.
+              Tell your chat what you’d like to host, or pick something from <a href="/catalog">the catalog</a>. If it isn’t connected yet,{" "}
+              <a href="/agents">connect your Claude, ChatGPT or Grok app</a> first.
             </p>
             <Tell label="For example">Install a feed reader on my Trine server.</Tell>
           </>

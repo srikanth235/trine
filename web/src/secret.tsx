@@ -1,7 +1,7 @@
-import { useState, type ReactNode } from "react";
-import { ask, type Action, type Change } from "./api";
+import { useEffect, useState, type ReactNode } from "react";
+import { SignedOut, ask, type Action, type Change } from "./api";
 import { go, link } from "./route";
-import { Button, Command, CopyButton, Picture, Says } from "./ui";
+import { Button, Command, CopyButton, Picture, Problem, Says, copyText } from "./ui";
 import { plainly } from "./words";
 
 /** Something that stays hidden until the owner asks to see it. Trine keeps on record that they did. */
@@ -56,9 +56,78 @@ export function Secret({ name, what = name, about, by, children }: { name: strin
   );
 }
 
+const LASTS = 10 * 60000;
+/** What the owner pastes in a chat. Its code works once and not for long, so it is only made when
+    they copy it. */
+export function Message({ text, make, used }: { text?: string; make?: () => Promise<string>; used?: boolean }) {
+  const [made, setMade] = useState(() => (text ? { text, until: Date.now() + LASTS } : null));
+  const [copied, setCopied] = useState(false);
+  const [error, setError] = useState("");
+  const [, draw] = useState(0);
+  useEffect(() => {
+    const timer = setInterval(() => draw((n) => n + 1), 5000);
+    return () => clearInterval(timer);
+  }, []);
+  const left = made ? Math.ceil((made.until - Date.now()) / 60000) : 0;
+  const copy = async (now: string | null) => {
+    setError("");
+    try {
+      const words = now ?? make!();
+      const done = await copyText(words);
+      if (!now) setMade({ text: await words, until: Date.now() + LASTS });
+      setCopied(done);
+      if (!done) setError("This browser didn’t let Trine copy it. Select the message and copy it yourself.");
+    } catch (e) {
+      if (!(e instanceof SignedOut)) setError((e as Error).message);
+    }
+  };
+  const [first, ...rest] = ((!used && made?.text) || "Connect to my home server with Trine, then tell me how it’s doing.").split("\n\n");
+  const over = !!made && !used && left <= 0;
+  const good = !!made && !used && !over;
+  return (
+    <div className="message">
+      <div className="words" role="group" aria-label="The message">
+        <p>{first}</p>
+        {rest.map((part) => (
+          <pre key={part}>{part}</pre>
+        ))}
+      </div>
+      <Button kind="primary" className="wide" disabled={over && !make} onClick={() => copy(good ? made.text : null)}>
+        {copied && good ? "Copied. Now paste it in a chat" : "Copy message"}
+      </Button>
+      <p className="between mute">
+        <span>
+          {good
+            ? "Works once, for " + (left === 1 ? "one more minute." : left + " more minutes.")
+            : over
+              ? "This code’s ten minutes are over."
+              : "It comes with a code that works once."}
+        </span>
+        {good && make && (
+          <Button kind="link" onClick={() => copy(null)}>
+            New code
+          </Button>
+        )}
+      </p>
+      <Problem>{error}</Problem>
+    </div>
+  );
+}
+
 export type ToldText = NonNullable<Change["told"]>;
 /** What the owner gets to see once, for having approved it. */
 export function Told({ action, told, done }: { action: Action; told: ToldText; done: () => void }) {
+  if (action.do === "pair" && !action.name)
+    return (
+      <section className="connect" aria-label="Only shown now">
+        <h2>Paste this in a chat</h2>
+        <p className="mute">In your Claude, ChatGPT or Grok app. This is the only time you see it.</p>
+        <Message text={told.text} />
+        <div>
+          <Button onClick={done}>Done</Button>
+        </div>
+      </section>
+    );
   const phone = action.do === "pair" && action.phone;
   const guest = action.do === "invite" ? action.title || action.person : null;
   const title = guest

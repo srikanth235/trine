@@ -6,9 +6,11 @@
 #   sudo sh install.sh build/packages/trine-amd64.deb    # a package you built yourself
 #
 # On another computer, whose agents should reach the server, it only puts the `trine` program in
-# ~/.local/bin, for the user who runs it, and runs it with what follows:
+# ~/.local/bin, for the user who runs it, and runs it with what follows. The computer behind a chat in the
+# Claude, ChatGPT or Grok app is one too:
 #
 #   curl -fsSL https://github.com/srikanth235/trine/releases/latest/download/install.sh | sh -s -- join CODE
+#   curl -fsSL … | sh -s -- join CODE --as claude
 #   curl -fsSL … | sh -s -- connect-agents    # in the setup script of a cloud environment
 #
 # TRINE_VERSION=v0.1.0 picks a release other than the newest, and TRINE_FROM=URL another place that has
@@ -66,6 +68,8 @@ elsewhere() {
     esac
     download
     bin=$HOME/.local/bin
+    # Root's shell doesn't look there, and is all there is behind some chats.
+    [ "$(id -u)" != 0 ] || bin=/usr/local/bin
     mkdir -p "$bin"
     chmod 755 "$work/$file"
     # One that runs can't be written over, only replaced.

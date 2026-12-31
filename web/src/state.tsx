@@ -178,7 +178,8 @@ export function Provider({ gate, children }: { gate: (g: Gate) => ReactNode; chi
       const change = await ask("change", { op: "propose", action, reason: "From the dashboard.", secrets });
       void refresh();
       if (change.state === "waiting") go(link("changes", change.id));
-      else follow(change.id);
+      // The page shows what there is to see, which says it better than the change's name.
+      else if (!change.told) follow(change.id);
       return change;
     },
     signOut: () => {

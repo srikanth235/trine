@@ -126,6 +126,26 @@ fn the_first_app_that_people_sign_in_to_brings_pocket_id_along() {
     assert!(next.children.is_empty(), "{next:#?}");
 }
 #[test]
+fn two_apps_that_each_bring_pocket_id_along_can_both_be_asked_for() {
+    let home = Home::new();
+    catalog(&home);
+    let budget = home.agent_does(apply(BUDGET));
+    let notes = home.agent_does(apply(&asking("[\"admin\"]")));
+    assert_eq!(home.change(budget.id).state, State::Waiting);
+    // Asked again, it replaces only itself.
+    let again = home.agent_does(apply(&asking("[\"admin\", \"member\"]")));
+    assert_eq!(home.change(notes.id).state, State::Rejected);
+    assert_eq!(home.change(budget.id).state, State::Waiting);
+
+    let done = home.approve(budget.id, &[]);
+    assert_eq!(done.state, State::Done, "{done:#?}");
+    // Pocket ID is there by now, so the owner is shown what is left of the second.
+    let shown = home.approve(again.id, &[]);
+    assert_eq!(shown.state, State::Waiting, "{shown:#?}");
+    let done = home.approve(again.id, &[]);
+    assert_eq!(done.state, State::Done, "{done:#?}");
+}
+#[test]
 fn a_catalog_app_that_people_sign_in_to_waits_for_the_owner_as_little_as_any_other() {
     let home = Home::new();
     catalog(&home);

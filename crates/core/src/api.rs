@@ -154,7 +154,7 @@ pub enum Request {
         /// The change's number
         id: u64,
     },
-    /// From where agents are let in: users of this server, paired devices and cloud sessions. The phones that the owner decides on are there too. `claude@laptop` is the agent `claude` on the device `laptop`.
+    /// From where agents are let in: the owner's Claude, ChatGPT and Grok apps, users of this server, paired devices and cloud sessions. The phones that the owner decides on are there too. `chat@claude` is a chat in the Claude app, and `claude@laptop` the agent `claude` on the device `laptop`.
     Agents,
     /// Who has a sign-in for the apps here, with their role and whether they made a passkey yet, and which roles open which app.
     People,
@@ -256,7 +256,12 @@ pub enum Request {
     },
     /// Uses up the code from [`Action::Pair`]. Replies [`Reply::Joined`].
     #[schemars(extend("private" = "the tool `join` does this, where the agent runs"))]
-    Join { code: String },
+    Join {
+        code: String,
+        /// What the app calls itself that a chat runs in, for a code that brings no name.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+    },
     /// Only `trine door`, which lets paired devices in. `id` is where they find it. Like `News`, it
     /// is answered as soon as anything is different.
     #[schemars(extend("private" = "only `trine door` asks this"))]
@@ -542,10 +547,11 @@ pub enum Action {
     ShowBackupPassword,
     /// Notes that the owner keeps the backup password somewhere other than this server. Only when they say so.
     KeptBackupPassword,
-    /// Lets in the agents on another computer, or the owner on their phone, from anywhere. The owner gets a code, which works once and for ten minutes. On a computer they run `trine join CODE` privately. Keep the code out of chat.
+    /// Lets the owner use this server from the Claude, ChatGPT or Grok app: without a name, they get a message to paste in a chat there. With a name, it lets in the agents on another computer, or the owner on their phone. Each holds a code, which works once and for ten minutes and which only the owner sees. On a computer they run `trine join CODE` privately. Never ask for the code in this chat.
     Pair {
-        /// What to call it, such as `laptop`: lowercase letters, digits and dashes
-        name: String,
+        /// What to call the computer or phone, such as `laptop`: lowercase letters, digits and dashes. Leave it out for a chat app, which brings its own
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
         /// For cloud sessions, which begin anew each time: a lasting key instead, for the variable TRINE_KEY in the settings of their environment. It can't have anything erased or see a password
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         cloud: bool,
@@ -583,7 +589,7 @@ pub enum Action {
         /// As in `people`
         person: String,
     },
-    /// Shuts out a paired device or phone, or a user of this server, with all agents there.
+    /// Disconnects a chat app, with every chat there, a paired device or phone, or a user of this server with all agents there.
     #[schemars(extend("destructive" = true))]
     ShutOut {
         /// As in `agents`
@@ -805,10 +811,11 @@ impl Action {
             ),
             Self::Pair { name, cloud, phone } => (
                 ["Let in", "Letting in", "Let in"],
-                match (cloud, phone) {
-                    (true, _) => format!("cloud sessions as {name}"),
-                    (_, true) => format!("your phone as {name}"),
-                    _ => format!("the device {name}"),
+                match (name, cloud, phone) {
+                    (None, ..) => "a chat in your Claude, ChatGPT or Grok app".into(),
+                    (Some(name), true, _) => format!("cloud sessions as {name}"),
+                    (Some(name), _, true) => format!("your phone as {name}"),
+                    (Some(name), ..) => format!("the device {name}"),
                 },
             ),
             Self::Invite { person, .. } => (["Invite", "Inviting", "Invited"], person.clone()),
@@ -820,7 +827,10 @@ impl Action {
                 ["Remove", "Removing", "Removed"],
                 format!("{person}'s sign-in"),
             ),
-            Self::ShutOut { name } => (["Shut out", "Shutting out", "Shut out"], name.clone()),
+            Self::ShutOut { name } => (
+                ["Disconnect", "Disconnecting", "Disconnected"],
+                name.clone(),
+            ),
         }
     }
 }
@@ -1043,6 +1053,7 @@ pub struct CatalogEntry {
 pub struct Place {
     pub name: String,
     pub kind: PlaceKind,
+    /// Of a chat app, when its newest chat connected.
     pub added: i64,
     pub last_seen: Option<i64>,
 }
@@ -1055,6 +1066,8 @@ pub enum PlaceKind {
     Device,
     /// Every cloud session with the key in its settings.
     Cloud,
+    /// Every chat in one of the owner's apps, such as Claude, where they pasted Trine's message.
+    Chat,
     /// The owner's. No agent uses it.
     Phone,
 }
@@ -1099,6 +1112,13 @@ impl Actor {
             Self::Owner { phone } => phone.as_deref(),
             _ => None,
         }
+    }
+}
+/// Trine calls them `phone` and `phone-2` itself, where the owner chose no name.
+pub fn their_phone(name: &str) -> String {
+    match name.strip_prefix("phone-").unwrap_or(name) {
+        "phone" => "their phone".into(),
+        name => format!("their phone {name}"),
     }
 }
 /// That the owner saw one change and agreed to it with their finger: what the phone's passkey signed,

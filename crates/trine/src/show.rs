@@ -10,7 +10,7 @@ use std::{
 use trine_core::{
     api::{
         Actor, AppDetail, BackupState, CatalogEntry, Change, Health, Kept, LogLine, Person, Place,
-        PlaceKind, Preview, Reply, State, Status, Step, Usage,
+        PlaceKind, Preview, Reply, State, Status, Step, Usage, their_phone,
     },
     manifest::Role,
     paths::Paths,
@@ -178,7 +178,7 @@ fn state_colour(state: State) -> &'static str {
 fn actor(actor: &Actor) -> String {
     match actor {
         Actor::Owner { phone: None } => "the owner".into(),
-        Actor::Owner { phone: Some(phone) } => format!("the owner on {phone}"),
+        Actor::Owner { phone: Some(phone) } => format!("the owner on {}", their_phone(phone)),
         Actor::Agent { name } => format!("agent {name}"),
         Actor::Trine => "Trine".into(),
     }
@@ -595,6 +595,7 @@ fn places(places: &[Place]) -> String {
             PlaceKind::User => "a user of this server",
             PlaceKind::Device => "a paired device",
             PlaceKind::Cloud => "cloud sessions",
+            PlaceKind::Chat => "chats in the owner's app",
             PlaceKind::Phone => "the owner's phone",
         };
         vec![

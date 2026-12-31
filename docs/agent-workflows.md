@@ -26,6 +26,7 @@ workflow, `app_files` for authoring and `fixing` for a repair.
 | “Change the image or remote backup limit.” | Read `readiness.storage.image_quota` or [`storage.backup`](backup-vault.md). Call `preview` with `do=storage_quota`, `store=images` or `vault`, the observed `expected_mib` and proposed `limit_mib`. Submit `storage_quota` with a reason. | Wait for private owner approval, check `change` and re-read capacity. Images grow in 128 MiB steps on Linux. A vault can also shrink within the server's allowed range. |
 | “Which disk is full?” | Read `status`, `readiness.storage` and `readiness.apps`. Compare the app filesystem, scratch limits, image cache, captured logs, local copies and backup destination. | Explain the [affected limit](containers.md#shared-storage). Check `recovery` for skips and retain the last good copy. Verify both free space and app health after a repair. |
 | “Could I recover after losing this disk?” | Inspect `status.backup`, skipped apps and each app's copies. Run `backup` if needed. Only record `kept_backup_password` on the owner's word. | Check the last good copy for each app. Use `restore_drill` to test reading a copy in isolation. Use `restore_box` for the complete recovery rehearsal on a fresh server. |
+| “Let me ask you from the Claude app on my phone.” | Propose `pair` without a name. The owner approves it in Trine, which shows them the message to paste in a new chat. They can also copy it themselves under Agents. | Check `agents` for the app. In that chat the agent has the `trine` command and starts with what `join` printed. See [From the Claude, ChatGPT or Grok app](access.md#from-the-claude-chatgpt-or-grok-app). |
 | “Let my laptop in. I lost the old one.” | Check `agents`, propose `pair` and have the owner run `trine join CODE` privately on the new computer. Propose `shut_out` for the lost device. | Check the resulting list and the new client's identity. A revoked device must lose access on its next request. |
 | “Give Sam a sign-in.” | Read `people`. Preview `invite` with their short name and role, and say what they could open. Give the owner the page to decide on. Only they see the link. `set_role` and `remove_person` work the same way. | Read `people` again. `ready` is true once Sam has made a passkey. Say that an app of its own may keep someone in after `remove_person`. |
 | “Take this app down.” | Distinguish `stop`, `remove` with retained data and permanent `erase`. Ask which copies to keep when the intent is unclear. | Verify the retained or removed state and what remains in the backup. Never infer permission to erase backups from removal. |
@@ -49,7 +50,7 @@ Closing the input lets accepted calls finish.
 - Owners enter and view secrets privately. Never request or relay passwords, pairing codes or authenticator
   codes in chat. A woken agent cannot approve a change.
 - When sharing a localhost link, say where to open it. Use the server itself or run
-  `trine connect` on a computer paired with a code. A cloud key lets an agent reach the
+  `trine connect` on a computer paired with a code. A cloud key or a chat lets an agent reach the
   server but cannot open a dashboard for the owner's browser.
 
 ### How we check this

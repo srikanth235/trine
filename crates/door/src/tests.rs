@@ -136,7 +136,7 @@ impl Home {
         let mut told = None;
         until(|| {
             told = self.does(Action::Pair {
-                name: name.into(),
+                name: Some(name.into()),
                 cloud,
                 phone: false,
             });
@@ -198,9 +198,10 @@ fn let_browsers_in(link: Link) -> (u16, std::sync::mpsc::Receiver<Failure>) {
 fn a_device_comes_with_a_code_and_stays_until_it_is_shut_out() {
     let home = Home::new("device");
     let code = home.pair("laptop", false);
-    let (key, name) = Link::join(&code).unwrap_or_else(|e| panic!("{e:?}"));
-    assert_eq!((key.is_code(), name.as_str()), (false, "laptop"));
-    let used = Link::join(&code).err().unwrap();
+    let (key, welcome) = Link::join(&code, None).unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!((key.is_code(), welcome.name.as_str()), (false, "laptop"));
+    assert!(!welcome.chat);
+    let used = Link::join(&code, None).err().unwrap();
     assert_eq!(used.code, Code::SignIn, "{}", used.message);
 
     let link = Link::new(key.clone()).unwrap();
@@ -276,19 +277,44 @@ fn a_cloud_key_is_for_requests_only() {
     assert!(browse(home.web.port()).is_some());
 }
 #[test]
+fn a_chat_goes_by_its_apps_name_and_opens_no_pages() {
+    let home = Home::new("chat");
+    let mut told = None;
+    until(|| {
+        told = home.does(Action::Pair {
+            name: None,
+            cloud: false,
+            phone: false,
+        });
+        told.is_some()
+    });
+    let message = told.unwrap();
+    let code = message.split(" join ").nth(1).unwrap();
+    let code: Key = code.split(' ').next().unwrap().parse().ok().unwrap();
+    let (key, welcome) = Link::join(&code, Some("claude")).unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!((welcome.name.as_str(), welcome.chat), ("claude", true));
+    assert!(key.leads_where(&code) && !key.is_code());
+    let link = Link::new(key).unwrap();
+    assert_eq!(who(&link), agent("chat@claude"));
+    let welcome = link.welcome().unwrap();
+    assert_eq!((welcome.port, welcome.chat), (None, true));
+    let (port, _ended) = let_browsers_in(link);
+    assert_eq!(browse(port), None);
+}
+#[test]
 fn an_owners_phone_browses_and_lets_no_agent_ask() {
     let home = Home::new("phone");
     let mut code = None;
     until(|| {
         code = home.does(Action::Pair {
-            name: "pixel".into(),
+            name: Some("pixel".into()),
             cloud: false,
             phone: true,
         });
         code.is_some()
     });
     let (key, _) =
-        Link::join(&code.unwrap().parse().ok().unwrap()).unwrap_or_else(|e| panic!("{e:?}"));
+        Link::join(&code.unwrap().parse().ok().unwrap(), None).unwrap_or_else(|e| panic!("{e:?}"));
     let link = Link::new(key).unwrap();
     assert_eq!(link.welcome().unwrap().port, Some(home.web.port()));
     assert!(matches!(ask(&link, Request::Status), Reply::Error(e) if e.code == Code::SignIn));

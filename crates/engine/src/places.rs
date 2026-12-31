@@ -1,5 +1,5 @@
-//! From where agents are let in: the box's users, known by their number, and paired devices, known
-//! by a token. A device gets its token for a code that works once, and brings both through the door.
+//! From where agents are let in: the box's users, known by their number, and paired devices and chat
+//! apps, known by a token. They get it for a code that works once, and bring both through the door.
 use crate::{
     auth,
     engine::{Answer, Engine, NEWS, fail, internal, lock},
@@ -19,6 +19,8 @@ const CODE_SECONDS: i64 = 600;
 /// Nobody guesses either.
 const CODE_LETTERS: usize = 24;
 const TOKEN_LETTERS: usize = 48;
+/// More can go behind what a chat's app calls itself.
+const LONGEST_APP: usize = 24;
 /// On a computer without Trine. It takes a command of `trine` to run there.
 const INSTALL: &str = "curl -fsSL https://github.com/srikanth235/trine/releases/latest/download/install.sh | sh -s --";
 
@@ -28,7 +30,13 @@ pub(crate) struct At {
     seen: Instant,
 }
 
-pub(crate) fn kind(cloud: bool, phone: bool) -> Result<PlaceKind, Failure> {
+pub(crate) fn kind(name: Option<&str>, cloud: bool, phone: bool) -> Result<PlaceKind, Failure> {
+    if name.is_none() {
+        if cloud || phone {
+            return fail(Code::Invalid, "Say what to call it, such as `phone`.");
+        }
+        return Ok(PlaceKind::Chat);
+    }
     match (cloud, phone) {
         (true, true) => fail(
             Code::Invalid,
@@ -57,7 +65,7 @@ impl Engine {
             return fail(
                 Code::Invalid,
                 format!(
-                    "A paired device is called `{user}` already. Shut it out first, and pair it again under another name."
+                    "A paired device is called `{user}` already. Disconnect it first, and pair it again under another name."
                 ),
             );
         }
@@ -68,7 +76,7 @@ impl Engine {
     }
 
     pub(crate) fn may_pair(&self, name: &str, kind: PlaceKind) -> Result<String, Failure> {
-        if !is_name(name) {
+        if kind != PlaceKind::Chat && !is_name(name) {
             return fail(
                 Code::Invalid,
                 "Use up to 32 lowercase letters, digits and dashes for the name, starting with a letter.",
@@ -77,7 +85,9 @@ impl Engine {
         if self.store.place(name).map_err(internal)?.is_some() {
             return fail(
                 Code::Invalid,
-                format!("`{name}` is let in already. Shut it out first, or choose another name."),
+                format!(
+                    "`{name}` is connected already. Disconnect it first, or choose another name."
+                ),
             );
         }
         if kind == PlaceKind::Phone && !self.config.phone_page_reaches_box() {
@@ -110,6 +120,19 @@ impl Engine {
                 .invite(name, kind, &auth::hash(&code), now() + CODE_SECONDS)
                 .map_err(internal)?;
             let text = code + &at;
+            if kind == PlaceKind::Chat {
+                // The chat has to do it with what is in here: apps take what a web page tells them to
+                // do for somebody else's words.
+                let message = format!(
+                    "Connect to my home server with Trine, then tell me how it’s doing. To connect, run this with your own name, claude, chatgpt or grok, in place of NAME:\n\n{INSTALL} join {text} --as NAME"
+                );
+                let about = "Paste this in a new chat in your Claude, ChatGPT or Grok app. It works once, for ten minutes.";
+                return Ok(Told {
+                    steps: vec![step(about, message.clone())],
+                    text: message,
+                    qr: vec![],
+                });
+            }
             if kind == PlaceKind::Phone {
                 let link = self.config.phone_pair_url(&text);
                 let qr = qr(&link)?;
@@ -136,9 +159,9 @@ impl Engine {
             });
         }
         let key = secret(TOKEN_LETTERS)?;
-        let token = auth::hash(&key);
+        let tokens = vec![auth::hash(&key)];
         self.store
-            .put_place(name, &Known::Device { token, kind }, now())
+            .put_place(name, &Known::Device { tokens, kind }, now())
             .map_err(internal)?;
         let text = key + &at;
         let relays = match self.config.relay.as_deref() {
@@ -150,7 +173,7 @@ impl Engine {
         };
         let steps = vec![
             step(
-                "In the settings of your cloud environment, add this variable. The key works until you shut it out.",
+                "In the settings of your cloud environment, add this variable. The key works until you disconnect it.",
                 format!("TRINE_KEY={text}"),
             ),
             step(
@@ -168,16 +191,20 @@ impl Engine {
             qr: vec![],
         })
     }
-    pub(crate) fn join(&self, code: &str) -> Answer {
+    pub(crate) fn join(&self, code: &str, app: Option<&str>) -> Answer {
         let token = auth::random_text(TOKEN_LETTERS).map_err(internal)?;
-        let joined = self
-            .store
-            .join(&auth::hash(code), &auth::hash(&token), now());
+        let app = app.filter(|app| is_name(app) && app.len() <= LONGEST_APP);
+        let joined = self.store.join(
+            &auth::hash(code),
+            app.unwrap_or("chat"),
+            &auth::hash(&token),
+            now(),
+        );
         match joined.map_err(internal)? {
             Some(name) => Ok(Reply::Joined(Joined { name, token })),
             None => fail(
                 Code::SignIn,
-                "That code was used already, or its ten minutes are over. The owner makes a new one, in the dashboard under Agents or with `trine pair NAME` on the server.",
+                "That code was used already, or its ten minutes are over. The owner gets a new one in the dashboard under Agents, or with `trine pair` on the server.",
             ),
         }
     }
@@ -195,7 +222,7 @@ impl Engine {
         let hash = auth::hash(token);
         let shown = |(place, known): &(Place, Known)| {
             place.kind == PlaceKind::Phone
-                && matches!(known, Known::Device { token, .. } if auth::same(token, &hash))
+                && matches!(known, Known::Device { tokens, .. } if tokens.iter().any(|t| auth::same(t, &hash)))
         };
         let places = self.store.places().map_err(internal)?;
         let Some((phone, _)) = places.into_iter().find(shown) else {
@@ -250,7 +277,7 @@ impl Engine {
         };
         for anyone in [agent, phone] {
             for change in self.waiting_of(&anyone).map_err(internal)? {
-                self.turn_down(change.id, "Whoever asked for it was shut out.")
+                self.turn_down(change.id, "Whoever asked for it was disconnected.")
                     .map_err(internal)?;
             }
         }

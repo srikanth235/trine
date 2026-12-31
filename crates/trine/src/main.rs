@@ -2,6 +2,7 @@
 mod advice;
 mod agents;
 mod args;
+mod chat;
 mod client;
 mod commands;
 mod connect;
@@ -116,6 +117,7 @@ fn run(command: &'static Command, rest: &[String]) -> ExitCode {
                 }
                 "connect-agents" => agents::connect(&args.words, true),
                 "join" => join_box(&args),
+                "guide" => chat::guide(&args),
                 "doctor" => Ok(doctor::run(json)),
                 "install-skill" => install_skill(&args),
                 "connect" => {
@@ -167,10 +169,14 @@ fn install_skill(args: &args::Args) -> commands::Result {
     Ok(ExitCode::SUCCESS)
 }
 fn join_box(args: &args::Args) -> commands::Result {
-    let name = join::join(&args.words[0])?;
+    let welcome = join::join(&args.words[0], args.get("as"))?;
+    let name = welcome.name;
     if args.has("json") {
         commands::print(&serde_json::json!({ "name": name }).to_string());
         return Ok(ExitCode::SUCCESS);
+    }
+    if welcome.chat {
+        return chat::begin(&name);
     }
     commands::print(&format!(
         "Paired. Your Trine server knows this computer as {name}.\nIts dashboard and apps, here: trine connect\n"

@@ -404,3 +404,99 @@ fn a_cloud_session_has_its_key_in_a_variable() {
     let (exit, out, _) = cloud.run(&["status"]);
     assert!(exit == 0 && out.contains("shell@phone"), "{out}");
 }
+
+const NOTES: &str = r#"
+name = "notes"
+title = "Notes"
+about = "Notes."
+memory = "256M"
+disk = "1G"
+web = { port = 8080 }
+
+[services.notes]
+image = "docker.io/library/notes:1.2.3"
+"#;
+
+#[test]
+fn a_chat_connects_with_a_message_and_passes_on_what_the_owner_answers_there() {
+    let (server, chat) = (Server::start(), Laptop::new());
+    let file = server.folder.write("notes.toml", NOTES);
+    server.answers(
+        &["apply", &file, "--why", "To write things down."],
+        &[("password: ", "trine")],
+    );
+    // The message has all that the chat needs.
+    let screen = server.owner(&["pair"]);
+    assert!(screen.contains("Paste this in a new chat"), "{screen}");
+    let command = screen.rsplit("sh -s -- ").next().unwrap();
+    let words: Vec<_> = command.split_whitespace().take(4).collect();
+    let ["join", code, "--as", "NAME"] = words[..] else {
+        panic!("{screen}");
+    };
+    let (exit, out, err) = chat.run(&["join", code, "--as", "claude"]);
+    assert_eq!(exit, 0, "{out}{err}");
+    let connected = "Connected. The server knows this chat as claude.";
+    assert!(out.starts_with(connected), "{out}");
+    // It says at once how things are, and what to type here.
+    assert!(
+        out.contains("chat@claude") && out.contains("notes"),
+        "{out}"
+    );
+    let program = format!("`{}`", env!("CARGO_BIN_EXE_trine"));
+    assert!(out.contains(&program), "{out}");
+    let (exit, out, _) = chat.run(&["guide", "app-files"]);
+    assert!(exit == 0 && out.contains("app.toml"), "{out}");
+    let (exit, _, err) = chat.run(&["guide", "nothing"]);
+    assert!(exit != 0 && err.contains("There is no guide"), "{err}");
+
+    // What can be undone is answered in the chat. The change it is about is in what the agent passes on.
+    let asks = |args: &[&str]| {
+        let (exit, out, err) = chat.run(args);
+        assert_eq!(exit, 3, "{out}{err}");
+        out
+    };
+    let passes_on = |out: &str, words: &[&str]| {
+        let (_, command) = out.split_once("`trine approve ").unwrap();
+        let mut said = command.split([' ', '`']);
+        let (id, digest) = (said.next().unwrap(), said.nth(1).unwrap());
+        chat.run(&[&["approve", id, "--digest", digest], words].concat())
+    };
+    let out = asks(&["restart", "notes", "--why", "It is slow."]);
+    assert!(out.contains("Only once they say yes"), "{out}");
+    let (exit, out, err) = passes_on(&out, &[]);
+    assert!(exit == 0, "{out}{err}");
+
+    let out = asks(&["remove", "notes", "--why", "They don't use it."]);
+    let (_, phrase) = out.split_once("agree by typing: ").unwrap();
+    let phrase = phrase.lines().next().unwrap();
+    let (exit, said, err) = passes_on(&out, &["--words", "yes"]);
+    assert!(exit != 0 && !err.is_empty(), "{said}{err}");
+    let (exit, out, err) = passes_on(&out, &["--words", phrase]);
+    assert!(exit == 0, "{out}{err}");
+
+    // What can't be undone isn't, whatever the agent says.
+    let out = asks(&["erase", "notes", "--why", "They want it gone."]);
+    assert!(out.contains("[Decide in Trine](http"), "{out}");
+    assert!(!out.contains("trine approve"), "{out}");
+    let (_, id) = out.split_once("`trine wait ").unwrap();
+    let id = id.split('`').next().unwrap();
+    let (exit, out, err) = chat.run(&["approve", id, "--digest", "made-up"]);
+    assert!(exit != 0, "{out}{err}");
+    assert_eq!(chat.run(&["wait", id]).0, 3);
+
+    // The app forgets its computer now and then, and every chat has one of its own.
+    let again = Laptop::new();
+    let code = server.pairs(&[], " join ");
+    let (exit, out, err) = again.run(&["join", &code, "--as", "claude"]);
+    assert!(exit == 0 && out.starts_with(connected), "{out}{err}");
+    // The door stays open for the next one.
+    server.owner(&["pair"]);
+    server.owner(&["shut-out", "claude"]);
+    for gone in [&chat, &again] {
+        let (exit, _, err) = gone.run(&["status"]);
+        assert!(
+            exit != 0 && err.contains("copies in Trine's dashboard"),
+            "{err}"
+        );
+    }
+}

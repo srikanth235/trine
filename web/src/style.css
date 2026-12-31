@@ -255,6 +255,16 @@ main .needs-you { gap: 8px; }
 .secret .btn { padding: 0 13px; }
 .line .shown { margin-top: 4px; color: var(--ink); user-select: all; }
 .person > .actions { flex: none; }
+.agents { max-width: 560px; }
+.message { display: flex; flex-direction: column; gap: 14px; }
+.message .words { padding: 16px 18px; border-radius: 16px; background: var(--soft); font-size: 17px; user-select: text; }
+.message pre { margin-top: 10px; color: var(--mute); font-size: 12px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.btn.wide { width: 100%; min-height: 52px; background: #0B6B49; color: #fff; font-size: 16.5px; }
+.message .btn.link { min-height: 32px; padding: 0 2px; color: var(--acct); text-decoration: underline; }
+.came { padding: 12px 16px; border-radius: 12px; background: var(--goodbg); font-weight: 600; }
+.settings div { padding: 10px 0; border-top: 1px solid var(--line); }
+.settings dt { font-weight: 620; }
+.settings dd { color: var(--mute); }
 .agent-icon { flex: none !important; display: grid; place-content: center; width: 44px; height: 44px; border-radius: 50%; background: var(--quotebg); color: var(--quote); }
 .qr { width: 260px; max-width: 100%; border-radius: 12px; }
 .connect { max-width: 760px; padding: 26px 28px; border: 1px solid var(--field); border-radius: 18px; }

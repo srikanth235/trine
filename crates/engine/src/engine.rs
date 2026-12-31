@@ -189,6 +189,18 @@ pub(crate) fn place(actor: &Actor) -> Option<&str> {
         _ => None,
     }
 }
+/// The app of a plan's last step.
+fn ends_with(action: &Action) -> Option<String> {
+    let Action::Plan { actions } = action else {
+        return None;
+    };
+    match actions.last()? {
+        Action::Apply { file } => trine_core::manifest::Manifest::parse(file)
+            .ok()
+            .map(|app| app.name),
+        last => last.app().map(Into::into),
+    }
+}
 fn no_change<T>(id: u64) -> Result<T, Failure> {
     fail(Code::NotFound, format!("There is no change {id}."))
 }
@@ -272,7 +284,7 @@ impl Engine {
                 } if agent.is_none() => return self.recover_owner(code, password, drill, from),
                 Request::SignIn { password } => return self.sign_in(&password, from),
                 Request::SetUp { code, password } => return self.set_up(&code, &password, from),
-                Request::Join { code } => return self.join(&code),
+                Request::Join { code, name } => return self.join(&code, name.as_deref()),
                 Request::WebSample { sample } if agent.is_none() => {
                     return self.web_sample(sample, from);
                 }
@@ -1324,11 +1336,14 @@ impl Engine {
         waiting.retain(|c| c.created >= cutoff);
         let (same, others): (Vec<_>, Vec<_>) = waiting.into_iter().partition(|c| {
             let kind = |change: &Change| std::mem::discriminant(&change.action);
+            // A plan has no app of its own. Two of them are about the same when they end with the
+            // same app: what comes before, such as Pocket ID, is only there for it.
+            let app = |change: &Change| change.app.clone().or_else(|| ends_with(&change.action));
             c.by == new.by
                 && if new.action.at_once() {
                     c.action == new.action
                 } else {
-                    c.app == new.app && kind(c) == kind(new)
+                    app(c) == app(new) && kind(c) == kind(new)
                 }
         });
         if !new.by.is_owner() && others.len() >= WAITING_PER_AGENT {
@@ -1589,10 +1604,14 @@ impl Engine {
             (None, Some(phone)) if review.risk_tier >= api::RiskTier::T3 => {
                 self.verify_signed(phone, id, &review.digest, proof.signed.as_ref())?;
                 format!(
-                    "The owner approved the reviewed change on {phone}, with their fingerprint or face."
+                    "The owner approved the reviewed change on {}, with their fingerprint or face.",
+                    api::their_phone(phone)
                 )
             }
-            (None, Some(phone)) => format!("The owner approved the reviewed change on {phone}."),
+            (None, Some(phone)) => format!(
+                "The owner approved the reviewed change on {}.",
+                api::their_phone(phone)
+            ),
             (None, None) => {
                 if review.requires_totp {
                     self.verify_owner_code(proof.owner_code.as_deref())?;

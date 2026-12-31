@@ -5,7 +5,7 @@ import { glyphs, lookOf, type Look } from "./art";
 import { link } from "./route";
 import { useTrine } from "./state";
 import { way } from "./way";
-import { healthWord, plainly, share, size as sized, who } from "./words";
+import { healthWord, plainly, share, size as sized, who, yourPhone } from "./words";
 
 export const Glyph = ({ d, size = 18 }: { d: string; size?: number }) => (
   <svg className="glyph" aria-hidden width={size} height={size} viewBox="0 0 20 20">
@@ -167,7 +167,7 @@ export const By = ({ by }: { by: Actor }) => (
     {by.is === "trine" ? <Logo size={16} /> : <Glyph d={by.is === "agent" ? glyphs.agents : glyphs.person} size={16} />}
     <span>
       {who(by)}
-      {by.is === "owner" && by.phone && " on " + by.phone}
+      {by.is === "owner" && by.phone && " on " + yourPhone(by.phone)}
     </span>
   </span>
 );
@@ -182,17 +182,22 @@ export const Quote = ({ from, children }: { from: string; children: string }) =>
   </figure>
 );
 
-export async function copyText(text: string) {
+/** Whether it worked. Call it in the click itself, also when the text is still to come: Safari allows
+    nothing later. */
+export async function copyText(text: string | Promise<string>) {
   try {
-    await navigator.clipboard.writeText(text);
+    if (typeof text === "string") await navigator.clipboard.writeText(text);
+    else await navigator.clipboard.write([new ClipboardItem({ "text/plain": text.then((t) => new Blob([t], { type: "text/plain" })) })]);
+    return true;
   } catch {
     // Browsers only offer the clipboard on https and localhost.
     const area = document.createElement("textarea");
-    area.value = text;
+    area.value = await text;
     (document.querySelector("[role=dialog]") ?? document.body).append(area);
     area.select();
-    document.execCommand("copy");
+    const copied = document.execCommand("copy");
     area.remove();
+    return copied;
   }
 }
 export function CopyButton({
@@ -213,8 +218,8 @@ export function CopyButton({
       aria-label={label}
       onClick={async () => {
         try {
-          await copyText(typeof text === "string" ? text : await text());
-          say("Copied.");
+          const copied = await copyText(typeof text === "string" ? text : text());
+          say(copied ? "Copied." : "This browser didn’t let Trine copy it. Select it and copy it yourself.");
         } catch (e) {
           if (!(e instanceof SignedOut)) say((e as Error).message);
         }
