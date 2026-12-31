@@ -10,7 +10,7 @@ use ring::{
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use trine_core::{
-    api::{Actor, Joined, Place, PlaceKind, RiskTier, Signed, Told, WebSample},
+    api::{Actor, Joined, MyApp, Place, PlaceKind, RiskTier, Signed, Told, WebSample},
     gateway::Dispatch,
     manifest::{PEOPLE, Role},
 };
@@ -72,6 +72,7 @@ fn pair_phone(name: &str) -> Action {
         name: name.into(),
         cloud: false,
         phone: true,
+        person: None,
     }
 }
 fn shut_out(name: &str) -> Action {
@@ -104,7 +105,10 @@ fn guarded() -> Action {
 }
 impl Home {
     fn with_password() -> Self {
-        let home = Self::new();
+        Self::new().given_a_password()
+    }
+    fn given_a_password(self) -> Self {
+        let home = self;
         auth::set_password(&home.engine.store, PASSWORD).unwrap();
         let owner = auth::new_session(&home.engine.store).unwrap();
         let home = Self {
@@ -217,6 +221,7 @@ fn a_phone_is_the_owners_once_they_sign_in_there() {
         name: "laptop".into(),
         cloud: false,
         phone: false,
+        person: None,
     })))
     .told
     .unwrap();
@@ -235,6 +240,7 @@ fn a_phone_is_for_the_owner_and_not_for_agents() {
         name: "other".into(),
         cloud: true,
         phone: true,
+        person: None,
     };
     assert_eq!(error(home.owner(propose(both))).0, Code::Invalid);
     let grant = Action::Delegate {
@@ -578,7 +584,8 @@ fn an_agent_gets_the_phones_link_while_there_is_a_phone() {
 }
 #[test]
 fn a_code_makes_only_what_it_was_made_for() {
-    assert!(places::kind(true, true).is_err());
+    assert!(places::kind(true, true, None).is_err());
+    assert!(places::kind(false, false, Some("sam")).is_err());
     let home = Home::with_password();
     for (name, phone, kind) in [
         ("pixel", true, PlaceKind::Phone),
@@ -588,6 +595,7 @@ fn a_code_makes_only_what_it_was_made_for() {
             name: name.into(),
             cloud: false,
             phone,
+            person: None,
         };
         let told = change(home.owner(propose(action))).told.unwrap();
         home.joins(&told);
@@ -660,6 +668,81 @@ fn the_owners_phone_opens_what_the_first_admin_opens() {
     assert_eq!(home.ask(&token, Request::SignOut), Reply::Done);
     assert_eq!(opens(&home, &token), None);
     assert_eq!(error(web(&home, &token, Request::Vouch)).0, Code::SignIn);
+}
+#[test]
+fn a_phone_of_the_household_opens_that_persons_apps_and_nothing_else() {
+    let dir = new_dir();
+    let host = Arc::new(Simulated::with_pace(&Paths::inside(&dir), 0.0));
+    let shows_apps = Config {
+        phone_window: Some("https://apps.example.org".into()),
+        ..Config::default()
+    };
+    let home = Home::configured(dir, host, shows_apps).given_a_password();
+    home.owner_does(apply(&swap(NOTES, "\"notes\"", "\"diary\"")));
+    people::install(&home, &people::asking("[\"admin\", \"member\"]"));
+    home.told(people::invite("zoe", None));
+    home.told(people::invite("sam", None));
+    let phone_of = |person: &str| Action::Pair {
+        name: "tablet".into(),
+        cloud: false,
+        phone: true,
+        person: Some(person.into()),
+    };
+    // Trine's page for phones shows no apps unless it was made to.
+    let (_, why) = error(Home::with_password().owner(propose(phone_of("sam"))));
+    assert!(why.contains("phone_window"), "{why}");
+    assert_eq!(
+        error(home.owner(propose(phone_of("kim")))).0,
+        Code::NotFound
+    );
+    // A code for the owner's own phone was there first, and was never used.
+    home.told(pair_phone("tablet"));
+    let told = change(home.owner(propose(phone_of("sam")))).told.unwrap();
+    assert!(told.steps[0].about.contains("Sam's phone"), "{told:?}");
+    let token = home.joins(&told);
+    assert_eq!(home.place("tablet").unwrap().person.unwrap(), "sam");
+
+    let (sam, apps) = opens(&home, &token).unwrap();
+    assert_eq!(apps, ["notes"]);
+    let shown = |home: &Home| match home.ask(&token, Request::Mine) {
+        Reply::Mine { called, apps } => (called, apps),
+        other => panic!("{other:?}"),
+    };
+    let notes = MyApp {
+        name: "notes".into(),
+        called: "Notes".into(),
+    };
+    assert_eq!(shown(&home), ("Sam".into(), vec![notes]));
+    let Reply::Token { token: once } = web(&home, &token, Request::Vouch) else {
+        panic!("a token")
+    };
+    let body = json!({ "token": once }).to_string();
+    let said = people::ask_pocket_id(&home, "POST /api/one-time-access-token", "", &body);
+    assert!(said.starts_with("HTTP/1.1 204"), "{said}");
+
+    // It is nobody to the rest of Trine, and the owner's password makes no difference.
+    let key = Passkey::new().public();
+    for reply in [
+        home.sign_in_phone(&token, PASSWORD, "", &key),
+        home.ask(&token, Request::Status),
+        home.ask(&token, Request::People),
+        home.ask(&token, propose(Action::Backup)),
+    ] {
+        assert_eq!(error(reply).0, Code::SignIn);
+    }
+    let (_, owners) = home.phone("pixel");
+    assert_eq!(error(home.ask(&owners, Request::Mine)).0, Code::SignIn);
+
+    let role = Role::Viewer;
+    let person = "sam".into();
+    home.owner_does(Action::SetRole { person, role });
+    assert_eq!(opens(&home, &token), Some((sam, vec![])));
+    let person = "sam".into();
+    home.owner_does(Action::RemovePerson { person });
+    assert_eq!(home.place("tablet"), None);
+    assert_eq!(opens(&home, &token), None);
+    assert_eq!(error(home.ask(&token, Request::Mine)).0, Code::SignIn);
+    assert!(home.place("pixel").is_some());
 }
 #[test]
 fn who_is_here_is_known_while_pocket_id_is_down() {

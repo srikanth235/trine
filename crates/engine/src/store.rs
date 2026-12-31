@@ -49,6 +49,11 @@ create table if not exists phone (place text primary key, passkey text not null)
 create trigger if not exists forget_phone after delete on place begin
     delete from phone where place = old.name;
 end;
+-- The phones that are someone else's, and whose, from the moment there is a code for them.
+create table if not exists family (place text primary key, person text not null);
+create trigger if not exists forget_family after delete on place begin
+    delete from family where place = old.name;
+end;
 -- Who may still come, by the hash of the code they bring.
 create table if not exists invite (
     name text primary key, kind text not null, code text not null, expires integer not null);
@@ -374,7 +379,9 @@ impl Store {
     fn read_places(db: &Connection) -> Result<Vec<(Place, Known)>> {
         let mut query = db
             .prepare_cached(
-                "select name, kind, added, last_seen, uid, token from place order by name",
+                "select name, kind, added, last_seen, uid, token,
+                     (select person from family where place = name and kind = 'phone')
+                 from place order by name",
             )
             .map_err(fail)?;
         let rows = query
@@ -397,6 +404,7 @@ impl Store {
                     kind,
                     added: r.get(2)?,
                     last_seen: r.get(3)?,
+                    person: r.get(6)?,
                 };
                 Ok((place, known))
             })
@@ -460,6 +468,17 @@ impl Store {
             .map_err(fail)?
             .query_row([], |r| r.get(0))
             .map_err(fail)
+    }
+    /// Whose phone the next code with this name is for, unless it is the owner's.
+    pub fn belongs(&self, name: &str, person: Option<&str>) -> Result {
+        match person {
+            Some(person) => self.run(
+                "insert or replace into family values (?1, ?2)",
+                [name, person],
+            ),
+            None => self.run("delete from family where place = ?1", [name]),
+        }
+        .map(drop)
     }
     /// The code replaces an older one for that name.
     pub fn invite(&self, name: &str, kind: PlaceKind, code: &str, expires: i64) -> Result {

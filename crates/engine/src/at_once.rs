@@ -61,23 +61,36 @@ impl Engine {
                 "Trine stops reminding you to keep the backup password.".into(),
                 "Only you know that you keep it somewhere other than this server. Without it, a backup can't be read once the server is gone.",
             ),
-            Action::Pair { name, cloud, phone } => {
-                let kind = kind(*cloud, *phone)?;
+            Action::Pair {
+                name,
+                cloud,
+                phone,
+                person,
+            } => {
+                let kind = kind(*cloud, *phone, person.as_deref())?;
                 self.may_pair(name, kind)?;
-                match kind {
-                    PlaceKind::Phone => (
+                match (kind, self.whose(person.as_deref())?) {
+                    (_, Some(person)) => (
+                        format!(
+                            "Shows you a picture to scan with {}'s phone, which becomes `{name}`. It opens the apps for {}, from anywhere, and shows nothing else of this server.",
+                            person.title,
+                            person.role.group()
+                        ),
+                        "Whoever uses the code first, within ten minutes, is signed in to those apps as them, until you shut it out.",
+                    ),
+                    (PlaceKind::Phone, _) => (
                         format!(
                             "Shows you a picture to scan with your phone, which becomes `{name}`. There you can see how things are and approve changes from anywhere, after you sign in with your password."
                         ),
                         "Your phone can then approve anything, each time with your fingerprint or face.",
                     ),
-                    PlaceKind::Device | PlaceKind::User => (
+                    (PlaceKind::Device | PlaceKind::User, _) => (
                         format!(
                             "Shows you a code that pairs one computer, as `{name}`. Agents there can then use this server from anywhere, and you can open this dashboard there."
                         ),
                         "Whoever uses the code first, within ten minutes, can do all that an agent may, until you shut it out.",
                     ),
-                    PlaceKind::Cloud => (
+                    (PlaceKind::Cloud, _) => (
                         format!(
                             "Shows you a key for cloud sessions, as `{name}`. Agents there can then use this server from anywhere."
                         ),
@@ -132,9 +145,17 @@ impl Engine {
             Action::ShowSecret { app, secret } => self.secret(app, secret, by).map(plainly),
             Action::ShowBackupPassword => self.backup_password().map(plainly).map_err(internal),
             Action::KeptBackupPassword => self.password_saved().map(|()| None).map_err(internal),
-            Action::Pair { name, cloud, phone } => kind(*cloud, *phone)
-                .and_then(|kind| self.pair(name, kind))
-                .map(Some),
+            Action::Pair {
+                name,
+                cloud,
+                phone,
+                person,
+            } => {
+                let person = person.as_deref();
+                kind(*cloud, *phone, person)
+                    .and_then(|kind| self.pair(name, kind, person))
+                    .map(Some)
+            }
             Action::Invite { .. } | Action::SetRole { .. } | Action::RemovePerson { .. } => {
                 self.do_to_person(action)
             }

@@ -9,7 +9,9 @@ import { Provider, useTrine } from "../state";
 import { way } from "../way";
 import "../style.css";
 import { Arrive, AtTheGate, Offer, iPhone } from "./Arrive";
+import { Family } from "./Family";
 import { Opened } from "./Opened";
+import { held } from "./lock";
 import "./phone.css";
 import { onPhone } from "./way";
 
@@ -32,8 +34,9 @@ function Versions() {
   );
 }
 function Frame() {
+  const { status } = useTrine();
   const [page, app] = useRoute();
-  if (page === "open" && app) return <Opened key={app} app={app} />;
+  if (page === "open" && app) return <Opened key={app} name={app} apps={status.apps} owner />;
   return (
     <Shell>
       {!page && <Offer />}
@@ -42,12 +45,16 @@ function Frame() {
     </Shell>
   );
 }
+const Owner = () => (
+  <Provider gate={(gate) => <AtTheGate gate={gate} />}>
+    <Frame />
+  </Provider>
+);
+const Whose = () => (held()?.family ? <Family /> : <Owner />);
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <Arrive>
-      <Provider gate={(gate) => <AtTheGate gate={gate} />}>
-        <Frame />
-      </Provider>
+      <Whose />
     </Arrive>
   </StrictMode>,
 );

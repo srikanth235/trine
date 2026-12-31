@@ -28,11 +28,15 @@ pub(crate) struct At {
     seen: Instant,
 }
 
-pub(crate) fn kind(cloud: bool, phone: bool) -> Result<PlaceKind, Failure> {
+pub(crate) fn kind(cloud: bool, phone: bool, person: Option<&str>) -> Result<PlaceKind, Failure> {
     match (cloud, phone) {
         (true, true) => fail(
             Code::Invalid,
-            "Choose `cloud` for cloud sessions or `phone` for the owner's own phone, not both.",
+            "Choose `cloud` for cloud sessions or `phone` for a phone, not both.",
+        ),
+        (_, false) if person.is_some() => fail(
+            Code::Invalid,
+            "`person` says whose phone it is, so it needs `phone`.",
         ),
         (true, _) => Ok(PlaceKind::Cloud),
         (_, true) => Ok(PlaceKind::Phone),
@@ -97,8 +101,14 @@ impl Engine {
         }
     }
     /// The code, or the key for cloud sessions. Both end with where to find this box.
-    pub(crate) fn pair(&self, name: &str, kind: PlaceKind) -> Result<Told, Failure> {
+    pub(crate) fn pair(
+        &self,
+        name: &str,
+        kind: PlaceKind,
+        person: Option<&str>,
+    ) -> Result<Told, Failure> {
         let at = self.may_pair(name, kind)?;
+        let person = self.whose(person)?;
         let secret = |letters| auth::random_text(letters).map_err(internal);
         let step = |about: &str, copy: String| ToDo {
             about: about.into(),
@@ -106,6 +116,8 @@ impl Engine {
         };
         if kind != PlaceKind::Cloud {
             let code = secret(CODE_LETTERS)?;
+            let whose = person.as_ref().map(|person| person.name.as_str());
+            self.store.belongs(name, whose).map_err(internal)?;
             self.store
                 .invite(name, kind, &auth::hash(&code), now() + CODE_SECONDS)
                 .map_err(internal)?;
@@ -113,10 +125,11 @@ impl Engine {
             if kind == PlaceKind::Phone {
                 let link = self.config.phone_pair_url(&text);
                 let qr = qr(&link)?;
-                let steps = vec![step(
-                    "Point your phone's camera at the picture, or open this link there. It works once, for ten minutes.",
-                    link,
-                )];
+                let about = match person {
+                    None => "Point your phone's camera at the picture, or open this link there. It works once, for ten minutes.".into(),
+                    Some(person) => format!("Point the camera of {}'s phone at the picture, or send them this link. Give it to nobody else. It works once, for ten minutes.", person.title),
+                };
+                let steps = vec![step(&about, link)];
                 return Ok(Told { text, steps, qr });
             }
             let steps = vec![
@@ -182,7 +195,7 @@ impl Engine {
         }
     }
 
-    /// The phone with this token is the owner's from now on. What it signs with its passkey stands
+    /// The phone with this token is the one the owner signs in on from now on. What it signs with its passkey stands
     /// for their finger, so this takes all that they sign in with.
     pub(crate) fn sign_in_phone(
         &self,
@@ -195,6 +208,7 @@ impl Engine {
         let hash = auth::hash(token);
         let shown = |(place, known): &(Place, Known)| {
             place.kind == PlaceKind::Phone
+                && place.person.is_none()
                 && matches!(known, Known::Device { token, .. } if auth::same(token, &hash))
         };
         let places = self.store.places().map_err(internal)?;

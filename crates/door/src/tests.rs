@@ -139,6 +139,7 @@ impl Home {
                 name: name.into(),
                 cloud,
                 phone: false,
+                person: None,
             });
             told.is_some()
         });
@@ -284,6 +285,7 @@ fn an_owners_phone_browses_and_lets_no_agent_ask() {
             name: "pixel".into(),
             cloud: false,
             phone: true,
+            person: None,
         });
         code.is_some()
     });

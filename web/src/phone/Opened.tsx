@@ -1,11 +1,11 @@
 import { useEffect, useState } from "react";
 import { glyphs } from "../art";
-import { useTrine } from "../state";
 import { AppIcon, Button, Glyph, appLink } from "../ui";
 import { closeApp, openApp, type Shown } from "./window";
 import { shows } from "./way";
 
-/** Why there is no app to see, and what helps. `NAME` is the app. */
+type App = { name: string; called: string };
+/** Why there is no app to see, and what helps. `NAME` is the app. Only the owner can follow the link. */
 const says: Record<Exclude<Shown, "open" | "opening">, { title: string; text: string; link?: [string, string]; again?: true }> = {
   stopped: { title: "NAME isn’t running", text: "Start it in Trine, or see there what is wrong with it.", link: ["See how it is", "app"] },
   refused: { title: "You can’t open NAME", text: "It is for other people here. An admin decides who that is.", link: ["See who opens it", "/people"] },
@@ -20,13 +20,11 @@ const says: Record<Exclude<Shown, "open" | "opening">, { title: string; text: st
 };
 
 /** One app, on the whole screen. */
-export function Opened({ app: name }: { app: string }) {
-  const { status } = useTrine();
+export function Opened({ name, apps, owner = false }: { name: string; apps: App[]; owner?: boolean }) {
   const [turn, setTurn] = useState(0);
   const [ready, setReady] = useState(-1);
   const [shown, setShown] = useState<Shown>("opening");
-  const app = status.apps.find((a) => a.name === name);
-  const called = app?.called ?? name;
+  const called = apps.find((app) => app.name === name)?.called ?? name;
   useEffect(() => {
     let here = true;
     setShown("opening");
@@ -84,7 +82,7 @@ export function Opened({ app: name }: { app: string }) {
                 Try again
               </Button>
             )}
-            {why.link && (
+            {owner && why.link && (
               <a className="btn primary" href={why.link[1] === "app" ? appLink(name) : why.link[1]}>
                 {why.link[0]}
               </a>

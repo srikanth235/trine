@@ -9,6 +9,8 @@ export type Kept = {
   /** The relay that the server was last at. */
   relay: string | null;
   signedIn: boolean;
+  /** This is the phone of someone in the household. It has their apps, and no password opens more. */
+  family?: boolean;
 };
 /** As it is stored. Only what is sealed would be of use to anyone else. */
 type Lock = { credential: string; salt: string; passkey: string };

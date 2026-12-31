@@ -51,6 +51,9 @@ pub struct Welcome {
     /// Where the web server listens. It answers to `localhost` with this port only. `None` for a cloud
     /// key, which isn't let in there.
     pub port: Option<u16>,
+    /// It is the phone of someone in the household, and opens their apps. The page needs to know.
+    #[serde(default)]
+    pub person: Option<String>,
     /// For a new device.
     token: Option<String>,
 }

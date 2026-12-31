@@ -319,7 +319,13 @@ impl Engine {
         let about = |action: &Action| {
             matches!(
                 action,
-                Action::Invite { .. } | Action::SetRole { .. } | Action::RemovePerson { .. }
+                Action::Invite { .. }
+                    | Action::SetRole { .. }
+                    | Action::RemovePerson { .. }
+                    | Action::Pair {
+                        person: Some(_),
+                        ..
+                    }
             )
         };
         let asks = match &envelope.request {
@@ -357,6 +363,7 @@ impl Engine {
                 .filter(|(_, app)| !app.removed)
                 .filter_map(|(name, app)| Some((name.clone(), opens(app)?)))
                 .collect(),
+            phones: self.config.phone_window.is_some(),
         })
     }
 
@@ -379,7 +386,7 @@ impl Engine {
 
     // What the owner decides.
 
-    fn person(&self, name: &str) -> Result<Person, Failure> {
+    pub(crate) fn person(&self, name: &str) -> Result<Person, Failure> {
         let seen = lock(&self.people.seen);
         match seen.iter().find(|person| person.name == name) {
             Some(person) => Ok(person.clone()),
@@ -624,6 +631,12 @@ impl Engine {
                 let id = user(person)?.id;
                 directory.remove_user(&id).map_err(refused)?;
                 self.look_up_people().map_err(internal)?;
+                let places = self.store.places().map_err(internal)?;
+                for (place, _) in places {
+                    if place.person.as_ref() == Some(person) {
+                        self.shut_out(&place.name)?;
+                    }
+                }
                 Ok(None)
             }
             _ => unreachable!("the others aren't about a person"),

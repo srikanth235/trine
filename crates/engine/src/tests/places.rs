@@ -176,7 +176,12 @@ impl Home {
 }
 fn pair(name: &str, cloud: bool) -> Action {
     let (name, phone) = (name.into(), false);
-    Action::Pair { name, cloud, phone }
+    Action::Pair {
+        name,
+        cloud,
+        phone,
+        person: None,
+    }
 }
 #[test]
 fn a_code_pairs_one_device_once() {

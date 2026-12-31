@@ -307,6 +307,7 @@ impl Door {
             Some(place) => Ok(Welcome {
                 name: place.name.clone(),
                 port: browses(place.kind).then(|| self.web.port()),
+                person: place.person.clone(),
                 token: new.then(|| token.clone()),
             }),
             None => Err(shut_out()),

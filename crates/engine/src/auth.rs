@@ -84,8 +84,9 @@ pub fn who(
         return Ok(None);
     }
     if place.kind == PlaceKind::Phone {
-        // Only its page has this token, and no agent runs there.
-        if agent.is_some() || store.passkey(&place.name)?.is_none() {
+        // Only its page has this token, and no agent runs there. Someone else's only opens their apps.
+        let owners = place.person.is_none() && store.passkey(&place.name)?.is_some();
+        if agent.is_some() || !owners {
             return Ok(None);
         }
         store.saw(&place.name, now())?;

@@ -224,7 +224,7 @@ try {
   const pages = join(import.meta.dirname, "dist");
   // `trine dev` takes the catalog from the folder it is started in.
   symlinkSync(join(import.meta.dirname, "../apps"), join(folder, "apps"));
-  const at = ["--port", String(PORT), "--dir", join(folder, "box"), "--pages", pages, "--relay", relay, "--phone-page", site];
+  const at = ["--port", String(PORT), "--dir", join(folder, "box"), "--pages", pages, "--relay", relay, "--phone-page", site, "--phone-window", shows];
   const said = await start("trine", ["dev", "--demo", ...at], "The demo is ready.");
   password = /Password +(\S+)/.exec(said)[1];
   agentToken = /TRINE_TOKEN=(\S+)/.exec(said)[1];
@@ -551,7 +551,7 @@ async function flows() {
     away = false;
   });
 
-  const live = await opens(pixel);
+  const live = await opens(pixel, desk);
 
   const second = await phone();
   const { version } = JSON.parse(readFileSync(join(import.meta.dirname, "package.json"), "utf8"));
@@ -632,10 +632,10 @@ async function flows() {
   await context.close();
 }
 /** Apps inside Trine's page. */
-async function opens(p) {
+async function opens(p, desk) {
   const go = (to) => p.evaluate((to) => (location.hash = to), to);
   const says = (title) => p.getByRole("alert").getByRole("heading", { name: title }).waitFor();
-  const frame = (title) => p.frameLocator(`iframe[title="${title}"]`);
+  const frame = (title, page = p) => page.frameLocator(`iframe[title="${title}"]`);
   let live;
   await step("an app opens inside Trine, and whoever has the phone is signed in to it", async () => {
     await does({ do: "apply", file: manifest("reader", "Reader", 'callbacks = ["/callback"]') });
@@ -709,6 +709,35 @@ async function opens(p) {
     await tab.close();
     await button("Try again", p).click();
     await frame("Reader").getByRole("heading", { name: "Hello, Maya" }).waitFor();
+  });
+  await step("someone else's phone has their apps and nothing of the server, for as long as they are here", async () => {
+    await does({ do: "invite", person: "kim", title: "Kim" });
+    await desk.goto(box + "/people");
+    await button("Connect Kim’s phone", desk).click();
+    await desk.getByRole("heading", { name: "Scan this with their phone" }).waitFor();
+    const link = await desk.getByRole("region", { name: "Only shown now" }).locator(".command pre").textContent();
+    const { context, first: theirs } = await phone();
+    await theirs.goto(link);
+    await button("Connect with fingerprint", theirs).click();
+    // Nobody asks for the owner's password.
+    await heading("Hello, Kim", theirs);
+    assert.equal(await theirs.getByRole("link", { name: "Reader", exact: true }).count(), 1);
+    assert.equal(await theirs.getByRole("link").count(), 1);
+    await looks(theirs, "family");
+    await theirs.evaluate(() => (location.hash = "/agents"));
+    await heading("Hello, Kim", theirs);
+    await theirs.reload();
+    await open(theirs);
+    await theirs.getByRole("link", { name: "Reader" }).click();
+    await frame("Reader", theirs).getByRole("heading", { name: "Hello, Kim" }).waitFor();
+    await theirs.evaluate(() => (location.hash = "/open/forgejo"));
+    await theirs.getByRole("alert").getByRole("heading", { name: "You can’t open forgejo" }).waitFor();
+    await looks(theirs, "family-refused");
+    await desk.goto(box + "/agents");
+    await desk.getByText("Kim’s phone, for their apps.").waitFor();
+    await does({ do: "remove_person", person: "kim" });
+    await heading("This phone was disconnected", theirs);
+    await context.close();
   });
   await step("whoever is taken out of the people here loses what is open", async () => {
     await go("/open/reader");

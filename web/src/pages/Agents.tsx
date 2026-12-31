@@ -5,7 +5,7 @@ import { glyphs } from "../art";
 import { Told, type ToldText } from "../secret";
 import { useAsk, useTrine } from "../state";
 import { Button, Command, Field, Glyph, Input, Problem, Question, Tell, Says } from "../ui";
-import { when } from "../words";
+import { capital, when } from "../words";
 
 type Place = Extract<Reply, { reply: "agents" }>["places"][number];
 type Made = { action: Action; told: ToldText };
@@ -74,7 +74,7 @@ function Line({ place, here, shutOut }: { place: Place; here: boolean; shutOut: 
       <span>
         <strong>{place.name}</strong>
         <small>
-          {here ? "The phone you’re on." : kinds[place.kind].about} {place.last_seen ? "Last seen " + when(place.last_seen) : "Never seen. Added " + when(place.added)}
+          {here ? "The phone you’re on." : place.person ? capital(place.person) + "’s phone, for their apps." : kinds[place.kind].about} {place.last_seen ? "Last seen " + when(place.last_seen) : "Never seen. Added " + when(place.added)}
         </small>
       </span>
       <Button kind="danger" className="outline" aria-label={(here ? "Disconnect " : "Shut out ") + place.name} onClick={shutOut}>

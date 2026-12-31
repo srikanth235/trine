@@ -121,6 +121,7 @@ impl Phone {
         Ok(Home {
             token: welcome["token"].as_str().map_or(secret, Into::into),
             port: welcome["port"].as_u64().unwrap_or_default(),
+            family: welcome["person"].is_string(),
             id,
             own: relay,
             talks: Arc::new(Semaphore::new(TALKS)),
@@ -142,6 +143,7 @@ pub struct Home {
     token: String,
     /// The server's web server answers to `localhost` with this port.
     port: u64,
+    family: bool,
     id: EndpointId,
     own: Option<RelayUrl>,
     talks: Arc<Semaphore>,
@@ -158,6 +160,10 @@ impl Home {
     pub fn key(&self) -> String {
         let relay = self.own.iter().map(|r| format!("@{r}")).collect::<String>();
         format!("{}{}{relay}", self.token, self.id)
+    }
+    /// Whether this phone is someone else's than the owner's.
+    pub fn is_family(&self) -> bool {
+        self.family
     }
     /// Where the server was found.
     pub fn relay(&self) -> Option<String> {

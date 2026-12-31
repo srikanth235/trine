@@ -249,6 +249,10 @@ pub enum Request {
     /// sign in at Pocket ID. Replies the [`Reply::Token`] that signs them in there, once and soon.
     #[schemars(extend("private" = "only Trine's web server asks this"))]
     Vouch,
+    /// From the phone of someone in the household, which may ask nothing else: which apps they open.
+    /// Replies [`Reply::Mine`].
+    #[schemars(extend("private" = "only the phone of someone in the household asks this"))]
+    Mine,
     /// Sets the owner's password. Works once, with the code the installer prints.
     #[schemars(extend("private" = "a password never goes through a chat"))]
     SetUp { code: String, password: String },
@@ -546,7 +550,7 @@ pub enum Action {
     ShowBackupPassword,
     /// Notes that the owner keeps the backup password somewhere other than this server. Only when they say so.
     KeptBackupPassword,
-    /// Lets in the agents on another computer, or the owner on their phone, from anywhere. The owner gets a code, which works once and for ten minutes. On a computer they run `trine join CODE` privately. Keep the code out of chat.
+    /// Lets in the agents on another computer, the owner on their phone, or someone of the household on theirs, from anywhere. The owner gets a code, which works once and for ten minutes. On a computer they run `trine join CODE` privately. Keep the code out of chat.
     Pair {
         /// What to call it, such as `laptop`: lowercase letters, digits and dashes
         name: String,
@@ -556,6 +560,9 @@ pub enum Action {
         /// The owner's own phone instead, so that they can approve from anywhere. No agent uses it. The owner scans a picture with it
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         phone: bool,
+        /// With `phone`, when it is someone else's: who, as in `people`. It opens the apps that their role opens, and shows nothing of the server
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        person: Option<String>,
     },
     /// Gives someone in the household a sign-in for the apps, or a new link when they lost theirs. The first one is the owner. The owner gets a private link to pass on, with which that person makes a passkey. Never ask for it in chat.
     Invite {
@@ -807,11 +814,17 @@ impl Action {
                 ["Note", "Noting", "Noted"],
                 "that you keep the backup password".into(),
             ),
-            Self::Pair { name, cloud, phone } => (
+            Self::Pair {
+                name,
+                cloud,
+                phone,
+                person,
+            } => (
                 ["Let in", "Letting in", "Let in"],
-                match (cloud, phone) {
-                    (true, _) => format!("cloud sessions as {name}"),
-                    (_, true) => format!("your phone as {name}"),
+                match (cloud, phone, person) {
+                    (true, ..) => format!("cloud sessions as {name}"),
+                    (_, true, Some(person)) => format!("{person}'s phone as {name}"),
+                    (_, true, None) => format!("your phone as {name}"),
                     _ => format!("the device {name}"),
                 },
             ),
@@ -858,6 +871,13 @@ pub enum Reply {
         there: bool,
         /// By app that people sign in to.
         opens: BTreeMap<String, Vec<Role>>,
+        /// Their own phones can open their apps, with `pair` and `person`.
+        phones: bool,
+    },
+    Mine {
+        /// What to call whoever has the phone.
+        called: String,
+        apps: Vec<MyApp>,
     },
     Token {
         token: String,
@@ -1049,6 +1069,9 @@ pub struct Place {
     pub kind: PlaceKind,
     pub added: i64,
     pub last_seen: Option<i64>,
+    /// Whose phone it is, as in `people`, when it isn't the owner's. It only opens their apps.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub person: Option<String>,
 }
 #[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -1059,7 +1082,7 @@ pub enum PlaceKind {
     Device,
     /// Every cloud session with the key in its settings.
     Cloud,
-    /// The owner's. No agent uses it.
+    /// The owner's, or that of someone in the household. No agent uses it.
     Phone,
 }
 /// What a device needs from now on.
@@ -1190,6 +1213,12 @@ pub struct Change {
     /// record.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub told: Option<Told>,
+}
+/// An app that someone opens on their phone.
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+pub struct MyApp {
+    pub name: String,
+    pub called: String,
 }
 /// Someone who opens the apps.
 #[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq)]

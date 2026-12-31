@@ -110,7 +110,8 @@ export async function connect(code: string) {
     }
   }
   used = Date.now();
-  await keep({ key: home.key(), relay: home.relay() ?? null, signedIn: false });
+  const family = home.is_family();
+  await keep({ key: home.key(), relay: home.relay() ?? null, signedIn: family, family });
 }
 
 /** Opens the way when it isn't, once for all who wait for it. */
