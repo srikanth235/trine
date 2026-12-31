@@ -1,5 +1,5 @@
 // Keeps the page on the phone, so that it opens at once and without its website.
-const now = "trine2-06d3c8370ea1", files = ["icon-192.png","icon-512.png","icon.svg","keep.js","manifest.webmanifest","sans.woff2","serif.woff2","assets/index-DH9vFIsg.js","assets/index-DLl66IDk.css","assets/jsQR-9ORwIc55.js","assets/link_bg-Dan152WW.wasm","./"];
+const now = "trine2-322794e26821", files = ["icon-192.png","icon-512.png","icon.svg","keep.js","manifest.webmanifest","sans.woff2","assets/index-B3U_U33G.js","assets/index-CYtD3fE9.css","assets/jsQR-BKOFGaLM.js","assets/link_bg-Dan152WW.wasm","./"];
 oninstall = (e) => (skipWaiting(), e.waitUntil(caches.open(now).then((c) => c.addAll(files.map((f) => new Request(f, { cache: "reload" }))))));
 onactivate = (e) => e.waitUntil((async () => {
   const all = await caches.keys();
