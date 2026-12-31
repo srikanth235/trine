@@ -539,6 +539,10 @@ impl Service {
                 .all(|value| !value.contains('\0')),
             "a value contains a zero byte.",
         )?;
+        ensure(
+            !self.env.values().any(|v| v.contains(['\r', '\n'])),
+            "`env` has a value of more than one line. Put it on one line, or in `files`.",
+        )?;
         for after in &self.after {
             ensure(
                 after != name && app.services.contains_key(after),
@@ -713,6 +717,7 @@ ready = 5432
             ("{{url}}", "{{sign_in.url}}", "sign_in.callbacks"),
             ("docker.io/library/postgres:17", "postgres", "`image` must"),
             ("/var/lib/postgresql/data", "/var/../etc", "absolute"),
+            ("{{url}}\"", "a\\nb\"", "more than one line"),
             ("ready = 5432", "port = 5432", "unknown field"),
         ] {
             assert!(MINIFLUX.contains(from));

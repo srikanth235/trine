@@ -29,6 +29,8 @@ after = ["db", "broker"]
 
 [services.app.env]
 PAPERLESS_URL = "{{url}}"
+# It listens on IPv6 otherwise, which not every server has.
+PAPERLESS_BIND_ADDR = "0.0.0.0"
 PAPERLESS_SECRET_KEY = "{{secret.key}}"
 PAPERLESS_ADMIN_USER = "admin"
 PAPERLESS_ADMIN_PASSWORD = "{{secret.admin}}"
@@ -39,10 +41,7 @@ PAPERLESS_DBPASS = "{{secret.database}}"
 # People sign in with Pocket ID. Their account is made the first time they do. What they may
 # do follows their groups at each sign-in.
 PAPERLESS_APPS = "allauth.socialaccount.providers.openid_connect"
-PAPERLESS_SOCIALACCOUNT_PROVIDERS = """{"openid_connect": {"OAUTH_PKCE_ENABLED": true,
- "SCOPE": ["openid", "profile", "email", "groups"],
- "APPS": [{"provider_id": "pocket-id", "name": "Pocket ID", "client_id": "paperless", "secret": "{{secret.sign_in}}",
- "settings": {"server_url": "{{sign_in.url}}"}}]}}"""
+PAPERLESS_SOCIALACCOUNT_PROVIDERS = '{"openid_connect": {"OAUTH_PKCE_ENABLED": true, "SCOPE": ["openid", "profile", "email", "groups"], "APPS": [{"provider_id": "pocket-id", "name": "Pocket ID", "client_id": "paperless", "secret": "{{secret.sign_in}}", "settings": {"server_url": "{{sign_in.url}}"}}]}}'
 PAPERLESS_SOCIAL_AUTO_SIGNUP = "true"
 PAPERLESS_SOCIAL_ACCOUNT_SYNC_GROUPS = "true"
 PAPERLESS_SOCIAL_ACCOUNT_SYNC_SUPERUSER_GROUP = "admins"

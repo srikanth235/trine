@@ -49,6 +49,7 @@ POSTGRES_PASSWORD = "{{secret.database}}"
 POSTGRES_DB = "miniflux"
 ```
 
+A value in `env` is one line. Longer settings go in `files`.
 `{{…}}` works in `env` and in `files` (`[services.app.files]`, `"/etc/app.conf" = """…"""`), not in `command`.
 Unknown fields are errors. `trine check FILE` finds mistakes without asking the box.
 

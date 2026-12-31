@@ -611,9 +611,11 @@ fn service_args(
     let mib = SCRATCH_MIB / (temporary.len() as u64).max(1);
     for path in temporary {
         let mode = if path == "/run" { "0755" } else { "1777" };
+        // Docker adds `noexec` unless told not to, and Podman doesn't. Images with s6 start
+        // from programs that they put in /run.
         args.extend([
             "--tmpfs".into(),
-            format!("{path}:rw,nosuid,nodev,size={mib}m,mode={mode}"),
+            format!("{path}:rw,exec,nosuid,nodev,size={mib}m,mode={mode}"),
         ]);
     }
     for destination in NETWORK_FILES {
@@ -1256,10 +1258,13 @@ mod tests {
             for path in ["/tmp", "/var/tmp", "/cache"] {
                 assert!(has(
                     "--tmpfs",
-                    &format!("{path}:rw,nosuid,nodev,size=24m,mode=1777")
+                    &format!("{path}:rw,exec,nosuid,nodev,size=24m,mode=1777")
                 ));
             }
-            assert!(has("--tmpfs", "/run:rw,nosuid,nodev,size=24m,mode=0755"));
+            assert!(has(
+                "--tmpfs",
+                "/run:rw,exec,nosuid,nodev,size=24m,mode=0755"
+            ));
             let host = volumes.mount("notes", "db", "/var/lib/postgresql");
             assert!(has(
                 "--mount",
