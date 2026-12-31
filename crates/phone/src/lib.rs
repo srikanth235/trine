@@ -4,11 +4,16 @@
 //! A browser lets a page go through relays only. They pass on what they can't read.
 #![cfg(target_arch = "wasm32")]
 
+mod talk;
+
 use iroh::{
     Endpoint, EndpointAddr, EndpointId, RelayMode, RelayUrl, TransportAddr,
     endpoint::{Connection, ConnectionError, presets},
 };
 use serde_json::{Value, json};
+use std::sync::Arc;
+use talk::Talk;
+use tokio::sync::Semaphore;
 use url::Url;
 use wasm_bindgen::prelude::*;
 
@@ -21,6 +26,9 @@ const SHUT_OUT: u32 = 1;
 /// What a stream is for: its first byte.
 const WEB: &[u8] = b"w";
 const PING: &[u8] = b"p";
+/// The door carries 64 streams for one device at a time. An app that keeps many open must leave some for
+/// Trine itself.
+const TALKS: usize = 48;
 
 fn failed(why: impl std::fmt::Display) -> JsValue {
     JsError::new(&format!("{why:#}")).into()
@@ -115,6 +123,7 @@ impl Phone {
             port: welcome["port"].as_u64().unwrap_or_default(),
             id,
             own: relay,
+            talks: Arc::new(Semaphore::new(TALKS)),
             connection,
         })
     }
@@ -135,6 +144,7 @@ pub struct Home {
     port: u64,
     id: EndpointId,
     own: Option<RelayUrl>,
+    talks: Arc<Semaphore>,
     connection: Connection,
 }
 #[wasm_bindgen(getter_with_clone)]
@@ -192,6 +202,20 @@ impl Home {
             Some(Answer { status, text })
         };
         read().ok_or_else(|| failed("The answer was cut off."))
+    }
+    /// What the app in the window asks of its server. `asked` comes from the app's own page, so nothing
+    /// in it says which app or which phone this is.
+    pub async fn talk(&self, app: String, window: String, asked: String) -> Result<Talk, JsValue> {
+        let to = format!(
+            "Host: {app}.localhost:{}\r\nTrine-Phone: {}\r\nTrine-Window: {window}\r\n",
+            self.port, self.token
+        );
+        let head = talk::head(&asked, &to).ok_or_else(|| failed("That isn’t a request."))?;
+        let slot = self.talks.clone().acquire_owned().await.map_err(failed)?;
+        let (mut send, recv) = self.connection.open_bi().await.map_err(failed)?;
+        let say = [WEB, head.as_bytes()].concat();
+        send.write_all(&say).await.map_err(failed)?;
+        Ok(Talk::new(send, recv, slot))
     }
     pub fn end(&self) {
         self.connection.close(0u32.into(), b"");

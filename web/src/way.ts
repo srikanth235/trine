@@ -7,6 +7,7 @@ const key = "trine-session";
  */
 export const way: Way = {
   onPhone: false,
+  opens: true,
   // The token stays in this origin's storage. A cookie would also be sent to the apps.
   session: {
     get: () => localStorage.getItem(key),
@@ -28,6 +29,8 @@ export const way: Way = {
 };
 export type Way = {
   onPhone: boolean;
+  /** Whether apps can be opened from here: at their own address, or on a phone inside this page. */
+  opens: boolean;
   /** Whether the owner is signed in: with a token of its own, or with a word that says so. */
   session: { get: () => string | null; set: (token: string) => void; clear: () => void };
   ask: (request: string, token: string | null, ms: number) => Promise<{ status: number; text: string }>;

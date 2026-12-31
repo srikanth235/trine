@@ -46,7 +46,7 @@ use trine_core::{
 /// so the window can't say either.
 const PHONE: HeaderName = HeaderName::from_static("trine-phone");
 const WINDOW: HeaderName = HeaderName::from_static("trine-window");
-/// What to show in the app's place: see `web/src/phone/Window.tsx`.
+/// What to show in the app's place: see `web/src/phone/Opened.tsx`.
 const INSTEAD: HeaderName = HeaderName::from_static("trine-instead");
 /// The cookies that the app's page may read, for `web/src/window/page.js`.
 const COOKIES: HeaderName = HeaderName::from_static("trine-cookies");
@@ -100,9 +100,6 @@ impl Windows {
             had.phone = phone;
         }
     }
-    fn knows(&self, phone: &str) -> bool {
-        self.open().contains_key(phone)
-    }
 }
 
 /// Whether this comes from a phone's window.
@@ -114,6 +111,9 @@ fn instead(status: StatusCode, what: &'static str) -> Response<Body> {
     let mut reply = pages::text(status, "Trine shows this app inside its own page.\n");
     let headers = reply.headers_mut();
     headers.insert(INSTEAD, HeaderValue::from_static(what));
+    // It has to get there, though nobody sees it.
+    headers.remove(CONTENT_SECURITY_POLICY);
+    headers.remove(X_FRAME_OPTIONS);
     reply
 }
 fn stopped() -> Response<Body> {
@@ -121,6 +121,9 @@ fn stopped() -> Response<Body> {
 }
 fn refused() -> Response<Body> {
     instead(StatusCode::FORBIDDEN, "refused")
+}
+fn nobody() -> Response<Body> {
+    instead(StatusCode::BAD_GATEWAY, "nobody")
 }
 /// At the window's own address.
 fn lead(path: &str) -> Response<Body> {
@@ -196,8 +199,8 @@ pub(crate) async fn answer(server: &Server, mut request: Request<Body>) -> Respo
     if visit.app == PEOPLE {
         return refused();
     }
-    if !server.windows.knows(&visit.phone) {
-        // It may be here since a moment ago.
+    if visit.session(&visit.app, |_| ()).is_none() {
+        // The phone, the app or whoever it is may be here since a moment ago.
         tokio::time::sleep(NEWS).await;
     }
     let path = request
@@ -240,6 +243,15 @@ impl Visit<'_> {
         Words::new(&[(&self.own, &self.window), (&self.people, &sign_in)])
     }
 
+    /// Someone who isn't among the people here yet can do something about that.
+    fn refused(&self) -> Response<Body> {
+        let open = self.server.windows.open();
+        match open.get(&self.phone) {
+            Some(open) if open.phone.person.is_none() => nobody(),
+            _ => refused(),
+        }
+    }
+
     async fn set_cookie(&self, request: Request<Body>) -> Response<Body> {
         let (line, rest) = read(request.into_body(), COOKIE_BYTES).await;
         if let (None, Ok(line)) = (rest, std::str::from_utf8(&line)) {
@@ -259,7 +271,7 @@ impl Visit<'_> {
             (session.cookies.sent(path), over)
         });
         let Some((cookies, over)) = held else {
-            return refused();
+            return self.refused();
         };
         let inward = self.inward();
         let Ok(at) = inward.swap(path).parse() else {
@@ -334,7 +346,7 @@ impl Visit<'_> {
             utf8_percent_encode(&shown, NON_ALPHANUMERIC).to_string()
         });
         let Some(shown) = shown else {
-            return refused();
+            return self.refused();
         };
         if reply.status() == StatusCode::SWITCHING_PROTOCOLS {
             return reply;
@@ -402,7 +414,7 @@ impl Visit<'_> {
             return lead("/");
         }
         if self.session(&self.app, |_| ()).is_none() {
-            return refused();
+            return self.refused();
         }
         match self.ask_pocket_id(&self.inward().swap(asked)).await {
             Ok(to) => match to.as_deref().and_then(|to| path_at(to, &self.own)) {
@@ -411,7 +423,7 @@ impl Visit<'_> {
             },
             Err(why) => {
                 eprintln!("Signing in to `{}` on a phone: {why}", self.app);
-                instead(StatusCode::BAD_GATEWAY, "nobody")
+                nobody()
             }
         }
     }

@@ -3,6 +3,15 @@
 const NOW = "trine-HASH";
 const FILES = ["LIST"];
 const PATIENCE = 2500;
+// Some apps only run where the page around them is closed off from all others: see window.ts.
+const SHOWS_APPS = false;
+const alone = /Chrome|Firefox/.test(navigator.userAgent) ? "credentialless" : "require-corp";
+function closedOff({ body, headers }) {
+  const more = new Headers(headers);
+  more.set("cross-origin-opener-policy", "same-origin");
+  more.set("cross-origin-embedder-policy", alone);
+  return new Response(body, { headers: more });
+}
 
 oninstall = (e) => {
   skipWaiting();
@@ -20,6 +29,9 @@ const newest = async (url) => {
 };
 onfetch = (e) => {
   const { method, mode, url } = e.request;
-  if (method !== "GET" || new URL(url).origin !== location.origin) return;
-  e.respondWith(mode === "navigate" ? newest(url) : caches.match(e.request).then((kept) => kept ?? fetch(e.request)));
+  const { origin, search } = new URL(url);
+  if (method !== "GET" || origin !== location.origin) return;
+  if (mode !== "navigate") return e.respondWith(caches.match(e.request).then((kept) => kept ?? fetch(e.request)));
+  const page = newest(url);
+  e.respondWith(SHOWS_APPS && search !== "?plain" ? page.then(closedOff) : page);
 };

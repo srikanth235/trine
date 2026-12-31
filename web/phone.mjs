@@ -4,9 +4,9 @@
 // `node phone.mjs FOLDER` also saves a picture of every screen there.
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { createHmac } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { createServer } from "node:http";
+import { createHash, createHmac } from "node:crypto";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { createServer, request as ask } from "node:http";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { extname, join } from "node:path";
@@ -18,21 +18,24 @@ const axe = readFileSync(require.resolve("axe-core/axe.min.js"), "utf8");
 const pictures = process.argv[2];
 if (pictures) mkdirSync(pictures, { recursive: true });
 
-const PORT = 7496;
-const [relayPort, sitePort] = [PORT - 1, PORT - 2];
+const PORT = 7706;
+const [relayPort, sitePort, windowPort] = [PORT - 1, PORT - 2, PORT - 3];
 const box = `http://localhost:${PORT}`;
 const relay = `http://localhost:${relayPort}`;
 // Below a folder, as on GitHub Pages.
 const site = `http://localhost:${sitePort}/trine/`;
+// Where that page shows apps: another website, as far as a browser is concerned.
+const shows = `http://127.0.0.1:${windowPort}`;
 const folder = mkdtempSync(join(tmpdir(), "trine-phone-"));
 const program = (name) => join(import.meta.dirname, "../target/debug", name);
 
 const released = readFileSync(join(import.meta.dirname, "phone/index.html"), "utf8").replaceAll("&#39;", "'");
 assert.match(released, /connect-src 'self' https:\/\/\*\.iroh\.link wss:\/\/\*\.iroh\.link;/);
-// The same page once more, for the relay on this computer.
+assert(!released.includes("frame-src"), "The released page shows apps at an address that isn't there");
+// The same page once more, for the relay and the window on this computer.
 execFileSync("npx", ["vite", "build", "--config", "vite.phone.ts", "--outDir", join(folder, "page"), "--logLevel", "warn"], {
   cwd: import.meta.dirname,
-  env: { ...process.env, TRINE_RELAY: relay },
+  env: { ...process.env, TRINE_RELAY: relay, TRINE_WINDOW: shows },
   stdio: "inherit",
 });
 const kinds = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".wasm": "application/wasm", ".svg": "image/svg+xml" };
@@ -50,6 +53,16 @@ const website = createServer((request, answer) => {
     answer.writeHead(404).end();
   }
 }).listen(sitePort, "127.0.0.1");
+const windowSite = createServer((request, answer) => {
+  const { pathname } = new URL(request.url, shows);
+  const name = pathname === "/" ? "/index.html" : pathname;
+  try {
+    const file = readFileSync(join(folder, "window", name));
+    answer.writeHead(200, { "Content-Type": kinds[extname(name)] }).end(file);
+  } catch {
+    answer.writeHead(404).end();
+  }
+}).listen(windowPort, "127.0.0.1");
 
 // A proxy that leads out of this network has no business here.
 const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^https?_proxy$/i.test(name)));
@@ -63,6 +76,7 @@ const start = (name, args, ready) =>
     child.on("error", fail);
     child.on("exit", () => fail(Error(name + " ended: " + text)));
   });
+const apps = [];
 let browser;
 const errors = [];
 /** What doesn't fit or read well. The end shows it all at once. */
@@ -112,7 +126,7 @@ async function phone({ device = "Pixel 7", sensor = {} } = {}) {
   const context = await browser.newContext({ ...devices[device], permissions: device === "Pixel 7" ? ["camera"] : [], deviceScaleFactor: 2, reducedMotion: "reduce" });
   const page = async () => {
     const p = await context.newPage();
-    watch(p, [new URL(site).host, new URL(relay).host]);
+    watch(p, [new URL(site).host, new URL(relay).host, new URL(shows).host]);
     if (!sensor) return p;
     const cdp = await context.newCDPSession(p);
     await cdp.send("WebAuthn.enable", { enableUI: false });
@@ -185,10 +199,33 @@ async function looks(p, name) {
   await p.setViewportSize(before);
 }
 
+const manifest = (name, title, signIn) => `
+name = "${name}"
+title = "${title}"
+about = "For these checks."
+memory = "128M"
+disk = "1G"
+[web]
+port = 8080
+[sign_in]
+${signIn}
+[secrets]
+sign_in = { generate = 32 }
+[services.app]
+image = "docker.io/example/${name}:1.0"
+data = ["/data"]
+[services.app.env]
+ISSUER = "{{sign_in.url}}"
+SECRET = "{{secret.sign_in}}"
+`;
+
 try {
   await start("examples/relay", [`127.0.0.1:${relayPort}`], "http://");
   const pages = join(import.meta.dirname, "dist");
-  const said = await start("trine", ["dev", "--demo", "--port", String(PORT), "--pages", pages, "--relay", relay, "--phone-page", site], "The demo is ready.");
+  // `trine dev` takes the catalog from the folder it is started in.
+  symlinkSync(join(import.meta.dirname, "../apps"), join(folder, "apps"));
+  const at = ["--port", String(PORT), "--dir", join(folder, "box"), "--pages", pages, "--relay", relay, "--phone-page", site];
+  const said = await start("trine", ["dev", "--demo", ...at], "The demo is ready.");
   password = /Password +(\S+)/.exec(said)[1];
   agentToken = /TRINE_TOKEN=(\S+)/.exec(said)[1];
   ownerToken = (await send("", { op: "sign_in", password })).token;
@@ -199,12 +236,100 @@ try {
   console.log("All passed.");
 } finally {
   await browser?.close();
-  website.close();
+  for (const server of [website, windowSite, ...apps]) server.close();
   for (const child of running) {
     child.removeAllListeners("exit");
     child.kill();
   }
   rmSync(folder, { recursive: true });
+}
+
+/** Has the owner do this, and waits until it is done. */
+async function does(action) {
+  let change = await asOwner({ op: "propose", action, reason: "A test." });
+  if (change.state === "waiting") {
+    const { digest, confirm_text } = change.preview.review;
+    change = await asOwner({ op: "approve", id: change.id, digest, confirm_text });
+  }
+  while (change.state === "running") {
+    await new Promise((go) => setTimeout(go, 200));
+    change = await asOwner({ op: "change", id: change.id });
+  }
+  assert.equal(change.state, "done", JSON.stringify(change));
+}
+/**
+ * What the pretend machine shows for an app is one page. This one takes its place, and does what real apps
+ * do: it sends people to Pocket ID, keeps them signed in with a cookie, wants to be in no frame, runs only
+ * the scripts it knows, and talks over a WebSocket.
+ */
+function reader() {
+  const [own, people] = ["reader", "pocket-id"].map((app) => `${app}.localhost:${PORT}`);
+  const [names, live] = [new Map(), new Set()];
+  const proof = "a".repeat(43);
+  const page = (name) => `<!doctype html><html lang="en"><title>Reader</title><meta name="viewport" content="width=device-width">
+    <h1>Hello, ${name}</h1><p id="cookies"></p><p id="left"></p><p id="trine"></p><p id="said"></p>
+    <a href="http://${own}/more">More</a> <a href="http://localhost:${windowPort}/" target="_blank">Elsewhere</a>
+    <script nonce="abc">
+      const show = (id, text) => (document.getElementById(id).textContent = text);
+      document.cookie = "theme=dark; path=/";
+      show("cookies", document.cookie);
+      show("left", localStorage.length + " things were left");
+      localStorage.setItem("mark", "1");
+      try { show("trine", "Trine is open: " + top.localStorage.length); } catch { show("trine", "Trine is closed"); }
+      const socket = new WebSocket("ws://" + location.host + "/live");
+      socket.onopen = () => socket.send("é".repeat(40000));
+      socket.onmessage = async ({ data }) => show("said", "It said " + data.length + data[0]);
+      socket.onclose = () => show("said", "It hung up");
+    </script></html>`;
+  const redeem = (code) =>
+    new Promise((go, fail) => {
+      const headers = { Host: people, "Content-Type": "application/x-www-form-urlencoded" };
+      const asks = ask({ host: "127.0.0.1", port: PORT, path: "/api/oidc/token", method: "POST", headers }, async (reply) => {
+        const { id_token } = JSON.parse(Buffer.concat(await reply.toArray()));
+        go(JSON.parse(Buffer.from(id_token.split(".")[1], "base64url")).name);
+      });
+      const what = { grant_type: "authorization_code", client_id: "reader", code, redirect_uri: `http://${own}/callback`, code_verifier: proof };
+      asks.on("error", fail).end(String(new URLSearchParams(what)));
+    });
+  const server = createServer(async (request, answer) => {
+    const { pathname, searchParams } = new URL(request.url, "http://" + own);
+    const cookies = request.headers.cookie ?? "";
+    const name = names.get(/session=(\w+)/.exec(cookies)?.[1]);
+    if (pathname === "/callback") {
+      const session = String(names.size + 1);
+      names.set(session, await redeem(searchParams.get("code")));
+      return answer.writeHead(302, { Location: "/", "Set-Cookie": `session=${session}; Path=/; HttpOnly` }).end();
+    }
+    if (!name) {
+      const challenge = createHash("sha256").update(proof).digest("base64url");
+      const what = { client_id: "reader", response_type: "code", scope: "openid", redirect_uri: `http://${own}/callback`, state: "s", code_challenge: challenge, code_challenge_method: "S256" };
+      return answer.writeHead(302, { Location: `http://${people}/authorize?${new URLSearchParams(what)}` }).end();
+    }
+    const headers = { "Content-Type": "text/html; charset=utf-8", "X-Frame-Options": "DENY", "Content-Security-Policy": "script-src 'nonce-abc'; frame-ancestors 'none'" };
+    if (pathname === "/") return answer.writeHead(200, headers).end(page(name));
+    answer.writeHead(200, headers).end(`<!doctype html><html lang="en"><title>More</title><h1>More for ${name}</h1><p>${cookies.includes("theme=dark") ? "In the dark" : "In the light"}</p></html>`);
+  });
+  // It says back what it hears.
+  server.on("upgrade", (request, socket) => {
+    const accept = createHash("sha1").update(request.headers["sec-websocket-key"] + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").digest("base64");
+    socket.write(`HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
+    live.add(socket);
+    for (const end of ["end", "close", "error"]) socket.on(end, () => live.delete(socket) && socket.destroy());
+    let had = Buffer.alloc(0);
+    socket.on("data", (part) => {
+      had = Buffer.concat([had, part]);
+      // One long message: 127, eight bytes for its length, and four for the mask, which is all zeros here.
+      const size = had.length > 14 ? Number(had.readBigUInt64BE(2)) : Infinity;
+      if (had.length < 14 + size) return;
+      socket.write(Buffer.concat([Buffer.from([0x81]), Buffer.from([127]), had.subarray(2, 10), had.subarray(14, 14 + size)]));
+      had = had.subarray(14 + size);
+    });
+  });
+  const at = join(folder, "box/run/web/reader.sock");
+  rmSync(at, { force: true });
+  server.listen(at);
+  apps.push(server);
+  return live;
 }
 
 /** What a camera would see, 640 by 480: rows of `1` for dark and `0` for light. */
@@ -426,6 +551,8 @@ async function flows() {
     away = false;
   });
 
+  const live = await opens(pixel);
+
   const second = await phone();
   const { version } = JSON.parse(readFileSync(join(import.meta.dirname, "package.json"), "utf8"));
   await step("a phone that isn't connected gets to the change after it is", async () => {
@@ -482,8 +609,6 @@ async function flows() {
     await second.context.close();
   });
   await step("shutting the phone out from the dashboard ends it", async () => {
-    await open(pixel);
-    await pixel.locator(".shell main h1").waitFor();
     // Someone else has the phone in their hand, open.
     const change = await asks();
     await pixel.goto(change.phone_link);
@@ -491,16 +616,114 @@ async function flows() {
     await button("Approve with fingerprint", pixel).click();
     await pixel.getByText("Nothing was approved. The change still waits for you.").waitFor();
     assert.equal(await state(change.id), "waiting");
+    await pixel.evaluate(() => (location.hash = "/open/reader"));
+    await pixel.frameLocator("iframe[title=Reader]").getByText("It said 40000é").waitFor();
+    assert.equal(live.size, 1);
     await desk.goto(box + "/agents");
     await button("Shut out pixel", desk).click();
     await button("Shut out", desk.getByRole("dialog")).click();
     await heading("This phone was disconnected", pixel);
+    assert.deepEqual([await pixel.locator("iframe:not([hidden])").count(), live.size], [0, 0]);
     await looks(pixel, "shut-out");
     assert(!(await kept(pixel)).includes("sealed"));
     await afresh(pixel, site);
     await heading("Scan the code on your server", pixel);
   });
   await context.close();
+}
+/** Apps inside Trine's page. */
+async function opens(p) {
+  const go = (to) => p.evaluate((to) => (location.hash = to), to);
+  const says = (title) => p.getByRole("alert").getByRole("heading", { name: title }).waitFor();
+  const frame = (title) => p.frameLocator(`iframe[title="${title}"]`);
+  let live;
+  await step("an app opens inside Trine, and whoever has the phone is signed in to it", async () => {
+    await does({ do: "apply", file: manifest("reader", "Reader", 'callbacks = ["/callback"]') });
+    await does({ do: "apply", file: manifest("attic", "Attic", 'callbacks = ["/callback"]\nwho = ["viewer"]') });
+    live = reader();
+    await open(p);
+    await go("/apps/reader");
+    await p.getByRole("link", { name: "Open Reader" }).click();
+    // Pocket ID has nobody yet.
+    await says("Nobody is signed in to Reader");
+    await looks(p, "open-nobody");
+    await does({ do: "invite", person: "maya", title: "Maya" });
+    await go("/");
+    await p.getByRole("link", { name: "Open Reader" }).click();
+    const app = frame("Reader");
+    await app.getByRole("heading", { name: "Hello, Maya" }).waitFor();
+    await app.getByText("theme=dark", { exact: true }).waitFor();
+    await app.getByText("Trine is closed").waitFor();
+    await app.getByText("It said 40000é").waitFor();
+    assert.equal(live.size, 1);
+    // Some apps, such as Actual, run only in such a page.
+    assert(await app.locator("body").evaluate(() => crossOriginIsolated));
+    await looks(p, "open");
+    // Another website opens in the browser.
+    const [other] = await Promise.all([p.context().waitForEvent("page"), app.getByRole("link", { name: "Elsewhere" }).click()]);
+    await heading("There’s nothing here by itself", other);
+    await other.close();
+    // Its own address is the server's, which the phone can't reach.
+    await app.getByRole("link", { name: "More" }).click();
+    await app.getByRole("heading", { name: "More for Maya" }).waitFor();
+    await app.getByText("In the dark").waitFor();
+  });
+  await step("the next app finds nothing of the last one, and the server still knows who is signed in", async () => {
+    await p.getByRole("link", { name: "Trine", exact: true }).click();
+    await p.locator(".shell main h1").waitFor();
+    assert.equal(await p.locator("iframe:not([hidden])").count(), 0);
+    await go("/open/forgejo");
+    await frame("Forgejo").getByText("This page stands in for Forgejo.").waitFor();
+    assert.deepEqual(await frame("Forgejo").locator("body").evaluate(() => Object.keys(localStorage)), []);
+    await go("/open/reader");
+    await frame("Reader").getByText("0 things were left").waitFor();
+    await button("Load Reader again", p).click();
+    await frame("Reader").getByText("0 things were left").waitFor();
+  });
+  await step("an app that is for others, or isn't running, says so in its place", async () => {
+    await go("/open/attic");
+    await says("You can’t open Attic");
+    await looks(p, "open-refused");
+    await does({ do: "stop", app: "forgejo" });
+    await go("/open/forgejo");
+    await says("Forgejo isn’t running");
+    await looks(p, "open-stopped");
+    await does({ do: "start", app: "forgejo" });
+  });
+  await step("a server that is off, and another tab with an app, are no riddle", async () => {
+    const trine = running.at(-1);
+    trine.kill("SIGSTOP");
+    await go("/open/reader");
+    await says("Your server isn’t answering");
+    await looks(p, "open-away");
+    trine.kill("SIGCONT");
+    await button("Try again", p).click();
+    await frame("Reader").getByRole("heading", { name: "Hello, Maya" }).waitFor();
+    await go("/");
+    const tab = await p.context().newPage();
+    await tab.goto(site + "sw.js");
+    await tab.evaluate(() => void navigator.locks.request("trine-window", () => new Promise(() => {})));
+    await go("/open/reader");
+    await says("Another tab shows an app");
+    await looks(p, "open-elsewhere");
+    await tab.close();
+    await button("Try again", p).click();
+    await frame("Reader").getByRole("heading", { name: "Hello, Maya" }).waitFor();
+  });
+  await step("whoever is taken out of the people here loses what is open", async () => {
+    await go("/open/reader");
+    await frame("Reader").getByText("It said 40000é").waitFor();
+    // There is always an admin. The phone of the owner is the first one's.
+    await does({ do: "invite", person: "sam", title: "Sam", role: "admin" });
+    await does({ do: "remove_person", person: "maya" });
+    await frame("Reader").getByText("It hung up").waitFor();
+    assert.equal(live.size, 0);
+    await button("Load Reader again", p).click();
+    await frame("Reader").getByRole("heading", { name: "Hello, Sam" }).waitFor();
+    await go("/");
+    await p.locator(".shell main h1").waitFor();
+  });
+  return live;
 }
 /** With an authenticator, showing a code is a serious change that waits for one. */
 async function phoneCode(name, ownerCode) {

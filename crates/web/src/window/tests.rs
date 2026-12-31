@@ -118,7 +118,10 @@ async fn home() -> Home {
         "gateways": {
             "notes": running, "other": running, "stopped": running, "pocket-id": running
         },
-        "phones": {hash("alex"): may("1"), hash("sam"): may("2")},
+        "phones": {
+            hash("alex"): may("1"), hash("sam"): may("2"),
+            hash("new"): {"person": null, "apps": ["other"]},
+        },
     });
     rules["gateways"]["notes"]["gate"] = gate;
     let rules = Arc::new(Mutex::new(rules));
@@ -277,6 +280,8 @@ async fn a_phone_opens_what_its_person_may_open_and_nothing_else() {
         ("alex", "other", "refused"),
         ("alex", "pocket-id", "refused"),
         ("someone", "notes", "refused"),
+        // It is somebody's whom Pocket ID doesn't have yet.
+        ("new", "notes", "nobody"),
     ] {
         let got = home.get(phone, app, "/a").await;
         assert_eq!(header(&got, "trine-instead"), what, "{phone} at {app}");
