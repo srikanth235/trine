@@ -109,7 +109,7 @@ Check the service's required paths against its `data` list. Writes outside the f
 | Resource | What Trine does |
 | --- | --- |
 | Container root | Starts the service with a read-only root. Persistent writes go to the declared `data` folders. |
-| Temporary writes | Divides 96 MiB per service between temporary mounts such as `/run`, `/tmp`, `/var/tmp` and image volumes outside `data`. Each mount has its own ceiling. Shared memory gets another 64 MiB. These use memory and can disappear on restart. |
+| Temporary writes | Divides 96 MiB per service between temporary mounts: `/run`, `/tmp`, `/var/tmp`, the folders in `scratch` and image volumes outside `data`. Each mount has its own ceiling. Shared memory gets another 64 MiB. These use memory and can disappear on restart. |
 | Images | Allows up to 8 GiB across distinct images in one deployment. Linux also limits the shared image filesystem. |
 | Logs | Sets a 4 MiB rotation threshold per container. Trine also keeps at most two 4 MiB files per app. It limits sustained capture to 32 KiB/s and marks dropped output. |
 | Copies and backups | Checks staging space before creating a copy. A local backup disk keeps a 512 MiB reserve plus 64 MiB for backup work. Trine leaves a quarter of the remainder, up to 256 MiB, for other apps on each app write. |

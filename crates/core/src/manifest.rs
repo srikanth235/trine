@@ -151,6 +151,10 @@ pub struct Service {
     /// Folders that are kept, backed up and restored. The rest starts fresh each time.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub data: Vec<String>,
+    /// Other folders it writes to, for an image that keeps settings or locks outside `/run` and
+    /// `/tmp`. They are small and start fresh each time.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub scratch: Vec<String>,
     /// Services that must be ready first. Each is reachable by its name.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub after: Vec<String>,
@@ -509,20 +513,32 @@ impl Service {
             "`image` must look like docker.io/library/postgres:17.",
         )?;
         ensure(
-            self.data.iter().all(|path| is_path(path)),
-            "`data` must list absolute folders.",
+            self.data
+                .iter()
+                .chain(&self.scratch)
+                .all(|path| is_path(path)),
+            "`data` and `scratch` must list absolute folders.",
         )?;
+        let folders: Vec<_> = self.data.iter().chain(&self.scratch).collect();
         ensure(
-            !self.data.iter().enumerate().any(|(i, a)| {
-                self.data.iter().skip(i + 1).any(|b| {
+            !folders.iter().enumerate().any(|(i, a)| {
+                folders.iter().skip(i + 1).any(|b| {
                     a == b || a.starts_with(&format!("{b}/")) || b.starts_with(&format!("{a}/"))
                 })
             }),
-            "`data` folders can't be inside each other.",
+            "`data` and `scratch` folders can't be inside each other.",
         )?;
         ensure(
             self.files.keys().all(|path| is_path(path)),
             "`files` must use absolute paths.",
+        )?;
+        ensure(
+            !self.files.keys().any(|path| {
+                self.scratch
+                    .iter()
+                    .any(|folder| path.starts_with(&format!("{folder}/")))
+            }),
+            "`scratch` hides a file from `files`. Use another folder for one of them.",
         )?;
         ensure(
             self.env.keys().all(|key| {
@@ -717,6 +733,16 @@ ready = 5432
             ("{{url}}", "{{sign_in.url}}", "sign_in.callbacks"),
             ("docker.io/library/postgres:17", "postgres", "`image` must"),
             ("/var/lib/postgresql/data", "/var/../etc", "absolute"),
+            (
+                "ready = 5432",
+                "scratch = [\"/var/lib/postgresql\"]",
+                "inside each other",
+            ),
+            (
+                "ready = 5432",
+                "scratch = [\"/etc/db\"]\nfiles = { \"/etc/db/a.conf\" = \"\" }",
+                "hides a file",
+            ),
             ("{{url}}\"", "a\\nb\"", "more than one line"),
             ("ready = 5432", "port = 5432", "unknown field"),
         ] {

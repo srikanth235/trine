@@ -49,6 +49,8 @@ IMMICH_CONFIG_OAUTH_BUTTON_TEXT = "Sign in with Pocket ID"
 IMMICH_CONFIG_OAUTH_AUTO_REGISTER = "true"
 IMMICH_CONFIG_OAUTH_ROLE_CLAIM = "role"
 IMMICH_CONFIG_OAUTH_AUTO_LAUNCH = "true"
+# At home Pocket ID may be at an http address. They talk to each other inside this server.
+IMMICH_CONFIG_OAUTH_ALLOW_INSECURE_REQUESTS = "true"
 IMMICH_CONFIG_PASSKEY_ENABLED = "false"
 # If Pocket ID is down, set this to "true" and sign in as admin@immich.localhost.
 IMMICH_CONFIG_PASSWORD_LOGIN_ENABLED = "false"
@@ -96,6 +98,8 @@ data = ["/cache"]
 
 [services.machine-learning.env]
 HF_HUB_DISABLE_XET = "1"
+# It listens on IPv6 alone otherwise, which some systems don't have.
+IMMICH_HOST = "0.0.0.0"
 
 [services.redis]
 image = "docker.io/valkey/valkey:9.2.2-alpine@sha256:63acba13b60aa26caba528dd1db935fc635607daf043cd49f76162187059784c"
@@ -104,6 +108,8 @@ ready = 6379
 [services.database]
 image = "ghcr.io/immich-app/postgres:19-vectorchord1.5.0@sha256:a1c18549fff597b92a7b7dbe25aac3f0a284195b2ca49d89a5fb15a1a226e0c3"
 data = ["/var/lib/postgresql"]
+# Its start script writes the database's settings here each time.
+scratch = ["/etc/postgresql"]
 ready = 5432
 
 [services.database.env]

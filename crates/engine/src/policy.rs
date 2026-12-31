@@ -316,7 +316,7 @@ fn read(file: &str) -> Result<Manifest> {
     let paths = manifest
         .services
         .values()
-        .flat_map(|s| s.files.keys().chain(&s.data));
+        .flat_map(|s| s.files.keys().chain(&s.data).chain(&s.scratch));
     if manifest
         .network
         .provides
@@ -686,6 +686,7 @@ fn rewired(old: &Manifest, new: &Manifest) -> Vec<String> {
             env,
             files,
             data,
+            scratch,
             after,
             ready,
         } = service;
@@ -717,6 +718,16 @@ fn rewired(old: &Manifest, new: &Manifest) -> Vec<String> {
                     "none".into()
                 } else {
                     list(data)
+                }
+            ));
+        }
+        if *scratch != before.scratch {
+            found.push(format!(
+                "Changes which other folders `{name}` can write to: {}.",
+                if scratch.is_empty() {
+                    "none".into()
+                } else {
+                    list(scratch)
                 }
             ));
         }

@@ -59,6 +59,8 @@ pub struct Service {
     pub cwd: String,
     pub user: String,
     pub data: Vec<String>,
+    #[serde(default)]
+    pub scratch: Vec<String>,
     /// Empty and unknown are different. An old plan without the image
     /// metadata must be refreshed before the runtime can create containers.
     #[serde(default)]
@@ -240,6 +242,7 @@ pub fn plan(launch: &Launch, volumes: &Volumes, runtime: Runtime) -> Result<Plan
             cwd: image.cwd.clone(),
             user: image.user.clone(),
             data: service.data.clone(),
+            scratch: service.scratch.clone(),
             image_volumes: Some(image.volumes.clone()),
             ready: service.ready,
             stop_signal: 15,
@@ -501,7 +504,7 @@ fn scratch<'a>(plan: &Plan, service: &'a Service) -> Result<BTreeSet<&'a str>> {
             paths.insert(path);
         }
     }
-    for volume in image_volumes {
+    for volume in image_volumes.iter().chain(&service.scratch) {
         let path = volume.trim_end_matches('/');
         if !path
             .strip_prefix('/')
@@ -514,7 +517,7 @@ fn scratch<'a>(plan: &Plan, service: &'a Service) -> Result<BTreeSet<&'a str>> {
                 .any(|other| overlaps(path, other))
         {
             return Err(format!(
-                "The image of {} declares an invalid or reserved volume.",
+                "{} has an invalid or reserved folder in its image's volumes or its scratch list.",
                 service.name
             ));
         }
@@ -523,7 +526,7 @@ fn scratch<'a>(plan: &Plan, service: &'a Service) -> Result<BTreeSet<&'a str>> {
         }
         if reserved(path) {
             return Err(format!(
-                "An image volume of {} overlaps a kept folder or a supplied file. Match its full path in data.",
+                "A volume or scratch folder of {} overlaps a kept folder or a supplied file. Match its full path in data.",
                 service.name
             ));
         }
@@ -1123,6 +1126,7 @@ mod tests {
             cwd: "/srv".into(),
             user: "1001:1001".into(),
             data: vec![],
+            scratch: vec![],
             image_volumes: Some(vec![]),
             ready: None,
             stop_signal: 15,
@@ -1240,11 +1244,8 @@ mod tests {
             let mut plan = sample(runtime);
             let db = &mut plan.services[0];
             db.data.push("/var/lib/postgresql".into());
-            db.image_volumes = Some(vec![
-                "/var/lib/postgresql/".into(),
-                "/tmp".into(),
-                "/cache".into(),
-            ]);
+            db.image_volumes = Some(vec!["/var/lib/postgresql/".into(), "/tmp".into()]);
+            db.scratch.push("/etc/postgresql".into());
             let scope = Scope::new(paths, "notes", runtime);
             let args = service_args(&scope, &volumes, &plan, &plan.services[0], &dir).unwrap();
             let has = |key: &str, value: &str| args.windows(2).any(|pair| pair == [key, value]);
@@ -1255,7 +1256,7 @@ mod tests {
                 args.iter().filter(|s| *s == "--tmpfs").count(),
                 4 + usize::from(runtime == Runtime::Podman)
             );
-            for path in ["/tmp", "/var/tmp", "/cache"] {
+            for path in ["/tmp", "/var/tmp", "/etc/postgresql"] {
                 assert!(has(
                     "--tmpfs",
                     &format!("{path}:rw,exec,nosuid,nodev,size=24m,mode=1777")

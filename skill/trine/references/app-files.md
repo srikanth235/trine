@@ -59,6 +59,7 @@ Unknown fields are errors. `trine check FILE` finds mistakes without asking the 
 |---|---|
 | `image: postgres:17` | `docker.io/library/postgres:17.5`. The registry and an exact tag are needed. `user/name` is `docker.io/user/name` |
 | `volumes:` with data | `data = ["/path/in/container"]`. Skip `/etc/localtime` and the like |
+| `tmpfs:`, or a folder it only writes temporary files to | `scratch = ["/etc/app"]`. `/run`, `/tmp` and `/var/tmp` work without it. Use it when an app stops with "Read-only file system" |
 | `volumes:` with a config file | `files`, with the text itself |
 | `ports: "80:8080"` | `web.port = 8080`, for the web page only. Other ports can't be opened to the home network |
 | `depends_on` | `after`, and `ready` on the service it names |
