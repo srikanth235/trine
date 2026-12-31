@@ -288,7 +288,7 @@ fn catalog_trust_keeps_untrusted_and_exposed_installs_private() {
     let reviewed = review(&home, apply(&outbound));
     assert_eq!(reviewed.risk_tier, RiskTier::T3);
     assert!(reviewed.private);
-    for name in ["miniflux", "mealie", "immich", "opencode", "uptime-kuma"] {
+    for name in ["miniflux", "mealie", "immich", "uptime-kuma"] {
         let reviewed = review(&home, apply(&shipped(name)));
         assert_eq!(reviewed.risk_tier, RiskTier::T3, "{name}");
         assert!(reviewed.private, "{name}");

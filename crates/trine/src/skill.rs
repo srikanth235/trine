@@ -42,7 +42,6 @@ const FILES: &[(&str, &str)] = files![
     "apps/immich.md",
     "apps/mealie.md",
     "apps/miniflux.md",
-    "apps/opencode.md",
     "apps/paperless.md",
     "apps/pocket-id.md",
     "apps/uptime-kuma.md",

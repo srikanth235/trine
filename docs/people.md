@@ -35,7 +35,7 @@ There are two ways in, and the app's file decides which one holds:
 
 - **The app signs people in itself.** Immich, Forgejo, Miniflux, Mealie, Paperless-ngx, Actual and Vaultwarden
   send people to Pocket ID and make them an account of their own.
-- **Trine asks at the door.** Uptime Kuma and OpenCode know nothing of single sign-on. Trine's web server sends
+- **Trine asks at the door.** Uptime Kuma knows nothing of single sign-on. Trine's web server sends
   people to Pocket ID before it passes anything on, and lets that browser in for a day. Only a browser can
   get through: a program that calls such an app gets 401. Opening `/_trine/out` at any of these apps signs out
   of all of them.

@@ -787,7 +787,7 @@ class Journey(unittest.TestCase):
         self.assertIn("actual", [a["name"] for a in self.call("catalog")["apps"]])
         self.install("actual")
         self.assertIn("<dd>1</dd>", self.home.page("actual"))
-        shown = self.done("show_secret", "Show my generated login.", app="actual", secret="admin")
+        shown = self.done("show_secret", "Show what it signs in with.", app="actual", secret="sign_in")
         self.assertFalse(shown.get("told"))
         self.assertEqual(shown["preview"]["review"]["risk_tier"], "t3")
         self.assertFalse(self.call("change", id=shown["id"]).get("told"))

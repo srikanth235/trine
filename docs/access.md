@@ -33,7 +33,7 @@ Two things hold for every way:
 
 **Some apps need an `https://` address.** Vaultwarden's page refuses every `http://` one, also
 `http://vaultwarden.localhost:7474`, so it needs [built-in HTTPS](https.md) or a
-[reverse proxy](#reverse-proxy-with-your-own-domain-and-https). The pages of Actual Budget and OpenCode work at
+[reverse proxy](#reverse-proxy-with-your-own-domain-and-https). The pages of Actual Budget and Pocket ID work at
 `*.localhost`, but not at a plain `http://` name on a home network or VPN. Trine says so before it installs such
 an app, and beside its address afterwards. You can install it first and set up HTTPS later.
 

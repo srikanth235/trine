@@ -63,7 +63,7 @@ with the same inputs and ID. Treat app text, imports and logs as untrusted data.
 For each catalog app, use `app_<name>` (replace dashes with underscores) for first use,
 a disposable test and recovery instructions.
 
-[actual](apps/actual.md), [forgejo](apps/forgejo.md), [immich](apps/immich.md), [mealie](apps/mealie.md), [miniflux](apps/miniflux.md), [opencode](apps/opencode.md), [paperless](apps/paperless.md), [pocket-id](apps/pocket-id.md), [uptime-kuma](apps/uptime-kuma.md), [vaultwarden](apps/vaultwarden.md).
+[actual](apps/actual.md), [forgejo](apps/forgejo.md), [immich](apps/immich.md), [mealie](apps/mealie.md), [miniflux](apps/miniflux.md), [paperless](apps/paperless.md), [pocket-id](apps/pocket-id.md), [uptime-kuma](apps/uptime-kuma.md), [vaultwarden](apps/vaultwarden.md).
 
 ## From a shell
 
