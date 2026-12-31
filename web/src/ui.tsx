@@ -41,7 +41,7 @@ export function AppIcon({ name, size }: { name: string; size: number }) {
   return (
     <svg className="app-icon" aria-hidden viewBox="0 0 100 100" style={{ width: size, height: size, backgroundColor: look.tile }}>
       {"letter" in look ? (
-        <text x="50" y="71" textAnchor="middle" fill="#fff" className="letter-icon">
+        <text x="50" y="68" textAnchor="middle" fill="#fff" className="letter-icon">
           {look.letter}
         </text>
       ) : (

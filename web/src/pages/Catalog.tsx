@@ -14,7 +14,7 @@ function Banner({ name }: { name: string }) {
         {Array.from({ length: 28 }, (_, n) => (
           <svg key={n} x={-60 + (n % 7) * 190} y={-170 + Math.floor(n / 7) * 200 + ((n % 7) % 2) * 100} width="150" height="150" viewBox="0 0 100 100">
             {"letter" in look ? (
-              <text x="50" y="76" textAnchor="middle" fill="#fff" className="letter-icon">
+              <text x="50" y="68" textAnchor="middle" fill="#fff" className="letter-icon">
                 {look.letter}
               </text>
             ) : (
