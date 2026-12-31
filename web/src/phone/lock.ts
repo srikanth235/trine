@@ -14,7 +14,7 @@ export type Kept = {
 type Lock = { credential: string; salt: string; passkey: string };
 type Stored = Lock & { own?: string; sealed?: { iv: string; data: string } };
 
-const place = "trine-phone";
+const place = "trine-lock";
 const stored = (): Stored | null => JSON.parse(localStorage.getItem(place) ?? "null");
 const store = (now: Stored) => localStorage.setItem(place, JSON.stringify(now));
 

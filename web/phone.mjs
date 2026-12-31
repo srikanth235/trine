@@ -332,7 +332,7 @@ async function flows() {
     await other.context.close();
   });
   await step("what the phone keeps can't be read, also before its owner signed in", async () => {
-    const { "trine-phone": text, ...rest } = JSON.parse(await kept(pixel));
+    const { "trine-lock": text, ...rest } = JSON.parse(await kept(pixel));
     assert.deepEqual(Object.keys(JSON.parse(text)).sort(), ["credential", "own", "passkey", "salt", "sealed"]);
     assert(!JSON.stringify(rest).includes(server) && !text.includes(server) && !text.includes("signedIn"));
     // Loading the page again loses nothing, although the code is used up.
