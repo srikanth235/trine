@@ -105,10 +105,25 @@ impl Engine {
     /// Makes Pocket ID know the app the way its file says. It can be done again, and puts right what
     /// differs. Says whether an admin still has to be the first to sign in.
     pub(crate) fn register(&self, app: &App) -> Result<bool, String> {
+        let _one = lock(&self.people.registering);
+        self.make_known(app)
+    }
+    /// The same for the app as it is by now. Whoever is changing it makes it known afterwards, so this
+    /// leaves it alone then.
+    fn register_again(&self, name: &str) -> Result<bool, String> {
+        let _one = lock(&self.people.registering);
+        if self.is_busy(name) {
+            return Ok(false);
+        }
+        match self.store.app(name)? {
+            Some(app) if signs_in(&app) => self.make_known(&app),
+            _ => Ok(false),
+        }
+    }
+    fn make_known(&self, app: &App) -> Result<bool, String> {
         let Some(sign_in) = &app.manifest.sign_in else {
             return Ok(false);
         };
-        let _one = lock(&self.people.registering);
         let directory = self.directory()?;
         let name = app.manifest.name.as_str();
         let mut all = self.registered()?;
@@ -185,17 +200,13 @@ impl Engine {
             return Ok(());
         }
         let (mut waits, mut wrong) = (false, None);
-        let mine = apps.iter().filter(|(_, app)| signs_in(app));
-        for (name, app) in mine.filter(|(name, _)| !self.is_busy(name)) {
-            match self.register(app) {
+        for (name, _) in apps.iter().filter(|(_, app)| signs_in(app)) {
+            match self.register_again(name) {
                 Ok(waiting) => waits |= waiting,
                 Err(e) => wrong = Some(format!("Signing in to `{name}` may not work. {e}")),
             }
         }
-        if let Err(e) = self
-            .forget_erased(&apps)
-            .and_then(|()| self.look_up_people())
-        {
+        if let Err(e) = self.forget_erased().and_then(|()| self.look_up_people()) {
             wrong.get_or_insert(e);
         }
         let mut problem = lock(&self.people.problem);
@@ -205,14 +216,13 @@ impl Engine {
         *lock(&self.people.next) = Some(Instant::now() + self.timing.watch * often);
         Ok(())
     }
-    fn forget_erased(&self, apps: &BTreeMap<String, App>) -> Result<(), String> {
+    fn forget_erased(&self) -> Result<(), String> {
         let _one = lock(&self.people.registering);
         let mut all = self.registered()?;
-        let gone: Vec<_> = all
-            .keys()
-            .filter(|n| !apps.contains_key(*n))
-            .cloned()
-            .collect();
+        let mut gone: Vec<_> = all.keys().filter(|n| !self.is_busy(n)).cloned().collect();
+        // An app is known before it is on record. One that isn't busy any more is there by now.
+        let apps = self.store.apps()?;
+        gone.retain(|name| !apps.contains_key(name));
         for name in gone {
             self.directory()?.forget(&name)?;
             all.remove(&name);
