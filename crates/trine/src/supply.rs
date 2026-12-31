@@ -69,16 +69,7 @@ fn run(binary: &str, args: &[&str]) -> Result<Vec<u8>> {
         .stdin(Stdio::null())
         .stdout(output)
         .stderr(Stdio::null());
-    for name in [
-        "HTTPS_PROXY",
-        "https_proxy",
-        "HTTP_PROXY",
-        "http_proxy",
-        "NO_PROXY",
-        "no_proxy",
-        "SSL_CERT_FILE",
-        "SSL_CERT_DIR",
-    ] {
+    for name in trine_door::WAY_OUT {
         if let Some(value) = env::var_os(name) {
             command.env(name, value);
         }

@@ -96,7 +96,7 @@ engine. The engine checks the device on every request. For the client on the ser
 Trine uses a local Unix socket.
 
 If this computer needs an HTTP proxy to reach the iroh relay, set `HTTPS_PROXY` in the
-environment that starts the CLI. The Codex and Grok registrations pass proxy variables at
+environment that starts the CLI. For a server without systemd, set it where `trine serve` starts. The Codex and Grok registrations pass proxy variables at
 launch. Re-run `trine connect-agents codex` or `trine connect-agents grok` to update an older
 registration. A local guide lookup can succeed offline. Use `status` to test the connection.
 

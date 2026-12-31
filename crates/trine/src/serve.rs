@@ -389,6 +389,13 @@ fn spawn(
             .env("PATH", "/usr/local/bin:/usr/bin:/bin")
             .gid(gid)
             .uid(uid);
+        if part == "door" {
+            command.envs(
+                trine_door::WAY_OUT
+                    .iter()
+                    .filter_map(|name| Some((name, std::env::var_os(name)?))),
+            );
+        }
     } else if part == "engine" {
         // restic is bundled alongside Trine's helpers. Never put a caller's
         // custom program directory on the privileged search path.
