@@ -46,6 +46,8 @@ main:focus { outline: none; }
   box-shadow: 0 1px 2px rgb(8 16 12 / .1), 0 6px 14px -6px rgb(8 16 12 / .22);
 }
 .letter-icon { font-size: 52px; font-weight: 600; letter-spacing: -.03em; }
+.logo { flex: none; fill: light-dark(#0B6B49, #3DB287); }
+.logo circle:first-child { fill: light-dark(#85B5A4, #B4E6D1); }
 .mark { display: inline-flex; align-items: center; gap: 9px; font-size: 17px; font-weight: 650; letter-spacing: -.015em; }
 
 /* Controls */

@@ -12,12 +12,19 @@ export const Glyph = ({ d, size = 18 }: { d: string; size?: number }) => (
     <path d={d} />
   </svg>
 );
-export const Logo = ({ size = 26 }: { size?: number }) => (
-  <svg aria-hidden width={size} height={size} viewBox="0 0 40 40">
-    <path d="M20 4L37 34H3Z" fill="#0B6B49" stroke="#0B6B49" strokeWidth="4" strokeLinejoin="round" />
-    <circle cx="20" cy="24" r="5" fill="#fff" />
-  </svg>
-);
+/** Three points in easy harmony: the server on top, the owner's phone and their chat app.
+    The same dots are in `public/icon.svg` and the phone's icons. */
+export const Logo = ({ size = 26 }: { size?: number }) => {
+  // Small, the dots need more of the room, and whole pixels.
+  const [r, top, base, side] = size < 24 ? [12, 14, 50, 20] : [9.21, 14.24, 44.68, 17.57];
+  return (
+    <svg className="logo" aria-hidden width={size} height={size} viewBox="0 0 64 64">
+      <circle cx="32" cy={top} r={r} />
+      <circle cx={32 - side} cy={base} r={r} />
+      <circle cx={32 + side} cy={base} r={r} />
+    </svg>
+  );
+};
 export const Mark = () => (
   <span className="mark">
     <Logo />

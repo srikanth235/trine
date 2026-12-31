@@ -15,6 +15,9 @@
 .step .joined i { width: 7px; height: 7px; border-radius: 50%; background: var(--acc); }
 .step .icons { display: grid; grid-template-columns: repeat(3, 46px); gap: 16px; padding: 28px; border-radius: 32px; background: var(--goodbg); }
 .step .icons i { width: 46px; height: 46px; border-radius: 12px; display: grid; place-items: center; background: var(--bg); }
+.step .icons i:has(.logo) { background: #0B6B49; }
+.step .icons .logo { fill: #fff; }
+.step .icons .logo circle:first-child { fill: #85B5A4; }
 .step .keep { counter-reset: step; display: flex; flex-direction: column; gap: 14px; color: var(--ink); }
 .step .keep li { counter-increment: step; display: flex; align-items: center; gap: 13px; }
 .step .keep li::before { content: counter(step); flex: none; width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; background: var(--soft); font-size: 14px; font-weight: 600; }
