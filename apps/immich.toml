@@ -103,6 +103,8 @@ IMMICH_HOST = "0.0.0.0"
 
 [services.redis]
 image = "docker.io/valkey/valkey:9.2.2-alpine@sha256:63acba13b60aa26caba528dd1db935fc635607daf043cd49f76162187059784c"
+# The work that waits, such as making thumbnails. Where it can't be saved, no more is taken on.
+data = ["/data"]
 ready = 6379
 
 [services.database]
