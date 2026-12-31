@@ -87,7 +87,9 @@ fn own() -> impl Iterator<Item = Command> {
             "approve",
             "ID",
             "Shows you a waiting change and asks whether to go ahead.",
-            "It asks for your Trine password. To turn one down: trine reject ID --owner",
+            "It asks for your Trine password. To turn one down: trine reject ID --owner
+
+To decide from anywhere instead, connect your phone once: trine pair NAME --phone --owner",
         ),
         command(
             Part::Connect,
@@ -95,8 +97,9 @@ fn own() -> impl Iterator<Item = Command> {
             "[claude|codex|grok|opencode|pi]…",
             "Gives your agents on this computer Trine's tools.",
             "Run it as the user your agents run as, without sudo. It finds Claude Code, Codex, Grok Build,
-OpenCode and Pi and adds Trine to each as an MCP server. With Grok, approve changes in the dashboard.
-If none of those is installed, it still lets this user in so a custom MCP client can run `trine mcp`.
+OpenCode and Pi and adds Trine to each as an MCP server. With Grok, approve changes in the dashboard
+or on your phone. If none of those is installed, it still lets this user in so a custom MCP client
+can run `trine mcp`.
 
 On the server, this asks for your Trine password the first time, to let in what runs as this user.
 No agent gets a password. Another computer is paired instead: see `trine join --help`.",
@@ -111,6 +114,8 @@ works once, for ten minutes. The two computers then find each other from anywher
 only this one has: it stays in ~/.config/trine/key. No port is opened, and nobody in between can
 read along.
 
+This is for computers. Your phone scans a picture instead: trine pair NAME --phone --owner
+
 To undo it: trine shut-out NAME",
         ),
         command(
@@ -118,7 +123,9 @@ To undo it: trine shut-out NAME",
             "connect",
             "",
             "On a paired computer: opens your server's dashboard and apps in the browser there.",
-            "Runs until you stop it, and connects again when the connection drops.",
+            "Runs until you stop it, and connects again when the connection drops.
+
+On your phone, changes open without this, once it is connected: trine pair NAME --phone --owner",
         ),
         command(
             Part::Connect,

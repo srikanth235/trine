@@ -3,13 +3,14 @@
 use crate::{
     auth,
     engine::{Answer, Engine, NEWS, fail, internal, lock},
-    now,
+    factor::qr,
+    now, passkey,
     store::Known,
     text::clean,
 };
 use std::time::{Duration, Instant};
 use trine_core::{
-    api::{Actor, Code, Failure, Joined, PlaceKind, Reply, ToDo, Told},
+    api::{Actor, Code, Failure, Joined, Place, PlaceKind, Reply, ToDo, Told},
     manifest::is_name,
     paths::DOOR,
 };
@@ -25,6 +26,18 @@ const INSTALL: &str = "curl -fsSL https://github.com/srikanth235/trine/releases/
 pub(crate) struct At {
     id: String,
     seen: Instant,
+}
+
+pub(crate) fn kind(cloud: bool, phone: bool) -> Result<PlaceKind, Failure> {
+    match (cloud, phone) {
+        (true, true) => fail(
+            Code::Invalid,
+            "Choose `cloud` for cloud sessions or `phone` for the owner's own phone, not both.",
+        ),
+        (true, _) => Ok(PlaceKind::Cloud),
+        (_, true) => Ok(PlaceKind::Phone),
+        _ => Ok(PlaceKind::Device),
+    }
 }
 
 impl Engine {
@@ -54,7 +67,7 @@ impl Engine {
         Ok(Reply::Done)
     }
 
-    pub(crate) fn may_pair(&self, name: &str) -> Result<String, Failure> {
+    pub(crate) fn may_pair(&self, name: &str, kind: PlaceKind) -> Result<String, Failure> {
         if !is_name(name) {
             return fail(
                 Code::Invalid,
@@ -65,6 +78,12 @@ impl Engine {
             return fail(
                 Code::Invalid,
                 format!("`{name}` is let in already. Shut it out first, or choose another name."),
+            );
+        }
+        if kind == PlaceKind::Phone && !self.config.phone_page_reaches_box() {
+            return fail(
+                Code::Invalid,
+                "Trine's page for phones can't use a relay of your own. Put a copy of the page somewhere and name it as `phone_page` in the server's settings: docs/access.md tells how.",
             );
         }
         // It asks again all the time.
@@ -78,19 +97,28 @@ impl Engine {
         }
     }
     /// The code, or the key for cloud sessions. Both end with where to find this box.
-    pub(crate) fn pair(&self, name: &str, cloud: bool) -> Result<Told, Failure> {
-        let at = self.may_pair(name)?;
+    pub(crate) fn pair(&self, name: &str, kind: PlaceKind) -> Result<Told, Failure> {
+        let at = self.may_pair(name, kind)?;
         let secret = |letters| auth::random_text(letters).map_err(internal);
         let step = |about: &str, copy: String| ToDo {
             about: about.into(),
             copy,
         };
-        if !cloud {
+        if kind != PlaceKind::Cloud {
             let code = secret(CODE_LETTERS)?;
             self.store
-                .put_code(name, &auth::hash(&code), now() + CODE_SECONDS)
+                .invite(name, kind, &auth::hash(&code), now() + CODE_SECONDS)
                 .map_err(internal)?;
             let text = code + &at;
+            if kind == PlaceKind::Phone {
+                let link = self.config.phone_pair_url(&text);
+                let qr = qr(&link)?;
+                let steps = vec![step(
+                    "Point your phone's camera at the picture, or open this link there. It works once, for ten minutes.",
+                    link,
+                )];
+                return Ok(Told { text, steps, qr });
+            }
             let steps = vec![
                 step(
                     "Run this on the other computer, as the user your agents run as. The code works once, for ten minutes.",
@@ -101,12 +129,16 @@ impl Engine {
                     format!("trine join {text}"),
                 ),
             ];
-            return Ok(Told { text, steps });
+            return Ok(Told {
+                text,
+                steps,
+                qr: vec![],
+            });
         }
         let key = secret(TOKEN_LETTERS)?;
         let token = auth::hash(&key);
         self.store
-            .put_place(name, &Known::Device { token, cloud }, now())
+            .put_place(name, &Known::Device { token, kind }, now())
             .map_err(internal)?;
         let text = key + &at;
         let relays = match self.config.relay.as_deref() {
@@ -130,7 +162,11 @@ impl Engine {
                 relays.into(),
             ),
         ];
-        Ok(Told { text, steps })
+        Ok(Told {
+            text,
+            steps,
+            qr: vec![],
+        })
     }
     pub(crate) fn join(&self, code: &str) -> Answer {
         let token = auth::random_text(TOKEN_LETTERS).map_err(internal)?;
@@ -143,6 +179,48 @@ impl Engine {
                 Code::SignIn,
                 "That code was used already, or its ten minutes are over. The owner makes a new one, in the dashboard under Agents or with `trine pair NAME` on the server.",
             ),
+        }
+    }
+
+    /// The phone with this token is the owner's from now on. What it signs with its passkey stands
+    /// for their finger, so this takes all that they sign in with.
+    pub(crate) fn sign_in_phone(
+        &self,
+        token: &str,
+        password: &str,
+        owner_code: Option<&str>,
+        passkey: &str,
+        from: u32,
+    ) -> Answer {
+        let hash = auth::hash(token);
+        let shown = |(place, known): &(Place, Known)| {
+            place.kind == PlaceKind::Phone
+                && matches!(known, Known::Device { token, .. } if auth::same(token, &hash))
+        };
+        let places = self.store.places().map_err(internal)?;
+        let Some((phone, _)) = places.into_iter().find(shown) else {
+            return fail(Code::SignIn, "Your server doesn't know this phone.");
+        };
+        if passkey::point(passkey).is_none() {
+            return fail(
+                Code::Invalid,
+                "This phone's passkey is of a kind that Trine doesn't know.",
+            );
+        }
+        let right = self
+            .attempts
+            .attempt(from, || auth::is_password(&self.store, password))
+            .or_else(|e| fail(Code::SignIn, e))?;
+        if !right {
+            return fail(Code::SignIn, "That isn't the password.");
+        }
+        if self.factor_enabled()? {
+            self.verify_owner_code(owner_code)?;
+        }
+        match self.store.own_phone(&phone.name, passkey) {
+            Ok(true) => Ok(Reply::Done),
+            Ok(false) => fail(Code::SignIn, "Your server doesn't know this phone."),
+            Err(e) => Err(internal(e)),
         }
     }
 
@@ -164,12 +242,17 @@ impl Engine {
             return fail(Code::NotFound, "It was gone already.");
         }
         self.retire_grant(name).map_err(internal)?;
-        let anyone = Actor::Agent {
+        let agent = Actor::Agent {
             name: format!("agent@{name}"),
         };
-        for change in self.waiting_of(&anyone).map_err(internal)? {
-            self.turn_down(change.id, "Its agent was shut out.")
-                .map_err(internal)?;
+        let phone = Actor::Owner {
+            phone: Some(name.into()),
+        };
+        for anyone in [agent, phone] {
+            for change in self.waiting_of(&anyone).map_err(internal)? {
+                self.turn_down(change.id, "Whoever asked for it was shut out.")
+                    .map_err(internal)?;
+            }
         }
         Ok(())
     }

@@ -4,7 +4,7 @@
 
 ## Inspect
 
-Separate the browser path into Trine, the app’s outbound reach and the named ports shared between apps. Check `status`, `dependencies`, `verify_app` and the affected service logs. Localhost on a phone points at the phone.
+Separate the browser path into Trine, the app’s outbound reach and the named ports shared between apps. Check `status`, `dependencies`, `verify_app` and the affected service logs. Localhost on a phone points at the phone. The owner's connected phone opens Trine's changes and status from anywhere, but not yet the apps' own pages.
 
 ## Act within the request
 

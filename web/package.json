@@ -6,10 +6,13 @@
   "scripts": {
     "types": "cargo run --quiet --package trine-core --example types > src/types.ts",
     "build": "pnpm types && tsc --noEmit && vite build",
-    "test": "pnpm build && node flows.mjs"
+    "build:phone": "pnpm types && ./phone.sh",
+    "test": "pnpm build && node flows.mjs",
+    "test:phone": "pnpm build && pnpm build:phone && node phone.mjs"
   },
   "dependencies": {
     "@base-ui/react": "^1.0.0",
+    "jsqr": "^1.4.0",
     "react": "^19.2.0",
     "react-dom": "^19.2.0"
   },

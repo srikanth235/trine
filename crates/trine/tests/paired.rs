@@ -2,7 +2,7 @@
 mod common;
 use common::{Folder, Mcp, in_terminal, said, trine};
 use iroh_relay::server::{RelayConfig, Server as Relay, ServerConfig};
-use serde_json::json;
+use serde_json::{Value, json};
 use std::{
     fs,
     io::{BufRead, BufReader},
@@ -18,6 +18,8 @@ use tokio::runtime::Runtime;
 /// build, can take more than 20 seconds for that.
 const DOOR: Duration = Duration::from_secs(60);
 
+/// Trine's own page can't use that relay, so a phone here has another.
+const PHONE_PAGE: &str = "https://phone.example/";
 /// The tests' own relay is found without the proxy that leads to the internet.
 fn direct(command: &mut Command) -> &mut Command {
     for name in ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"] {
@@ -52,6 +54,7 @@ impl Server {
         let mut command = Command::new(env!("CARGO_BIN_EXE_trine"));
         let mut program = direct(&mut command)
             .args(["dev", "--port", &port.to_string(), "--relay", &url])
+            .args(["--phone-page", PHONE_PAGE])
             .arg("--dir")
             .arg(&folder.0)
             .stdout(Stdio::piped())
@@ -90,11 +93,28 @@ impl Server {
     }
     /// What the owner does at the server's own keyboard.
     fn owner(&self, args: &[&str]) -> String {
+        self.answers(args, &[("password: ", "trine")])
+    }
+    fn answers(&self, args: &[&str], answers: &[(&str, &str)]) -> String {
         let mut command = trine(&self.socket(), "");
         command.args(args).arg("--owner");
-        let (exit, screen) = in_terminal(command, &[("password: ", "trine")]);
+        let (exit, screen) = in_terminal(command, answers);
         assert_eq!(exit, 0, "{screen}");
         screen
+    }
+    /// What the phone's page does, with the phone's own token.
+    fn phone_asks(&self, token: &str, request: &Value) -> Value {
+        let agent = ureq::Agent::config_builder()
+            .proxy(None)
+            .http_status_as_error(false)
+            .build()
+            .new_agent();
+        let mut answer = agent
+            .post(format!("http://localhost:{}/api", self.port))
+            .header("Authorization", format!("Bearer {token}"))
+            .send(request.to_string())
+            .unwrap();
+        serde_json::from_str(&answer.body_mut().read_to_string().unwrap()).unwrap()
     }
     /// What comes after `before` when the owner pairs something.
     fn pairs(&self, args: &[&str], before: &str) -> String {
@@ -240,6 +260,124 @@ fn a_device_joins_only_after_private_owner_pairing() {
     );
     there.end();
     mcp.end();
+}
+/// The curve's own base point, which is a valid key, as a browser gives it for a new passkey.
+const PASSKEY: &str = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEaxfR8uEsQkf4vOblY6RA8ncDfYEt6zOg9KE5RdiYwpZP40Li_hp_m47n60p8D54WK84zV2sxXs7LtkBoN79R9Q";
+/// Black on white, whatever the terminal's own colours are.
+const PICTURE: &str = "\x1b[38;5;16;48;5;231m";
+
+#[test]
+fn an_agent_hands_the_owner_their_phones_link_once_they_are_signed_in_there() {
+    let (server, laptop, cloud) = (Server::start(), Laptop::new(), Laptop::new());
+    let code = server.pairs(&["laptop"], "trine join ");
+    assert_eq!(laptop.run(&["join", &code]).0, 0);
+    let key = server.pairs(&["cloud", "--cloud"], "TRINE_KEY=");
+    let opens_urls = |command: Command| {
+        let mut mcp = Mcp::start(command, &["--as", "codex"]);
+        let can = json!({"elicitation": {"url": {}}});
+        let version = "2025-11-25";
+        mcp.ask(
+            "initialize",
+            json!({"protocolVersion": version, "capabilities": can}),
+        );
+        mcp
+    };
+    let mut on_laptop = opens_urls(laptop.trine(&[]));
+    let mut command = cloud.trine(&[]);
+    command.env("TRINE_KEY", &key);
+    let mut in_cloud = opens_urls(command);
+    let restrict = json!({"name": "laptop", "mode": "read_only", "why": "Look only."});
+
+    // Without a phone neither opens anything, and both tell how to get one.
+    for mcp in [&mut on_laptop, &mut in_cloud] {
+        let (_, text, asked) = mcp.call("delegate", restrict.clone());
+        assert_eq!(asked["state"], "waiting", "{text}");
+        assert!(asked.get("phone_link").is_none());
+        for way in ["trine connect", "trine pair NAME --phone --owner"] {
+            assert!(text.contains(way), "{text}");
+        }
+    }
+    // Only the owner sees what lets the phone in.
+    let link = format!("{PHONE_PAGE}#pair=");
+    let to_pair = json!({"name": "phone", "phone": true, "why": "To decide on the train."});
+    let (_, text, asked) = on_laptop.call("pair", to_pair);
+    assert!(text.contains("on another screen"), "{text}");
+    assert!(!text.contains("--phone --owner") && asked["told"].is_null());
+    let id = asked["id"].to_string();
+    let yes = [("password: ", "trine"), ("[y/N] ", "y")];
+    let screen = server.answers(&["approve", &id], &yes);
+    let (picture, rest) = screen.rsplit_once(&link).unwrap();
+    assert!(picture.contains(PICTURE), "{screen}");
+    assert!(picture.contains("works once, for ten minutes"), "{screen}");
+    let code = rest.split_whitespace().next().unwrap();
+    let (_, text, data) = on_laptop.call("wait", json!({"id": asked["id"]}));
+    let (exit, out, _) = laptop.run(&["wait", &id]);
+    assert!(exit == 0 && data["state"] == "done", "{out}{text}");
+    for said in [text, data.to_string(), out] {
+        assert!(!said.contains("#pair=") && !said.contains('▀'), "{said}");
+        assert!(!said.contains(code) && !said.contains("\"qr\""), "{said}");
+    }
+    // They can also ask for it themselves.
+    let screen = server.owner(&["pair", "tablet", "--phone"]);
+    assert!(
+        screen.contains(PICTURE) && screen.contains(&link),
+        "{screen}"
+    );
+
+    // The program stands in for the page: it joins with the code, and keeps the same token.
+    let phone = Laptop::new();
+    phone.run(&["join", code]);
+    let token = fs::read_to_string(phone.key()).unwrap();
+    let token = token.split('@').next().unwrap();
+    let token = &token[..token.len() - 64];
+    let who = server.owner(&["agents"]);
+    assert!(who.contains("phone   the owner's phone"), "{who}");
+    let sign_in = json!({"op": "sign_in_phone", "password": "trine", "passkey": PASSKEY});
+    assert_eq!(
+        server.phone_asks(token, &json!({"op": "status"}))["code"],
+        "sign_in"
+    );
+    assert_eq!(server.phone_asks(token, &sign_in)["reply"], "done");
+    let status = server.phone_asks(token, &json!({"op": "status"}));
+    assert_eq!(status["you"], json!({"is": "owner", "phone": "phone"}));
+
+    // On a computer the phone's page is no use, so there it is only in the text.
+    let (_, text, asked) = on_laptop.call("delegate", restrict.clone());
+    let link = format!("{PHONE_PAGE}#/changes/{}", asked["id"]);
+    assert_eq!(asked["phone_link"], *link);
+    let next = asked["next"].as_str().unwrap();
+    let first = next.find(&link).unwrap() < next.find(asked["link"].as_str().unwrap()).unwrap();
+    assert!(first && text.contains(next), "{text}");
+    assert!(
+        !text.contains("trine connect") && !text.contains("--phone"),
+        "{text}"
+    );
+    let id = asked["id"].to_string();
+    let (exit, out, _) = laptop.run(&["wait", &id]);
+    assert!(exit == 3 && out.contains(&link), "{out}");
+    // Whoever reads a cloud session's chat has the phone at hand, or in it.
+    in_cloud.send(&json!({"jsonrpc": "2.0", "id": 77, "method": "tools/call",
+        "params": {"name": "delegate", "arguments": restrict}}));
+    let prompt = in_cloud.receive();
+    assert_eq!(prompt["method"], "elicitation/create", "{prompt}");
+    let opens = prompt["params"]["url"].as_str().unwrap();
+    assert!(
+        opens.starts_with(&format!("{PHONE_PAGE}#/changes/")),
+        "{opens}"
+    );
+    in_cloud.send(&json!({"jsonrpc": "2.0", "id": prompt["id"], "result": {"action": "accept"}}));
+    let answer = in_cloud.receive();
+    assert_eq!(answer["id"], 77);
+    assert_eq!(answer["result"]["structuredContent"]["state"], "waiting");
+
+    server.owner(&["shut-out", "phone"]);
+    let (_, out, _) = laptop.run(&["wait", &id]);
+    assert!(
+        out.contains("Nothing has happened") && !out.contains(&link),
+        "{out}"
+    );
+    on_laptop.end();
+    in_cloud.end();
 }
 #[test]
 fn a_cloud_session_has_its_key_in_a_variable() {

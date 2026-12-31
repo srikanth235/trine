@@ -171,7 +171,8 @@ session whenever possible.
 | “Recover on a new server.” | `recovery_kit`, `export_kit`, `restore_isolated`, `confirm_check`, `reconnect` | Have the owner open a known original before reconnecting that revision. See [replacement recovery](operations.md). |
 | “Maintain this app for a month.” | `maintenance`, `recurring`, `change` | Check actual child results and the next opening or stop reason. A permitted task still needs a [bounded plan](recurring.md). |
 | “Tell me when it breaks.” | `notifications`, `alerts`, `observer_status`, `observer_check` | Verify local receipt, acknowledgment and recovery. The observer tools run on the paired second computer. |
-| “I lost my phone.” | `agents`, `emergency_status`, `emergency` | Check the exact device, revoked access, cancelled decisions and remaining work. Keep [owner recovery](emergency.md) private. |
+| “Let me approve from my phone.” | `agents`, `pair` with `phone` set | The owner approves this one in the dashboard, where Trine shows them a picture to scan. Check `agents` for the phone, then pass on `phone_link` when a private change waits. See [From your phone](access.md#from-your-phone). |
+| “I lost my phone.” | `agents`, then `shut_out` for that phone, or `emergency` with `lockdown` and `device` if someone may have used it | Give the owner the dashboard `link`, because `phone_link` opens on the phone they lost. Check that the phone is gone from `agents`, and what a lockdown cancelled. Keep [owner recovery](emergency.md) private. |
 
 ## Protection through MCP
 
@@ -256,7 +257,8 @@ signer or failed check is inconclusive. No image is started by this tool.
 - App-specific sign-in, imports, exports and data checks may require the app's own client.
   Test a migration on a separate target before switching real users. A Compose file carries
   service configuration alone.
-- A phone outside the home network needs a working route. Use an independent observer for
+- A phone that the owner connected reaches Trine from anywhere, but not the apps' own pages yet. Those
+  need a [working route](access.md) outside the home network. Use an independent observer for
   whole-host outages and an external notification channel for alerts while the box is offline.
 - For a total loss use `restore_isolated` with private owner input. The original `restore_box`
   path may resume external jobs immediately. Re-establish account access, device grants and

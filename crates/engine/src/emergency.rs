@@ -38,7 +38,7 @@ fn effect(db: &Connection, action: &Action, simulated: bool) -> Result<String, F
         }
         ("lockdown", device) => {
             let revoke = if let Some(name) = device {
-                let invalid = "Choose a paired device or cloud key from agents.";
+                let invalid = "Choose a paired device, phone or cloud key from agents.";
                 if !is_name(name) {
                     return fail(Code::Invalid, invalid);
                 }
@@ -47,10 +47,10 @@ fn effect(db: &Connection, action: &Action, simulated: bool) -> Result<String, F
                 };
                 format!("Revoke {label}. Other agents can still read.")
             } else {
-                "Disconnect all devices, cloud keys and local agents.".into()
+                "Disconnect all devices, phones, cloud keys and local agents.".into()
             };
             Ok(format!(
-                "{revoke} Freeze agent writes, sign out every dashboard session, invalidate \
+                "{revoke} Freeze agent writes, sign you out everywhere, invalidate \
                  setup and pairing codes, reject pending requests and cancel queued and recurring \
                  maintenance. Running work may finish. Apps and automatic backups continue. \
                  Sign in again with your password to restore access."
@@ -153,6 +153,7 @@ impl Engine {
             change.told = key.map(|text| Told {
                 text,
                 steps: vec![],
+                qr: vec![],
             });
         }
         Ok(reply)

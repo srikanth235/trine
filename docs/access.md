@@ -3,12 +3,13 @@
 Out of the box Trine listens on `127.0.0.1:7474`: only the box itself can reach it. The dashboard
 is at `http://localhost:7474` and each app one name below, such as `http://miniflux.localhost:7474`.
 
-Pick one of the ways below. The first opens nothing on your network, and is the one to start with. Agents
-elsewhere need only that one.
+Pick one of the ways below. The first two open nothing on your network, and are the ones to start with.
+Agents elsewhere need only the first.
 
 | Way | Works for | Encrypted | Who can reach the sign-in page |
 |---|---|---|---|
 | Paired computer | a laptop or desktop, anywhere | yes | only the computers you paired |
+| [Your phone](#from-your-phone) | seeing how things are and approving changes, anywhere. Not the apps yet | yes | only the phones you paired |
 | Home network | every device at home | **no** | everyone on your network |
 | VPN | your devices, anywhere | yes | everyone on your VPN |
 | [Built-in HTTPS](https.md) | browsers with DNS access to selected names | yes | everyone who can reach the HTTPS listener |
@@ -92,8 +93,8 @@ if your environment uses an HTTP proxy. For example, a test relay on `127.0.0.1`
 `127.0.0.1` in that list. Trine keeps using the proxy for remote relays.
 
 **Dangers.** Whatever runs as you on the laptop can use its key, `~/.config/trine/key`, and do what your
-agents may. It still needs your password for the dashboard. If you lose the laptop, shut it out: in the
-dashboard under Agents, or with `trine shut-out laptop --owner`.
+agents may. It still needs your password for the dashboard. If you lose the laptop, shut it out: on your
+phone or in the dashboard under Agents, or with `trine shut-out laptop --owner`.
 
 **With SSH instead**, if you have that set up:
 
@@ -101,18 +102,77 @@ dashboard under Agents, or with `trine shut-out laptop --owner`.
 ssh -N -L 7474:127.0.0.1:7474 you@box
 ```
 
+## From your phone
+
+Your agent asks you before it does something serious, such as erasing an app or opening it to the internet.
+Connect your phone once, and the agent's link opens that change on it wherever you are. You read what would
+happen and confirm with your fingerprint, your face or the phone's screen lock. Then the agent carries on.
+It takes no open port, no domain, no VPN and no app to install.
+
+**This is newer than Trine 0.3.0.** It comes with the next release.
+
+**To connect it**, you need a screen besides the phone, because the phone scans a picture there.
+
+1. In the dashboard under Agents, choose your phone. Or run `trine pair phone --phone --owner` on the
+   server. Or ask your agent to connect your phone and approve that in the dashboard.
+2. Point the phone's camera at the picture and open the link. It works once, for ten minutes.
+3. On an iPhone, add the page to the home screen first, then open it from there. Safari and the home screen
+   don't share what they keep, and Safari forgets it after a while.
+4. Connect with your fingerprint, face or screen lock. The phone makes a passkey for Trine, which locks what it
+   keeps. Then sign in with your Trine password, and with a code if you use an
+   [authenticator](design.md#approving-in-the-chat).
+
+You need a current Chrome or Safari and a phone with a screen lock. The page is Trine's own, at
+`https://srikanth235.github.io/trine/`.
+
+**From then on** you see there what the dashboard shows and can approve any change. Your agent gives you the
+phone's link first. On an iPhone a link in a chat opens in Safari. Open Trine from the home screen instead:
+the change waits there too. The apps' own pages don't open on the phone yet. That is planned. Until then use
+[HTTPS](https.md) or a [VPN](#vpn-such-as-tailscale) for those.
+
+Trine opens on the phone with your fingerprint, face or screen lock. It asks for your password again only
+after you sign out there, change it or [lock Trine down](emergency.md). The phone stays connected until you
+shut it out.
+
+**What others see.** The page is a file on GitHub Pages. GitHub sees that a browser loaded it, and from where.
+What follows the `#` in a link stays on the phone. What the page and your server say to each other goes
+through [relays](#from-a-paired-computer), like a paired computer's, but always, because a browser has no
+direct way. They see who is connected and how much is sent, but can't read it. Your server takes nothing
+from that website. It believes only your phone's own keys.
+
+**Dangers.**
+
+- While Trine is open on the phone, whoever holds it can look around and make ordinary changes. What needs
+  your private review needs your finger, face or screen lock each time. If you lose the phone,
+  [shut it out](emergency.md#if-you-can-still-sign-in).
+- **Whoever can change that page could misuse it while it is open on your phone.** It could read what you see,
+  make ordinary changes, and show you one thing while you confirm another. The same goes for any other page at
+  `srikanth235.github.io`. That is why it is Trine's own and not some other service's. You still rely on
+  Trine's GitHub account and on GitHub. To rely on neither, [build a copy](../web/phone.sh), put it on an
+  https address that serves nothing else and say where, in the server's settings:
+
+```toml
+phone_page = "https://trine-phone.example.org/"
+```
+
+It is the address of a folder and ends in `/`. Restart Trine as [above](#reaching-trine-from-other-devices)
+and pair your phones again: a passkey belongs to one website. With a [`relay` of your own](#from-a-paired-computer)
+you need a copy too, built for that relay. Trine's page may only call the public ones, so the server refuses
+to pair a phone until `phone_page` names yours.
+
 ## Cloud sessions, such as Claude Code on your phone
 
 A cloud session runs on a new computer each time, so it gets a key that lasts. In the dashboard under
-Agents, choose Cloud sessions, or run `trine pair phone --cloud --owner`. It tells you three things to put
+Agents, choose Cloud sessions, or run `trine pair cloud --cloud --owner`. It tells you three things to put
 in the settings of your cloud environment: the variable `TRINE_KEY`, a line for the setup script, and
 a host that its network has to allow.
 
 **For Codex CLI**, set `TRINE_KEY` in the environment where Codex runs. With Trine installed,
 run `trine connect-agents codex` in the setup script. Setup can run before the variable is
 available. Start a new session and ask Codex to call Trine's `status`. For the example above,
-the server should report `codex@phone`. A cloud key gives access to MCP through iroh. It
-cannot open the dashboard or the apps in a browser.
+the server should report `codex@cloud`. A cloud key gives access to MCP through iroh. It
+cannot open the dashboard or the apps in a browser. To decide from the phone you chat on, connect
+[the phone itself](#from-your-phone) too.
 
 If Codex reports an unpaired computer, check that the variable reaches the Codex process.
 Re-run `trine connect-agents codex` after upgrading an older registration. A current Codex
@@ -124,16 +184,18 @@ Codex settings.
 environment before starting Grok. The registration uses variable names so Grok can pass the
 key and `XDG_CONFIG_HOME` to Trine at launch. Keep the key out of chat and configuration files.
 Use `grok mcp doctor trine` to check tool discovery, then ask Grok for Trine's `status` in a
-fresh chat. Check for `grok@phone`. A successful tool listing alone cannot confirm pairing.
-For private decisions, follow the change link on the server or a connected computer.
+fresh chat. Check for `grok@cloud`. A successful tool listing alone cannot confirm pairing.
+For private decisions, follow the change link on your connected phone, on the server or on a paired
+computer.
 
 **For OpenCode**, run `trine connect-agents opencode` in setup. Set `TRINE_KEY` in the cloud
 environment before starting OpenCode. Ask it to call `trine_status` and check for
-`opencode@phone`. Keep the key out of chat and the plugin file.
+`opencode@cloud`. Keep the key out of chat and the plugin file.
 
 **Dangers.** Everyone who can see the settings of that environment has the key, and so has everything
-that runs in its sessions. So make an environment of its own for this if you share yours. The key grants agent access.
-Every agent needs private owner approval for permanent deletion and pairing. `trine shut-out phone --owner` ends the key.
+that runs in its sessions. So make an environment of its own for this if you share yours. The key grants
+agent access. Every agent needs private owner approval for permanent deletion and pairing.
+`trine shut-out cloud --owner` ends the key.
 
 ## Home network
 

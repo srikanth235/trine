@@ -4,7 +4,7 @@
 
 ## Inspect
 
-Identify which service issues the credential and every consumer. Inspect `app` for names and presence only. Use private owner entry for supplied credentials. A value already pasted in chat must be treated as exposed.
+Identify which service issues the credential and every consumer. Inspect `app` for names and presence only. Use private owner entry for supplied credentials. A value already pasted in chat must be treated as exposed. For a lost device that had access to Trine, first follow `connectivity`.
 
 ## Act within the request
 

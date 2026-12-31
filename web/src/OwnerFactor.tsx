@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { ask } from "./api";
-import { Button, Field, Input, Problem } from "./ui";
+import { Button, Field, Input, Picture, Problem } from "./ui";
 
 type Enrollment = { key: string; qr: string[] };
 type Settings = { enabled: boolean; remaining: number };
@@ -76,12 +76,7 @@ export function OwnerFactor() {
           {enrollment && (
             <>
               <p>Scan within ten minutes or enter this key manually. Keep it private.</p>
-              <svg role="img" aria-label="Authenticator setup QR code" width="220" height="220" viewBox={`0 0 ${enrollment.qr.length} ${enrollment.qr.length}`} shapeRendering="crispEdges">
-                <rect width="100%" height="100%" fill="white" />
-                {enrollment.qr.map((row, y) =>
-                  [...row].map((bit, x) => bit === "1" && <rect key={x} x={x} y={y} width={1} height={1} fill="black" />),
-                )}
-              </svg>
+              <Picture rows={enrollment.qr} label="Authenticator setup QR code" />
               <p><code>{enrollment.key}</code></p>
             </>
           )}

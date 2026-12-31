@@ -44,8 +44,14 @@ create table if not exists agent (name text primary key, token text not null);
 create table if not exists place (
     name text primary key, kind text not null, uid integer unique, token text unique,
     added integer not null, last_seen integer);
--- Hashes of the codes that devices may still come with.
-create table if not exists code (name text primary key, code text not null, expires integer not null);
+-- The phones that the owner is signed in on, each with the public key of its passkey.
+create table if not exists phone (place text primary key, passkey text not null);
+create trigger if not exists forget_phone after delete on place begin
+    delete from phone where place = old.name;
+end;
+-- Who may still come, by the hash of the code they bring.
+create table if not exists invite (
+    name text primary key, kind text not null, code text not null, expires integer not null);
 create table if not exists session (token text primary key, expires integer not null);
 create table if not exists app (name text primary key, record text not null);
 create table if not exists copy (
@@ -145,7 +151,15 @@ pub fn place_of(agent: &str) -> Option<&str> {
 /// How a place is known.
 pub enum Known {
     User(u32),
-    Device { token: String, cloud: bool },
+    Device { token: String, kind: PlaceKind },
+}
+fn kind_word(kind: PlaceKind) -> &'static str {
+    match kind {
+        PlaceKind::User => "user",
+        PlaceKind::Device => "device",
+        PlaceKind::Cloud => "cloud",
+        PlaceKind::Phone => "phone",
+    }
 }
 fn write_copy(db: &Connection, app: &str, copy: &Saved) -> Result {
     db.execute(
@@ -368,13 +382,14 @@ impl Store {
                 let kind = match r.get::<_, String>(1)?.as_str() {
                     "user" => PlaceKind::User,
                     "device" => PlaceKind::Device,
+                    "phone" => PlaceKind::Phone,
                     _ => PlaceKind::Cloud,
                 };
                 let known = match r.get(4)? {
                     Some(uid) => Known::User(uid),
                     None => Known::Device {
                         token: r.get(5)?,
-                        cloud: kind == PlaceKind::Cloud,
+                        kind,
                     },
                 };
                 let place = Place {
@@ -395,13 +410,10 @@ impl Store {
     /// Any other place with the name is gone then.
     pub fn put_place(&self, name: &str, known: &Known, now: i64) -> Result {
         let (kind, uid, token) = match known {
-            Known::User(uid) => ("user", Some(uid), None),
-            Known::Device {
-                token,
-                cloud: false,
-            } => ("device", None, Some(token)),
-            Known::Device { token, cloud: true } => ("cloud", None, Some(token)),
+            Known::User(uid) => (PlaceKind::User, Some(uid), None),
+            Known::Device { token, kind } => (*kind, None, Some(token)),
         };
+        let kind = kind_word(kind);
         self.run(
             "insert or replace into place (name, kind, uid, token, added) values (?1, ?2, ?3, ?4, ?5)",
             params![name, kind, uid, token, now],
@@ -420,11 +432,40 @@ impl Store {
     pub fn remove_place(&self, name: &str) -> Result<bool> {
         Ok(self.run("delete from place where name = ?1", [name])? > 0)
     }
+    /// The owner is signed in on that phone from now on, if it is still let in.
+    pub fn own_phone(&self, name: &str, passkey: &str) -> Result<bool> {
+        let done = self.run(
+            "insert or replace into phone select name, ?2 from place where name = ?1 and kind = 'phone'",
+            [name, passkey],
+        );
+        Ok(done? > 0)
+    }
+    /// The phone stays paired, but the owner has to sign in there again.
+    pub fn disown_phone(&self, name: &str) -> Result {
+        self.run("delete from phone where place = ?1", [name])
+            .map(drop)
+    }
+    /// Only while the owner is signed in there.
+    pub fn passkey(&self, phone: &str) -> Result<Option<String>> {
+        self.db()
+            .prepare_cached("select passkey from phone where place = ?1")
+            .map_err(fail)?
+            .query_row([phone], |r| r.get(0))
+            .optional()
+            .map_err(fail)
+    }
+    pub fn has_phone(&self) -> Result<bool> {
+        self.db()
+            .prepare_cached("select exists (select 1 from phone)")
+            .map_err(fail)?
+            .query_row([], |r| r.get(0))
+            .map_err(fail)
+    }
     /// The code replaces an older one for that name.
-    pub fn put_code(&self, name: &str, code: &str, expires: i64) -> Result {
+    pub fn invite(&self, name: &str, kind: PlaceKind, code: &str, expires: i64) -> Result {
         self.run(
-            "insert or replace into code values (?1, ?2, ?3)",
-            params![name, code, expires],
+            "insert or replace into invite values (?1, ?2, ?3, ?4)",
+            params![name, kind_word(kind), code, expires],
         )
         .map(drop)
     }
@@ -439,7 +480,7 @@ impl Store {
                 Known::User(_) => None,
             })
             .collect();
-        let codes = "select exists (select 1 from code where expires > ?1)";
+        let codes = "select exists (select 1 from invite where expires > ?1)";
         let expects = db.query_row(codes, [now], |r| r.get(0)).map_err(fail)?;
         Ok(Door {
             devices,
@@ -447,33 +488,33 @@ impl Store {
             since,
         })
     }
-    /// Lets in the device that came with the code, unless its name was taken meanwhile. The code is
-    /// used up. Both at once: the door may close when it sees neither a code nor a device.
+    /// Lets in whatever came with the code, unless its name was taken meanwhile. The code is used
+    /// up. Both at once: the door may close when it sees neither a code nor a device.
     pub fn join(&self, code: &str, token: &str, now: i64) -> Result<Option<String>> {
         let mut db = self.db();
         let tx = db.transaction().map_err(fail)?;
-        tx.execute("delete from code where expires <= ?1", [now])
+        tx.execute("delete from invite where expires <= ?1", [now])
             .map_err(fail)?;
-        let name = tx
+        let invited = tx
             .query_row(
-                "delete from code where code = ?1 returning name",
+                "delete from invite where code = ?1 returning name, kind",
                 [code],
-                |r| r.get::<_, String>(0),
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
             )
             .optional()
             .map_err(fail)?;
         let mut added = 0;
-        if let Some(name) = &name {
+        if let Some((name, kind)) = &invited {
             added = tx
                 .execute(
                     "insert or ignore into place (name, kind, token, added)
-                     values (?1, 'device', ?2, ?3)",
-                    params![name, token, now],
+                     values (?1, ?2, ?3, ?4)",
+                    params![name, kind, token, now],
                 )
                 .map_err(fail)?;
         }
         tx.commit().map_err(fail)?;
-        Ok(name.filter(|_| added > 0))
+        Ok(invited.filter(|_| added > 0).map(|(name, _)| name))
     }
     pub fn sessions(&self, now: i64) -> Result<Vec<String>> {
         self.all("select token from session where expires > ?1", [now], |r| {
@@ -492,8 +533,13 @@ impl Store {
         self.run("delete from session where token = ?1", [token])
             .map(drop)
     }
+    /// On every phone too.
     pub fn end_sessions(&self) -> Result {
-        self.run("delete from session", []).map(drop)
+        let mut db = self.db();
+        let tx = db.transaction().map_err(fail)?;
+        tx.execute_batch("delete from session; delete from phone;")
+            .map_err(fail)?;
+        tx.commit().map_err(fail)
     }
 
     // Apps, their secrets and their copies.
@@ -1012,7 +1058,8 @@ impl Store {
                 }
                 Action::AgentGuard { mode } => {
                     if mode == "revoke" {
-                        tx.execute_batch("delete from code; delete from place; delete from agent; delete from setting where name glob 'grant:*';").map_err(fail)?;
+                        // The owner may be doing this from their phone.
+                        tx.execute_batch("delete from invite; delete from place where kind != 'phone'; delete from agent; delete from setting where name glob 'grant:*';").map_err(fail)?;
                         setting("agent_guard", "frozen")?;
                     } else {
                         setting("agent_guard", mode)?;

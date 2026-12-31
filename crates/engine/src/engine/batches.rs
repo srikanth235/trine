@@ -121,7 +121,8 @@ impl Engine {
         );
         effects.push("Run in order. On failure, stop. Completed changes remain and can be reviewed for undo.".into());
         plan.preview.effects = effects;
-        if highest != RiskTier::T0 && (*by != Actor::Owner || requires_totp) {
+        let checked = self.own_check(by, highest)?.is_some();
+        if highest != RiskTier::T0 && (!by.is_owner() || checked) {
             plan.preview.needs_approval = reasons.clone();
         }
         plan.preview.review = Some(Review {
@@ -237,7 +238,7 @@ impl Engine {
             .map_err(internal)?
             .ok_or_else(|| internal("Missing plan.".into()))?;
         if !matches!(parent.action, Action::Plan { .. })
-            || (*by != Actor::Owner && (*by != parent.by || chat::asker(by).is_err()))
+            || (!by.is_owner() && (*by != parent.by || chat::asker(by).is_err()))
         {
             return fail(
                 Code::OwnerOnly,

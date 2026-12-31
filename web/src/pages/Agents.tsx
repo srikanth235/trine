@@ -13,18 +13,20 @@ const kinds: Record<Place["kind"], { about: string; gone: string }> = {
   user: { about: "A user of this server.", gone: "Whatever runs as this user can’t use Trine any more." },
   device: { about: "A paired computer.", gone: "It can’t reach Trine any more, nor open this dashboard." },
   cloud: { about: "Cloud sessions.", gone: "Their key stops working at once." },
+  phone: { about: "Your phone.", gone: "It can’t open Trine any more, until you connect it again." },
 };
 
 export function Agents() {
   const { data, error } = useAsk("agents", {});
-  const { show, change } = useTrine();
+  const { show, change, status } = useTrine();
+  const here = status.you.is === "owner" ? status.you.phone : null;
   const [made, setMade] = useState<Made | null>(null);
   const shutOut = ({ name, kind }: Place) =>
     show(
       <Question
-        title={"Shut out " + name + "?"}
+        title={name === here ? "Disconnect this phone?" : "Shut out " + name + "?"}
         body={kinds[kind].gone + " What was done from there stays as it is, and stays on record."}
-        word="Shut out"
+        word={name === here ? "Disconnect" : "Shut out"}
         danger
         run={() => change({ do: "shut_out", name })}
       />,
@@ -34,7 +36,7 @@ export function Agents() {
       <section className="title">
         <div>
           <h1>Agents</h1>
-          <p>They look after your apps, and ask you before anything that reaches further or can’t be undone.</p>
+          <p>They look after your apps, and ask you before anything that reaches further or can’t be undone. You can answer from your phone.</p>
         </div>
       </section>
       <OwnerFactor />
@@ -49,7 +51,7 @@ export function Agents() {
           <h2>Connected</h2>
           <div>
             {data.places.map((place) => (
-              <Line key={place.name} place={place} shutOut={() => shutOut(place)} />
+              <Line key={place.name} place={place} here={place.name === here} shutOut={() => shutOut(place)} />
             ))}
           </div>
         </section>
@@ -63,20 +65,20 @@ export function Agents() {
     </>
   );
 }
-function Line({ place, shutOut }: { place: Place; shutOut: () => void }) {
+function Line({ place, here, shutOut }: { place: Place; here: boolean; shutOut: () => void }) {
   return (
     <div className="line">
       <span className="agent-icon">
-        <Glyph d={glyphs.agents} size={22} />
+        <Glyph d={place.kind === "phone" ? glyphs.phone : glyphs.agents} size={22} />
       </span>
       <span>
         <strong>{place.name}</strong>
         <small>
-          {kinds[place.kind].about} {place.last_seen ? "Last seen " + when(place.last_seen) : "Never seen. Added " + when(place.added)}
+          {here ? "The phone you’re on." : kinds[place.kind].about} {place.last_seen ? "Last seen " + when(place.last_seen) : "Never seen. Added " + when(place.added)}
         </small>
       </span>
-      <Button kind="danger" className="outline" aria-label={"Shut out " + place.name} onClick={shutOut}>
-        Shut out
+      <Button kind="danger" className="outline" aria-label={(here ? "Disconnect " : "Shut out ") + place.name} onClick={shutOut}>
+        {here ? "Disconnect" : "Shut out"}
       </Button>
     </div>
   );
@@ -108,21 +110,27 @@ function Here({ first }: { first: boolean }) {
     </section>
   );
 }
+const places = {
+  phone: { name: "Your phone", about: "See how things are and approve changes from anywhere, in its browser.", such: "phone", get: "Show the code" },
+  computer: { name: "Another computer", about: "Its agents can use this server, and you can open this dashboard and your apps there.", such: "laptop", get: "Get a code" },
+  cloud: { name: "Cloud sessions", about: "Such as Claude Code on the web. They can’t erase anything for good or see a password.", such: "cloud", get: "Get a key" },
+};
+type Where = keyof typeof places;
 function Elsewhere({ added }: { added: (made: Made) => void }) {
   const { change } = useTrine();
-  const [cloud, setCloud] = useState(false);
+  const [where, setWhere] = useState<Where>("phone");
   const [name, setName] = useState("");
   const [error, setError] = useState("");
   return (
-    <section className="connect" aria-label="Connect agents somewhere else">
-      <h2>Connect agents somewhere else</h2>
+    <section className="connect" aria-label="Connect a phone, a computer or cloud sessions">
+      <h2>Connect a phone, a computer or cloud sessions</h2>
       <p className="mute">They find this server from anywhere, and nothing on your network is opened for it.</p>
       <form
         className="stack tight slender"
         onSubmit={async (e) => {
           e.preventDefault();
           setError("");
-          const action: Action = { do: "pair", name, cloud };
+          const action: Action = { do: "pair", name, cloud: where === "cloud", phone: where === "phone" };
           try {
             const { told } = await change(action);
             if (told) added({ action, told });
@@ -132,27 +140,22 @@ function Elsewhere({ added }: { added: (made: Made) => void }) {
         }}
       >
         <fieldset>
-          <legend>Where do they run?</legend>
-          <label className="tick">
-            <input type="radio" name="where" checked={!cloud} onChange={() => setCloud(false)} />
-            <span>
-              Another computer
-              <small>It can open this dashboard and your apps too.</small>
-            </span>
-          </label>
-          <label className="tick">
-            <input type="radio" name="where" checked={cloud} onChange={() => setCloud(true)} />
-            <span>
-              Cloud sessions
-              <small>Such as Claude Code on your phone. They can’t erase anything for good or see a password.</small>
-            </span>
-          </label>
+          <legend>What do you want to connect?</legend>
+          {(Object.keys(places) as Where[]).map((place) => (
+            <label key={place} className="tick">
+              <input type="radio" name="where" checked={where === place} onChange={() => setWhere(place)} />
+              <span>
+                {places[place].name}
+                <small>{places[place].about}</small>
+              </span>
+            </label>
+          ))}
         </fieldset>
         <Field label="Name" hint="You’ll see it next to everything done from there.">
           <Input
             required
             maxLength={32}
-            placeholder={cloud ? "phone" : "laptop"}
+            placeholder={places[where].such}
             value={name}
             onChange={(e) =>
               setName(
@@ -167,7 +170,7 @@ function Elsewhere({ added }: { added: (made: Made) => void }) {
         <Problem>{error}</Problem>
         <div>
           <Button type="submit" kind="primary" disabled={!name}>
-            {cloud ? "Get a key" : "Get a code"}
+            {places[where].get}
           </Button>
         </div>
       </form>

@@ -17,13 +17,14 @@ use trine_core::{
 use trine_engine::simulated::Simulated;
 
 const USAGE: &str = "Usage: trine dev [--port N] [--dir FOLDER] [--pages FOLDER] [--demo] [--wake]
-                 [--relay URL]
+                 [--relay URL] [--phone-page URL]
   --port   where the dashboard is, 7474 unless said
   --dir    keeps everything in this folder, instead of one that is deleted at the end
   --pages  the built dashboard, web/dist unless said
   --demo   begins with some apps, a change to decide on, a problem and a backup
   --wake   wakes a pretend agent when something stays broken, which proposes a memory increase
   --relay  the address of a relay for paired devices, instead of iroh's public ones
+  --phone-page  where the page for the owner's phone is, instead of Trine's own
 
 Backups go to a folder inside, with the real restic.";
 
@@ -37,6 +38,7 @@ struct Options {
     demo: bool,
     wake: bool,
     relay: Option<String>,
+    phone_page: String,
 }
 fn options(args: &[String]) -> Result<Options, String> {
     let mut options = Options {
@@ -46,6 +48,7 @@ fn options(args: &[String]) -> Result<Options, String> {
         demo: false,
         wake: false,
         relay: None,
+        phone_page: Config::default().phone_page,
     };
     let mut args = args.iter();
     while let Some(arg) = args.next() {
@@ -63,6 +66,7 @@ fn options(args: &[String]) -> Result<Options, String> {
             "--dir" => options.dir = Some(value.into()),
             "--pages" => options.pages = value.into(),
             "--relay" => options.relay = Some(value.into()),
+            "--phone-page" => options.phone_page.clone_from(value),
             _ => return Err(USAGE.into()),
         }
     }
@@ -119,6 +123,7 @@ fn serve(dir: &Path, options: Options) -> Result<(), String> {
         listen: ([127, 0, 0, 1], port).into(),
         url: format!("http://localhost:{port}"),
         relay: options.relay,
+        phone_page: options.phone_page,
         wake: pretend,
         backup: Some(Backup {
             append_only: false,
@@ -227,6 +232,7 @@ fn seed(paths: &Paths, password: &str) -> Result<(), Failure> {
         let change = if change.state == State::Waiting && change.preview.asks.is_empty() {
             let review = change.preview.review.ok_or_else(unexpected)?;
             owner.expect_change(Request::Approve {
+                signed: None,
                 id: change.id,
                 allows: None,
                 confirm_text: review.confirm_text,

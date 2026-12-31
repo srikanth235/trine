@@ -10,13 +10,17 @@
 # http://miniflux.localhost:7474
 #url = "http://localhost:7474"
 
-# Your agent's app asks you before a change that needs you. To decide in the dashboard only, so that
-# not even a tricked agent can approve its own work:
+# Your agent's app asks you before a change that needs you. To decide only in the dashboard or on your
+# phone, so that not even a tricked agent can approve its own work:
 #approve = "dashboard"
 
 # Devices that you paired find this box through the public relays of the people who make iroh. A relay
 # sees who is connected and how much is sent, but can't read it. To use one of your own instead:
 #relay = "https://relay.example.org"
+
+# The page your phone opens to approve changes. Whoever can change that page could misuse your phone's
+# sign-in while it is open, so you can keep a copy of your own. Then pair your phones again.
+#phone_page = "https://srikanth235.github.io/trine/"
 
 # A nightly backup, to a folder on another disk or to any restic address. See `trine backup --help`.
 # Credentials for an address are NAME=value lines in /etc/trine/backup.env, readable by root only.

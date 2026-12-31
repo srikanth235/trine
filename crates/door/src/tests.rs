@@ -87,6 +87,7 @@ impl Home {
         let config = Config {
             listen: web,
             relay: Some(relay),
+            phone_page: "https://phone.example/".into(),
             ..Config::default()
         };
         let host = Box::new(Simulated::with_pace(&paths, 0.0));
@@ -134,8 +135,11 @@ impl Home {
     fn pair(&self, name: &str, cloud: bool) -> Key {
         let mut told = None;
         until(|| {
-            let name = name.into();
-            told = self.does(Action::Pair { name, cloud });
+            told = self.does(Action::Pair {
+                name: name.into(),
+                cloud,
+                phone: false,
+            });
             told.is_some()
         });
         let key: Key = told.as_ref().unwrap().parse().ok().unwrap();
@@ -270,6 +274,26 @@ fn a_cloud_key_is_for_requests_only() {
     let (port, _ended) = let_browsers_in(link);
     assert_eq!(browse(port), None);
     assert!(browse(home.web.port()).is_some());
+}
+#[test]
+fn an_owners_phone_browses_and_lets_no_agent_ask() {
+    let home = Home::new("phone");
+    let mut code = None;
+    until(|| {
+        code = home.does(Action::Pair {
+            name: "pixel".into(),
+            cloud: false,
+            phone: true,
+        });
+        code.is_some()
+    });
+    let (key, _) =
+        Link::join(&code.unwrap().parse().ok().unwrap()).unwrap_or_else(|e| panic!("{e:?}"));
+    let link = Link::new(key).unwrap();
+    assert_eq!(link.welcome().unwrap().port, Some(home.web.port()));
+    assert!(matches!(ask(&link, Request::Status), Reply::Error(e) if e.code == Code::SignIn));
+    let (port, _ended) = let_browsers_in(link);
+    assert_eq!(browse(port).unwrap(), "HELLO");
 }
 #[test]
 fn a_connection_that_broke_is_made_again() {

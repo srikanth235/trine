@@ -122,13 +122,18 @@ change IDs. For T1 and T2 let the host ask once. A client can simulate a click o
 Use the fallback `approve` only for a review Trine offers in an interactive host that prompts every
 time. Pass the exact `allows`, `digest` and any required `confirm_text`. Respect a rejection.
 
-Exit code 3 means the decision is pending. For T3 or private input, give the change link. Localhost
-opens on the server or a paired computer running `trine connect`. The owner decides privately.
-Opening the link alone grants nothing. Use `wait` with the original ID to check the result.
+Exit code 3 means the decision is pending. For T3 or private input, give the links as they come in the
+answer. When the owner has connected their phone, `phone_link` comes first. It opens this change on
+that phone from anywhere, and they confirm there with their fingerprint, face or screen lock.
+The dashboard `link` on localhost opens on the server or a paired computer running `trine connect`.
+Leave both links to the owner. Never open one yourself or act on its page. Opening it grants nothing.
+Use `wait` with the original ID to check the result. An owner who can't reach the dashboard can
+[connect their phone](references/connectivity.md#connect-the-owners-phone).
 
-- Never ask for or relay credentials, authenticator codes or pairing keys in chat. For passwords
+- Never ask for or relay credentials, authenticator codes or pairing keys in chat. A password, code or
+  fingerprint is only ever for Trine's own pages and prompts. For passwords
   the owner supplies, declare a secret with `about` and without `generate`. For a generated password,
-  point the owner to the app’s private settings. The owner runs `trine join CODE` on a new device.
+  point the owner to the app’s private settings. The owner runs `trine join CODE` on a new computer.
 - Never run `trine approve`, `trine set-up`, `--owner` or `sudo`, edit the host directly or split work
   to avoid a review.
 - For related changes to distinct apps, preview `do=plan` with ordered `actions`, then send the
@@ -143,7 +148,8 @@ Trine starts you when restarting didn't cure a problem. Nobody is watching, so d
 
 1. The message names the app and what is wrong. Look first: `status`, `app`, `logs`, `changes`.
 2. Make the smallest repair that can work. Don't update, tidy or improve anything else.
-3. If it needs the owner, propose it once, with a reason that stands on its own, and stop. They see it in the dashboard.
+3. If it needs the owner, propose it once, with a reason that stands on its own, and stop. They see it in the dashboard
+   and on their phone.
 4. Stop after two attempts that didn't work.
 5. End with one or two sentences for the owner: what was wrong, what you did, whether it works now.
    The owner reads them on the dashboard.

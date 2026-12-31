@@ -82,14 +82,14 @@ impl Box {
         }
     }
     fn owner_does(&mut self, action: &Action) -> Past {
-        let plan = self.plan(action, &Actor::Owner).unwrap();
-        self.carry_out(plan, Actor::Owner)
+        let plan = self.plan(action, &Actor::OWNER).unwrap();
+        self.carry_out(plan, Actor::OWNER)
     }
     fn owner_types(&mut self, app: &str, secret: &str) -> Past {
         let typed = BTreeMap::from([(secret.into(), "typed by the owner".into())]);
         let action = set_secret(app, secret);
-        let plan = plan(&self.world(), &action, &Actor::Owner, &typed).unwrap();
-        self.carry_out(plan, Actor::Owner)
+        let plan = plan(&self.world(), &action, &Actor::OWNER, &typed).unwrap();
+        self.carry_out(plan, Actor::OWNER)
     }
     /// Only if it may do so without the owner.
     fn agent_does(&mut self, action: &Action) -> Past {
@@ -165,7 +165,7 @@ fn free_things_are_free() {
 #[test]
 fn the_owner_needs_nobody() {
     let home = Box::default();
-    let plan = home.plan(&apply(MAIL), &Actor::Owner).unwrap();
+    let plan = home.plan(&apply(MAIL), &Actor::OWNER).unwrap();
     is_free(&plan);
     assert_eq!(plan.preview.asks.len(), 1);
     says(&plan, "It can reach smtp.example.com on port 587.");
@@ -255,7 +255,7 @@ fn the_owner_is_told_before_giving_a_secret_to_an_agents_command() {
     home.agent_does(&apply(&with_command(NOTES)));
     let typed = BTreeMap::from([("session".into(), "typed by the owner".into())]);
     let action = set_secret("notes", "session");
-    let plan = plan(&home.world(), &action, &Actor::Owner, &typed).unwrap();
+    let plan = plan(&home.world(), &action, &Actor::OWNER, &typed).unwrap();
     is_free(&plan);
     says(&plan, "An agent chose what the app runs");
 }
@@ -414,7 +414,7 @@ fn a_change_in_progress_has_its_names_already() {
         coming: &coming,
         ..home.world()
     };
-    let error = plan(&world, &apply(MAIL), &Actor::Owner, &BTreeMap::new()).unwrap_err();
+    let error = plan(&world, &apply(MAIL), &Actor::OWNER, &BTreeMap::new()).unwrap_err();
     assert!(error.message.contains("`other` already provides `smtp`"));
 }
 #[test]
@@ -454,7 +454,7 @@ fn a_page_that_needs_https_is_told_before_installing_and_blocks_nothing() {
     quiet(&more);
     home.agent_does(&remove("notes"));
     says(
-        &home.plan(&apply(&refusing), &Actor::Owner).unwrap(),
+        &home.plan(&apply(&refusing), &Actor::OWNER).unwrap(),
         refused,
     );
 }
@@ -533,14 +533,14 @@ fn an_app_that_others_are_connected_to_isnt_erased() {
         app: "mail".into(),
         backup: false,
     };
-    let error = home.plan(&erase, &Actor::Owner).unwrap_err();
+    let error = home.plan(&erase, &Actor::OWNER).unwrap_err();
     assert!(
         error
             .message
             .contains("`news` is still set up to use `mail`")
     );
     home.owner_does(&remove("news"));
-    assert!(home.plan(&erase, &Actor::Owner).is_ok());
+    assert!(home.plan(&erase, &Actor::OWNER).is_ok());
 }
 #[test]
 fn erasing_is_the_owners() {
@@ -550,7 +550,7 @@ fn erasing_is_the_owners() {
         app: "notes".into(),
         backup: false,
     };
-    assert!(home.plan(&erase, &Actor::Owner).is_err(), "it still runs");
+    assert!(home.plan(&erase, &Actor::OWNER).is_err(), "it still runs");
     home.agent_does(&remove("notes"));
     let plan = home.agent(&erase);
     asks_the_owner(&plan, "can't be undone");
@@ -572,7 +572,7 @@ fn many_changes_ask_the_owner() {
         &plan(&world(6), &restart, &agent(), &BTreeMap::new()).unwrap(),
         "last hour",
     );
-    is_free(&plan(&world(6), &restart, &Actor::Owner, &BTreeMap::new()).unwrap());
+    is_free(&plan(&world(6), &restart, &Actor::OWNER, &BTreeMap::new()).unwrap());
 }
 #[test]
 fn hidden_characters_are_refused_however_they_are_written() {

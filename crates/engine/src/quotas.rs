@@ -146,7 +146,7 @@ impl Engine {
                 }
             }
             Request::Approve { id, .. } => {
-                if actor()? != Actor::Owner {
+                if !actor()?.is_owner() {
                     return None;
                 }
                 let change = self.store.shown_change(*id).ok()??;

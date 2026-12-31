@@ -57,7 +57,7 @@ pending versions, login lockouts, missing enrollments and unavailable local data
 can come from a missing required file even when the guest is healthy. Restore the data
 without weakening the rule. Check the backup age target and latest copy's drill separately.
 
-Preview the action and explain any risk of lockout. Wait for the owner's private dashboard
+Preview the action and explain any risk of lockout. Wait for the owner's private
 decision. Read `gateway` again. Compare the installation, approved versions and web service's
 `observed` versions and check HTTPS runtime status. Recheck after propagation. Report stale
 or missing evidence and distinguish a simulation from a real deployment. Test the expected

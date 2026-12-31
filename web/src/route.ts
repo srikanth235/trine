@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { way } from "./way";
 
 export const link = (...parts: (string | number)[]) => "/" + parts.filter((p) => p !== "").join("/");
 
@@ -9,10 +10,12 @@ const listen = (fn: () => void) => {
 };
 const tell = () => moved.forEach((fn) => fn());
 addEventListener("popstate", tell);
+// Another link to this page, opened from a chat.
+addEventListener("hashchange", tell);
 
 export function go(path: string) {
-  if (path === location.pathname) return;
-  history.pushState(null, "", path);
+  if (path === way.here()) return;
+  history.pushState(null, "", way.address(path));
   tell();
 }
 // Links are ordinary links, so they open in a new tab when asked to. A plain click stays on the page.
@@ -26,6 +29,6 @@ addEventListener("click", (e) => {
 
 /** The address as its parts: `/apps/git/logs` is `["apps", "git", "logs"]`. */
 export function useRoute(): string[] {
-  const path = useSyncExternalStore(listen, () => location.pathname);
+  const path = useSyncExternalStore(listen, way.here);
   return path.split("/").filter(Boolean);
 }

@@ -52,8 +52,9 @@ Prefer reversible limits with an expiry over indefinite outages.
   mode with the owner and set it before any separate restore or start. `manifest` lifts the ceiling.
 - Use `delegate` or `shut_out` for one device. For all agents, `agent_guard` can require private
   `review`, freeze writes with `frozen`, or disconnect all agents and invalidate pairing codes
-  with `revoke`. Explain loss of access before proposing revocation. A freeze preserves reads
-  and proposals to change the guard. The owner can restore `normal` with a separate decision.
+  with `revoke`, which keeps the owner's phone. Explain loss of access before proposing revocation.
+  A freeze preserves reads and proposals to change the guard. The owner can restore `normal` with
+  a separate decision.
 - `image_policy` can require a digest with `pinned`. `review` additionally requires private owner
   review of image changes. A digest identifies content. Check authorship and advisories separately.
 - `lock_backups` prevents Trine from deleting or pruning repository snapshots until the specified

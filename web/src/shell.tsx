@@ -98,7 +98,15 @@ export function Shell({ children }: { children: ReactNode }) {
   ));
   return (
     <div className="shell">
-      <a className="skip" href="#main">
+      <a
+        className="skip"
+        href="#main"
+        onClick={(e) => {
+          // On a phone the page's place comes after #, so this must not go there.
+          e.preventDefault();
+          main.current?.focus();
+        }}
+      >
         Skip to the page
       </a>
       {phone ? (

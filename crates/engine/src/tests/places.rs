@@ -175,8 +175,8 @@ impl Home {
     }
 }
 fn pair(name: &str, cloud: bool) -> Action {
-    let name = name.into();
-    Action::Pair { name, cloud }
+    let (name, phone) = (name.into(), false);
+    Action::Pair { name, cloud, phone }
 }
 #[test]
 fn a_code_pairs_one_device_once() {
@@ -239,7 +239,9 @@ fn the_door_stays_open_while_the_last_code_becomes_a_device() {
     let home = Home::new();
     let store = &home.engine.store;
     let now = now();
-    store.put_code("laptop", "code", now + 600).unwrap();
+    store
+        .invite("laptop", PlaceKind::Device, "code", now + 600)
+        .unwrap();
     std::thread::scope(|scope| {
         let writer = scope.spawn(|| {
             for _ in 0..32 {
@@ -247,7 +249,9 @@ fn the_door_stays_open_while_the_last_code_becomes_a_device() {
                     store.join("code", "token", now).unwrap().as_deref(),
                     Some("laptop")
                 );
-                store.put_code("laptop", "code", now + 600).unwrap();
+                store
+                    .invite("laptop", PlaceKind::Device, "code", now + 600)
+                    .unwrap();
                 assert!(store.remove_place("laptop").unwrap());
             }
         });
@@ -270,7 +274,9 @@ fn a_code_ends_after_ten_minutes() {
     assert!(store.door(now() + 590, 0).unwrap().expects);
     assert!(!store.door(now() + 610, 0).unwrap().expects);
     let code = auth::hash("late");
-    store.put_code("phone", &code, now() - 1).unwrap();
+    store
+        .invite("phone", PlaceKind::Device, &code, now() - 1)
+        .unwrap();
     assert_eq!(error(home.join("late")).0, Code::SignIn);
 }
 #[test]
@@ -322,6 +328,7 @@ fn a_cloud_key_never_erases_and_never_shows_a_secret() {
         home.device(
             token,
             Request::Approve {
+                signed: None,
                 digest: None,
                 confirm_text: None,
                 owner_code: None,

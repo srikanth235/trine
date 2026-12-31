@@ -495,6 +495,7 @@ async function flows() {
   });
   await step("another computer is paired with a code that works once, until it is shut out", async () => {
     await open("/agents");
+    await page.getByRole("radio", { name: /^Another computer/ }).check();
     await page.getByLabel("Name").fill("Kitchen Mac");
     await button("Get a code").click();
     const shown = page.getByRole("region", { name: "Only shown now" });
@@ -512,7 +513,7 @@ async function flows() {
     assert.equal((await direct({ op: "status" }, token)).code, "sign_in");
   });
   await step("cloud sessions get a lasting key, and what to do with it", async () => {
-    await page.getByLabel("Cloud sessions").check();
+    await page.getByRole("radio", { name: /^Cloud sessions/ }).check();
     await page.getByLabel("Name").fill("phone");
     await button("Get a key").click();
     const shown = page.getByRole("region", { name: "Only shown now" });

@@ -19,7 +19,7 @@
 [hidden] { display: none !important; }
 body {
   margin: 0; background: var(--bg); color: var(--ink);
-  font: 15px/1.5 "Instrument Sans", system-ui, sans-serif; font-variant-numeric: tabular-nums; -webkit-font-smoothing: antialiased;
+  font: 15px/1.5 "Instrument Sans", system-ui, sans-serif; font-variant-numeric: tabular-nums; -webkit-font-smoothing: antialiased; overflow-wrap: break-word;
 }
 h1, h2, h3, p, dl, dd, figure, blockquote, pre, ul, ol { margin: 0; }
 ul, ol { padding: 0; list-style: none; }
@@ -55,7 +55,8 @@ button { font: inherit; color: inherit; }
   border: 1px solid transparent; border-radius: 999px; background: transparent; color: var(--ink);
   font-size: 14.5px; font-weight: 580; text-decoration: none; white-space: nowrap; cursor: pointer; transition: opacity .15s, background-color .15s;
 }
-.btn:not(:disabled):hover, .chips button:hover { opacity: .78; }
+/* A touch screen would leave what was tapped last like this */
+@media (hover: hover) { .btn:not(:disabled):hover, .chips button:hover { opacity: .78; } }
 button:disabled { opacity: .4; cursor: default; }
 .btn.primary { background: var(--btn); color: var(--btnink); }
 .btn.destructive { background: #A3341F; color: #fff; }
@@ -206,8 +207,9 @@ main .needs-you { gap: 8px; }
 .effects li { display: flex; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line); font-size: 16px; overflow-wrap: anywhere; }
 .effects .glyph { margin-top: 3px; color: var(--acct); }
 .effects span { min-width: 0; }
-.decision { position: sticky; top: 24px; display: flex; flex-direction: column; gap: 16px; padding: 22px 24px; border: 1px solid var(--field); border-radius: 16px; background: var(--bg); box-shadow: 0 12px 32px -16px rgb(8 16 12 / .2); }
-.decision .btn { flex: 1; min-height: 44px; }
+.decide > .decision { position: sticky; top: 24px; }
+.decision { display: flex; flex-direction: column; gap: 16px; padding: 22px 24px; border: 1px solid var(--field); border-radius: 16px; background: var(--bg); box-shadow: 0 12px 32px -16px rgb(8 16 12 / .2); }
+.decision .btn { flex: 1 1 auto; min-height: 44px; }
 .asked { display: flex; flex-direction: column; gap: 10px; }
 .steps { position: relative; }
 .steps li { position: relative; display: flex; gap: 16px; padding: 7px 0 7px 22px; }
@@ -251,6 +253,7 @@ main .needs-you { gap: 8px; }
 .secret .btn { padding: 0 13px; }
 .line .shown { margin-top: 4px; color: var(--ink); user-select: all; }
 .agent-icon { flex: none !important; display: grid; place-content: center; width: 44px; height: 44px; border-radius: 50%; background: var(--quotebg); color: var(--quote); }
+.qr { width: 260px; max-width: 100%; border-radius: 12px; }
 .connect { max-width: 760px; padding: 26px 28px; border: 1px solid var(--field); border-radius: 18px; }
 main .connect { gap: 18px; }
 .connect ol { counter-reset: step; display: flex; flex-direction: column; gap: 26px; }
@@ -283,23 +286,24 @@ legend { margin-bottom: 10px; padding: 0; font-weight: 600; }
 .bottombar { display: none; }
 @media (max-width: 1080px) {
   .decide { grid-template-columns: minmax(0, 1fr); }
-  .decision { position: static; }
+  .decide > .decision { position: static; }
 }
 @media (max-width: 859px) {
   :root { --h: 44px; }
   body { font-size: 16px; }
   small { font-size: 14px; }
+  .btn { max-width: 100%; padding-block: 6px; line-height: 1.25; white-space: normal; }
   h1 { font-size: 32px; }
   .hero h1, .sign-in h1 { font-size: 30px; }
   .hero > .app-icon { width: 64px !important; height: 64px !important; }
   .shell { flex-direction: column; align-items: stretch; }
   .shell main { width: 100%; padding: 28px 20px calc(110px + env(safe-area-inset-bottom)); gap: 44px; }
   .body { width: 100%; }
-  .topbar { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 16px; padding: 10px 20px; border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--bg) 88%, transparent); backdrop-filter: blur(18px); }
+  .topbar { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 16px; padding: 10px 20px; border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--bg) 92%, transparent); backdrop-filter: blur(18px); }
   .topbar > a { flex: none; padding: 0; min-height: 44px; }
   .bottombar { position: fixed; z-index: 5; inset: auto 0 0; display: flex; gap: 2px; padding: 6px 8px max(8px, env(safe-area-inset-bottom)); border-top: 1px solid var(--line); background: color-mix(in srgb, var(--bg) 92%, transparent); backdrop-filter: blur(18px); }
   .bottombar .nav-item { flex: 1; width: auto; min-width: 0; min-height: 50px; flex-direction: column; justify-content: center; gap: 2px; padding: 0; font-size: 12px; }
-  .bottombar .nav-item > span { flex: none; }
+  .bottombar .nav-item > span { flex: none; max-width: 100%; }
   .bottombar em { position: absolute; top: 2px; left: calc(50% + 6px); }
   .banners { top: 65px; }
   .banner { padding: 10px 20px; }

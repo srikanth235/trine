@@ -14,8 +14,12 @@ The engine must still enforce the rule for every caller.
 - For a local agent, check the OS user on the engine socket. The displayed client name grants no
   rights. For a paired device, check the [door](../../../crates/door/src/door.rs) and
   [device records](../../../crates/engine/src/places.rs). Exercise revocation while connected.
+- A paired phone is the owner, never an agent's device. Its token counts as a sign-in, so keep it away
+  from agent requests. A serious change also needs the phone's [signature on that change](../../../crates/engine/src/passkey.rs).
+  Try the [refusals](../../../crates/engine/src/tests/phone.rs) as well as the approval. Read
+  [why](../../../docs/design.md#the-owners-phone) before changing either.
 - For chat approval, use the engine's [description of the change](../../../crates/engine/src/chat.rs).
-  Test a stale approval and dashboard-only mode. A client set to always allow can answer for the
+  Test a stale approval and the mode without chat approval. A client set to always allow can answer for the
   owner. Keep that limitation clear.
 - Keep owner-entered secrets out of chat. Cloud agents cannot approve permanent erasure or secret
   disclosure. A [woken agent](../../../crates/engine/src/wake.rs) has nobody present to ask and cannot
@@ -29,7 +33,8 @@ Keep the repository's contributor skills separate.
 
 Exercise the [owner's workflow](../../../docs/agent-workflows.md) over stdio. Compare tool inputs
 and effects with the dashboard. Test the default tool set as well as a client that asks before
-`approve`. After a disconnect, resume by change ID and check the effect without resubmitting.
+`approve`. Check that the agent hands over the phone's link once there is a phone, and never a code
+or picture for pairing. After a disconnect, resume by change ID and check the effect without resubmitting.
 
 Check [command and MCP tests](../../../crates/trine/tests/command.rs), [pairing](../../../crates/trine/tests/paired.rs),
 [chat](../../../crates/engine/src/tests/chat.rs) and [wake](../../../crates/engine/src/tests/wake.rs) as relevant.

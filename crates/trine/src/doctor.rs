@@ -309,7 +309,7 @@ fn web(config: &Config) -> Check {
     if name == "localhost" {
         return good(
             "web",
-            "The dashboard answers. Another computer is paired first: `trine pair NAME --owner`. Then, there: `trine connect`.",
+            "The dashboard answers. Another computer is paired first: `trine pair NAME --owner`. Then, there: `trine connect`. For your phone: `trine pair NAME --phone --owner`.",
         );
     }
     match agent.get(&config.url).call() {

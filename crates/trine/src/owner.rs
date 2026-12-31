@@ -97,6 +97,7 @@ impl Owner {
             .then(|| self.terminal.ask_hidden("Authenticator or recovery code: "))
             .transpose()?;
         let approve = Request::Approve {
+            signed: None,
             digest: review.map(|r| r.digest.clone()),
             confirm_text,
             owner_code,
@@ -152,19 +153,10 @@ pub fn factor(words: &[String]) -> Result {
         owner.terminal.say(
             "Keep the next key private. Scan or use manual entry (SHA1, 6 digits, 30 seconds).\n",
         );
-        for row in data["qr"].as_array().ok_or_else(unexpected)? {
-            owner.terminal.say(&format!(
-                "{}\n",
-                row.as_str()
-                    .ok_or_else(unexpected)?
-                    .replace('0', "██")
-                    .replace('1', "  ")
-            ));
-        }
-        owner.terminal.say(&format!(
-            "{}\n",
-            data["key"].as_str().ok_or_else(unexpected)?
-        ));
+        let qr = serde_json::from_value::<Vec<String>>(data["qr"].clone());
+        let qr = show::picture(&qr.map_err(|_| unexpected())?, true);
+        let key = data["key"].as_str().ok_or_else(unexpected)?;
+        owner.terminal.say(&format!("{qr}\n{key}\n"));
     }
     let code = owner
         .terminal
@@ -228,7 +220,7 @@ pub fn set_up(json: bool) -> Result {
         print_json(&Reply::Done);
     } else {
         print(
-            "The password is set. To connect your agents, as the user they run as: trine connect-agents",
+            "The password is set. To connect your agents, as the user they run as: trine connect-agents\nTo approve from your phone, wherever you are: trine pair phone --phone --owner",
         );
     }
     Ok(ExitCode::SUCCESS)

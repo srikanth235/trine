@@ -1,6 +1,7 @@
 [workspace]
 members = ["crates/*"]
-# The runner needs a hypervisor library that not every computer builds, so it is built by name.
+# The runner needs a hypervisor library that not every computer builds, and the phone's end needs a
+# browser, so they are built by name.
 default-members = ["crates/core", "crates/door", "crates/engine", "crates/guest", "crates/host", "crates/trine", "crates/web"]
 resolver = "3"
 
@@ -32,3 +33,13 @@ opt-level = 3
 [profile.release]
 strip = true
 lto = "thin"
+
+# For `crates/phone`, which a phone downloads: the smallest that does it.
+[profile.phone]
+inherits = "release"
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+# wasm-bindgen reads what the compiler noted in there, and strips it after.
+strip = "none"

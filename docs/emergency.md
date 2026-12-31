@@ -28,7 +28,16 @@ and propose a lockdown without knowing the recovery key.
 ## If you can still sign in
 
 Inspect `trine agents --owner` and `trine emergency-status --owner` from a trusted
-terminal. To disconnect a lost device named `phone`, run the following command.
+terminal. If nobody can have used the lost device, shutting it out is enough. It ends
+that device's access at once and leaves everything else as it is. A phone that you
+[approve from](access.md#from-your-phone) is a device like the others. This one is
+named `phone`.
+
+```sh
+trine shut-out phone --owner
+```
+
+If someone may have used it, lock down instead.
 
 ```sh
 trine emergency lockdown phone --owner
@@ -36,14 +45,14 @@ trine emergency lockdown phone --owner
 
 The named pairing or cloud key loses access. Other connected agents retain read
 access. If you cannot identify the device or multiple accounts are at risk, omit
-the device name to disconnect **all** devices, cloud sessions and local agents.
+the device name to disconnect **all** devices, phones, cloud sessions and local agents.
 
-Either form freezes agent writes, ends every dashboard session, invalidates open
-setup and pairing codes, rejects requests awaiting approval and cancels queued
-and recurring maintenance. This includes jobs approved by the owner. Existing
-work may finish. Apps and automatic backups keep running. Sign back in with your
-current dashboard password. If someone else might know the password, use the
-offline recovery procedure too.
+Either form freezes agent writes, signs you out of every dashboard and every phone,
+invalidates open setup and pairing codes, rejects requests awaiting approval and
+cancels queued and recurring maintenance. This includes jobs approved by the owner.
+Existing work may finish. Apps and automatic backups keep running. Sign back in with
+your current dashboard password. A phone that is still connected asks for it too. If
+someone else might know the password, use the offline recovery procedure too.
 
 ## If you need to replace the dashboard password
 
@@ -57,7 +66,8 @@ Review the impact and type `recover`. Enter the offline key and your new dashboa
 password at the hidden prompts. This consumes the key, replaces the password and
 performs the full lockdown together. It requires neither the old password nor a
 paired device. If the connection drops, try signing in with the new password before
-retrying. After a successful reset, prepare and check a new offline key.
+retrying. After a successful reset, prepare and check a new offline key, and pair
+your phone again.
 
 ## Check the outcome before reopening access
 
@@ -71,6 +81,7 @@ retrying. After a successful reset, prepare and check a new offline key.
 - [Pair a trusted device](access.md) and verify its identity. Review permissions.
   Use `trine agent-guard review --owner` to require private approval on agent
   changes, or `trine agent-guard normal --owner` when ready for the usual rules.
+  To cut off agents and keep your phone, `trine agent-guard revoke --owner` is enough.
   Recreate only the maintenance plans you still want.
 
 ## What an agent can do over MCP
@@ -80,9 +91,10 @@ Read `emergency_status` and `agents`. The lists `waiting`, `queued_windows`,
 changes before recommending action. Preview the exact proposal. For a named
 device use `{"do":"emergency","mode":"lockdown","device":"phone"}`.
 Explain the impact, call `emergency` with the same fields except `do` and add a
-brief `why`. The owner approves privately. A device paired again under the
-same name requires a fresh review. After a full lockdown, the owner verifies the
-outcome independently.
+brief `why`. The owner approves privately. If the lost device is the phone they
+approve from, give them the dashboard link: `phone_link` opens on that phone. A
+device paired again under the same name requires a fresh review. After a full
+lockdown, the owner verifies the outcome independently.
 
 On a disposable `trine dev` server, an agent can propose `emergency` with
 `mode` set to `drill`. With private approval, the engine exercises the recovery

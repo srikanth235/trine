@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
-import { Unreachable, ask, on, session, type Action, type Answer, type Body, type Change, type Look, type Request, type Status } from "./api";
+import { Unreachable, ask, on, type Action, type Answer, type Body, type Change, type Look, type Request, type Status } from "./api";
 import { link, go } from "./route";
+import { way } from "./way";
 import { outcome } from "./words";
 
 /** Answers by request, so that a page shows what it knew at once and changes only when they do. */
@@ -104,7 +105,7 @@ export const useTrine = () => useContext(Context)!;
 export type Gate = { is: "connecting" | "signed-out" | "unreachable"; expired: boolean; enter: (token: string) => void };
 
 export function Provider({ gate, children }: { gate: (g: Gate) => ReactNode; children: ReactNode }) {
-  const [token, setToken] = useState(session.get);
+  const [token, setToken] = useState(way.session.get);
   const [expired, setExpired] = useState(false);
   const [lost, setLost] = useState<number | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
@@ -128,7 +129,7 @@ export function Provider({ gate, children }: { gate: (g: Gate) => ReactNode; chi
   }, []);
   const leave = useCallback((expired: boolean) => {
     known.clear();
-    session.clear();
+    way.session.clear();
     setToken(null);
     setExpired(expired);
     setFollowed([]);
@@ -157,7 +158,7 @@ export function Provider({ gate, children }: { gate: (g: Gate) => ReactNode; chi
       is: !token ? "signed-out" : lost !== null ? "unreachable" : "connecting",
       expired,
       enter: (token) => {
-        session.set(token);
+        way.session.set(token);
         setExpired(false);
         setToken(token);
       },

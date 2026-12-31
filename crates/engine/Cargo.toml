@@ -21,3 +21,4 @@ url = "2"
 totp-rs = { version = "5.7", default-features = false }
 data-encoding = "2"
 qrcodegen = "1.8"
+ring = "0.17"

@@ -8,7 +8,7 @@ use crate::{
 };
 use std::{
     fs,
-    io::{Read, Write},
+    io::{IsTerminal, Read, Write},
     process::ExitCode,
     time::Duration,
 };
@@ -155,7 +155,7 @@ pub enum Way {
 pub fn next(client: &Client, change: &Change, way: Way) -> String {
     let id = change.id;
     let app = change.app.as_deref().unwrap_or("the app");
-    let link = &change.link;
+    let place = change.where_to_decide();
     let (wait, status, logs) = match way {
         Way::Shell => (
             format!("`trine wait {id}`"),
@@ -182,16 +182,16 @@ pub fn next(client: &Client, change: &Change, way: Way) -> String {
                             .is_some_and(|r| r.confirm_text.is_some()) =>
                 {
                     format!(
-                        "Request an interactive typed review with `approve` with id {id}, the review digest, exact confirm_text and these words as allows. If the host cannot ask, use {link}. Never request a password or code.\n{}",
+                        "Request an interactive typed review with `approve` with id {id}, the review digest, exact confirm_text and these words as allows. If the host cannot ask, use {place}. Never request a password or code.\n{}",
                         show::clean(allows)
                     )
                 }
                 Some(allows) if way == Way::Tools { asks: true } => format!(
-                    "Say in a sentence what you want and why, and go on at once: call `approve` with id {id}, the review digest as `digest`, and these exact words as `allows`. It is this call that asks the owner, so don't wait for a yes before it:\n{}\nThey can also decide at {link}. If they say no, call `reject`.",
+                    "Say in a sentence what you want and why, and go on at once: call `approve` with id {id}, the review digest as `digest`, and these exact words as `allows`. It is this call that asks the owner, so don't wait for a yes before it:\n{}\nThey can also decide at {place}. If they say no, call `reject`.",
                     show::clean(allows)
                 ),
                 _ if !change.preview.asks.is_empty() => format!(
-                    "The owner has to type a secret for this, and that never goes through the chat. Give them this link, where they type it and approve: {link}\nThen: {wait}."
+                    "The owner has to type a secret for this, and that never goes through the chat. Give them this link, where they type it and approve: {place}\nThen: {wait}."
                 ),
                 _ if change
                     .preview
@@ -200,17 +200,24 @@ pub fn next(client: &Client, change: &Change, way: Way) -> String {
                     .is_some_and(|r| r.requires_totp) =>
                 {
                     format!(
-                        "The owner confirms privately at {link}. Never ask for a code in chat. Then {wait}."
+                        "The owner confirms privately at {place}. Never ask for a code in chat. Then {wait}."
                     )
                 }
                 Some(_) if way != Way::Shell => format!(
-                    "Tell the owner what you want and why. They can decide at {link}. Don't look for a way around it. When they are ready: {wait}, which also asks them in the chat if this client can show a form."
+                    "Tell the owner what you want and why. They can decide at {place}. Don't look for a way around it. When they are ready: {wait}, which also asks them in the chat if this client can show a form."
                 ),
                 _ => format!(
-                    "Tell the owner what you want and why, and to decide at {link}. Don't look for a way around it. Then: {wait}."
+                    "Tell the owner what you want and why, and to decide at {place}. Don't look for a way around it. Then: {wait}."
                 ),
             };
-            format!("Nothing has happened yet. {how}")
+            // A phone can't scan its own screen.
+            let screen = match &change.action {
+                Action::Pair { phone: true, .. } => {
+                    " Trine shows them a picture there, which they scan with the new phone. So they open the link on another screen."
+                }
+                _ => "",
+            };
+            format!("Nothing has happened yet. {how}{screen}")
         }
         State::Running => format!("Still going. Follow it with {wait}."),
         State::RolledBack => format!(
@@ -261,6 +268,9 @@ fn done(client: &Client, change: &Change) -> String {
             return out;
         }
         out.clear();
+        if !told.qr.is_empty() {
+            out.push_str(&show::picture(&told.qr, std::io::stdout().is_terminal()));
+        }
         if told.steps.is_empty() {
             out.push_str(&format!("\n{}\n", told.text));
         }

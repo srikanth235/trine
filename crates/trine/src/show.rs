@@ -175,7 +175,8 @@ fn state_colour(state: State) -> &'static str {
 }
 fn actor(actor: &Actor) -> String {
     match actor {
-        Actor::Owner => "the owner".into(),
+        Actor::Owner { phone: None } => "the owner".into(),
+        Actor::Owner { phone: Some(phone) } => format!("the owner on {phone}"),
         Actor::Agent { name } => format!("agent {name}"),
         Actor::Trine => "Trine".into(),
     }
@@ -553,6 +554,31 @@ pub fn change(c: &Change) -> String {
     }
     out
 }
+/// For a phone's camera, from rows of `1` for dark and `0` for light. Two rows are one line of text, so
+/// that it fits in a window of 80 columns. A camera needs dark on light, whatever the window looks like,
+/// so a `terminal` is told both colours, by numbers that no theme changes. Elsewhere it is drawn for
+/// light text on a dark page.
+pub fn picture(rows: &[String], terminal: bool) -> String {
+    let mut out = String::from("\n");
+    for two in rows.chunks(2) {
+        let drawn = |row: usize, x: usize| {
+            let dark = two.get(row).and_then(|r| r.as_bytes().get(x)) == Some(&b'1');
+            dark == terminal
+        };
+        let line = (0..two[0].len()).map(|x| match (drawn(0, x), drawn(1, x)) {
+            (true, true) => '█',
+            (true, false) => '▀',
+            (false, true) => '▄',
+            (false, false) => ' ',
+        });
+        if terminal {
+            out.push_str("\x1b[38;5;16;48;5;231m");
+        }
+        out.extend(line);
+        out.push_str(if terminal { "\x1b[0m\n" } else { "\n" });
+    }
+    out
+}
 fn places(places: &[Place]) -> String {
     if places.is_empty() {
         return "No agent is let in yet.\n".into();
@@ -562,6 +588,7 @@ fn places(places: &[Place]) -> String {
             PlaceKind::User => "a user of this server",
             PlaceKind::Device => "a paired device",
             PlaceKind::Cloud => "cloud sessions",
+            PlaceKind::Phone => "the owner's phone",
         };
         vec![
             place.name.clone(),
@@ -600,7 +627,7 @@ mod tests {
             host: "box".into(),
             simulated: true,
             version: "0".into(),
-            you: Actor::Owner,
+            you: Actor::OWNER,
             memory: Usage {
                 used_mib: 1,
                 total_mib: 2,
@@ -621,6 +648,35 @@ mod tests {
             text.contains(&format!("there is no [backup] in {}.", config.display())),
             "{text}"
         );
+    }
+    #[test]
+    fn a_picture_is_dark_on_light_in_any_terminal() {
+        let rows = ["00000", "01100", "01010", "00110", "00000"].map(String::from);
+        let read = |line: &str, dark: bool| {
+            let top = |c| matches!(c, '█' | '▀') == dark;
+            let bottom = |c| matches!(c, '█' | '▄') == dark;
+            let row = |is: &dyn Fn(char) -> bool| -> String {
+                line.chars()
+                    .map(|c| if is(c) { '1' } else { '0' })
+                    .collect()
+            };
+            [row(&top), row(&bottom)]
+        };
+        let text = picture(&rows, true);
+        let lines: Vec<_> = text
+            .trim()
+            .lines()
+            .flat_map(|line| {
+                let line = line.strip_prefix("\x1b[38;5;16;48;5;231m").unwrap();
+                read(line.strip_suffix("\x1b[0m").unwrap(), true)
+            })
+            .collect();
+        assert_eq!(lines[..5], rows);
+        assert_eq!(lines[5], "00000");
+        let text = picture(&rows, false);
+        assert!(!text.contains('\x1b'));
+        let lines: Vec<_> = text[1..].lines().flat_map(|l| read(l, false)).collect();
+        assert_eq!(lines[..5], rows);
     }
     #[test]
     fn repeated_log_lines_are_told_once() {

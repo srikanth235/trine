@@ -28,11 +28,12 @@ Trine has no chat and no agent of its own.
 | `crates/engine` | Changes, rules, history, supervision. The only thing that decides | root |
 | `crates/host` | The real `Host`: images, disks, starting apps, the outbound proxy | root, proxy unprivileged |
 | `crates/door` | Lets paired devices in from anywhere, over iroh, and is their way to the box | unprivileged |
+| `crates/phone` | The same way to the box for the page on the owner's phone | the phone's browser |
 | `crates/web` | Serves the dashboard and app requests, enforces gateway policies and passes `/api` to the engine | unprivileged, with private web state |
 | `crates/trine` | The `trine` program: every subcommand, the MCP server, `trine dev` | whoever runs it |
 | `crates/runner` | One app's microVM, with libkrun | a throwaway user per app |
 | `crates/guest` | The first program in each VM: mounts, names, services | root in the VM |
-| `web` | The dashboard's pages | |
+| `web` | The dashboard's pages, also for the owner's phone | |
 | `skill` | What an agent reads to use Trine well | |
 | `apps` | App files Trine ships | |
 | `kernel`, `packaging`, `tests` | The guest kernel, packages, tests that boot VMs | |
@@ -40,6 +41,7 @@ Trine has no chat and no agent of its own.
 ```
 agent ── trine (command or MCP) ─┐
 paired device ┄ iroh ┄ trine door┤
+owner's phone ┄┄┄┄┄┄┄┄┄┄┄┘       │
                         │        ├─ engine.sock ─ engine ─ Host ─ trine-app@<app>.service ─ microVM
 owner ── browser ── trine web ───┘                                      │
                         └────────── web/<app>.sock ─────────────────────┤
@@ -73,6 +75,7 @@ a command that follows a change wait on that.
 | Who | How the engine knows |
 |---|---|
 | The owner | A session, from signing in with the password |
+| The owner on their phone | The key of that phone, which the owner paired and then signed in on. See [The owner's phone](#the-owners-phone) |
 | An agent on the box | The user it runs as, which the kernel tells for each connection to `engine.sock`. The owner has let that user in |
 | An agent elsewhere | The key of the device it runs on, which the owner paired. See [From elsewhere](#from-elsewhere) |
 
@@ -133,24 +136,27 @@ or process end.
 
 Declining a form rejects the proposal. Closing it or running out of time leaves the change waiting,
 since a client cancels a form that nobody answered. `wait` on that change shows the form again.
-Dismissing a private URL prompt also leaves the change waiting at its dashboard link.
+Dismissing a private URL prompt also leaves the change waiting at its link.
 
 Without forms, an interactive host started with `--approve` can relay eligible decisions using the
 change ID, exact `allows`, review digest and any required `confirm_text`. Otherwise, follow the change
 link. The engine authenticates the requester, checks the review again and refuses stale confirmations.
 A client can simulate a click or type the phrase itself. Set `approve = "dashboard"` in
-`/etc/trine/config.toml` to require private decisions for all waiting changes.
+`/etc/trine/config.toml` to require private decisions for all waiting changes, in the dashboard or on the
+owner's phone.
 
 The [MCP elicitation specification](https://modelcontextprotocol.io/specification/2025-11-25/client/elicitation)
 prohibits requesting sensitive credentials in forms. Private requests can open an owner page through URL
-elicitation. Accepting the URL only opens the page. A form or agent socket cannot approve T3 or supply
+elicitation. The [MCP server](../crates/trine/src/mcp/elicitation.rs) picks the page by where the client's
+browser is, and says where else the owner can decide. Accepting the URL only opens the page. A form or agent socket cannot approve T3 or supply
 an owner credential. Only the authenticated owner receives a requested secret. Under **Agents → Owner authenticator** or with
 `trine owner totp setup` on the server, enroll a desktop or mobile authenticator and save the
 single-use recovery codes offline. The private setup response includes a manual key, a QR code
 and the same `otpauth://` URI labeled with the dashboard host. Keep all three private.
 Once enabled, T3 confirmation also requires a fresh six-digit
 code or recovery code. The time code proves possession. The engine checks which change and review
-the owner is confirming and records consumed time steps across restarts.
+the owner is confirming and records consumed time steps across restarts. On a paired phone the owner's
+[finger on that change](#the-owners-phone) takes the place of the code.
 
 To confirm from a trusted terminal on the server, run `trine approve ID`. Check the effects
 before answering. Enrolled owners enter the code at a hidden prompt. Trine computes RFC 6238
@@ -197,22 +203,62 @@ the key value out of the registration.
 send. It decides nothing:
 
 - What comes from a device goes to the engine with the device's token on it, whatever it says. The engine
-  takes a password or a code only without a token, so nobody can sign in through the door.
+  takes a password or a code only without a token, so nobody can start a session through the door. A phone
+  that was paired as the owner's signs in with its own token, and only itself.
 - Only the door may tell the engine where the box is found, because the owner's codes contain that.
 - It calls nobody until a code is out or a device is paired, and stops when the last one is shut out. It
   opens no port, and asks no router to.
 
-| | A paired computer | A cloud session |
-|---|---|---|
-| What its agents may do | Within the device grant and review rules | Within the same rules. Private decisions require a separate owner connection |
-| The dashboard and the apps | `trine connect` brings them to its browser. The owner signs in as always | No |
-| Who can use its key | Whatever runs as that user | Whoever can read the environment's settings, or runs in a session there |
+| | A paired computer | A cloud session | The owner's phone |
+|---|---|---|---|
+| What its agents may do | Within the device grant and review rules | Within the same rules. Private decisions require a separate owner connection | No agent can ask from there |
+| The dashboard and the apps | `trine connect` brings them to its browser. The owner signs in as always | No | The dashboard, as a page of its own. The apps are planned |
+| Who can use its key | Whatever runs as that user | Whoever can read the environment's settings, or runs in a session there | The page, once the owner unlocked it |
 
 `trine shut-out NAME` ends all of it at once, also what is connected.
 
 The public relays are those of iroh's makers. They are free, come without a promise, and
 pass on about 50 KB a second. That is plenty for an agent, and little for pages. `relay` in
-`/etc/trine/config.toml` names one of the owner's own, and then nothing of anyone else's is used.
+`/etc/trine/config.toml` names one of the owner's own, and then nothing of anyone else's is used. `phone_page`
+does the same for the page on the owner's phone.
+
+### The owner's phone
+
+A private decision is worth little if it waits until the owner is home. So a phone can be a place of the
+owner. `trine pair NAME --phone --owner`, or `pair` with `phone` set, shows only the owner a picture that
+the phone scans. The [guide](access.md#from-your-phone) has the steps and what the owner relies on.
+
+- **The page is a file on a website**, `phone_page`. The box has no address that a phone could open, and a
+  browser keeps a passkey only for an https page. The page reaches `trine door` over a relay. The engine
+  believes nothing because it came from that website.
+- **The phone's token is its sign-in.** Pairing alone earns nothing. The owner signs in there with the password,
+  and the authenticator code if they use one. From then on what comes with that token is the owner's.
+  Signing out and a new password end that, and the phone stays paired.
+- **T3 takes the owner's finger on that change.** The phone's passkey signs `sha256("Trine change ID DIGEST")`,
+  and only when the phone has just recognised its owner. The number names the change. The digest covers
+  what Trine said about it, so a yes to an earlier review doesn't count for a later one. A change begins
+  once, so a signature works once.
+- **That stands in for the authenticator code.** Both prove that the owner has the thing in hand. The
+  signature also proves which change it was for, which a code can't. T1 and T2 take no signature, just as
+  they take no code in the dashboard.
+- **Agents can't use it.** Only the phone's page has the token. The door puts an agent's name on every request that
+  comes in as one, and the engine refuses a phone's token with a name on it. Otherwise whoever got hold of
+  that key could ask as an agent and answer as the owner.
+- **A page that lies is still a danger.** It holds the token while it is open, and it draws what the owner reads. It
+  can't confirm a T3 change without the finger, but it can show one change and have another signed. So
+  the page is Trine's own, or a copy that the owner keeps.
+
+| What ends it | Sign-in on the phone | Pairing |
+|---|---|---|
+| Sign out on the phone, or a new owner password | ends | stays |
+| Lockdown of another device | ends | stays |
+| Shut out, lockdown of this phone, or a full lockdown | ends | ends |
+| `agent_guard` with `revoke`, which is about agents | stays | stays |
+
+Read [passkey.rs](../crates/engine/src/passkey.rs) for what is checked, [places.rs](../crates/engine/src/places.rs)
+for pairing and sign-in, and [auth.rs](../crates/engine/src/auth.rs) for whom a token stands for. The facts
+above have tests in the [engine](../crates/engine/src/tests/phone.rs), the [door](../crates/door/src/tests.rs)
+and [from an agent's side](../crates/trine/tests/paired.rs).
 
 ## A change
 

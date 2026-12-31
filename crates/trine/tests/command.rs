@@ -376,7 +376,10 @@ fn only_an_agent_that_asks_its_user_can_approve() {
                 assert_eq!(request["allows"], "Trine change 7: stop x.");
                 assert_eq!(request["digest"], "abc");
                 let mut done = change("done");
-                done["told"] = json!({"text": "hunter2"});
+                done["told"] = json!({
+                    "text": "hunter2", "qr": ["0110"],
+                    "steps": [{"about": "Open this.", "copy": "https://phone.example/#pair=hunter2"}],
+                });
                 done
             }
             _ => json!({"reply": "error", "code": "not_found", "message": "No."}),
@@ -405,7 +408,7 @@ fn only_an_agent_that_asks_its_user_can_approve() {
     let (error, text, data) = mcp.call("approve", args);
     assert!(!error && data["state"] == "done");
     assert!(!text.contains("hunter2"));
-    assert!(!data.to_string().contains("hunter2"));
+    assert!(!data.to_string().contains("hunter2") && !data.to_string().contains("0110"));
     let (_, text, _) = mcp.call("guide", json!({"topic": "overview"}));
     assert!(text.contains(include_str!("../../../skill/trine/SKILL.md")));
     let (_, text, _) = mcp.call("guide", json!({"topic": "app_files"}));

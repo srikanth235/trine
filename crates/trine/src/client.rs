@@ -229,6 +229,15 @@ impl Client {
         }
     }
 
+    /// Whether this is a cloud session. The door tells by the key, which is in TRINE_KEY or, where that
+    /// doesn't reach the agent, in the file of `trine join`.
+    pub fn in_the_cloud(&self) -> bool {
+        match &self.way {
+            Way::Socket { .. } => false,
+            Way::Door(link) => link.welcome().is_ok_and(|w| w.port.is_none()),
+        }
+    }
+
     pub fn change(&self, id: u64) -> Result<Change> {
         self.expect_change(Request::Change { id })
     }

@@ -4,6 +4,7 @@ import { SignedOut, type Actor, type App, type Usage } from "./api";
 import { glyphs, lookOf, type Look } from "./art";
 import { link } from "./route";
 import { useTrine } from "./state";
+import { way } from "./way";
 import { healthWord, plainly, share, size as sized, who } from "./words";
 
 export const Glyph = ({ d, size = 18 }: { d: string; size?: number }) => (
@@ -121,8 +122,9 @@ export const HealthWord = ({ app }: { app: App }) => {
     </span>
   );
 };
+/** An app has an address on the owner's network only, which a phone may not be on. */
 export const OpenApp = ({ app, kind = "outline" }: { app: App; kind?: Kind }) =>
-  app.url && app.health === "healthy" ? (
+  !way.onPhone && app.url && app.health === "healthy" ? (
     <a className={"btn " + kind} href={app.url} target="_blank" rel="noopener noreferrer" aria-label={"Open " + app.called + " in a new tab"}>
       Open
     </a>
@@ -156,7 +158,10 @@ export function Meter({ label, use }: { label: string; use: Usage }) {
 export const By = ({ by }: { by: Actor }) => (
   <span className="by">
     {by.is === "trine" ? <Logo size={16} /> : <Glyph d={by.is === "agent" ? glyphs.agents : glyphs.person} size={16} />}
-    <span>{who(by)}</span>
+    <span>
+      {who(by)}
+      {by.is === "owner" && by.phone && " on " + by.phone}
+    </span>
   </span>
 );
 /** Words that Trine didn't write. They always look like this, so that they can't pass for Trine's. */
@@ -228,6 +233,14 @@ export const Command = ({ children }: { children: string }) => (
     <pre tabIndex={0}>{children}</pre>
     <CopyButton text={children} label="Copy the command" />
   </div>
+);
+
+/** Rows of `1` for dark and `0` for light, margin included, as the engine draws them for a camera. */
+export const Picture = ({ rows, label }: { rows: string[]; label: string }) => (
+  <svg className="qr" role="img" aria-label={label} viewBox={`0 0 ${rows.length} ${rows.length}`} shapeRendering="crispEdges">
+    <rect width="100%" height="100%" fill="white" />
+    <path fill="black" d={rows.flatMap((row, y) => [...row].map((bit, x) => (bit === "1" ? `M${x} ${y}h1v1h-1z` : ""))).join("")} />
+  </svg>
 );
 
 /** A question with one answer. It stays open with the reason if Trine refuses. */

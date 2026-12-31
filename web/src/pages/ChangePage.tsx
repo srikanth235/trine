@@ -1,10 +1,11 @@
-import { useState, type ReactNode } from "react";
-import { ask, type Change } from "../api";
+import { useEffect, useState, type ReactNode } from "react";
+import { ask, type Change, type Signed } from "../api";
 import { glyphs } from "../art";
 import { link } from "../route";
 import { Told, type ToldText } from "../secret";
 import { refresh, useAsk, useTrine } from "../state";
 import { AppIcon, Back, Button, By, Field, FileText, Glyph, Input, Logo, Problem, Question, Quote, appLink, Says } from "../ui";
+import { way } from "../way";
 import { stateWord, titleOf, when, who } from "../words";
 import { stateGlyph } from "./Activity";
 
@@ -121,7 +122,16 @@ function Decision({ change: c, approved }: Deciding) {
   const phrase = review?.confirm_text;
   const [confirmation, type] = useState("");
   const [code, enter] = useState("");
-  const ready = asks.every(([name]) => values[name]) && (!phrase || confirmation.trim().toLowerCase() === phrase) && (!review?.requires_totp || !!code);
+  // On a phone the owner's finger says it, on this very description. Elsewhere it takes their authenticator.
+  const byFinger = !!way.signer && review?.risk_tier === "t3";
+  const byCode = !byFinger && !!review?.requires_totp;
+  const [sign, setSign] = useState<(() => Promise<Signed>) | null>(null);
+  const [kept, setKept] = useState(false);
+  useEffect(() => {
+    if (byFinger) void way.signer!(c.id, review.digest).then((sign) => setSign(() => sign));
+  }, [byFinger, c.id, review?.digest]);
+  const ready =
+    asks.every(([name]) => values[name]) && (!phrase || confirmation.trim().toLowerCase() === phrase) && (!byCode || !!code) && (!byFinger || !!sign);
   return (
     <form
       className="decision"
@@ -132,14 +142,18 @@ function Decision({ change: c, approved }: Deciding) {
         if (sending || !ready) return;
         setSending(true);
         setError("");
+        setKept(false);
         try {
           enter("");
+          // First, because a phone only asks for the finger straight from the owner's tap.
+          const signed = byFinger ? await sign!() : undefined;
           const now = await ask("change", {
             op: "approve",
             id: c.id,
             digest: review?.digest,
             confirm_text: phrase ? confirmation : undefined,
             owner_code: code || undefined,
+            signed,
             secrets: Object.fromEntries(asks.map(([name]) => [name, values[name]])),
           });
           approved(now);
@@ -148,7 +162,8 @@ function Decision({ change: c, approved }: Deciding) {
             setSending(false);
           } else follow(c.id);
         } catch (e) {
-          setError((e as Error).message);
+          if ((e as Error).name === "NotAllowedError") setKept(true);
+          else setError((e as Error).message);
           setSending(false);
         }
       }}
@@ -160,7 +175,7 @@ function Decision({ change: c, approved }: Deciding) {
           <Input autoComplete="off" autoCapitalize="none" required value={confirmation} onChange={(e) => type(e.target.value)} />
         </Field>
       )}
-      {review?.requires_totp && (
+      {byCode && (
         <Field label="Owner authenticator or single-use recovery code">
           <Input type="password" autoComplete="one-time-code" required value={code} onChange={(e) => enter(e.target.value)} />
         </Field>
@@ -186,9 +201,10 @@ function Decision({ change: c, approved }: Deciding) {
         </div>
       ))}
       <Problem>{error}</Problem>
+      <div role="status">{kept && <p>Nothing was approved. The change still waits for you.</p>}</div>
       <div className="actions">
         <Button type="submit" kind="primary" className={c.preview.undoable ? "" : "destructive"} disabled={sending || !ready}>
-          {sending ? "Approving…" : "Approve"}
+          {sending ? "Approving…" : byFinger ? "Approve with fingerprint" : "Approve"}
         </Button>
         <Button kind="outline" disabled={sending} onClick={() => show(<Reject change={c} said={() => say("Rejected. Nothing was changed.")} />)}>
           Reject

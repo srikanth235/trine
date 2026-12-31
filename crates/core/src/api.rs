@@ -151,7 +151,7 @@ pub enum Request {
         /// The change's number
         id: u64,
     },
-    /// From where agents are let in: users of this server, paired devices and cloud sessions. `claude@laptop` is the agent `claude` on the device `laptop`.
+    /// From where agents are let in: users of this server, paired devices and cloud sessions. The phones that the owner decides on are there too. `claude@laptop` is the agent `claude` on the device `laptop`.
     Agents,
     /// What `action` would do, without doing it.
     #[schemars(extend("private" = "the tool `preview` takes the action's fields directly"))]
@@ -185,6 +185,10 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[schemars(extend("private" = "private owner confirmation only"))]
         owner_code: Option<String>,
+        /// On a paired phone, for what needs a private review.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[schemars(extend("private" = "only the owner's finger gives it"))]
+        signed: Option<Signed>,
         /// Values that the owner types. Nobody else may send any.
         #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
         #[schemars(extend("private" = "the owner types these in the dashboard"))]
@@ -225,6 +229,17 @@ pub enum Request {
     /// comes in from a paired device always has its token.
     #[schemars(extend("private" = "a password never goes through a chat"))]
     SignIn { password: String },
+    /// From a phone that was paired, with its token: whoever holds it is the owner from now on. It
+    /// stays signed in until it signs out, is shut out, or the password changes.
+    #[schemars(extend("private" = "a password never goes through a chat"))]
+    SignInPhone {
+        password: String,
+        /// From the authenticator, when the owner has set one up
+        #[serde(default)]
+        owner_code: Option<String>,
+        /// The public key of the passkey it made, as the browser gives it, in base64url.
+        passkey: String,
+    },
     /// Sets the owner's password. Works once, with the code the installer prints.
     #[schemars(extend("private" = "a password never goes through a chat"))]
     SetUp { code: String, password: String },
@@ -525,15 +540,18 @@ pub enum Action {
     ShowBackupPassword,
     /// Notes that the owner keeps the backup password somewhere other than this server. Only when they say so.
     KeptBackupPassword,
-    /// Lets in the agents on another computer, from anywhere. The owner gets a code, which works once and for ten minutes. There they run `trine join CODE` privately. Keep the code out of chat.
+    /// Lets in the agents on another computer, or the owner on their phone, from anywhere. The owner gets a code, which works once and for ten minutes. On a computer they run `trine join CODE` privately. Keep the code out of chat.
     Pair {
         /// What to call it, such as `laptop`: lowercase letters, digits and dashes
         name: String,
         /// For cloud sessions, which begin anew each time: a lasting key instead, for the variable TRINE_KEY in the settings of their environment. It can't have anything erased or see a password
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         cloud: bool,
+        /// The owner's own phone instead, so that they can approve from anywhere. No agent uses it. The owner scans a picture with it
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        phone: bool,
     },
-    /// Shuts out all agents of a paired device, or of a user of this server.
+    /// Shuts out a paired device or phone, or a user of this server, with all agents there.
     #[schemars(extend("destructive" = true))]
     ShutOut {
         /// As in `agents`
@@ -746,17 +764,15 @@ impl Action {
                 ["Note", "Noting", "Noted"],
                 "that you keep the backup password".into(),
             ),
-            Self::Pair { name, cloud } => (
+            Self::Pair { name, cloud, phone } => (
                 ["Let in", "Letting in", "Let in"],
-                match cloud {
-                    true => format!("cloud sessions as {name}"),
-                    false => format!("the device {name}"),
+                match (cloud, phone) {
+                    (true, _) => format!("cloud sessions as {name}"),
+                    (_, true) => format!("your phone as {name}"),
+                    _ => format!("the device {name}"),
                 },
             ),
-            Self::ShutOut { name } => (
-                ["Shut out", "Shutting out", "Shut out"],
-                format!("the agents of {name}"),
-            ),
+            Self::ShutOut { name } => (["Shut out", "Shutting out", "Shut out"], name.clone()),
         }
     }
 }
@@ -970,6 +986,8 @@ pub enum PlaceKind {
     Device,
     /// Every cloud session with the key in its settings.
     Cloud,
+    /// The owner's. No agent uses it.
+    Phone,
 }
 /// What a device needs from now on.
 #[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq)]
@@ -989,12 +1007,38 @@ pub struct Door {
 #[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq, Eq)]
 #[serde(tag = "is", rename_all = "snake_case")]
 pub enum Actor {
-    Owner,
+    Owner {
+        /// The paired phone they are on. Else they are in the dashboard, or at the server.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        phone: Option<String>,
+    },
     Agent {
         name: String,
     },
     /// A timer or a health check.
     Trine,
+}
+impl Actor {
+    /// In the dashboard, or at the server.
+    pub const OWNER: Self = Self::Owner { phone: None };
+    pub fn is_owner(&self) -> bool {
+        matches!(self, Self::Owner { .. })
+    }
+    /// The phone that the owner is on.
+    pub fn phone(&self) -> Option<&str> {
+        match self {
+            Self::Owner { phone } => phone.as_deref(),
+            _ => None,
+        }
+    }
+}
+/// That the owner saw one change and agreed to it with their finger: what the phone's passkey signed,
+/// each part as the browser gives it, in base64url.
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+pub struct Signed {
+    pub client: String,
+    pub authenticator: String,
+    pub signature: String,
 }
 
 /// The engine computes the minimum review for the resulting state.
@@ -1043,6 +1087,9 @@ pub struct Change {
     /// Its page in the dashboard, where the owner decides.
     #[serde(default)]
     pub link: String,
+    /// The same on the owner's phone, from anywhere. Absent until one is paired.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub phone_link: Option<String>,
     pub by: Actor,
     pub action: Action,
     pub reason: String,
@@ -1078,6 +1125,9 @@ pub struct Told {
     /// What to do with it, unless that goes without saying.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub steps: Vec<ToDo>,
+    /// The first step as a picture for a phone's camera: rows of `1` for dark and `0` for light.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub qr: Vec<String>,
 }
 #[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 pub struct ToDo {
@@ -1085,6 +1135,13 @@ pub struct ToDo {
     pub copy: String,
 }
 impl Change {
+    /// For an agent to pass on to the owner.
+    pub fn where_to_decide(&self) -> String {
+        match &self.phone_link {
+            Some(phone) => format!("{phone} on their phone, or {} in the dashboard", self.link),
+            None => self.link.clone(),
+        }
+    }
     /// What it is in a few words. `app` is what to call its app.
     pub fn title(&self, app: &str) -> String {
         let (mut verb, mut what) = self.action.words(app);

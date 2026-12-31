@@ -27,7 +27,7 @@ you can't lose.
 - Every change is on record, with who did it and why. An app that is unwell after a change is put
   back, data included.
 - Your client can ask about routine changes. You decide privately on permanent deletion, new network
-  access, pairing and credentials.
+  access, pairing and credentials, in the dashboard or [on your phone](docs/access.md#from-your-phone).
 - Your agents get Trine's tools over MCP, with one command and no token: those on the server, those on
   your laptop, and Claude Code on your phone. Nothing on your network is opened for it.
 
@@ -54,6 +54,8 @@ It does not protect against:
   `[backup]` in `/etc/trine/config.toml`, to another disk or another place, and keep its password.
 - **Someone at a computer you paired.** What runs as you there can do what your agents can. If you lose
   it, shut it out in the dashboard under Agents.
+- **Someone who can change Trine's page for your phone.** It is a file on GitHub Pages, and while it is open it
+  acts for you. [What that means](docs/access.md#from-your-phone), and how to use your own copy.
 - **Your network.** Trine listens only on the box itself unless you change that. Read
   [docs/access.md](docs/access.md) before you do.
 
@@ -167,7 +169,7 @@ It says what to run on the other computer, which is `trine join CODE`. That pair
 the agents it finds there. An agent that has the tools already can do it too: give it the code. Afterwards
 `trine connect` opens the dashboard and your apps on that computer.
 
-**From your phone.** Two ways:
+**To talk to an agent from your phone.** Two ways:
 
 - Codex CLI, Grok Build or Claude Code in a cloud environment. Under Agents, choose Cloud sessions. Trine gives
   you a key and the setup command. [Set up the cloud session](docs/access.md#cloud-sessions-such-as-claude-code-on-your-phone)
@@ -193,7 +195,11 @@ decide, then ask the agent to check the result. See [what agents can do](docs/ag
 **Review changes.** Trine can ask in your client for one click or a typed phrase. If no prompt appears,
 follow the change link. For related work, ask your agent for one [reviewable plan](docs/design.md#one-review-for-several-apps).
 
-For sensitive actions, sign in privately. For an extra check, open **Agents → Owner authenticator**
+For sensitive actions, sign in privately. To confirm them from anywhere with your fingerprint or face,
+[connect your phone](docs/access.md#from-your-phone) once: `trine pair phone --phone --owner`. This is
+newer than Trine 0.3.0 and comes with the next release.
+
+For an extra check in the dashboard, open **Agents → Owner authenticator**
 or run `trine owner totp setup` on the server. Use a desktop or mobile authenticator offline,
 save the single-use recovery codes somewhere safe and keep all codes out of chat.
 

@@ -41,6 +41,7 @@ mod news;
 mod objectives;
 mod ops;
 mod outside;
+mod passkey;
 mod places;
 mod policy;
 mod protection;

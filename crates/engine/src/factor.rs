@@ -46,6 +46,16 @@ fn step(seed: &[u8; 20], code: &str, at: i64, used: u64) -> Option<u64> {
         .find(|s| *s > used && otp.check(code, s * 30))
 }
 
+/// For a camera: rows of `1` for dark and `0` for light, with the margin that it needs.
+pub(crate) fn qr(text: &str) -> Result<Vec<String>, Failure> {
+    let qr = QrCode::encode_text(text, QrCodeEcc::Medium)
+        .map_err(|_| internal("That is too long for a QR code.".into()))?;
+    let side = -4..qr.size() + 4;
+    let cell = |x, y| if qr.get_module(x, y) { '1' } else { '0' };
+    let row = |y| side.clone().map(|x| cell(x, y)).collect();
+    Ok(side.clone().map(row).collect())
+}
+
 impl Factor {
     fn validate(&mut self, code: &str, at: i64, enrolling: bool) -> bool {
         if self.retry > at {
@@ -152,15 +162,7 @@ impl Engine {
                 let seed = auth::random::<20>().map_err(internal)?;
                 let key = BASE32_NOPAD.encode(&seed);
                 let uri = enrollment_uri(&self.config.url, &key)?;
-                let qr = QrCode::encode_text(&uri, QrCodeEcc::Medium)
-                    .map_err(|_| internal("Cannot create enrollment code.".into()))?;
-                let rows: Vec<String> = (-4..qr.size() + 4)
-                    .map(|y| {
-                        (-4..qr.size() + 4)
-                            .map(|x| if qr.get_module(x, y) { '1' } else { '0' })
-                            .collect()
-                    })
-                    .collect();
+                let rows = qr(&uri)?;
                 f.pending = Some((seed, now() + 600));
                 self.save_factor(&f)?;
                 Ok(Reply::Report {
@@ -246,6 +248,7 @@ mod tests {
         });
         let approve = |code: Option<&str>| {
             home.owner(Request::Approve {
+                signed: None,
                 id: change.id,
                 digest: Some(change.preview.review.as_ref().unwrap().digest.clone()),
                 owner_code: code.map(String::from),

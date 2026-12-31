@@ -180,14 +180,14 @@ pub fn plan(
     }
     let asks = asks(&target);
     let mut needs = needs(world, current, &target, false);
-    if *by == Actor::Owner {
+    if by.is_owner() {
         // The owner needs nobody, but should know this.
         effects.extend(needs.into_iter().filter(|need| need == UNSEEN));
         needs = vec![];
     }
     // The owner has seen it when they apply it, or approve it knowing that they haven't yet.
     let rewires = current.is_none_or(|app| !rewired(&app.manifest, &target.manifest).is_empty());
-    let agent = *by != Actor::Owner;
+    let agent = !by.is_owner();
     target.unseen = needs.is_empty()
         && (target.unseen && (agent || !matches!(action, Action::Apply { .. }))
             || agent && rewires);
@@ -253,9 +253,9 @@ pub fn plan_undo(world: &World, past: &Past, by: &Actor) -> Result<Plan> {
         effects.extend(data_goes_back(past.at));
     }
     let mut needs = vec![];
-    if *by != Actor::Owner {
+    if !by.is_owner() {
         // Starting and stopping is free anyway.
-        let own = past.by == Actor::Owner
+        let own = past.by.is_owner()
             && !matches!(past.action, Action::Start { .. } | Action::Stop { .. });
         if own {
             needs.push("You made the change that this undoes.".into());
@@ -287,7 +287,7 @@ fn undoable(action: &Action) -> bool {
     )
 }
 fn limit(world: &World, by: &Actor, needs: &mut Vec<String>) {
-    if *by != Actor::Owner && world.recent >= PER_HOUR {
+    if !by.is_owner() && world.recent >= PER_HOUR {
         needs.push(format!(
             "Agents changed this app {PER_HOUR} times or more in the last hour."
         ));
@@ -767,7 +767,7 @@ fn erasing(
         undoes: None,
         preview: Preview {
             review: None,
-            needs_approval: if *by == Actor::Owner {
+            needs_approval: if by.is_owner() {
                 vec![]
             } else {
                 vec!["This can't be undone.".into()]
@@ -781,7 +781,7 @@ fn erasing(
 }
 /// Something that isn't about one app: what it does, and why the owner decides when an agent asks.
 pub fn plain(action: &Action, target: Target, by: &Actor, effect: &str, needs: &[&str]) -> Plan {
-    let needs = if *by == Actor::Owner { &[] } else { needs };
+    let needs = if by.is_owner() { &[] } else { needs };
     Plan {
         app: String::new(),
         action: action.clone(),

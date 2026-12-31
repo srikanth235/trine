@@ -5,6 +5,7 @@ import { link, useRoute } from "../route";
 import { Secret } from "../secret";
 import { useAsk, useTrine } from "../state";
 import { AppIcon, Back, Button, Facts, Field, FileText, Glyph, HealthWord, Input, Meter, OpenApp, PageProblem, Question, Quote, Tell, Website, appLink, Says } from "../ui";
+import { way } from "../way";
 import { capital, list, plainly, when, written } from "../words";
 import { ChangeList } from "./Activity";
 import { Steps, Undo } from "./ChangePage";
@@ -200,12 +201,14 @@ function Overview({ detail, app }: { detail: AppDetail; app: App }) {
                 ["Version", app.version],
                 [
                   "Address",
-                  app.url ? (
+                  !app.url ? (
+                    "It has no web page"
+                  ) : way.onPhone ? (
+                    app.url.replace(/^https?:\/\//, "")
+                  ) : (
                     <a href={app.url} target="_blank" rel="noopener noreferrer">
                       {app.url.replace(/^https?:\/\//, "")}
                     </a>
-                  ) : (
-                    "It has no web page"
                   ),
                 ],
                 ["May reach", reaches.length ? list(reaches) : "Nothing outside itself"],

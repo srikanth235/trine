@@ -73,6 +73,40 @@ fn ticket() -> Option<String> {
     ))
 }
 
+/// Where this runs, and with it the browser that a URL prompt opens.
+enum At {
+    Server,
+    PairedComputer,
+    Cloud,
+}
+fn at() -> At {
+    if !AWAY.load(Relaxed) {
+        return At::Server;
+    }
+    match Client::agent() {
+        Ok(client) if client.in_the_cloud() => At::Cloud,
+        _ => At::PairedComputer,
+    }
+}
+/// Which of a change's two pages a URL prompt opens, if any. The browser is on the computer that the
+/// client runs on. For a cloud session it is on whatever the owner reads the chat with, which is
+/// mostly their phone. So a dashboard with an https address is right for all. One on localhost opens
+/// only on the server, so a cloud session gives the phone's page. A paired computer gets no prompt
+/// then: a phone's page does nothing there, and nobody knows whether `trine connect` runs. The text
+/// of the answer has both links in any case.
+fn page<'a>(dashboard: &'a str, phone: Option<&'a str>, at: impl Fn() -> At) -> Option<&'a str> {
+    let uri = dashboard.parse::<ureq::http::Uri>().ok()?;
+    let local = matches!(uri.host()?, "localhost" | "127.0.0.1" | "[::1]");
+    if !local && uri.scheme_str() == Some("https") {
+        return Some(dashboard);
+    }
+    match at() {
+        At::Server => local.then_some(dashboard),
+        At::PairedComputer => None,
+        At::Cloud => phone,
+    }
+}
+
 pub(super) fn prompt(params: &Value, data: &Value, modern: bool) -> Option<Prompt> {
     let supported = if modern {
         caps(&params["_meta"]["io.modelcontextprotocol/clientCapabilities"])
@@ -84,17 +118,18 @@ pub(super) fn prompt(params: &Value, data: &Value, modern: bool) -> Option<Promp
     let digest = review["digest"].as_str()?.to_string();
     let private = review["private"] == true || data["allows"].as_str().is_none();
     let question = if private {
-        let link = data["link"].as_str()?;
-        let uri = link.parse::<ureq::http::Uri>().ok()?;
-        let local = matches!(uri.host()?, "localhost" | "127.0.0.1" | "[::1]");
-        if supported & URL == 0
-            || (local && AWAY.load(Relaxed))
-            || (!local && uri.scheme_str() != Some("https"))
-        {
+        if supported & URL == 0 {
             return None;
         }
+        let phone = data["phone_link"].as_str();
+        let link = page(data["link"].as_str()?, phone, at)?;
+        let (place, other) = match phone {
+            Some(phone) if phone == link => (" on the phone you connected to Trine", String::new()),
+            Some(phone) => ("", format!(" On your phone it is {phone} instead.")),
+            None => ("", String::new()),
+        };
         json!({"mode":"url","url":link,"elicitationId":ticket()?,
-            "message":format!("Review Trine change {id} privately. Opening the page does not approve it. Never enter a credential in chat.")})
+            "message":format!("Review Trine change {id} privately{place}. Opening the page does not approve it. Never enter a credential in chat.{other}")})
     } else {
         if supported & FORM == 0 || !matches!(review["risk_tier"].as_str(), Some("t1" | "t2")) {
             return None;
@@ -238,6 +273,7 @@ fn decision(prompt: Prompt, change: &Change, response: &Value) -> Option<Request
                 && (review.confirm_text.is_some() || response["content"]["confirm"] == true) =>
         {
             Some(Request::Approve {
+                signed: None,
                 id,
                 allows: change.allows.clone(),
                 confirm_text: response["content"]["confirm_text"]
@@ -293,6 +329,40 @@ mod tests {
             assert!(decision(url, &change, &json!({"action":action})).is_none());
             assert_eq!(change.state, State::Waiting);
         }
+    }
+
+    #[test]
+    fn a_url_prompt_opens_a_page_that_works_in_that_browser() {
+        let phone = "https://phone.example/#/changes/7";
+        let (local, lan) = (
+            "http://localhost:7474/changes/7",
+            "http://home.lan/changes/7",
+        );
+        let https = "https://home.example/changes/7";
+        for (dashboard, server, paired, cloud) in [
+            (local, Some(local), None, Some(phone)),
+            (lan, None, None, Some(phone)),
+            (https, Some(https), Some(https), Some(https)),
+        ] {
+            let opens = |phone, at: fn() -> At| page(dashboard, phone, at);
+            assert_eq!(opens(Some(phone), || At::Server), server);
+            assert_eq!(opens(Some(phone), || At::PairedComputer), paired);
+            assert_eq!(opens(Some(phone), || At::Cloud), cloud);
+            // Without a phone nothing opens that didn't before.
+            assert_eq!(opens(None, || At::Server), server);
+            assert_eq!(opens(None, || At::PairedComputer), paired);
+            assert_eq!(opens(None, || At::Cloud), cloud.filter(|c| *c != phone));
+        }
+    }
+
+    #[test]
+    fn a_url_prompt_names_the_phones_page_too() {
+        let mut change = waiting("t3");
+        change.phone_link = Some("https://phone.example/#/changes/7".into());
+        let asked = question(&change).request["params"].clone();
+        assert_eq!(asked["url"], change.link);
+        let says = asked["message"].as_str().unwrap();
+        assert!(says.contains("On your phone it is https://phone.example/#/changes/7"));
     }
 
     #[test]

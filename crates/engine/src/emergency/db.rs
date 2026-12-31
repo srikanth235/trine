@@ -64,7 +64,7 @@ pub(super) fn matches(db: &Connection, digest: &str) -> Result<bool> {
 // or the stored verifier to an agent.
 pub(super) fn registration(db: &Connection, name: &str) -> Result<Option<String>> {
     db.query_row(
-        "select kind, token from place where name=?1 and kind in ('cloud','device')",
+        "select kind, token from place where name=?1 and kind in ('cloud','device','phone')",
         [name],
         |row| {
             let kind: String = row.get(0)?;
@@ -110,12 +110,12 @@ pub(super) fn lockdown(db: &Connection, device: Option<&str>, recovery: bool) ->
     let recurring = ids(db, RECURRING)?;
     put(db, "agent_guard", "frozen")?;
     db.execute("delete from setting where name='setup'", [])?;
-    let codes = db.execute("delete from code", [])?;
-    let sessions = db.execute("delete from session", [])?;
+    let codes = db.execute("delete from invite", [])?;
+    let sessions = db.execute("delete from session", [])? + db.execute("delete from phone", [])?;
     let places = if let Some(name) = device {
         db.execute("delete from setting where name='grant:' || ?1", [name])?;
         let removed = db.execute(
-            "delete from place where name=?1 and kind in ('cloud','device')",
+            "delete from place where name=?1 and kind in ('cloud','device','phone')",
             [name],
         )?;
         if removed != 1 {

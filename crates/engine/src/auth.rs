@@ -10,7 +10,10 @@ use std::{
     sync::Mutex,
     time::{Duration, Instant},
 };
-use trine_core::{api::Actor, manifest::is_name};
+use trine_core::{
+    api::{Actor, PlaceKind},
+    manifest::is_name,
+};
 
 const SESSION_DAYS: i64 = 30;
 const PASSWORD: &str = "password";
@@ -63,7 +66,7 @@ pub fn who(
     let of_user = token.is_empty() && agent.is_some();
     if !of_user {
         if store.sessions(now())?.iter().any(|s| same(s, &hash)) {
-            return Ok(Some(Actor::Owner));
+            return Ok(Some(Actor::OWNER));
         }
         if let Some(name) = store.agent(&hash)? {
             return Ok(Some(Actor::Agent { name }));
@@ -79,6 +82,15 @@ pub fn who(
     // A user made later can have the number of one that is gone.
     if of_user && user_name(uid).as_ref() != Some(&place.name) {
         return Ok(None);
+    }
+    if place.kind == PlaceKind::Phone {
+        // Only its page has this token, and no agent runs there.
+        if agent.is_some() || store.passkey(&place.name)?.is_none() {
+            return Ok(None);
+        }
+        store.saw(&place.name, now())?;
+        let phone = Some(place.name);
+        return Ok(Some(Actor::Owner { phone }));
     }
     store.saw(&place.name, now())?;
     let agent = agent.filter(|a| is_name(a)).unwrap_or("agent");

@@ -10,7 +10,7 @@ use crate::{
 };
 use serde_json::{Value, json};
 use std::sync::Arc;
-use trine_core::api::{Action, Actor, Code, Failure, State};
+use trine_core::api::{Action, Actor, Code, Failure, PlaceKind, State};
 use trine_core::manifest::{Image, Manifest};
 
 pub(crate) fn release(tag: &str) -> Option<(u64, u64, u64)> {
@@ -195,6 +195,13 @@ impl Engine {
                 expires,
             } => {
                 self.is_let_in(name)?;
+                let place = self.store.place(name).map_err(internal)?;
+                if place.is_some_and(|place| place.kind == PlaceKind::Phone) {
+                    return fail(
+                        Code::Invalid,
+                        format!("`{name}` is the owner's own phone. No agent uses it."),
+                    );
+                }
                 let what = match (mode.as_str(), app, expires) {
                     ("normal", None, None) => {
                         "normal agent rights, including proposing changes".into()

@@ -152,6 +152,21 @@ fn application(
 }
 
 impl Engine {
+    /// What the owner still does before Trine makes a serious change that they asked for themselves.
+    pub(crate) fn own_check(
+        &self,
+        by: &Actor,
+        tier: RiskTier,
+    ) -> Result<Option<&'static str>, Failure> {
+        Ok(match by {
+            Actor::Owner { .. } if tier < T3 => None,
+            Actor::Owner { phone: Some(_) } => Some("Confirm with your fingerprint or face."),
+            Actor::Owner { phone: None } if self.factor_enabled()? => {
+                Some("Confirm with your owner authenticator.")
+            }
+            _ => None,
+        })
+    }
     pub(crate) fn classify(
         &self,
         plan: &mut Plan,
@@ -322,16 +337,14 @@ impl Engine {
             }
         }
         let requires_totp = tier == T3 && self.factor_enabled()?;
-        if requires_totp && *by == Actor::Owner {
+        if let Some(check) = self.own_check(by, tier)? {
             if let Action::SetSecret { secret, .. } = &plan.action {
                 plan.preview
                     .asks
                     .entry(secret.clone())
                     .or_insert_with(|| "New value".into());
             }
-            plan.preview
-                .needs_approval
-                .push("Confirm with your owner authenticator.".into());
+            plan.preview.needs_approval.push(check.into());
         }
         let digest = auth::hash(
             &serde_json::to_string(&(

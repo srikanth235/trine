@@ -17,6 +17,10 @@ pub struct Config {
     /// How people reach it, without a path. Apps are one name below: `http://miniflux.localhost:7474`.
     pub url: String,
     pub approve: Approve,
+    /// The page that a paired phone opens. It is a file on a website, which never learns what the
+    /// phone and this box say to each other. Whoever can change that file could, so it is Trine's own
+    /// unless the owner puts it somewhere else.
+    pub phone_page: String,
     /// A relay of the owner's own, by which paired devices find this box. Otherwise iroh's public ones.
     pub relay: Option<String>,
     /// Without it nothing is backed up elsewhere.
@@ -62,12 +66,16 @@ pub struct Wake {
     #[serde(default)]
     pub command: Vec<String>,
 }
+/// Browsers let it call iroh's public relays, and nothing else.
+const PHONE_PAGE: &str = "https://srikanth235.github.io/trine/";
+
 impl Default for Config {
     fn default() -> Self {
         Self {
             listen: ([127, 0, 0, 1], 7474).into(),
             url: "http://localhost:7474".into(),
             approve: Approve::Chat,
+            phone_page: PHONE_PAGE.into(),
             relay: None,
             backup: None,
             wake: None,
@@ -101,6 +109,11 @@ impl Config {
         Ok(config)
     }
     fn check(&self) -> Result<(), &'static str> {
+        if self.phone_page_parts().is_none() {
+            return Err(
+                "`phone_page` must be the address of a folder, such as https://example.org/trine/. Browsers only keep a phone's key on an https:// page.",
+            );
+        }
         if let Some(wake) = &self.wake {
             if wake.user.is_empty() || wake.user == "root" {
                 return Err("`wake.user` must be an ordinary user, never root.");
@@ -149,6 +162,33 @@ impl Config {
     /// Where the owner decides about a change.
     pub fn change_url(&self, id: u64) -> String {
         format!("{}/changes/{id}", self.url)
+    }
+    /// The same on a paired phone. What comes after # isn't sent to that website.
+    pub fn phone_change_url(&self, id: u64) -> String {
+        format!("{}#/changes/{id}", self.phone_page)
+    }
+    /// What a new phone opens to pair.
+    pub fn phone_pair_url(&self, code: &str) -> String {
+        format!("{}#pair={code}", self.phone_page)
+    }
+    /// Whether that page can call the relay that this box is found by.
+    pub fn phone_page_reaches_box(&self) -> bool {
+        self.relay.is_none() || self.phone_page != PHONE_PAGE
+    }
+    /// The page's origin and host, as a browser on the phone writes them.
+    pub fn phone_page_parts(&self) -> Option<(&str, &str)> {
+        let (scheme, rest) = self.phone_page.split_once("://")?;
+        let (at, path) = rest.split_once('/')?;
+        let (host, port) = at.split_once(':').unwrap_or((at, ""));
+        let named = !host.is_empty()
+            && host
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'.'));
+        let folder = (path.is_empty() || path.ends_with('/')) && !path.contains(['#', '?']);
+        let safe = scheme == "https" || scheme == "http" && host == "localhost";
+        let port = port.bytes().all(|b| b.is_ascii_digit());
+        let origin = &self.phone_page[..scheme.len() + 3 + at.len()];
+        (named && folder && safe && port).then_some((origin, host))
     }
 }
 /// Whether restic would take this as a place for backups.
@@ -201,6 +241,45 @@ mod tests {
         }
         let said = Config::default().page_problem(&always).unwrap();
         assert!(said.contains("http://notes.localhost:7474"), "{said}");
+    }
+    #[test]
+    fn the_phone_page_is_a_folder_that_a_browser_trusts_with_a_key() {
+        let of = |page: &str| Config {
+            phone_page: page.into(),
+            ..Config::default()
+        };
+        let config = Config::default();
+        assert_eq!(config.check(), Ok(()));
+        assert_eq!(
+            config.phone_change_url(17),
+            "https://srikanth235.github.io/trine/#/changes/17"
+        );
+        assert_eq!(
+            config.phone_page_parts(),
+            Some(("https://srikanth235.github.io", "srikanth235.github.io"))
+        );
+        assert_eq!(
+            of("http://localhost:8480/").phone_page_parts(),
+            Some(("http://localhost:8480", "localhost"))
+        );
+        let mut own_relay = config.clone();
+        own_relay.relay = Some("https://relay.example.org".into());
+        assert!(config.phone_page_reaches_box() && !own_relay.phone_page_reaches_box());
+        own_relay.phone_page = "https://phone.example.org/".into();
+        assert!(own_relay.phone_page_reaches_box());
+        for wrong in [
+            "",
+            "https://example.org",
+            "https://example.org/trine",
+            "https://example.org/?a=/",
+            "https://example.org/#/",
+            "https://Example.org/",
+            "https://ana@example.org/",
+            "https:///trine/",
+            "http://example.org/",
+        ] {
+            assert!(of(wrong).check().is_err(), "{wrong}");
+        }
     }
     #[test]
     fn apps_get_a_name_below_the_box() {

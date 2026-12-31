@@ -12,6 +12,7 @@ fn waiting(home: &Home, action: Action) -> Change {
 }
 fn in_chat(home: &Home, id: u64, allows: &str) -> Reply {
     home.agent(Request::Approve {
+        signed: None,
         digest: home.change(id).preview.review.map(|r| r.digest),
         confirm_text: None,
         owner_code: None,
@@ -34,6 +35,7 @@ fn remove() -> Action {
 
 fn confirm(home: &Home, c: &Change, phrase: &str) -> Reply {
     home.agent(Request::Approve {
+        signed: None,
         id: c.id,
         allows: c.allows.clone(),
         digest: c.preview.review.as_ref().map(|r| r.digest.clone()),

@@ -130,6 +130,10 @@ fn hash(token: &str) -> String {
     let digest = Sha256::digest(token);
     digest.iter().map(|b| format!("{b:02x}")).collect()
 }
+/// Whether a browser there reaches the web server. The engine says itself who may ask it.
+fn browses(kind: PlaceKind) -> bool {
+    matches!(kind, PlaceKind::Device | PlaceKind::Phone)
+}
 fn failure(code: Code, message: &str) -> Failure {
     let message = message.into();
     Failure { code, message }
@@ -302,7 +306,7 @@ impl Door {
         let greeting = match known.device(&hash(&token)) {
             Some(place) => Ok(Welcome {
                 name: place.name.clone(),
-                port: (place.kind == PlaceKind::Device).then(|| self.web.port()),
+                port: browses(place.kind).then(|| self.web.port()),
                 token: new.then(|| token.clone()),
             }),
             None => Err(shut_out()),
@@ -335,7 +339,7 @@ impl Door {
             let Some(place) = known.device(&hash) else {
                 return connection.close(SHUT_OUT.into(), b"shut out");
             };
-            let web = place.kind == PlaceKind::Device;
+            let web = browses(place.kind);
             known.inside.insert(id, (hash, connection.clone()));
             web
         };

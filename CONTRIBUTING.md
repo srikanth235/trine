@@ -170,6 +170,9 @@ cargo run -p trine-door --example relay 127.0.0.1:7477
 target/debug/trine dev --demo --pages web/dist --relay http://127.0.0.1:7477
 ```
 
+[web/phone.sh](web/phone.sh) builds the page for the owner's phone, for that relay too. Serve it at a
+`http://localhost` address and name it with `--phone-page`.
+
 ## Packages and real machines
 
 `packaging/build.sh` builds the kernel, the guest, the programs, the dashboard and then
@@ -218,11 +221,12 @@ emulated Raspberry Pi 4 with the real Raspberry Pi OS, and `PI=5` on something c
 | `crates/engine` | Changes, rules, history and supervision. The only part that decides |
 | `crates/host` | The real machine: images, disks, starting apps with systemd or launchd, the outbound proxy |
 | `crates/door` | How paired devices reach the box, both ends of it |
+| `crates/phone` | The owner's phone's end of it, for a browser |
 | `crates/web` | Serves the dashboard, the API and the apps over HTTP |
 | `crates/trine` | The `trine` program: commands, MCP server, doctor, `trine dev` |
 | `crates/runner` | One app's microVM |
 | `crates/guest` | The first program in each VM |
-| `web` | The dashboard's pages |
+| `web` | The dashboard's pages, also for the owner's phone |
 | `skill` | What an agent reads |
 | `kernel`, `packaging`, `tests`, `install.sh` | Guest kernel, packages, tests that boot VMs, installer |
 

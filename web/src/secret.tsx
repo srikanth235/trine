@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { ask, type Action, type Change } from "./api";
 import { go, link } from "./route";
-import { Button, Command, CopyButton, Says } from "./ui";
+import { Button, Command, CopyButton, Picture, Says } from "./ui";
 import { plainly } from "./words";
 
 /** Something that stays hidden until the owner asks to see it. Trine keeps on record that they did. */
@@ -59,11 +59,14 @@ export function Secret({ name, what = name, about, by, children }: { name: strin
 export type ToldText = NonNullable<Change["told"]>;
 /** What the owner gets to see once, for having approved it. */
 export function Told({ action, told, done }: { action: Action; told: ToldText; done: () => void }) {
+  const phone = action.do === "pair" && action.phone;
   const title =
     action.do === "pair"
-      ? action.cloud
-        ? "Connect your cloud sessions"
-        : "Pair " + action.name
+      ? phone
+        ? "Scan this with your phone"
+        : action.cloud
+          ? "Connect your cloud sessions"
+          : "Pair " + action.name
       : action.do === "show_secret"
         ? action.secret + " of " + action.app
         : "The backup password";
@@ -71,8 +74,13 @@ export function Told({ action, told, done }: { action: Action; told: ToldText; d
     <section className="connect" aria-label="Only shown now">
       <h2>{title}</h2>
       <p className="mute">
-        {told.steps?.length ? "This is the only time you see it. Whoever has it can do what your agents can." : "Only you see this. Your agent doesn’t."}
+        {phone
+          ? "This is the only time you see it. Your phone can be anywhere, also away from your network."
+          : told.steps?.length
+            ? "This is the only time you see it. Whoever has it can do what your agents can."
+            : "Only you see this. Your agent doesn’t."}
       </p>
+      {!!told.qr?.length && <Picture rows={told.qr} label={phone ? "Code that connects your phone" : "QR code"} />}
       {told.steps?.length ? (
         told.steps.map((step) => (
           <div className="stack tight" key={step.copy}>

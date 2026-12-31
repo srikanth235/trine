@@ -3,6 +3,7 @@
 use super::*;
 use crate::{now, store::Known};
 use serde_json::{Value, json};
+use trine_core::api::PlaceKind;
 
 const NEW_PASSWORD: &str = "synthetic recovery test password";
 fn emergency(mode: &str, device: Option<&str>) -> Action {
@@ -62,7 +63,7 @@ fn device(home: &Home, name: &str) -> String {
             name,
             &Known::Device {
                 token: auth::hash(&token),
-                cloud: false,
+                kind: PlaceKind::Device,
             },
             1234,
         )
@@ -172,7 +173,12 @@ fn offline_recovery_freezes_writes_cancels_outstanding_work_and_allows_fresh_acc
     let setup = auth::new_setup_code(&home.engine.store).unwrap();
     home.engine
         .store
-        .put_code("tablet", &auth::hash("synthetic pair code"), now() + 600)
+        .invite(
+            "tablet",
+            PlaceKind::Device,
+            &auth::hash("synthetic pair code"),
+            now() + 600,
+        )
         .unwrap();
     let key = issue(&home);
     let window = home.owner_does(Action::Schedule {
@@ -328,6 +334,7 @@ fn racing_owner_writes_cannot_reopen_access_after_recovery() {
             submit(Action::Pair {
                 name: "cloud".into(),
                 cloud: true,
+                phone: false,
             })
         });
         scope.spawn(|| {

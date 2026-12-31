@@ -8,6 +8,7 @@ mod emergency;
 mod gateway;
 mod objectives;
 mod ops;
+mod phone;
 mod places;
 mod policy;
 mod recurring;
@@ -329,6 +330,7 @@ fn typing(action: Action, secrets: &[(&str, &str)]) -> Request {
 fn approve(change: &Change, secrets: &[(&str, &str)]) -> Request {
     let review = change.preview.review.as_ref().unwrap();
     Request::Approve {
+        signed: None,
         digest: Some(review.digest.clone()),
         confirm_text: review.confirm_text.clone(),
         owner_code: None,
@@ -493,7 +495,7 @@ fn check_fresh_connections(paths: &Paths, owner: &str, agent: &str) {
         stream.read_to_string(&mut answer).unwrap();
         serde_json::from_str(&answer).unwrap()
     };
-    assert!(matches!(fresh(&status(owner)), Reply::Status(s) if s.you == Actor::Owner));
+    assert!(matches!(fresh(&status(owner)), Reply::Status(s) if s.you == Actor::OWNER));
     assert_eq!(error(fresh("bad request\n{\"token\":")).0, Code::Invalid);
     assert_eq!(error(fresh(&status("wrong"))).0, Code::SignIn);
     assert!(

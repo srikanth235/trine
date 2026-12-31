@@ -3,11 +3,12 @@
 use crate::{
     backup::PASSWORD,
     engine::{Answer, Engine, fail, internal},
+    places::kind,
     policy,
     policy::{Plan, Target},
     text::clean,
 };
-use trine_core::api::{Action, Actor, Code, Failure, Reply, State, Told};
+use trine_core::api::{Action, Actor, Code, Failure, PlaceKind, Reply, State, Told};
 
 impl Engine {
     pub(crate) fn plan_at_once(&self, action: &Action, by: &Actor) -> Result<Plan, Failure> {
@@ -57,16 +58,23 @@ impl Engine {
                 "Trine stops reminding you to keep the backup password.".into(),
                 "Only you know that you keep it somewhere other than this server. Without it, a backup can't be read once the server is gone.",
             ),
-            Action::Pair { name, cloud } => {
-                self.may_pair(name)?;
-                match cloud {
-                    false => (
+            Action::Pair { name, cloud, phone } => {
+                let kind = kind(*cloud, *phone)?;
+                self.may_pair(name, kind)?;
+                match kind {
+                    PlaceKind::Phone => (
+                        format!(
+                            "Shows you a picture to scan with your phone, which becomes `{name}`. There you can see how things are and approve changes from anywhere, after you sign in with your password."
+                        ),
+                        "Your phone can then approve anything, each time with your fingerprint or face.",
+                    ),
+                    PlaceKind::Device | PlaceKind::User => (
                         format!(
                             "Shows you a code that pairs one computer, as `{name}`. Agents there can then use this server from anywhere, and you can open this dashboard there."
                         ),
                         "Whoever uses the code first, within ten minutes, can do all that an agent may, until you shut it out.",
                     ),
-                    true => (
+                    PlaceKind::Cloud => (
                         format!(
                             "Shows you a key for cloud sessions, as `{name}`. Agents there can then use this server from anywhere."
                         ),
@@ -78,7 +86,7 @@ impl Engine {
                 self.is_let_in(name)?;
                 (
                     format!(
-                        "Shuts out the agents of `{name}` at once, and turns down what waits for you from there."
+                        "Shuts out `{name}` at once, and turns down what waits for you from there."
                     ),
                     "You let them in.",
                 )
@@ -93,6 +101,7 @@ impl Engine {
             Some(Told {
                 text,
                 steps: vec![],
+                qr: vec![],
             })
         };
         let told = match action {
@@ -120,7 +129,9 @@ impl Engine {
             Action::ShowSecret { app, secret } => self.secret(app, secret, by).map(plainly),
             Action::ShowBackupPassword => self.backup_password().map(plainly).map_err(internal),
             Action::KeptBackupPassword => self.password_saved().map(|()| None).map_err(internal),
-            Action::Pair { name, cloud } => self.pair(name, *cloud).map(Some),
+            Action::Pair { name, cloud, phone } => kind(*cloud, *phone)
+                .and_then(|kind| self.pair(name, kind))
+                .map(Some),
             Action::ShutOut { name } => self.shut_out(name).map(|()| None),
             _ => unreachable!("the others are about an app"),
         };
@@ -138,7 +149,7 @@ impl Engine {
 
     fn secret(&self, app: &str, secret: &str, by: &Actor) -> Result<String, Failure> {
         match self.present(app)?.secrets.get(secret) {
-            Some(held) if held.typed && *by != Actor::Owner => fail(
+            Some(held) if held.typed && !by.is_owner() => fail(
                 Code::OwnerOnly,
                 "The owner typed this secret, so they have it. Agents can't ask to see it.",
             ),

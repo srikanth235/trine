@@ -66,6 +66,17 @@ jobs:
         run: NODE_PATH=/tmp/pw/node_modules cargo test --locked -p trine-web --lib chromium_login -- --ignored
       - run: NODE_PATH=/tmp/pw/node_modules node flows.mjs
         working-directory: web
+      - name: Build the page for the owner's phone
+        run: |
+          rustup target add wasm32-unknown-unknown
+          version=$(sed -n '/^name = "wasm-bindgen"$/{n;s/^version = "\(.*\)"$/\1/p;}' Cargo.lock)
+          cargo install --locked wasm-bindgen-cli --version "$version"
+          cargo clippy --locked -p trine-phone --target wasm32-unknown-unknown -- -D warnings
+          pnpm --dir web build:phone
+      - name: Go through it as an owner would, with a pretend fingerprint sensor
+        run: |
+          cargo build --locked -p trine-door --example relay
+          NODE_PATH=/tmp/pw/node_modules node web/phone.mjs
   vm:
     runs-on: ubuntu-24.04
     steps:

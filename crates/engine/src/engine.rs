@@ -23,7 +23,7 @@ use std::{
 use trine_core::{
     api::{
         self, Action, Actor, AppDetail, CatalogEntry, Change, Code, Envelope, Failure, Health,
-        LogLine, Reply, Request, State, Status, Step,
+        LogLine, Reply, Request, Signed, State, Status, Step,
     },
     config::Config,
     config::is_address,
@@ -151,6 +151,7 @@ struct Proof {
     allows: Option<String>,
     confirm_text: Option<String>,
     owner_code: Option<String>,
+    signed: Option<Signed>,
     digest: Option<String>,
 }
 impl Drop for Held {
@@ -252,6 +253,7 @@ impl Engine {
                 | Request::Reject { .. }
                 | Request::LetIn { .. }
                 | Request::Join { .. }
+                | Request::SignInPhone { .. }
                 | Request::SignOut
         )
         .then(|| lock(&self.access_changes));
@@ -273,6 +275,15 @@ impl Engine {
                 _ => {}
             }
         }
+        if let Request::SignInPhone {
+            password,
+            owner_code,
+            passkey,
+        } = &request
+            && agent.is_none()
+        {
+            return self.sign_in_phone(&token, password, owner_code.as_deref(), passkey, from);
+        }
         let Some(you) = auth::who(&self.store, &token, agent.as_deref(), from).map_err(internal)?
         else {
             return fail(
@@ -291,12 +302,12 @@ impl Engine {
                 | Request::SignOut
                 | Request::WakeTest
         );
-        if owners && you != Actor::Owner {
+        if owners && !you.is_owner() {
             return fail(Code::OwnerOnly, "Only the owner can do this. Ask them to.");
         }
         if let Request::Propose { secrets, .. } | Request::Approve { secrets, .. } = &request
             && !secrets.is_empty()
-            && you != Actor::Owner
+            && !you.is_owner()
         {
             return fail(
                 Code::OwnerOnly,
@@ -372,6 +383,7 @@ impl Engine {
                 allows,
                 confirm_text,
                 owner_code,
+                signed,
                 digest,
                 secrets,
             } => self.approve(
@@ -381,6 +393,7 @@ impl Engine {
                     allows,
                     confirm_text,
                     owner_code,
+                    signed,
                     digest,
                 },
                 &secrets,
@@ -407,9 +420,11 @@ impl Engine {
                 self.let_in(from)
             }
             Request::SignOut => {
-                self.store
-                    .end_session(&auth::hash(&token))
-                    .map_err(internal)?;
+                match you.phone() {
+                    Some(phone) => self.store.disown_phone(phone),
+                    None => self.store.end_session(&auth::hash(&token)),
+                }
+                .map_err(internal)?;
                 Ok(Reply::Done)
             }
             Request::WakeTest => match self.wake_test().map_err(internal)? {
@@ -440,6 +455,7 @@ impl Engine {
             }
             Request::RecoverOwner { .. }
             | Request::SignIn { .. }
+            | Request::SignInPhone { .. }
             | Request::SetUp { .. }
             | Request::Join { .. }
             | Request::WebSample { .. }
@@ -531,7 +547,7 @@ impl Engine {
             you,
             memory: facts.memory,
             disk: facts.disk,
-            waiting: self.decorate(waiting, &apps),
+            waiting: self.decorate(waiting, &apps)?,
             problems,
             apps: apps.values().map(|app| self.summary(app)).collect(),
             backup: self.backup_state()?,
@@ -706,12 +722,17 @@ impl Engine {
             }
             _ => self.store.apps()?,
         };
-        Ok(self.decorate(changes, &apps))
+        self.decorate(changes, &apps)
     }
-    fn decorate(&self, mut changes: Vec<Change>, apps: &BTreeMap<String, App>) -> Vec<Change> {
+    fn decorate(
+        &self,
+        mut changes: Vec<Change>,
+        apps: &BTreeMap<String, App>,
+    ) -> Result<Vec<Change>, String> {
         if changes.is_empty() {
-            return changes;
+            return Ok(changes);
         }
+        let phone = self.store.has_phone()?;
         // Read after the changes were, so that one that ended meanwhile isn't missed.
         let held: Vec<_> = lock(&self.busy).values().filter_map(|w| w.change).collect();
         for change in &mut changes {
@@ -730,10 +751,15 @@ impl Engine {
                 (_, State::Waiting | State::Rejected) | (None, _) => change.title(name),
                 (Some(app), _) => change.title(app.called()),
             };
-            change.link = self.config.change_url(change.id);
+            self.link(change, phone);
             change.allows = self.allows(change);
         }
-        changes
+        Ok(changes)
+    }
+    /// Where the owner decides about it.
+    fn link(&self, change: &mut Change, phone: bool) {
+        change.link = self.config.change_url(change.id);
+        change.phone_link = phone.then(|| self.config.phone_change_url(change.id));
     }
     fn plan(
         &self,
@@ -1044,11 +1070,9 @@ impl Engine {
             None
         };
         let empty = Typed::new();
-        let supplied = if you == Actor::Owner && !given.is_empty() && self.factor_enabled()? {
-            &empty
-        } else {
-            given
-        };
+        // What the owner has to confirm again asks for its secret then.
+        let again = you.phone().is_some() || you.is_owner() && self.factor_enabled()?;
+        let supplied = if again { &empty } else { given };
         let plan = self.plan(&busy, action, &you, supplied, quota)?;
         if !given.is_empty()
             && supplied.is_empty()
@@ -1215,6 +1239,7 @@ impl Engine {
             app,
             title: String::new(),
             link: String::new(),
+            phone_link: None,
             by: by.clone(),
             before: match &plan.action {
                 Action::Apply { .. } => current.as_ref().map(|app| app.file.clone()),
@@ -1286,7 +1311,7 @@ impl Engine {
                     c.app == new.app && kind(c) == kind(new)
                 }
         });
-        if new.by != Actor::Owner && others.len() >= WAITING_PER_AGENT {
+        if !new.by.is_owner() && others.len() >= WAITING_PER_AGENT {
             return fail(
                 Code::Invalid,
                 format!(
@@ -1392,11 +1417,11 @@ impl Engine {
         quota: Option<Reading>,
     ) -> Answer {
         let agent = match you {
-            Actor::Owner => None,
+            Actor::Owner { .. } => None,
             _ => Some(chat::asker(you)?),
         };
         let mut busy = lock(&self.busy);
-        let (change, hidden) = self.waiting(id)?;
+        let (mut change, hidden) = self.waiting(id)?;
         self.authorize(you, None)?;
         self.authorize(&change.by, Some(&change.action))?;
         self.check_revision(
@@ -1410,7 +1435,7 @@ impl Engine {
             );
         }
         if agent.is_some() {
-            if you != &change.by || proof.owner_code.is_some() {
+            if you != &change.by || proof.owner_code.is_some() || proof.signed.is_some() {
                 return fail(
                     Code::OwnerOnly,
                     "Only the requesting client or owner can decide.",
@@ -1422,11 +1447,12 @@ impl Engine {
                     true => "The owner decides it",
                     false => "The owner types a secret for it",
                 };
-                let link = self.config.change_url(id);
+                self.link(&mut change, self.store.has_phone().map_err(internal)?);
+                let place = change.where_to_decide();
                 return fail(
                     Code::OwnerOnly,
                     format!(
-                        "Change {id} can't be approved in the chat. {how} at {link}. Give them that link."
+                        "Change {id} can't be approved in the chat. {how} at {place}. Give them that."
                     ),
                 );
             };
@@ -1537,15 +1563,24 @@ impl Engine {
         if let Some(name) = missing {
             return fail(Code::Invalid, format!("Type in the secret `{name}` too."));
         }
-        if review.requires_totp {
-            self.verify_owner_code(proof.owner_code.as_deref())?;
-        }
-        let step = match agent {
-            Some(agent) => self.step(&format!(
-                "{agent} confirmed the reviewed change in the client."
-            )),
-            None => self.step("The owner approved the reviewed change privately."),
+        let step = match (agent, you.phone()) {
+            (Some(agent), _) => format!("{agent} confirmed the reviewed change in the client."),
+            // Their finger is on this change, so it says more than a code from the same phone.
+            (None, Some(phone)) if review.risk_tier >= api::RiskTier::T3 => {
+                self.verify_signed(phone, id, &review.digest, proof.signed.as_ref())?;
+                format!(
+                    "The owner approved the reviewed change on {phone}, with their fingerprint or face."
+                )
+            }
+            (None, Some(phone)) => format!("The owner approved the reviewed change on {phone}."),
+            (None, None) => {
+                if review.requires_totp {
+                    self.verify_owner_code(proof.owner_code.as_deref())?;
+                }
+                "The owner approved the reviewed change privately.".into()
+            }
         };
+        let step = self.step(&step);
         self.store
             .edit_change(id, |change, hidden| {
                 change.steps.push(step);
@@ -1563,7 +1598,7 @@ impl Engine {
         self.authorize(you, None)?;
         let (change, _) = self.waiting(id)?;
         let who = match you {
-            Actor::Owner => "The owner",
+            Actor::Owner { .. } => "The owner",
             // What waits is for the owner to see, and not for an agent that nobody watches.
             _ if *you != change.by => {
                 return fail(Code::OwnerOnly, "Only the owner can turn this down.");
