@@ -206,7 +206,7 @@ impl Engine {
                 format!("TRINE_KEY={text}"),
             ),
             step(
-                "Put this in the environment's setup script. It gives the agents there Trine's tools.",
+                "Put this in the environment's setup script. It teaches the agents there to use Trine.",
                 format!("{INSTALL} connect-agents"),
             ),
             step(

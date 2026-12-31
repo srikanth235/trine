@@ -4,6 +4,7 @@ use crate::{
     args::{Args, Command},
     chat,
     client::{Client, unexpected},
+    looks,
     owner::Owner,
     show,
 };
@@ -45,6 +46,11 @@ pub fn run(command: &Command, args: &Args) -> Result {
     if command.name == "check" {
         return check(json, &args.words[0]);
     }
+    if let Some(look) = command.tool.filter(|tool| looks::is_one(tool)) {
+        let (data, text) = looks::look(look, command.given(look, args)?)?;
+        print(&if json { data.to_string() } else { text });
+        return Ok(ExitCode::SUCCESS);
+    }
     let passes_on = command.name == "approve" && args.has("digest") && !args.has("owner");
     let for_owner = args.has("owner") || command.name == "approve" && !passes_on;
     let request = match command.tool {
@@ -58,7 +64,8 @@ pub fn run(command: &Command, args: &Args) -> Result {
                 advise(&text);
                 *file = text.into();
             }
-            tool.request(given).map_err(|e| Problem::Usage(e.message))?
+            let request = tool.request(given).map_err(|e| Problem::Usage(e.message))?;
+            once(request, args)?
         }
         // `wait` and `approve`.
         None => Request::Change {
@@ -77,7 +84,7 @@ pub fn run(command: &Command, args: &Args) -> Result {
         Request::Propose { action, .. } if args.has("preview") => {
             return answer(json, false, &client.send(Request::Preview { action })?);
         }
-        Request::Propose { .. } => client.expect_change(request)?,
+        Request::Propose { .. } | Request::Submit { .. } => client.expect_change(request)?,
         Request::Change { id } if passes_on => chat::approve(&client, id, args)?,
         _ if command.tool.is_none() => {
             let change = client.expect_change(request)?;
@@ -92,6 +99,10 @@ pub fn run(command: &Command, args: &Args) -> Result {
         request => {
             let file = args.has("file") || matches!(request, Request::Catalog { name: Some(_) });
             let reply = client.send(request)?;
+            if json && let Reply::Change(change) = &reply {
+                print_change(&client, change);
+                return Ok(ExitCode::SUCCESS);
+            }
             let code = answer(json, file, &reply)?;
             if let (false, Reply::Change(change)) = (json, &reply)
                 && change.state == State::Waiting
@@ -108,6 +119,10 @@ pub fn run(command: &Command, args: &Args) -> Result {
         change = owner.approve(change)?;
     }
     if args.has("no-wait") {
+        if json {
+            print_change(&client, &change);
+            return Ok(ExitCode::SUCCESS);
+        }
         return answer(json, false, &Reply::Change(change));
     }
     let limit = if owner.is_some() {
@@ -116,6 +131,26 @@ pub fn run(command: &Command, args: &Args) -> Result {
         FOLLOW
     };
     follow(json, &client, change, limit)
+}
+/// With what makes it safe to send again, or to send only for the app as it was seen.
+fn once(request: Request, args: &Args) -> Result<Request> {
+    let (key, revision) = (args.get("request-id"), args.get("expected-revision"));
+    let revision = revision.map(str::parse).transpose();
+    let expected_revision =
+        revision.map_err(|_| "`expected-revision` must be a whole number.".to_owned())?;
+    Ok(match request {
+        Request::Propose { action, reason, .. }
+            if !args.has("preview") && (key.is_some() || expected_revision.is_some()) =>
+        {
+            Request::Submit {
+                action,
+                reason,
+                request_id: key.map(Into::into),
+                expected_revision,
+            }
+        }
+        request => request,
+    })
 }
 /// Tells each step, then how it ended and what comes next.
 fn follow(json: bool, client: &Client, change: Change, limit: Duration) -> Result {
@@ -131,7 +166,7 @@ fn follow(json: bool, client: &Client, change: Change, limit: Duration) -> Resul
         }
     })?;
     if json {
-        print_json(&Reply::Change(change.clone()));
+        print_change(client, &change);
     } else {
         if change.state == State::Waiting {
             print(&show::change(&change));
@@ -145,74 +180,31 @@ fn follow(json: bool, client: &Client, change: Change, limit: Duration) -> Resul
         State::Running => 5,
     }))
 }
-/// Who reads what comes next: an agent that types commands, or one that calls tools.
+/// Who reads what comes next: whoever types commands, or the agent that Trine woke, which has tools.
 #[derive(Clone, Copy, PartialEq)]
 pub enum Way {
     Shell,
-    Tools {
-        /// Its app asks the user before `approve` runs.
-        asks: bool,
-    },
+    Tools,
 }
 /// What comes next for an agent, after this change.
 pub fn next(client: &Client, change: &Change, way: Way) -> String {
     let id = change.id;
     let app = change.app.as_deref().unwrap_or("the app");
-    let place = change.where_to_decide();
     let (wait, status, logs) = match way {
         Way::Shell => (
             format!("`trine wait {id}`"),
-            "`trine status`".into(),
+            "`trine status`",
             format!("`trine logs {app}`"),
         ),
-        Way::Tools { .. } => (
-            format!("`wait` with id {id}"),
-            "`status`".into(),
-            String::from("`logs`"),
-        ),
+        Way::Tools => (format!("`wait` with id {id}"), "`status`", "`logs`".into()),
     };
-    let status: String = status;
     match change.state {
         State::Done => done(client, change),
         State::Waiting => {
-            let how = match &change.allows {
-                _ if way == Way::Shell && client.in_a_chat() => chat::asks(change),
-                Some(allows)
-                    if way == Way::Tools { asks: true }
-                        && change
-                            .preview
-                            .review
-                            .as_ref()
-                            .is_some_and(|r| r.confirm_text.is_some()) =>
-                {
-                    format!(
-                        "Request an interactive typed review with `approve` with id {id}, the review digest, exact confirm_text and these words as allows. If the host cannot ask, use {place}. Never request a password or code.\n{}",
-                        show::clean(allows)
-                    )
-                }
-                Some(allows) if way == Way::Tools { asks: true } => format!(
-                    "Say in a sentence what you want and why, and go on at once: call `approve` with id {id}, the review digest as `digest`, and these exact words as `allows`. It is this call that asks the owner, so don't wait for a yes before it:\n{}\nThey can also decide at {place}. If they say no, call `reject`.",
-                    show::clean(allows)
-                ),
-                _ if !change.preview.asks.is_empty() => format!(
-                    "The owner has to type a secret for this, and that never goes through the chat. Give them this link, where they type it and approve: {place}\nThen: {wait}."
-                ),
-                _ if change
-                    .preview
-                    .review
-                    .as_ref()
-                    .is_some_and(|r| r.requires_totp) =>
-                {
-                    format!(
-                        "The owner confirms privately at {place}. Never ask for a code in chat. Then {wait}."
-                    )
-                }
-                Some(_) if way != Way::Shell => format!(
-                    "Tell the owner what you want and why. They can decide at {place}. Don't look for a way around it. When they are ready: {wait}, which also asks them in the chat if this client can show a form."
-                ),
-                _ => format!(
-                    "Tell the owner what you want and why, and to decide at {place}. Don't look for a way around it. Then: {wait}."
-                ),
+            let how = match way {
+                Way::Tools => "The owner decides this, and nobody is here to ask. End with what you want and why. They see it in Trine.".into(),
+                Way::Shell if client.is_agent => chat::asks(client, change),
+                Way::Shell => format!("Decide it at {}. Then: {wait}.", change.where_to_decide()),
             };
             // A phone can't scan its own screen.
             let screen = match &change.action {
@@ -407,6 +399,18 @@ pub fn print(text: &str) {
     if !text.ends_with('\n') {
         let _ = std::io::stdout().write_all(b"\n");
     }
+}
+/// For an agent with what comes next, and without what only the owner may see.
+fn print_change(client: &Client, change: &Change) {
+    let mut seen = change.clone();
+    if client.is_agent {
+        seen.told = None;
+    }
+    let mut data = serde_json::json!(Reply::Change(seen));
+    if client.is_agent {
+        data["next"] = next(client, change, Way::Shell).into();
+    }
+    print(&data.to_string());
 }
 pub fn print_json(reply: &Reply) {
     print(&serde_json::to_string(reply).expect("replies are plain data"));

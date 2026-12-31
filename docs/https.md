@@ -42,15 +42,15 @@ url = "https://home.example.org"
 2. Have the agent read `gateway`. Use its exact configured `url` and
    `eligible_hosts` entries. The agent should preview and explain which names
    will become reachable and which will be sent to the certificate authority.
-   For example, if the installation IDs are 7 and 12, the `preview` arguments
+   For example, if the installation IDs are 7 and 12, the preview
    would look like this.
 
-   ```json
-   {"do":"https","mode":"staging","port":8443,"url":"https://home.example.org","hosts":"notes:7,photos:12"}
+   ```sh
+   trine https staging 8443 https://home.example.org --hosts notes:7,photos:12 --preview
    ```
 
-3. After reviewing the preview, call `https` with the same fields, omitting
-   `do` and adding a short `why`. The owner decides privately. Omit `hosts` for
+3. After reviewing the preview, the agent runs the same with a short reason in `--why`
+   instead. The owner decides privately. Leave out `--hosts` for
    the dashboard alone. A new installation with an old name needs a new
    approval. The listener only accepts TLS clients that send an approved name.
 4. Check the change and read `gateway` again. The setting records consent.
@@ -78,8 +78,7 @@ its issuer. Install `fullchain.pem` with the leaf first and an unencrypted
 - macOS uses `/var/db/trine-web/https`, owned by `_trineweb`.
 
 Use mode 0700 on the private directories and 0600 on both regular files.
-Avoid symlinks. Keep certificates and keys out of chat, manifests and MCP
-arguments. The owner handles renewal in local mode. Restart the web service
+Avoid symlinks. Keep certificates and keys out of chat, manifests and commands. The owner handles renewal in local mode. Restart the web service
 after replacing the files. Check for `certificate: local` in the observed
 status and verify trust from the client.
 
@@ -110,8 +109,8 @@ system time and free space in the private directory. ACME retries with backoff.
 If the web service stops receiving fresh rules from the engine for 15 seconds,
 the HTTPS listener suspends until it gets another update.
 
-To close the additional listener, preview `{"do":"https","mode":"disabled","port":8443}`,
-then request private approval of the corresponding `https` change and verify
+To close the additional listener, preview `trine https disabled 8443`,
+then request private approval of the same with a reason and verify
 that the observed listener is off. Existing upgraded connections may finish.
 Closing the listener does not revoke issued certificates, change DNS records,
 remove router rules or stop a separate reverse proxy.

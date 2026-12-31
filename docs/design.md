@@ -30,16 +30,16 @@ Trine has no chat and no agent of its own.
 | `crates/door` | Lets paired devices in from anywhere, over iroh, and is their way to the box | unprivileged |
 | `crates/phone` | The same way to the box for the page on a phone | the phone's browser |
 | `crates/web` | Serves the dashboard and app requests, enforces gateway policies and passes `/api` to the engine | unprivileged, with private web state |
-| `crates/trine` | The `trine` program: every subcommand, the MCP server, `trine dev` | whoever runs it |
+| `crates/trine` | The `trine` program: every command, the tools of a woken agent, `trine dev` | whoever runs it |
 | `crates/runner` | One app's microVM, with libkrun | a throwaway user per app |
 | `crates/guest` | The first program in each VM: mounts, names, services | root in the VM |
 | `web` | The dashboard's pages, also for phones, and the window in which those show apps | |
-| `skill` | What an agent reads to use Trine well | |
+| `plugin` | What an agent reads to use Trine well, packed for Claude, ChatGPT and Grok | |
 | `apps` | App files Trine ships | |
 | `kernel`, `packaging`, `tests` | The guest kernel, packages, tests that boot VMs | |
 
 ```
-agent ── trine (command or MCP) ─┐
+agent ── trine ──────────────────┐
 paired device ┄ iroh ┄ trine door┤
 owner's phone ┄┄┄┄┄┄┄┄┄┄┄┘       │
                         │        ├─ engine.sock ─ engine ─ Host ─ trine-app@<app>.service ─ microVM
@@ -56,16 +56,17 @@ A person or an agent with root on the box can do anything; Trine's limits are fo
 (`Action`), with one sentence about it and what it takes. All the rest comes from that list:
 
 - The engine accepts an `Action` from anyone who asks, and decides. The dashboard has no way of its own.
-- Each is an MCP tool, with that sentence and those arguments.
-- Each is a `trine` command, with that sentence as its help.
+- Each is a `trine` command, with that sentence as its help and those arguments as its options. Agents use the same.
+- Each that an agent may use is a tool of the [woken agent](#when-restarting-doesnt-help), which has no shell.
 - The dashboard's TypeScript types are made from it on each build, and so is what it calls a change.
 
-Every dashboard administration task should work through MCP. Check the
+Every dashboard administration task should work through an agent. Check the
 [workflow](agent-workflows.md) as well as the generated names. Each private request says why
 next to it. For example, an owner types a password directly into the dashboard.
 
-How to use the tools well is the skill, and `trine mcp` brings it along, so it always fits the tools. Agents
-that load skills over MCP (Claude Code does) take it from there. The others have the tool `guide`.
+How to use the commands well is the skill. The chat apps get it as a [plugin](../plugin/README.md), and
+`trine connect-agents` puts it where the agents of a computer look. The program carries the same text, so
+`trine guide` always fits the commands.
 
 Nobody asks every second whether something changed. `News` answers when it did, and the dashboard and
 a command that follows a change wait on that.
@@ -79,10 +80,10 @@ a command that follows a change wait on that.
 | An agent on the box | The user it runs as, which the kernel tells for each connection to `engine.sock`. The owner has let that user in |
 | An agent elsewhere | The key of the chat, or of the device it runs on, which the owner let in. See [From elsewhere](#from-elsewhere) |
 
-`trine connect-agents` asks the password, lets in the user who runs it, and adds `trine mcp --as NAME`
-to that user's agents. In the record they are `claude@ana` or
-`codex@ana`. The user is certain. The name before it is what the program says of itself, and earns it
-nothing: every program of a user who is let in may do what an agent may, and the limits on how much
+`trine connect-agents` asks the password, lets in the user who runs it, and puts the skill where that user's
+agents look. In the record they are `claude@ana`, or
+`shell@ana` for one that doesn't say its name. The user is certain. The name before it is what the agent says of
+itself, and earns it nothing: every program of a user who is let in may do what an agent may, and the limits on how much
 count for the user.
 
 This only holds on the engine's own socket. What comes over HTTP all arrives from the web server's
@@ -149,33 +150,19 @@ operations. Maintenance uses its approved task and revision. A new private decis
 
 ### Approving in the chat
 
-An MCP host advertising form elicitation receives `elicitation/create` with the engine’s summary
-and a checkbox or the phrase to type. The 2026-07-28 flow uses `input_required` and a single-use retry
-bound to the tool and arguments. A retry with a different tool, different arguments or a missing
-review response is refused. The original `requestState` stays usable until a matching retry, expiry
-or process end.
+The agent asks in the chat, in its own words. The answer to its command has the question and the line that passes
+on a yes: `trine approve ID --digest DIGEST`, with `--words` for a phrase. A no is `trine reject ID`. No answer
+leaves the change waiting.
 
-Declining a form rejects the proposal. Closing it or running out of time leaves the change waiting,
-since a client cancels a form that nobody answered. `wait` on that change shows the form again.
-Dismissing a private URL prompt also leaves the change waiting at its link.
+The engine takes a yes from an agent only for T1 and T2, from the place that asked, and for the review that the
+digest names. It checks the review again and refuses one that has changed since. For T3 the answer has a link to
+Trine instead, and no agent can approve it. Only the owner sees a requested secret.
 
-In a chat app the agent asks in the chat itself, since a command has no form to show. The command's answer has the
-question and the line that passes on a yes, `trine approve ID --digest DIGEST`, with `--words` for a phrase.
-The engine takes it only for T1 and T2, from the place that asked, and for the review that the digest names.
-For T3 the answer has a link to Trine instead.
+An agent could make up the owner's answer, and Trine can't tell. That is why nothing that can't be undone depends
+on it. Set `approve = "dashboard"` in `/etc/trine/config.toml` to decide on every waiting change yourself, in the
+dashboard or on your phone.
 
-Without forms, an interactive host started with `--approve` can relay eligible decisions using the
-change ID, exact `allows`, review digest and any required `confirm_text`. Otherwise, follow the change
-link. The engine authenticates the requester, checks the review again and refuses stale confirmations.
-A client can simulate a click or type the phrase itself. Set `approve = "dashboard"` in
-`/etc/trine/config.toml` to require private decisions for all waiting changes, in the dashboard or on the
-owner's phone.
-
-The [MCP elicitation specification](https://modelcontextprotocol.io/specification/2025-11-25/client/elicitation)
-prohibits requesting sensitive credentials in forms. Private requests can open an owner page through URL
-elicitation. The [MCP server](../crates/trine/src/mcp/elicitation.rs) picks the page by where the client's
-browser is, and says where else the owner can decide. Accepting the URL only opens the page. A form or agent socket cannot approve T3 or supply
-an owner credential. Only the authenticated owner receives a requested secret. Under **Agents → Also ask for an authenticator code** or with
+For a second check of T3, under **Agents → Also ask for an authenticator code** or with
 `trine owner totp setup` on the server, enroll a desktop or mobile authenticator and save the
 single-use recovery codes offline. The private setup response includes a manual key, a QR code
 and the same `otpauth://` URI labeled with the dashboard host. Keep all three private.
@@ -194,15 +181,15 @@ The seed stays in the engine’s private database. Save recovery codes separatel
 
 ### One review for several apps
 
-Use `preview` with `do=plan`, then submit `plan` with the same ordered `actions` and one `why`.
+Run `trine plan ACTIONS --preview`, then the same ordered actions with one reason.
 Choose up to eight distinct apps with one apply, start, stop, restart, remove or undo each.
 Set up required credentials privately first. The highest tier governs the whole plan. For example,
 installing an identity provider with its internal service and connecting three apps needs one
 private review because the link carries sign-ins.
 
 Follow the parent with `wait` or `change`. Inspect `children` for individual outcomes. Failure stops
-later steps and preserves earlier successes. `plan_cancel` stops before the next step. After completion
-or interruption, `plan_rollback` proposes a new plan to undo eligible successes in reverse order.
+later steps and preserves earlier successes. `plan-cancel` stops before the next step. After completion
+or interruption, `plan-rollback` proposes a new plan to undo eligible successes in reverse order.
 
 ## From elsewhere
 
@@ -217,12 +204,13 @@ sent. All of it is encrypted between the two ends.
    joins with a single-use code valid for ten minutes. An agent can propose `pair`, but only the owner sees
    what comes of it.
 2. For a computer, the owner runs `trine pair laptop --owner` and there `trine join CODE`. That leaves a lasting
-   key in `~/.config/trine/key`. From then on `trine`, `trine mcp` and `trine connect` work there.
+   key in `~/.config/trine/key`. From then on `trine` and `trine connect` work there.
 3. A cloud session begins on a new computer each time, so for those the owner gets a lasting key at once.
    It goes in the variable `TRINE_KEY` in the settings of their environment.
 
-A chat is a place of its own kind. The apps can add no MCP server that has no address, but all three let the
-agent run commands. So there it uses the `trine` command, and what the command prints says how to go on.
+A chat is a place of its own kind. The apps can reach no server at home by an address, but all three let the
+agent run commands and learn from a plugin. So there it uses the `trine` command as everywhere, and what the
+command prints says how to go on.
 
 - **The message carries the command itself.** An agent takes a page that a message points to for somebody
   else's words, and what its owner pasted for theirs.
@@ -230,12 +218,6 @@ agent run commands. So there it uses the `trine` command, and what the command p
   which earns it nothing, and every chat has a key of its own under that name. The record says `chat@claude`.
 - **A key for each chat, because the app forgets.** Nothing on the chat's computer has to last, and a message
   that someone finds in an old chat is worth nothing.
-
-Codex filters the environment of MCP processes. On a remote computer `trine connect-agents`
-uses Codex's app server to register Trine with the variable names `TRINE_KEY` and
-`XDG_CONFIG_HOME`. This supports both a fresh cloud session and a laptop with a non-default
-configuration directory. Codex reads the values when starting the MCP process. Trine keeps
-the key value out of the registration.
 
 `trine door` is the box's end. It is a part of its own without rights, because it reads what strangers
 send. It decides nothing:
@@ -291,7 +273,7 @@ the phone scans. The [guide](access.md#from-your-phone) has the steps and what t
 | Sign out on the phone, or a new owner password | ends | stays |
 | Lockdown of another device | ends | stays |
 | Disconnected, lockdown of this phone, or a full lockdown | ends | ends |
-| `agent_guard` with `revoke`, which is about agents | stays | stays |
+| `agent-guard` with `revoke`, which is about agents | stays | stays |
 
 Read [passkey.rs](../crates/engine/src/passkey.rs) for what is checked, [places.rs](../crates/engine/src/places.rs)
 for pairing and sign-in, and [auth.rs](../crates/engine/src/auth.rs) for whom a token stands for. The facts
@@ -386,7 +368,7 @@ The engine can request growth through a restricted helper. The helper checks the
 mount, size and free space again. Only the owner can approve shared storage changes.
 
 For retention against deletion through Trine, set `append_only = true` under `[backup]` or
-approve a time-limited `lock_backups` proposal. A time lock can be extended up to ten years
+approve a time-limited `lock-backups` proposal. A time lock can be extended up to ten years
 from today. During protection Trine skips pruning, blocks repository erasure and verifies
 each new app snapshot by restoring it to a separate temporary location without booting it.
 Check `recovery` for `verified_at`, missing copies and skipped apps. Plan for storage growth,
@@ -442,12 +424,13 @@ Systemd's per-job CPU, memory and task limits apply only on packaged VM hosts.
 
 | `run` | How Trine starts it |
 |---|---|
-| `claude` | `claude -p` with `--tools ""`, `--strict-mcp-config` with `trine mcp`, `--allowedTools mcp__trine`, `--permission-mode dontAsk` |
+| `claude` | `claude -p` with `--tools ""`, `--strict-mcp-config` with `trine woken-tools`, `--allowedTools mcp__trine`, `--permission-mode dontAsk` |
 | `opencode` | `opencode run --agent trine-wake`, in version 1 with `--pure` and in 2 with `--standalone`: an agent that denies everything but `trine_*` |
-| `pi` | `pi -p --no-extensions --tools 'mcp__trine__*'`, with an extension that adds `trine mcp` |
+| `pi` | `pi -p --no-extensions --tools 'mcp__trine__*'`, with an extension that adds `trine woken-tools` |
 | `command` | The program as written, with the prompt as its last argument. What it may do is its own affair |
 
-The first three get Trine's tools and nothing else: no shell, no files. So whatever an app writes in
+The first three get Trine's commands as tools and nothing else: no shell, no files. That is the one place where
+Trine speaks MCP, because it is how these programs take tools. So whatever an app writes in
 its log, the woken agent can do no more with it than Trine allows. The prompt is Trine's fixed text
 with the app's name, what is wrong and the change's number, never a log line or a reason that someone
 wrote. The Trine skill comes with it.

@@ -1,5 +1,5 @@
-//! What can be asked and done, read from the types of the API. The MCP tools and the commands both
-//! come from here, so neither can miss one, or say something else about it.
+//! What can be asked and done, read from the types of the API. The commands and the tools of the agent
+//! that Trine wakes both come from here, so neither can miss one, or say something else about it.
 use crate::client::Result;
 use serde_json::{Map, Value, json};
 use std::{collections::BTreeMap, sync::LazyLock};
@@ -83,7 +83,7 @@ impl Tool {
             if let Some(default) = field.get("default") {
                 clear.insert("default".into(), default.clone());
             }
-            if must(name) || field["agents"] == "must" {
+            if must(name) {
                 needs.push(name.clone());
             }
             takes.insert(name.clone(), clear.into());

@@ -72,7 +72,7 @@ your phone again.
 ## Check the outcome before reopening access
 
 - Read `trine emergency-status --owner` and `trine agents --owner`. Confirm
-  `agent_guard` is `frozen`, the lost pairing is absent and the recorded
+  `agent-guard` is `frozen`, the lost pairing is absent and the recorded
   `last_lockdown` matches what you intended. Check the cancelled requests and
   jobs, then review any work that was already running.
 - Check each affected app. Dashboard sign-out cannot revoke an app's own
@@ -84,20 +84,19 @@ your phone again.
   To cut off agents and keep your phone, `trine agent-guard revoke --owner` is enough.
   Recreate only the maintenance plans you still want.
 
-## What an agent can do over MCP
+## What an agent can do
 
-Read `emergency_status` and `agents`. The lists `waiting`, `queued_windows`,
+Read `emergency-status` and `agents`. The lists `waiting`, `queued_windows`,
 `recurring` and `running` show up to 200 change IDs each. Inspect relevant
 changes before recommending action. Preview the exact proposal. For a named
-device use `{"do":"emergency","mode":"lockdown","device":"phone"}`.
-Explain the impact, call `emergency` with the same fields except `do` and add a
-brief `why`. The owner approves privately. If the lost device is the phone they
+device that is `trine emergency lockdown phone --preview`.
+Explain the impact, then give a brief reason with `--why` instead. The owner approves privately. If the lost device is the phone they
 approve from, give them the dashboard link: `phone_link` opens on that phone. A
 device paired again under the same name requires a fresh review. After a full
 lockdown, the owner verifies the outcome independently.
 
-On a disposable `trine dev` server, an agent can propose `emergency` with
-`mode` set to `drill`. With private approval, the engine exercises the recovery
+On a disposable `trine dev` server, an agent can propose
+`trine emergency drill`. With private approval, the engine exercises the recovery
 transaction with a throwaway key and rolls it back. Inspect `last_drill` for the
 simulated cancellations. Check the real offline key separately at the private
 terminal. Never ask the owner to send it to the agent.

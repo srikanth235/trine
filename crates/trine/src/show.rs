@@ -1,5 +1,5 @@
 //! The API's answers as short text, for a person or a model. No text here says what to do next:
-//! the command and the MCP server put that differently.
+//! the commands and the woken agent's tools put that differently.
 use std::{
     collections::BTreeMap,
     fmt::Write,
@@ -16,7 +16,7 @@ use trine_core::{
     paths::Paths,
 };
 
-/// Colours only for a person: never into a pipe or for MCP.
+/// Colours only for a person: never into a pipe.
 static COLOUR: LazyLock<bool> = LazyLock::new(|| {
     std::io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none_or(|v| v.is_empty())
 });

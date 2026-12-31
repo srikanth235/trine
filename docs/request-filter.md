@@ -1,9 +1,8 @@
 # Filtering web requests to an app
 
 Use the `gateway` report to inspect a web app's current `filter` rules. To change them, preview
-`web_policy` for that app with `section` set to `filter`. Use `apps[name].versions.filter` for
-`version` when present. Put the complete desired JSON object in `policy` as an encoded string
-of up to 8,192 bytes. Explain how the changes affect clients before asking the owner to
+`trine web-policy APP filter POLICY`. Use `apps[name].versions.filter` for `--version` when present.
+Put the complete desired JSON object in POLICY, up to 8,192 bytes. Explain how the changes affect clients before asking the owner to
 approve privately. Replacing the section clears omitted options. Use `{}` to disable all
 request filtering in this section.
 
@@ -95,7 +94,7 @@ integer. Declare every required field in `properties`. Schemas allow at most six
 ## Caching public files
 
 Trine checks each request before serving a cached file. To enable caching, preview a separate
-`web_policy` for the `cache` section with its own version. An example decoded policy is
+`web-policy` for the `cache` section with its own version. An example decoded policy is
 `{"paths":["/assets/"],"seconds":300}`. Use 1 to 16 directory prefixes and a lifetime from
 1 to 3,600 seconds. Only select directories that are public to every visitor.
 

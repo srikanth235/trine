@@ -10,7 +10,7 @@ mod dev;
 mod doctor;
 mod emergency;
 mod join;
-mod mcp;
+mod looks;
 mod observer;
 mod owner;
 mod pretend;
@@ -64,6 +64,7 @@ fn main() -> ExitCode {
             rest.first().map_or("", String::as_str),
         )),
         "woken" => Some(woken::run(rest)),
+        "woken-tools" => Some(woken::tools::serve()),
         "pretend-agent" => Some(pretend::run(rest)),
         _ => None,
     };
@@ -90,7 +91,7 @@ fn main() -> ExitCode {
         commands::print(&args::front_page());
         return ExitCode::SUCCESS;
     };
-    let Some(command) = Command::find(topic) else {
+    let Some(command) = Command::find(&topic.replace('_', "-")) else {
         eprintln!("There is no command \"{topic}\". `trine --help` lists them all.");
         return ExitCode::from(2);
     };
@@ -109,17 +110,10 @@ fn run(command: &'static Command, rest: &[String]) -> ExitCode {
         .and_then(|args| {
             json = args.has("json");
             match command.name.as_str() {
-                "mcp" => {
-                    if let Some(name) = args.get("as") {
-                        client::call_me(name);
-                    }
-                    mcp::serve(args.has("approve")).map_err(Problem::Failed)
-                }
                 "connect-agents" => agents::connect(&args.words, true),
                 "join" => join_box(&args),
                 "guide" => chat::guide(&args),
                 "doctor" => Ok(doctor::run(json)),
-                "install-skill" => install_skill(&args),
                 "connect" => {
                     connect::run()?;
                     Ok(ExitCode::SUCCESS)
@@ -142,7 +136,11 @@ fn run(command: &'static Command, rest: &[String]) -> ExitCode {
     match result {
         Ok(code) => code,
         Err(Problem::Usage(text)) => {
-            eprintln!("{text}\nUsage: {}", command.line());
+            if json {
+                commands::print_json(&Reply::Error(tools::invalid(text)));
+            } else {
+                eprintln!("{text}\nUsage: {}", command.line());
+            }
             ExitCode::from(2)
         }
         Err(Problem::Failed(failure)) => {
@@ -156,18 +154,6 @@ fn run(command: &'static Command, rest: &[String]) -> ExitCode {
     }
 }
 
-fn install_skill(args: &args::Args) -> commands::Result {
-    let dir = skill::install(&args.words[0])?;
-    if args.has("json") {
-        commands::print(&serde_json::json!({ "installed": dir }).to_string());
-    } else {
-        commands::print(&format!(
-            "The skill is in {}. Start your agent again to load it.",
-            dir.display()
-        ));
-    }
-    Ok(ExitCode::SUCCESS)
-}
 fn join_box(args: &args::Args) -> commands::Result {
     let welcome = join::join(&args.words[0], args.get("as"))?;
     let name = welcome.name;

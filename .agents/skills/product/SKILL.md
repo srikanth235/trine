@@ -9,7 +9,7 @@ Start from the owner's task and the [limits Trine publishes](../../../README.md)
 an existing agent to look after a server and leave. Routine health checks, restarts, rollback and
 configured backups must keep working without a model, a signed-in agent or a chat window.
 
-Write the [MCP workflow](../../../docs/agent-workflows.md) from a fresh conversation. The agent
+Write the [agent's workflow](../../../docs/agent-workflows.md) from a fresh conversation. The agent
 must be able to discover the task, propose it and verify the result. The dashboard is optional for
 routine work. Identify the exact point at which a person must decide or enter something privately.
 

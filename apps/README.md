@@ -1,7 +1,7 @@
 # The apps Trine ships
 
 One file per app, `NAME.toml`. What a file may say is in `crates/core/src/manifest.rs` and, with
-examples, in `skill/trine/references/app-files.md`.
+examples, in `plugin/skills/trine/references/app-files.md`.
 
 ## What we ask of a file
 

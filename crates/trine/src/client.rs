@@ -34,6 +34,15 @@ enum Way {
     Socket { path: PathBuf, token: String },
     Door(Arc<Link>),
 }
+/// Where an agent runs, as its owner sees it.
+#[derive(PartialEq)]
+pub enum At {
+    Server,
+    /// `trine connect` opens the dashboard there.
+    PairedComputer,
+    /// In a chat or a cloud session, on a computer that the owner doesn't sit at.
+    Elsewhere,
+}
 const PATIENCE: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 60 });
 
 pub fn internal(message: String) -> Failure {
@@ -144,7 +153,7 @@ pub fn not_paired() -> Failure {
         ),
     }
 }
-const HOW_TO_PAIR: &str = "A chat in the Claude, ChatGPT or Grok app gets in with the message that the owner copies in Trine's dashboard under Agents. Another computer needs a code from the server: trine pair NAME --owner. With the code, run `trine join CODE` here, or call the tool `join`. For cloud sessions they get a key instead, with --cloud, for the variable TRINE_KEY in the settings of their environment.";
+const HOW_TO_PAIR: &str = "A chat in the Claude, ChatGPT or Grok app gets in with the message that the owner copies in Trine's dashboard under Agents. Another computer needs a code from the server: trine pair NAME --owner. With the code, run `trine join CODE` here. For cloud sessions they get a key instead, with --cloud, for the variable TRINE_KEY in the settings of their environment.";
 /// The connection, which later requests of this process use too.
 pub fn link(key: Key) -> Result<Arc<Link>> {
     static LAST: Mutex<Option<(String, Arc<Link>)>> = Mutex::new(None);
@@ -229,20 +238,14 @@ impl Client {
         }
     }
 
-    /// Whether this is a cloud session. The door tells by the key, which is in TRINE_KEY or, where that
-    /// doesn't reach the agent, in the file of `trine join`.
-    pub fn in_the_cloud(&self) -> bool {
+    /// What opens from where the owner reads this, of the pages at `localhost`.
+    pub fn runs_at(&self) -> At {
         match &self.way {
-            Way::Socket { .. } => false,
-            Way::Door(link) => link.welcome().is_ok_and(|w| w.port.is_none()),
-        }
-    }
-
-    /// Whether the owner reads and answers here, in a chat of an app such as Claude.
-    pub fn in_a_chat(&self) -> bool {
-        match &self.way {
-            Way::Socket { .. } => false,
-            Way::Door(link) => link.welcome().is_ok_and(|w| w.chat),
+            Way::Socket { .. } => At::Server,
+            Way::Door(link) => match link.welcome() {
+                Ok(welcome) if !welcome.chat && welcome.port.is_some() => At::PairedComputer,
+                _ => At::Elsewhere,
+            },
         }
     }
 
@@ -365,7 +368,7 @@ fn over_socket(path: &Path, token: &str, request: Request) -> Result<String> {
 }
 
 static NAME: OnceLock<String> = OnceLock::new();
-/// What this agent is called in Trine's record, from `trine mcp --as NAME`.
+/// What this agent is called in Trine's record.
 pub fn call_me(name: &str) {
     let _ = NAME.set(name.into());
 }

@@ -92,12 +92,11 @@ const watch = (p) => {
     const { op, ...fields } = r.postDataJSON();
     // Browser sessions and refresh are private. Keep only operation and field names.
     if (["set_up", "sign_in", "sign_out", "news", "owner_factor"].includes(op)) return;
-    const name = op === "propose" ? fields.action.do : op;
+    const name = fields.action?.do ?? op;
     if (!operations.has(name)) operations.set(name, new Set());
-    const inputs = op === "propose" || op === "preview" ? fields.action : fields;
-    for (const key of Object.keys(inputs)) {
-      if ((op === "propose" && key === "do") || (op === "approve" && ["secrets", "owner_code"].includes(key))) continue;
-      operations.get(name).add(key);
+    for (const key of Object.keys(fields.action ?? fields)) {
+      if (key === "do" || (op === "approve" && ["secrets", "owner_code"].includes(key))) continue;
+      operations.get(name).add(key === "confirm_text" ? "words" : key);
     }
     if (op === "propose") operations.get(name).add("why");
   });
@@ -178,20 +177,13 @@ try {
   await borders();
   await layouts();
   await other;
-  await step("dashboard operations have MCP tools", async () => {
-    const input = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }) + "\n";
-    const reply = execFileSync(binary, ["mcp", "--approve"], {
-      input,
-      encoding: "utf8",
-      env: { ...process.env, TRINE_SOCKET: socket },
-    });
-    const { tools } = JSON.parse(reply).result;
+  await step("dashboard operations have commands", async () => {
     assert(operations.has("status") && operations.has("apply"));
     for (const [name, fields] of operations) {
-      const tool = tools.find((t) => t.name === name);
-      assert(tool, `Missing MCP tool for ${name}`);
+      const help = execFileSync(binary, [name, "--help"], { encoding: "utf8" });
       for (const field of fields) {
-        assert(Object.hasOwn(tool.inputSchema.properties, field), `Missing MCP input for ${name}.${field}`);
+        const word = new RegExp(`(--${field.replaceAll("_", "-")}|\\b${field.toUpperCase()})\\b`);
+        assert.match(help, word, `Missing option for ${name}.${field}`);
       }
     }
   });

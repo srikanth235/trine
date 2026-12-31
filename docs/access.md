@@ -43,18 +43,21 @@ less, so a page can still make it open another app's pages, though not see them.
 ## From the Claude, ChatGPT or Grok app
 
 You look after the server by chatting, in the app on your phone, on your computer or on its website.
-You paste one message, and there is nothing to install.
+You paste one message for each chat.
 
 **This is newer than Trine 0.3.0.** It comes with the next release.
 
-1. The first time, let the app's own computer reach the internet:
+1. The first time, set up the app on its website. The setting lets the app's own computer reach the internet.
+   The [plugin](../plugin/README.md) tells every chat what Trine can do.
 
-   | App | Setting |
-   |---|---|
-   | Claude | Settings, Capabilities: turn on “Allow network egress” and choose “All domains” |
-   | ChatGPT | Settings, Data controls, Work network access: turn on “Allow public internet access”. Then chat under Work |
-   | Grok | None that we know of |
+   | App | Setting | Plugin |
+   |---|---|---|
+   | Claude | Settings, Capabilities: turn on “Allow network egress” and choose “All domains” | Plugins, Add, Add marketplace: `srikanth235/trine` |
+   | ChatGPT | Settings, Data controls, Work network access: turn on “Allow public internet access”. Then chat under Work | Plugins, Skills, Create: upload `trine-skill.zip` |
+   | Grok | None that we know of | Skills, Import: `trine-skill.zip` |
 
+   `trine-skill.zip` is in the [latest release](https://github.com/srikanth235/trine/releases/latest). Without the
+   plugin the message in step 2 still works. The chat learns the rest from the server.
 2. In the dashboard under Agents, choose Copy message. Or run `trine pair --owner` on the server.
 3. Paste it in a new chat and send it. The agent connects and tells you how the server is.
 
@@ -80,25 +83,19 @@ like a [paired computer](#from-a-paired-computer) does, through a relay that can
 
 ## From a paired computer
 
-Ask a connected agent to pair a laptop, or run `trine pair laptop --owner` on the server. Approve the new device and run the command Trine
-gives you on the laptop. With Trine already installed, that command is `trine join CODE`. A
-code works once for ten minutes. The command offers to register Trine with the agents it finds.
-To connect one agent later, run `trine connect-agents codex` or `trine connect-agents grok`
-on that laptop. Keep the code out of chat.
+Run `trine pair laptop --owner` on the server, or ask a connected agent to pair a laptop and approve it. Trine
+gives you a command for the laptop. With Trine already installed, that is `trine join CODE`. A code works once,
+for ten minutes. Keep it out of chat.
 
-**For Codex and other agents**, start a fresh conversation and ask which Trine server and
-identity they see in `status`. A paired Codex client should see `codex@laptop` and Grok Build
-should see `grok@laptop`. For OpenCode, run `trine connect-agents opencode` and check for
-`opencode@laptop` in a fresh session. Codex starts
-`trine mcp --as codex` locally and speaks MCP over standard input and output. Trine reads the
-device key, connects through iroh to `trine door` on the server and sends requests to the
-engine. The engine checks the device on every request. For the client on the server itself,
-Trine uses a local Unix socket.
+Agents on the laptop then use the command `trine` as they would on the server. The command teaches it to those it
+finds, by putting its skill in their folders. `trine connect-agents codex` does that later for one more. Ask in a
+fresh conversation which server and identity they see: `trine status` says `claude@laptop` for Claude Code, and
+`shell@laptop` for an agent that doesn't say its name. Codex asks you
+before it runs `trine`, because its sandbox keeps programs off the network.
 
-If this computer needs an HTTP proxy to reach the iroh relay, set `HTTPS_PROXY` in the
-environment that starts the CLI. For a server without systemd, set it where `trine serve` starts. The Codex and Grok registrations pass proxy variables at
-launch. Re-run `trine connect-agents codex` or `trine connect-agents grok` to update an older
-registration. A local guide lookup can succeed offline. Use `status` to test the connection.
+If this computer needs an HTTP proxy to reach the iroh relay, set `HTTPS_PROXY` where the agent runs. For a server
+without systemd, set it where `trine serve` starts. A guide can be read offline, so use `trine status` to test the
+connection.
 
 **For a browser**, run this on the paired laptop:
 
@@ -244,30 +241,12 @@ A cloud session of a coding agent runs on a new computer each time, so it gets a
 cloud environment: the variable `TRINE_KEY`, a line for the setup script, and a host that its network has
 to allow.
 
-**For Codex CLI**, set `TRINE_KEY` in the environment where Codex runs. With Trine installed,
-run `trine connect-agents codex` in the setup script. Setup can run before the variable is
-available. Start a new session and ask Codex to call Trine's `status`. For the example above,
-the server should report `codex@cloud`. A cloud key gives access to MCP through iroh. It
-cannot open the dashboard or the apps in a browser. To decide from the phone you chat on, connect
-[the phone itself](#from-your-phone) too.
+Setup can run before the variable is there. Start a new session and ask for `trine status`: the server should
+report `claude@cloud`, or `shell@cloud` for another agent. If it says that the computer isn't paired, check
+that the variable reaches the session. Never paste the key in a chat, a command or a file.
 
-If Codex reports an unpaired computer, check that the variable reaches the Codex process.
-Re-run `trine connect-agents codex` after upgrading an older registration. A current Codex
-CLI with `app-server` support is needed. The registration lists `TRINE_KEY` and
-`XDG_CONFIG_HOME` under `env_vars`. Never paste the key into chat, command arguments or
-Codex settings.
-
-**For Grok Build**, run `trine connect-agents grok` in setup. Set `TRINE_KEY` in the cloud
-environment before starting Grok. The registration uses variable names so Grok can pass the
-key and `XDG_CONFIG_HOME` to Trine at launch. Keep the key out of chat and configuration files.
-Use `grok mcp doctor trine` to check tool discovery, then ask Grok for Trine's `status` in a
-fresh chat. Check for `grok@cloud`. A successful tool listing alone cannot confirm pairing.
-For private decisions, follow the change link on your connected phone, on the server or on a paired
-computer.
-
-**For OpenCode**, run `trine connect-agents opencode` in setup. Set `TRINE_KEY` in the cloud
-environment before starting OpenCode. Ask it to call `trine_status` and check for
-`opencode@cloud`. Keep the key out of chat and the plugin file.
+A cloud key does what an agent may. It cannot open the dashboard or the apps in a browser. To decide from the phone
+you chat on, connect [the phone itself](#from-your-phone) too.
 
 **Dangers.** Everyone who can see the settings of that environment has the key, and so has everything
 that runs in its sessions. So make an environment of its own for this if you share yours. The key grants
@@ -276,8 +255,8 @@ agent access. Every agent needs private owner approval for permanent deletion an
 
 ## Home network
 
-The owner can approve an agent's `web_access` proposal to close an app or temporarily open
-its existing route to everyone who can reach it. A `rate_limit` proposal sets one expiring
+The owner can approve an agent's `web-access` proposal to close an app or temporarily open
+its existing route to everyone who can reach it. A `rate-limit` proposal sets one expiring
 HTTP budget across all clients of that app. These apply to new web requests and leave the
 dashboard available. Keep app sign-in and network controls in place.
 See [gateway controls](gateway.md) and [request filtering](request-filter.md).

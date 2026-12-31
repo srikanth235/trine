@@ -1,6 +1,8 @@
 //! `trine woken`: what Trine runs, as the owner's ordinary user, when it wakes their agent. It
 //! starts the agent's program so that it can use Trine's tools and nothing else, and tells Trine
 //! how it ended.
+pub mod tools;
+
 use crate::client::{Client, private_text};
 use serde_json::json;
 use std::{
@@ -17,11 +19,11 @@ use trine_core::{
 
 /// The same text that an agent with the skill installed reads.
 const SKILL: &str = concat!(
-    include_str!("../../../skill/trine/SKILL.md"),
+    include_str!("../../../plugin/skills/trine/SKILL.md"),
     "\n",
-    include_str!("../../../skill/trine/references/incidents.md"),
+    include_str!("../../../plugin/skills/trine/references/incidents.md"),
     "\n",
-    include_str!("../../../skill/trine/references/fixing.md")
+    include_str!("../../../plugin/skills/trine/references/fixing.md")
 );
 /// A repair takes a few dozen calls. More means it is going round in circles.
 const TURNS: &str = "40";
@@ -182,7 +184,7 @@ fn opencode_version() -> Result<u32, String> {
         .find_map(|number| number.parse().ok())
         .ok_or_else(|| format!("`opencode --version` said: {}", said.trim()))
 }
-/// How each tool is run without anyone watching, with Trine's MCP tools as its only tools. None of
+/// How each tool is run without anyone watching, with Trine's [`tools`] as its only tools. None of
 /// them gets a shell or can read or write files.
 fn command(
     job: &Job,
@@ -203,12 +205,11 @@ fn command(
             command
         }
         Some(Tool::Claude) => {
-            let servers =
-                json!({"mcpServers": {"trine": {"command": trine, "args": ["mcp"], "env": env}}});
+            let servers = json!({"mcpServers": {"trine": {"command": trine, "args": ["woken-tools"], "env": env}}});
             let mut command = Command::new("claude");
             command
                 .args(["-p", prompt])
-                // No built-in tools at all, and no MCP server but this one.
+                // No built-in tools at all, and no other server of tools but this one.
                 .args(["--tools", ""])
                 .args(["--strict-mcp-config", "--mcp-config", &servers.to_string()])
                 .args(["--allowedTools", "mcp__trine"])
@@ -220,8 +221,8 @@ fn command(
         }
         Some(Tool::Opencode) => {
             // An agent of its own, so that what the user allows elsewhere doesn't count here.
-            let mut config = json!({
-                "mcp": {"trine": {"type": "local", "command": [trine, "mcp"], "environment": env, "enabled": true}},
+            let config = json!({
+                "mcp": {"trine": {"type": "local", "command": [trine, "woken-tools"], "environment": env, "enabled": true}},
                 "agent": {"trine-wake": {
                     "mode": "primary",
                     "steps": 40,
@@ -229,11 +230,9 @@ fn command(
                     "permission": {"*": "deny", "trine_*": "allow"},
                 }},
             });
-            // Each without what `connect-agents` made for when someone is there.
             let run: &[_] = if opencode_version()? < 2 {
                 &["run", "--pure"]
             } else {
-                config["plugins"] = json!(["-trine"]);
                 // Not by the server that the user's own sessions share: that has settings of its own.
                 &["run", "--standalone", "--archived"]
             };
@@ -245,8 +244,7 @@ fn command(
             command
         }
         Some(Tool::Pi) => {
-            let server =
-                json!({"command": trine, "args": ["mcp"], "env": env, "exposure": "direct"});
+            let server = json!({"command": trine, "args": ["woken-tools"], "env": env, "exposure": "direct"});
             let extension = folder.join("trine.js");
             fs::write(
                 &extension,
@@ -257,7 +255,6 @@ fn command(
             command
                 .args(["-p", "--no-session", "--no-approve"])
                 .args(["--no-context-files", "--no-skills", "--no-prompt-templates"])
-                // Nor Trine's own, which `connect-agents` made for when someone is there.
                 .args(["--no-extensions", "-e", "builtin:mcp", "-e"])
                 .arg(extension)
                 // Only the tools of this server.

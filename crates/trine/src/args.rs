@@ -1,5 +1,8 @@
 //! The commands, their help, and reading what was typed.
-use crate::tools::{TOOLS, Tool};
+use crate::{
+    looks::LOOKS,
+    tools::{TOOLS, Tool},
+};
 use serde_json::{Map, Value};
 use std::{collections::BTreeMap, sync::LazyLock};
 
@@ -34,8 +37,7 @@ const PARTS: [(Part, &str); 4] = [
     (Part::Here, "The server itself"),
 ];
 static COMMANDS: LazyLock<Vec<Command>> = LazyLock::new(|| {
-    // An agent passes on an approval. In a shell, only the owner approves.
-    let tools = TOOLS.iter().filter(|tool| tool.name != "approve");
+    let tools = TOOLS.iter().chain(LOOKS.iter());
     tools.map(Command::of).chain(own()).collect()
 });
 
@@ -96,8 +98,8 @@ fn own() -> impl Iterator<Item = Command> {
             "Shows you a waiting change and asks whether to go ahead.",
             "It asks for your Trine password. To turn one down: trine reject ID --owner
 
-In a chat of the Claude, ChatGPT or Grok app, the agent passes on what you answered there, for a
-change that says so. It gives the digest of what you saw, and the words you typed if you had to.
+With --digest an agent passes on what you answered in its chat, for a change that says so. It gives
+the digest of what you saw, and the words you typed if you had to.
 
 To decide from anywhere instead, connect your phone once: trine pair NAME --phone --owner",
         ),
@@ -105,11 +107,11 @@ To decide from anywhere instead, connect your phone once: trine pair NAME --phon
             Part::Connect,
             "connect-agents",
             "[claude|codex|grok|opencode|pi]…",
-            "Gives your agents on this computer Trine's tools.",
+            "Teaches your agents on this computer to use Trine.",
             "Run it as the user your agents run as, without sudo. It finds Claude Code, Codex, Grok Build,
-OpenCode and Pi and adds Trine to each as an MCP server. With Grok, approve changes in the dashboard
-or on your phone. If none of those is installed, it still lets this user in so a custom MCP client
-can run `trine mcp`.
+OpenCode and Pi, and puts what they need to know about Trine where each reads its skills. An older
+copy is replaced. Start the agent again afterwards. If none of those is installed, it still lets this
+user in, for any other agent with a shell.
 
 On the server, this asks for your Trine password the first time, to let in what runs as this user.
 No agent gets a password. Another computer is paired instead: see `trine join --help`.",
@@ -118,7 +120,7 @@ No agent gets a password. Another computer is paired instead: see `trine join --
             Part::Connect,
             "join",
             "CODE [--as NAME]",
-            "On another computer: pairs it with your server, and gives its agents Trine's tools.",
+            "On another computer: pairs it with your server, and teaches its agents to use Trine.",
             "You get the code on the server with `trine pair NAME --owner`. It works once, for ten minutes. The two computers then find each other from anywhere, by a key that
 only this one has: it stays in ~/.config/trine/key. No port is opened, and nobody in between can
 read along.
@@ -139,29 +141,9 @@ To undo it: trine shut-out NAME",
 
 On your phone, changes open without this, once it is connected: trine pair NAME --phone --owner",
         ),
-        command(
-            Part::Connect,
-            "mcp",
-            "[--as NAME] [--approve]",
-            "Serves an agent Trine's tools, on standard input and output.",
-            "`trine connect-agents` sets this up. For another agent that speaks MCP over standard input and
-output, give it this command.
-
---as NAME  what the agent is called in Trine's record
---approve  adds the tool `approve`, for changes that wait for you. Only for an agent that asks you
-           before it runs that tool. Trine can't tell whether it did",
-        ),
-        command(
-            Part::Connect,
-            "install-skill",
-            "claude|grok|opencode|pi",
-            "Teaches an agent to use the `trine` command, instead of MCP.",
-            "Puts the skill in the folder where Claude Code, Grok Build, OpenCode or Pi reads skills, for the user who
-runs this. An older copy is replaced. Start the agent again afterwards.",
-        ),
         command(Part::Here,"owner","totp setup|disable","Configure private offline owner authentication.","Use a trusted terminal. Save the recovery codes separately."),
         command(Part::Here,"recover-owner","[drill]","Use the emergency recovery key privately on this server.","Run as root. A drill verifies the key without resetting access."),
-        command(Part::Connect,"observe","[once|test|status|disable|acknowledge ID]","Watch a paired server from this computer.","A private 'trine observe test' arms this paired device and local receiver. Run independently of the server. Read guide operations first."),
+        command(Part::Connect,"observe","[once|check|test|status|disable|acknowledge ID]","Watch a paired server from this computer.","A private 'trine observe test' arms this paired device and local receiver. Run independently of the server. Read guide operations first."),
         command(
             Part::Connect,
             "test-wake",
@@ -221,21 +203,38 @@ impl Args {
     }
 }
 impl Command {
-    /// What has to be given is a word, in order. The rest are options, and text among those can be
-    /// a word too: `trine catalog miniflux`.
+    /// What has to be given is a word, in order. So can the first text be that doesn't: `trine catalog miniflux`.
+    /// The rest are options, as nobody would know which of two words was meant.
+    fn is_word(tool: &Tool, name: &str) -> bool {
+        let must = |name: &String| tool.needs.contains(name);
+        let text = |(name, field): &(&String, &Value)| !must(name) && field["type"] == "string";
+        name != "why"
+            && (tool.needs.iter().any(|need| need == name)
+                || tool
+                    .takes
+                    .iter()
+                    .find(text)
+                    .is_some_and(|(first, _)| first == name))
+    }
     fn of(tool: &'static Tool) -> Self {
         let mut switches: Vec<String> = vec![];
         let mut values = vec![];
         // How each is typed, whether it has to be, and what it is.
         let mut takes = vec![];
         for (name, field) in &tool.takes {
+            let must = tool.needs.contains(name);
             let shown = match field["type"].as_str() {
                 _ if name == "why" => "--why \"…\"".into(),
-                Some("boolean") => format!("--{name}"),
-                Some("integer") if !tool.needs.contains(name) => format!("--{name} N"),
-                _ => name.to_uppercase(),
+                // Leaving it out says nothing, so no has to be said too.
+                Some("boolean") if must => "true|false".into(),
+                Some("boolean") => format!("--{}", name.replace('_', "-")),
+                Some("integer") if !must => {
+                    format!("--{} N", name.replace('_', "-"))
+                }
+                _ if Self::is_word(tool, name) => name.to_uppercase(),
+                _ => format!("--{} …", name.replace('_', "-")),
             };
-            let list = if field["type"] == "boolean" {
+            let list = if field["type"] == "boolean" && !must {
                 &mut switches
             } else {
                 &mut values
@@ -248,7 +247,7 @@ impl Command {
             if name == "file" {
                 about = "The path of an app.toml, or `-` for standard input. What it leaves out is taken away".into();
             }
-            takes.push((shown, tool.needs.contains(name), about));
+            takes.push((shown, must, about));
         }
         // What only makes sense in a shell.
         let mut option = |name: &str, about: &str| {
@@ -260,6 +259,7 @@ impl Command {
         }
         if tool.is_action {
             switches.extend(["preview".into(), "no-wait".into()]);
+            values.extend(["request-id".into(), "expected-revision".into()]);
         }
         takes.sort_by_key(|(shown, must, _)| (shown.starts_with("--why"), !must));
         let mut usage = String::new();
@@ -307,10 +307,10 @@ impl Command {
         let mut words = args.words.iter();
         let mut given = Map::new();
         for (name, field) in &tool.takes {
-            let word = tool.needs.contains(name) || field["type"] == "string";
+            let must = tool.needs.contains(name);
             let value = match args.get(name) {
-                Some(_) if field["type"] == "boolean" => Some("true"),
-                None if word && name != "why" => words.next().map(String::as_str),
+                Some(_) if field["type"] == "boolean" && !must => Some("true"),
+                None if Self::is_word(tool, name) => words.next().map(String::as_str),
                 value => value,
             };
             if let Some(value) = value {
@@ -339,19 +339,26 @@ impl Command {
                 Some((name, value)) => (name, Some(value.to_owned())),
                 None => (option, None),
             };
-            let among = |names: &[String]| names.iter().any(|n| n == name);
-            let value = if among(&self.values) {
+            // Typed with either, since the API has `_` and shells mostly `-`.
+            let typed = name.replace('_', "-");
+            let known = |names: &[String]| {
+                let mut names = names.iter();
+                names.find(|n| n.replace('_', "-") == typed).cloned()
+            };
+            let (name, value) = if let Some(known) = known(&self.values) {
                 let value = value.or_else(|| args.next().cloned());
-                value.ok_or(format!("--{name} needs a value."))?
-            } else if among(&self.switches) || matches!(name, "json" | "owner") {
+                (known, value.ok_or(format!("--{name} needs a value."))?)
+            } else if let Some(known) = known(&self.switches)
+                .or_else(|| matches!(name, "json" | "owner").then(|| name.to_owned()))
+            {
                 if value.is_some() {
                     return Err(format!("--{name} takes no value."));
                 }
-                String::new()
+                (known, String::new())
             } else {
                 return Err(format!("`trine {}` has no option --{name}.", self.name));
             };
-            options.insert(name.to_owned(), value);
+            options.insert(name, value);
         }
         if self.tool.is_none() && !(self.words.0..=self.words.1).contains(&words.len()) {
             return Err(if words.len() < self.words.0 {
@@ -405,6 +412,8 @@ On a change
   --why \"…\" why, in one sentence. The owner reads it
   --preview tell what it would do, and do nothing
   --no-wait don't follow it. Otherwise it is followed for up to 100 seconds
+  --request-id KEY         the same key again after a lost answer changes nothing twice
+  --expected-revision N    only if the app is still at that revision. 0 for a new one
 
 Exit codes: 0 good, 1 error, 2 typed wrong, 3 waits for the owner,
             4 it didn't work or was turned down, 5 still going
@@ -452,6 +461,15 @@ mod tests {
         }
         let erase = parse(&["erase", "a", "--backup", "--why", "x"]).unwrap();
         assert_eq!(json!(erase)["action"]["backup"], true);
+        for (line, on) in [
+            (&["traffic-watch", "notes", "true", "--why", "x"][..], true),
+            (
+                &["traffic-watch", "notes", "--enabled=false", "--why", "x"],
+                false,
+            ),
+        ] {
+            assert_eq!(json!(parse(line).unwrap())["action"]["enabled"], on);
+        }
     }
     #[test]
     fn typing_mistakes_are_explained() {
@@ -465,6 +483,10 @@ mod tests {
             (&["start", "a", "-w"], "no option -w"),
             (&["logs", "a", "--lines", "many"], "a whole number"),
             (&["change", "last"], "`id` must be a whole number"),
+            (
+                &["traffic-watch", "notes", "--why", "x"],
+                "`enabled` is missing",
+            ),
         ] {
             let error = parse(line).err().unwrap();
             assert!(error.contains(says), "{line:?}: {error}");

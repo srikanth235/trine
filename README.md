@@ -24,14 +24,14 @@ you can't lose.
 - Ask your agent to [protect a web app](docs/gateway.md) with HTTPS, request filtering or
   automatic temporary limits. Check what the web service is enforcing and whether your latest
   backup has passed a restore drill.
-- Ask your agent to [review traffic, restrict access or quarantine an app](docs/agent-workflows.md#protection-through-mcp).
+- Ask your agent to [review traffic, restrict access or quarantine an app](docs/agent-workflows.md#protection).
   Trine enforces approved rules locally, even after the agent disconnects.
 - Every change is on record, with who did it and why. An app that is unwell after a change is put
   back, data included.
-- Your client can ask about routine changes. You decide privately on permanent deletion, new network
+- Your agent asks you in the chat about routine changes. You decide privately on permanent deletion, new network
   access, pairing and credentials, in the dashboard or [on your phone](docs/access.md#from-your-phone).
-- You talk to it from the Claude, ChatGPT or Grok app, wherever you are, after pasting one message. Agents on
-  the server or on your laptop get Trine's tools over MCP. Nothing on your network is opened for any of it.
+- You talk to it from the Claude, ChatGPT or Grok app, wherever you are, after pasting one message. A
+  [plugin](plugin/README.md) tells the app what Trine can do. Nothing on your network is opened for any of it.
 
 ## What it protects against, and what it doesn't
 
@@ -119,7 +119,7 @@ Your paired agent can inspect both limits and propose a change for you to approv
 ## Ask your agent
 
 The catalog is optional. Share a project link or its deployment instructions. Your agent
-can [inspect public GitHub files](skill/trine/references/projects.md), check published images
+can [inspect public GitHub files](plugin/skills/trine/references/projects.md), check published images
 and write a Trine app file. Trine runs compatible container images. Projects that only
 publish source need a separate build. Privileged containers and host Docker sockets
 are outside the VM model.
@@ -133,7 +133,7 @@ are outside the VM model.
 - “Uninstall my feed reader but keep the data. Tell me how I can bring it back.”
 
 The [owner workflows](docs/agent-workflows.md#owner-requests-and-operating-guides) cover setup,
-daily care, outages and retirement. Your agent can read the [setup skill](skill/trine-setup/SKILL.md)
+daily care, outages and retirement. Your agent can read the [setup skill](plugin/skills/trine-setup/SKILL.md)
 before connecting. Once connected it can ask Trine for a guide to each job and each catalog app.
 You decide privately when to grant access or authorize scheduled work. You can limit an entire
 device to inspection or allow it to restart one app until a deadline.
@@ -141,55 +141,29 @@ device to inspection or allow it to restart one app until a deadline.
 ## Connect an agent
 
 **In the Claude, ChatGPT or Grok app**, also on your phone. In the dashboard under Agents, copy the message and
-paste it in a new chat. [Two of the apps need a setting first](docs/access.md#from-the-claude-chatgpt-or-grok-app).
+paste it in a new chat. Before the first one, [set up the app once](docs/access.md#from-the-claude-chatgpt-or-grok-app)
+on its website: a setting, and Trine's [plugin](plugin/README.md).
 This is newer than Trine 0.3.0 and comes with the next release.
 
-The rest is for agents that run on a computer, such as Claude Code or Codex.
-
-**On the server.** As the user your agents run as there:
+**An agent on the server itself**, such as the one that Trine [wakes](docs/design.md#when-restarting-doesnt-help) when an app
+stays down. As the user it runs as there:
 
 ```sh
 trine connect-agents
 ```
 
-This finds Claude Code, Codex, Grok Build, OpenCode and Pi, asks your Trine password once, and adds Trine to each
-as an MCP server (OpenCode from 1.18.29 on, or 2). There is no token to keep: Trine knows agents on the box by
-the user they run as. If none of those programs is installed, `trine connect-agents` still lets this user in, and a
-custom MCP client can run `trine mcp --as NAME`.
-Start the agent again, and ask it something.
+This asks your Trine password once and lets that user in. It also teaches Trine to Claude Code, Codex, Grok Build,
+OpenCode and Pi, whichever it finds. They all use the `trine` command, and so can any other agent with a shell.
+There is no token to keep: Trine knows who asks by the user they run as.
 
-**Grok Build.** To connect just Grok, run `trine connect-agents grok`. Check the connection with
-`grok mcp doctor trine`. In a fresh chat, ask Grok to check your server. Grok's automatic mode
-can allow tools on its own. For private decisions, follow the change link and ask Grok to check the result.
-
-**OpenCode.** Run `trine connect-agents opencode`, start a new session and ask OpenCode to call
-`trine_status`. Check the server name and agent identity. OpenCode 2.6.7 can report no servers
-in `opencode mcp list` even when the plugin works. Leave automatic approval off so OpenCode
-can ask you before it relays an approval to Trine.
-
-**On another computer**, wherever it is. Get a code on the server:
-
-```sh
-trine pair laptop --owner
-```
-
-It says what to run on the other computer, which is `trine join CODE`. That pairs the two and adds Trine to
-the agents it finds there. An agent that has the tools already can do it too: give it the code. Afterwards
-`trine connect` opens the dashboard and your apps on that computer.
-
-**In a cloud environment**, for Codex CLI, Grok Build or Claude Code. `trine pair cloud --cloud --owner` on the
-server gives you a key and the setup command.
-[Set up the cloud session](docs/access.md#cloud-sessions-such-as-those-of-claude-code) and ask your agent to check
-its identity. A cloud agent cannot approve permanent erasure or password disclosure.
-
+**On another computer**, wherever it is. Run `trine pair laptop --owner` on the server. It says what to run on the
+other computer, which does the same there. Afterwards `trine connect` opens the dashboard and your apps on it.
 The computers find each other through a public relay, which can't read what they say.
-[docs/access.md](docs/access.md#from-a-paired-computer) has more.
-
-Another agent that speaks MCP can run `trine mcp --as NAME`. Add `--approve` if it asks you before it
-runs a tool.
+[docs/access.md](docs/access.md#from-a-paired-computer) has more, also for
+[cloud sessions](docs/access.md#cloud-sessions-such-as-those-of-claude-code).
 
 **Start with your agent.** Try “Show me what restoring yesterday’s copy would change. Wait for me.”
-Your agent can inspect the copies and preview the restore over MCP without changing anything.
+Your agent can inspect the copies and preview the restore without changing anything.
 You can also ask it to install an app, check a backup or revoke a lost computer's access. The
 dashboard is another way to manage the same server and review what happened.
 
@@ -197,8 +171,8 @@ Some steps belong to you. When an app needs a password you supply, the agent giv
 link to enter it. Keep it out of chat. If you use dashboard-only approval, follow the link to
 decide, then ask the agent to check the result. See [what agents can do](docs/agent-workflows.md).
 
-**Review changes.** Trine can ask in your client for one click or a typed phrase. If no prompt appears,
-follow the change link. For related work, ask your agent for one [reviewable plan](docs/design.md#one-review-for-several-apps).
+**Review changes.** The agent asks you in the chat for what can be undone, and passes your answer on. For what
+can't be, it gives you a link to decide in Trine. For related work, ask your agent for one [reviewable plan](docs/design.md#one-review-for-several-apps).
 
 For sensitive actions, sign in privately. To confirm them from anywhere with your fingerprint or face,
 [connect your phone](docs/access.md#from-your-phone) once: `trine pair phone --phone --owner`. This is
@@ -233,7 +207,7 @@ The package manager handles packaged VM installs.
 
 - [docs/design.md](docs/design.md): how it works and why.
 - [docs/access.md](docs/access.md): reaching it from other devices, and the dangers of each way.
-- [skill/trine](skill/trine/SKILL.md): what an agent reads.
+- [plugin/skills/trine](plugin/skills/trine/SKILL.md): what an agent reads.
 - `trine --help`: every command.
 - [CONTRIBUTING.md](CONTRIBUTING.md): build, test and layout.
 

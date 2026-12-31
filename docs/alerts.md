@@ -33,22 +33,21 @@ downstream notification credentials and the device key out of chat.
 ## Turn on server alerts with your agent
 
 1. Ask the agent to read `notifications` and confirm `alerts.configured`.
-   Preview a delivery test with `{"do":"alerts","mode":"test"}`. The agent
-   calls `alerts` with `mode` set to `test` and a short `why`. Approve privately.
+   The agent previews a delivery test with `trine alerts test --preview`, then gives a short reason with `--why`
+   instead. Approve privately.
    A completed change means the test is queued.
 2. Read `notifications` again. Wait for `alerts.test.delivered_at` and
    `alerts.tested`. A 2xx receipt proves acceptance by your local service.
    Check the message on your intended device as well. If the test fails, check
    the receiver and run a new test.
-3. Preview and request `alerts` with `mode` set to `enable`. Approve privately
+3. Preview and request `trine alerts enable`. Approve privately
    and check `alerts.enabled`. Automatic delivery is pinned to the tested URL.
 4. When an alert arrives, inspect `notifications`. Match the number to
    `alerts.incidents[].id` and check the current problems or waiting changes.
-   To acknowledge incident 3, preview `{"do":"alerts","mode":"acknowledge","incident":3}`
-   and request the matching change. Acknowledgment stops retries for the
+   To acknowledge incident 3, preview and request `trine alerts acknowledge --incident 3`. Acknowledgment stops retries for the
    opening notice. The underlying problem still needs attention. A recovery
    notice follows when that group clears.
-5. Use `mode` set to `disable` to stop automatic delivery and cancel pending
+5. Use `trine alerts disable` to stop automatic delivery and cancel pending
    notices. A request already in flight may arrive. To change receivers,
    disable delivery, update the file, repeat the test and enable it again.
    Check `destination_changed` if an enabled receiver stops getting messages.
@@ -113,15 +112,14 @@ Unreachable can also mean a relay problem, a revoked key or a problem with
 the observer's own network. A successful probe confirms the paired route to
 the engine. Check individual apps separately.
 
-On the second computer, both MCP tools take no arguments. Read `ready` and
-`probe_due` before calling `observer_check`. Within 30 seconds of the last
-probe the tool reuses its result and returns `probe_performed` as false.
+An agent on the second computer uses `trine observe status` and `trine observe check`. Read `ready` and `probe_due` before a check. Within 30 seconds of the
+last probe it reuses that result and returns `probe_performed` as false.
 Check `last_checked`, `last_reachable` and `stale`. A missing result or one
 over three minutes old is marked stale. A different pairing or receiver
 blocks checks until the owner disables the old configuration and tests
 the new one. Inspect `pairing_changed` and `destination_changed` to tell
 which has changed. Setup, delivery tests, local acknowledgment and shutdown
-are private device operations outside MCP. Anyone with shell access to that
+are for the person at that computer. Anyone with shell access to that
 account can use its key or modify the local files. Use a dedicated account
 and keep access to its shell private. Local status and acknowledgment also
 work during an outage.

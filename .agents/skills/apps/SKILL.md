@@ -14,7 +14,7 @@ in the [parser](../../../crates/core/src/manifest.rs).
 - Check who can claim the first account. Generate credentials where possible and explain first sign-in.
   Keep owner-supplied secrets out of the file.
 - Everyone has [one sign-in](../../../docs/people.md). Read `[sign_in]` in the
-  [guide for app files](../../../skill/trine/references/app-files.md#one-sign-in-for-everyone), turn off the app's own
+  [guide for app files](../../../plugin/skills/trine/references/app-files.md#one-sign-in-for-everyone), turn off the app's own
   login and try it as an admin and as a member. Say in the file how to get in when Pocket ID is down.
 - Explain the least network access the app needs. A dependency inside the same VM can use its service
   name. Check ordering, readiness and an unauthenticated health path.

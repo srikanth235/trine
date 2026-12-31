@@ -1,4 +1,4 @@
-"""Restore between two fresh, disposable Trine instances via paired MCP.
+"""Restore between two fresh, disposable Trine instances as a paired agent.
 
 The packaged KVM server listens on 7485. The standalone container server
 listens on 7486, with its data directory passed as TRINE_DATA_DIR. Only
@@ -41,10 +41,10 @@ def exercise(source, destination):
             trial.disk_probe(512)
         trial.change("backup")
         if vault:
-            quota = trial.mcp("readiness")["storage"]["backup"]
+            quota = trial.ask("readiness")["storage"]["backup"]
             assert quota["enforced"] and quota["used_mib"] > 0 and quota["limit_mib"] == 192
             print("Verified a real backup to a capped remote REST repository.", flush=True)
-        repo = trial.mcp("status")["backup"]["to"]
+        repo = trial.ask("status")["backup"]["to"]
         password = trial.change("show_backup_password")["told"]["text"]
     finally:
         trial.change("stop", app=app)
@@ -52,7 +52,7 @@ def exercise(source, destination):
     select(destination, data)
     result = trial.change("restore_isolated", to=repo, backup_password=password)
     assert any("Converted" in step["text"] for step in result["steps"])
-    kit = trial.mcp("recovery_kit")["apps"][app]
+    kit = trial.ask("recovery_kit")["apps"][app]
     assert kit["isolated"] and not kit["restored_data_confirmed"]
     if destination != "kvm":
         trial.disk_probe(512)

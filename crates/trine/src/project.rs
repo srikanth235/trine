@@ -1,5 +1,5 @@
 //! Public project documentation for agents without their own GitHub reader.
-//! Only the MCP client makes requests. A repository cannot choose the host, redirect
+//! Only this computer makes requests. A repository cannot choose the host, redirect
 //! requests, run code, or supply a change to the engine through this tool.
 use crate::{
     client::{Result, internal},
@@ -64,7 +64,7 @@ pub fn inspect(url: &str, revision: Option<&str>, path: Option<&str>) -> Result<
             .header("Accept", accept)
             .call()
             .map_err(|_| {
-                internal("The MCP client couldn't reach api.github.com. Check network access or use the project's published deployment files.".into())
+                internal("This computer couldn't reach api.github.com. Check network access or use the project's published deployment files.".into())
             })?;
         match response.status().as_u16() {
             200 => (),

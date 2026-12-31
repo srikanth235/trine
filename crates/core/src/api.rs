@@ -1,4 +1,4 @@
-//! The one API. The command, the MCP server and the dashboard all send a [`Request`] and get a
+//! The one API. The command, the woken agent's tools and the dashboard all send a [`Request`] and get a
 //! [`Reply`]. Everything that alters the box is a [`Change`].
 use crate::{
     manifest::{Manifest, Role},
@@ -171,32 +171,27 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
         secrets: BTreeMap<String, String>,
     },
-    /// Confirm one eligible change in an interactive client. Never supply an owner credential. Only when the engine offers this specific review.
-    #[schemars(extend("destructive" = true))]
+    /// An agent only passes on what the owner answered, for what the engine offers it.
+    #[schemars(extend("private" = "the command `approve` asks for it"))]
     Approve {
-        /// The change's number
         id: u64,
-        /// What the owner allows, word for word as you got it
+        /// What the owner allows, word for word as Trine says it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[schemars(extend("agents" = "must"))]
         allows: Option<String>,
         /// Exact phrase for a typed review.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         confirm_text: Option<String>,
         /// Fingerprint returned by the current review.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[schemars(extend("agents" = "must"))]
         digest: Option<String>,
+        /// Private owner confirmation only.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[schemars(extend("private" = "private owner confirmation only"))]
         owner_code: Option<String>,
-        /// On a paired phone, for what needs a private review.
+        /// On a paired phone, for what needs a private review. Only the owner's finger gives it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[schemars(extend("private" = "only the owner's finger gives it"))]
         signed: Option<Signed>,
         /// Values that the owner types. Nobody else may send any.
         #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-        #[schemars(extend("private" = "the owner types these in the dashboard"))]
         secrets: BTreeMap<String, String>,
     },
     #[schemars(extend("private" = "private owner settings"))]
@@ -574,16 +569,16 @@ pub enum Action {
     Invite {
         /// Their short name, such as `sam`: lowercase letters, digits and dashes. It is their name in the apps
         person: String,
+        /// admin runs the apps, member uses them, viewer opens only those that say so. member unless you say otherwise, and admin for the first person
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[schemars(with = "Option<String>")]
+        role: Option<Role>,
         /// What to call them, such as Sam
         #[serde(default, skip_serializing_if = "Option::is_none")]
         title: Option<String>,
         /// Only if they want apps to show it. Without it, Trine makes one up that nothing is sent to
         #[serde(default, skip_serializing_if = "Option::is_none")]
         email: Option<String>,
-        /// admin runs the apps, member uses them, viewer opens only those that say so. member unless you say otherwise, and admin for the first person
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[schemars(with = "Option<String>")]
-        role: Option<Role>,
     },
     /// Changes what someone can do in the apps.
     #[schemars(extend("destructive" = true))]

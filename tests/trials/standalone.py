@@ -17,6 +17,8 @@ import tempfile
 import time
 import tomllib
 
+import command
+
 
 trine = os.environ["TRINE"]
 session = ""
@@ -44,15 +46,13 @@ def api(op, **args):
     return result
 
 
-def mcp(tool, **args):
-    call = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": tool, "arguments": args}}
+def ask(name, **args):
+    """What an agent gets from a command, with the key of a cloud session."""
     env = {"PATH": os.environ["PATH"], "TRINE_KEY": agent_key}
-    out = subprocess.check_output([trine, "mcp", "--as", "trial"], text=True, env=env,
-                                  input=json.dumps(call) + "\n", timeout=360)
-    reply = json.loads(out)["result"]
-    if reply["isError"]:
-        raise RuntimeError(f"{tool} failed: {reply['structuredContent'].get('message', '')[:200]}")
-    return reply["structuredContent"]
+    refused, answer = command.ask(trine, name, args, env, timeout=360)
+    if refused or answer.get("reply") == "error":
+        raise RuntimeError(f"{name} failed: {answer.get('message', '')[:200]}")
+    return answer
 
 
 def change(action, *, backup_password=None, expected="done", owner=False, **args):
@@ -60,8 +60,8 @@ def change(action, *, backup_password=None, expected="done", owner=False, **args
     if owner or action in ("pair", "show_secret", "show_backup_password"):
         x = api("propose", action=dict(do=action, **args), reason=reason)
     else:
-        mcp("preview", do=action, **args)
-        x = mcp(action, why=reason, **args)
+        ask(action, preview=True, **args)
+        x = ask(action, why=reason, **args)
         assert x["by"]["is"] == "agent"
     if action == "storage_quota" and not owner:
         assert x["state"] == "waiting" and not x.get("allows"), x["state"]
@@ -180,17 +180,17 @@ def scratch_probe(runtime, db, neighbor):
 
 
 def vault_quota():
-    q = mcp("readiness")["storage"]["backup"]
+    q = ask("readiness")["storage"]["backup"]
     assert q["kind"] == "vault" and q["enforced"] and q["limit_mib"] == q["maximum_mib"] == 256, q
     change("storage_quota", store="vault", expected_mib=256, limit_mib=192)
     for expected, target in [(256, 160), (192, 257), (192, 1)]:
         try:
-            mcp("preview", do="storage_quota", store="vault", expected_mib=expected, limit_mib=target)
+            ask("storage_quota", preview=True, store="vault", expected_mib=expected, limit_mib=target)
         except RuntimeError as error:
             assert "vault" in str(error).lower(), str(error)
         else:
             raise AssertionError("Vault accepted an unsafe quota")
-    assert mcp("readiness")["storage"]["backup"]["limit_mib"] == 192
+    assert ask("readiness")["storage"]["backup"]["limit_mib"] == 192
     print("Verified owner approval and vault quota, rejecting stale values and unsafe sizes.", flush=True)
 
 
@@ -230,11 +230,11 @@ def image_quota(ready):
         else:
             raise AssertionError("An allocation crossed the image quota")
     change("storage_quota", store="images", expected_mib=old, limit_mib=old + 128)
-    now = mcp("readiness")["storage"]["image_quota"]
+    now = ask("readiness")["storage"]["image_quota"]
     assert now["enforced"] and now["limit_mib"] == old + 128 and now["usable_mib"] > q["usable_mib"]
     for prev, size in [(old, old + 256), (old + 128, old), (old + 128, old + 129)]:
         try:
-            mcp("preview", do="storage_quota", store="images", expected_mib=prev, limit_mib=size)
+            ask("storage_quota", preview=True, store="images", expected_mib=prev, limit_mib=size)
         except RuntimeError as error:
             assert "image" in str(error).lower(), str(error)
         else:
@@ -256,7 +256,7 @@ def disk_probe(mib, *, neighbor=False):
             assert exc.errno == errno.ENOSPC
         else:
             raise AssertionError("The filesystem allowed a write beyond the disk limit")
-    state = mcp("readiness")
+    state = ask("readiness")
     assert state["apps"]["miniflux"]["requested_disk_mib"] == mib
     # Check the actual service sees the same block count as the host mount.
     db = container_name("miniflux", "db")
@@ -270,13 +270,13 @@ def disk_probe(mib, *, neighbor=False):
 
 
 def install():
-    file = mcp("catalog", name="miniflux")["file"].replace('disk = "4G"', 'disk = "512M"')
+    file = ask("catalog", name="miniflux")["apps"][0]["file"].replace('disk = "4G"', 'disk = "512M"')
     change("apply", file=file)
     return file
 
 
 def check_host_pressure(file):
-    ready = mcp("readiness")
+    ready = ask("readiness")
     policy = ready["storage"]
     assert policy["host_reserve_mib"] == 512
     assert policy["sparse_growth_mib"] > 0 and policy["log_allowance_mib"] > 0
@@ -293,14 +293,14 @@ def check_host_pressure(file):
     size = policy["available_mib"] + app["requested_disk_mib"] + 256
     if size <= 2_097_152:
         too_large = file.replace('disk = "512M"', f'disk = "{size}M"')
-        for action, fields in [("preview", {"do": "apply"}), ("apply", {"why": "Verify admission."})]:
+        for fields in [{"preview": True}, {"why": "Verify admission."}]:
             try:
-                mcp(action, file=too_large, **fields)
+                ask("apply", file=too_large, **fields)
             except RuntimeError as error:
                 assert "reserve" in str(error), str(error)[:200]
             else:
-                raise AssertionError(f"{action} accepted an overcommitted disk")
-        assert mcp("app", app="miniflux")["app"]["requested_disk_mib"] == 512
+                raise AssertionError(f"An overcommitted disk was accepted with {fields}")
+        assert ask("app", app="miniflux")["app"]["requested_disk_mib"] == 512
         assert "Family records" in {c["title"] for c in categories()}
         print("Rejected overcommit before stopping the app. Shared image counted once.", flush=True)
 
@@ -312,18 +312,18 @@ def check_backup_pressure():
     assert folder.is_mount() and folder.stat().st_dev != Path("/").stat().st_dev
     info = os.statvfs(folder)
     assert info.f_frsize * info.f_blocks <= 3 << 30
-    initial = mcp("readiness")["storage"]["backup"]
+    initial = ask("readiness")["storage"]["backup"]
     assert initial["ready"] and initial["app_write_limit_mib"] > 0
     leave = (initial["repository_reserve_mib"] - 16) << 20
     with tempfile.TemporaryFile(dir=folder) as f:
         os.posix_fallocate(f.fileno(), 0, info.f_frsize * info.f_bavail - leave)
-        low = mcp("readiness")["storage"]["backup"]
+        low = ask("readiness")["storage"]["backup"]
         assert low["ready"] is False and low["reason"]
-        assert any("Backup storage needs attention" in issue["text"] for issue in mcp("status")["problems"])
+        assert any("Backup storage needs attention" in issue["text"] for issue in ask("status")["problems"])
         result = change("backup", expected="failed")
         assert not any("Stopping" in step["text"] for step in result["steps"])
         assert "Family records" in {c["title"] for c in categories()}
-    assert mcp("readiness")["storage"]["backup"]["ready"]
+    assert ask("readiness")["storage"]["backup"]["ready"]
     print("Backup reserve refused a new write without stopping the source.", flush=True)
 
 
@@ -409,7 +409,7 @@ def apps():
             command = ["sh", "-ec", {json.dumps(LOG_WORKER)}]
         """)
         try:
-            log_probe(mcp("readiness")["runtime"])
+            log_probe(ask("readiness")["runtime"])
             disk_probe(512, neighbor=True)
             check_host_pressure(file)
         finally:
@@ -417,7 +417,7 @@ def apps():
         change("apply", file=file.replace('disk = "512M"', 'disk = "768M"'))
         disk_probe(768)
         try:
-            mcp("preview", do="apply", file=file)
+            ask("apply", preview=True, file=file)
         except RuntimeError as error:
             assert "only grow" in str(error)
         else:
@@ -431,7 +431,7 @@ def apps():
             change("backup", owner=pressure)
             if pressure:
                 check_backup_pressure()
-            copies = mcp("app", app=name)["copies"]
+            copies = ask("app", app=name)["copies"]
             copy = next(c["id"] for c in copies if c["kept"] == "backup")
             change("restore_drill", app=name, copy=copy)
             categories("After copy")
@@ -475,7 +475,7 @@ def set_up(child=None):
             time.sleep(1)
     for attempt in range(3):
         try:
-            ready = mcp("readiness")
+            ready = ask("readiness")
             break
         except RuntimeError:
             if attempt == 2:
@@ -491,7 +491,7 @@ def restart_with_active_app(child, data, runtime, env):
     db = container_name(name, "db")
     pid = inspect_field(runtime, db, "State.Pid")
     assert int(pid) > 0
-    quota = mcp("readiness")["storage"]["image_quota"]["limit_mib"]
+    quota = ask("readiness")["storage"]["image_quota"]["limit_mib"]
     argv = [trine, "serve", "--data-dir", str(data)]
     subprocess.run([*argv, "--stop"], check=True, timeout=35)
     assert child.wait(timeout=10) == 0
@@ -501,7 +501,7 @@ def restart_with_active_app(child, data, runtime, env):
             for _ in range(60):
                 assert replacement.poll() is None
                 try:
-                    state = mcp("readiness")
+                    state = ask("readiness")
                     break
                 except RuntimeError:
                     time.sleep(1)
@@ -525,7 +525,7 @@ def verify(child, data, with_apps):
     env = os.environ.copy()
     ready = set_up(child)
     assert not ready["simulated"] and not ready["systemd"]
-    print("MCP reports", ready["runtime"], ready["copy_format"], flush=True)
+    print("The server reports", ready["runtime"], ready["copy_format"], flush=True)
     image_quota(ready)
     if with_apps:
         assert ready["shared_host_kernel"] and ready["disk_limit_enforced"] and ready["quota_ready"]

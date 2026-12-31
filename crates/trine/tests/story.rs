@@ -1,6 +1,6 @@
 //! The real command against the real engine, on a pretend machine.
 mod common;
-use common::{Folder, Mcp, in_terminal, said, trine};
+use common::{Folder, Woken, in_terminal, said, trine};
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -251,96 +251,76 @@ fn an_owner_and_an_agent_hear_that_a_page_needs_https_before_and_after_installin
     assert!(a.wants(0, &["catalog"]).contains(refused));
     assert_eq!(a.wants(0, &["catalog", "notes"]), file);
     assert!(a.wants(0, &["apply", &path, "--preview"]).contains(refused));
-    let mut mcp = Mcp::start(trine(&a.paths.engine(), &a.access.agent_token), &[]);
-    let (_, text, list) = mcp.call("catalog", json!({}));
-    let (_, _, entry) = mcp.call("catalog", json!({"name": "notes"}));
-    for said in [&list["apps"][0]["page_problem"], &entry["page_problem"]] {
-        assert!(said.as_str().unwrap().contains(refused), "{said}");
-    }
+    let mut woken = Woken::start(trine(&a.paths.engine(), &a.access.agent_token));
+    let (_, text) = woken.call("catalog", json!({}));
     assert!(text.contains(refused), "{text}");
-    let (_, text, _) = mcp.call("preview", json!({"file": file}));
+    let (_, text) = woken.call("preview", json!({"file": file}));
     assert!(text.contains(refused), "{text}");
+    woken.end();
 
-    mcp.call("apply", json!({"file": file, "why": "Wanted"}));
+    a.run(&["apply", &path, "--why", "Wanted"]);
     a.approve("1");
-    let (_, text, data) = mcp.call("wait", json!({"id": 1}));
-    assert_eq!(data["state"], "done");
+    let text = a.wants(0, &["wait", "1"]);
     assert!(text.contains("healthy") && text.contains(refused), "{text}");
-    for (tool, with) in [("status", json!({})), ("app", json!({"app": "notes"}))] {
-        let (_, text, _) = mcp.call(tool, with);
-        assert!(text.contains(refused), "{tool}: {text}");
+    for look in [&["status"][..], &["app", "notes"]] {
+        let text = a.wants(0, look);
+        assert!(text.contains(refused), "{look:?}: {text}");
     }
-    mcp.end();
 }
 #[test]
-fn the_same_over_mcp() {
+fn the_same_with_the_tools_of_the_woken_agent() {
     let a = Server::start();
-    let mut mcp = Mcp::start(trine(&a.paths.engine(), &a.access.agent_token), &[]);
-    let (_, list, data) = mcp.call("catalog", json!({}));
-    assert!(list.contains("Keeps notes.") && data["apps"][0]["name"] == "notes");
-    assert!(data.get("file").is_none());
-    let (_, file, entry) = mcp.call("catalog", json!({"name": "notes"}));
-    assert_eq!(entry["file"], NOTES);
-    let (_, text, _) = mcp.call("preview", json!({"file": file}));
+    let mut woken = Woken::start(trine(&a.paths.engine(), &a.access.agent_token));
+    let mut says = |tool: &str, with: Value| {
+        let (error, text) = woken.call(tool, with);
+        assert!(!error, "{tool}: {text}");
+        text
+    };
+    assert!(says("catalog", json!({})).contains("Keeps notes."));
+    let file = says("catalog", json!({"name": "notes"}));
+    assert_eq!(file, NOTES);
+    let text = says("preview", json!({"file": file}));
     assert!(text.contains("Review T3"), "{text}");
-    let (error, text, data) = mcp.call("apply", json!({"file": file, "why": "Wanted"}));
-    assert!(!error && data["state"] == "waiting", "{text}");
+    let text = says("apply", json!({"file": file, "why": "Wanted"}));
+    assert!(text.contains("nobody is here to ask"), "{text}");
     a.approve("1");
-    let (error, text, data) = mcp.call("wait", json!({"id": 1}));
-    assert!(!error && data["state"] == "done", "{text}");
-    assert!(text.contains("Tell the owner: Sign in as admin."), "{text}");
-    assert!(
-        text.contains("/apps/notes") && text.contains("Secrets are available"),
-        "{text}"
-    );
-    assert!(data.get("told").is_none_or(Value::is_null));
-    let (_, _, data) = mcp.call("changes", json!({"app": "notes"}));
-    assert!(data["changes"][0]["action"].get("file").is_none());
-    let (_, text, data) = mcp.call("status", json!({}));
-    assert!(text.contains("notes  healthy") && data["apps"][0]["health"] == "healthy");
-    let (_, _, data) = mcp.call("app", json!({"app": "notes"}));
-    assert!(data["file"] == file && data.get("manifest").is_none());
-    let (_, text, _) = mcp.call("remove", json!({"app": "notes", "why": "Asked"}));
-    assert!(text.contains("wait"), "{text}");
-    a.approve("2");
-    let (_, text, _) = mcp.call("wait", json!({"id": 2}));
-    assert!(text.contains("is done"), "{text}");
-    let (error, text, data) = mcp.call("preview", json!({"do":"undo", "id":"2"}));
-    assert!(!error && data["reply"] == "preview", "{text}");
-    let (error, text, _) = mcp.call("preview", json!({"app":"notes"}));
-    assert!(
-        error && text.contains("`do`") && text.contains("`file`"),
-        "{text}"
-    );
-    let (error, text, _) = mcp.call(
-        "preview",
-        json!({"do":"restore", "app":"notes", "backup":true}),
-    );
-    assert!(
-        error && text.contains("copy") && text.contains("backup"),
-        "{text}"
-    );
-    let (error, text, data) = mcp.call("preview", json!({"do":"erase", "app":"notes"}));
-    assert!(
-        !error && data["undoable"] == false && data["needs_approval"][0].is_string(),
-        "{text}"
-    );
-    for bad in [
-        json!({"do":"approve","id":2}),
-        json!({"do":"undo"}),
-        json!({"do":"erase","app":"notes","copy":"x"}),
+    let text = says("wait", json!({"id": 1}));
+    for said in [
+        "Tell the owner: Sign in as admin.",
+        "/apps/notes",
+        "Secrets are available",
     ] {
-        assert!(mcp.call("preview", bad).0);
+        assert!(text.contains(said), "{text}");
     }
-    let (_, _, data) = mcp.call("changes", json!({}));
-    assert_eq!(data["changes"].as_array().unwrap().len(), 2);
-    let (_, text, data) = mcp.call("erase", json!({"app": "notes", "why": "Asked"}));
+    assert!(says("status", json!({})).contains("notes  healthy"));
+    // It edits the file as it is now.
+    assert!(says("app", json!({"app": "notes"})).contains(&file));
+    let text = says("remove", json!({"app": "notes", "why": "Asked"}));
+    assert!(text.contains("nobody is here to ask"), "{text}");
+    a.approve("2");
+    assert!(says("wait", json!({"id": 2})).contains("Done."));
+    says("preview", json!({"do": "undo", "id": "2"}));
+    let text = says("preview", json!({"do": "erase", "app": "notes"}));
+    assert!(text.contains("can't be undone"), "{text}");
+    let text = says("changes", json!({}));
     assert!(
-        data["state"] == "waiting" && text.contains("`wait` with id 3"),
+        text.contains("Installed Notes") && !text.contains("[services."),
         "{text}"
     );
-    // Whoever asks for it later learns the same: another agent may have proposed it.
-    let (_, later, _) = mcp.call("change", json!({"id": 3}));
-    assert_eq!(later.lines().last(), text.lines().last());
-    mcp.end();
+    let text = says("erase", json!({"app": "notes", "why": "Asked"}));
+    assert!(text.contains("nobody is here to ask"), "{text}");
+    for (with, why) in [
+        (json!({"app": "notes"}), "`file`"),
+        (json!({"do": "restore", "app": "notes"}), "`copy`"),
+        (json!({"do": "approve", "id": 2}), "`approve`"),
+        (json!({"do": "undo"}), "`id`"),
+        (
+            json!({"do": "erase", "app": "notes", "copy": "x"}),
+            "`copy`",
+        ),
+    ] {
+        let (error, text) = woken.call("preview", with);
+        assert!(error && text.contains(why), "{text}");
+    }
+    woken.end();
 }

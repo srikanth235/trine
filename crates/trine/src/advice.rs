@@ -115,7 +115,7 @@ env = { POSTGRES_PASSWORD = "{{ secret.database }}" }
     }
     #[test]
     fn the_example_that_the_skill_teaches_is_a_good_file() {
-        let page = include_str!("../../../skill/trine/references/app-files.md");
+        let page = include_str!("../../../plugin/skills/trine/references/app-files.md");
         let file = page.split("```toml\n").nth(1).unwrap();
         let file = file.split("```").next().unwrap();
         // It shows a secret that the owner types, which this app has no use for.

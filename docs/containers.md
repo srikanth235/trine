@@ -57,7 +57,7 @@ inspect `quota_error` and run `sudo trine doctor`. Also verify
 indicates whether the packaged systemd services manage the server. A standalone
 supervisor can itself be started by systemd.
 
-Use the same `catalog`, `preview`, `apply`, `app`, `logs` and `change` tools. Check the
+Use the same commands, such as `trine catalog`, `apply`, `app` and `logs`. Check the
 application through its own API or UI as well. For example, create a Miniflux category,
 restart the app and verify the category still exists. Owner approval, secret entry and
 device revocation work the same way on both kinds of server.
@@ -85,13 +85,12 @@ A preview cannot predict the size of an image that has never been fetched.
 
 Use `readiness` and `monitoring` to compare `requested_disk_mib`, filesystem usage and
 host free space. To grow a disk, read `app`, edit only `disk` in its installed file, run
-`preview` for `apply` and submit the same file with the current `expected_revision` and
-a reason. Verify the change, health and measured capacity. A stopped app has no live usage
+`apply` with `--preview`, then the same with the current `--expected-revision` and a reason. Verify the change, health and measured capacity. A stopped app has no live usage
 sample. Shrink requests are rejected. Undo retains the larger capacity.
 
 ## Upgrade an existing server
 
-Keep a verified backup. Record which apps were running and stop them through MCP using
+Keep a verified backup. Record which apps were running and stop them using
 the previous installation before stopping the supervisor. Keep the runtime, data and run
 directories unchanged. The private runtime cannot take over containers that an older
 daemon still manages. Keep the original images available and ensure registry access.
@@ -149,7 +148,7 @@ A runtime may fetch a digest again after Trine checks its layers. macOS performs
 admission checks only and has no hard image filesystem quota.
 
 For growth, read `image_quota.limit_mib` and check the increase fits `storage.available_mib`.
-Preview `storage_quota` with `store` set to `images`, `expected_mib` set to the current
+Preview `storage-quota` with `store` set to `images`, `expected_mib` set to the current
 limit, and a larger `limit_mib` in 128 MiB steps. The owner approves privately.
 Growth is permanent and reserves additional host space. Follow the change and confirm the new limit and
 free space in `readiness`. This leaves each app's kept-data limit unchanged.
@@ -162,17 +161,17 @@ for an independently enforced remote repository quota.
 
 ## Recover on a different runtime
 
-1. On the source, run `backup` and `restore_drill`. Save the password and recovery kit
+1. On the source, run `backup` and `restore-drill`. Save the password and recovery kit
    privately. Record a known item you can check in the app after recovery.
 2. On a fresh destination, check `readiness` for CPU architecture, image availability,
    host space and `restore_formats`. Review the shared kernel with the owner before
    moving a VM workload to containers. Leave room for the fetched copy, temporary
    extracted data, conversion and the running app.
-3. Propose `restore_isolated` with the repository location. The owner enters the password
+3. Propose `restore-isolated` with the repository location. The owner enters the password
    on the destination. Trine converts the downloaded copy as needed, leaving the source
    repository unchanged. A VM uses ext4. Containers use an archive of kept folders.
    Trine maps the service and folder names from the backed-up manifest.
-4. Read `change` and `recovery_kit`. Check real records in the restored app before the
+4. Read `change` and `recovery-kit`. Check real records in the restored app before the
    owner confirms the check and approves `reconnect`. Retain the original server and
    backup until the new installation has its own verified backup.
 
@@ -185,7 +184,7 @@ not migrate live disks.
 
 ## Stop or replace a server
 
-Stop apps through MCP first. Verify the last backup and save its password off the server.
+Stop apps with `trine stop` first. Verify the last backup and save its password off the server.
 A manual supervisor stop can leave app keepers running. Use `sudo systemctl stop trine-standalone`
 on a managed install, or `sudo trine serve --stop` with the same directory options as startup.
 To retire a managed instance, disable its standalone unit before removing the files installed
@@ -196,7 +195,7 @@ until recovery has been verified.
 
 On a disposable Linux test VM with a built binary and dashboard, run
 `sudo env TRINE_ISOLATION=docker tests/standalone.sh --apps` or select Podman. This creates
-service users and tests Miniflux with PostgreSQL through a paired MCP client. To also
+service users and tests Miniflux with PostgreSQL as a paired agent. To also
 exercise backups, supply `TRINE_TEST_BACKUP` with a new repository path on a separate test
 disk and install the project's restic version. `TRINE_TEST_RELAY` selects a specific iroh
 relay. The test uses a fresh temporary server, never the installed database.

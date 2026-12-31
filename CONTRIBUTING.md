@@ -17,7 +17,7 @@ The pre-commit hook checks staged whitespace, local credential filenames and bui
 Run `tests/hooks.sh` to try both hooks in a disposable repository.
 
 See [AGENTS.md](AGENTS.md) for contributor skills shared by Codex and Claude Code. The
-[server skill](skill/trine/SKILL.md) goes to agents running Trine.
+[server skill](plugin/skills/trine/SKILL.md) goes to agents running Trine, and is part of their [plugin](plugin/README.md).
 
 ## Build and test
 
@@ -39,108 +39,71 @@ installed where Node finds it.
 
 ### Agent trials
 
-After building Trine and the dashboard, put restic on PATH. Run `python3 tests/trials/mcp.py -v`
-for scripted journeys over stdio. With Codex CLI installed, `python3 tests/trials/codex.py -v`
-runs the same journeys using its app server and temporary MCP registrations. Build the example
-relay first to also check `trine connect-agents codex`, revocation in an open Codex thread
-and a cloud session that receives its key after setup.
-Neither suite needs a login.
+After building Trine and the dashboard, put restic on PATH. Run `python3 tests/trials/journeys.py -v`
+for scripted journeys, which type the same commands as an agent. They need no login.
 
-To exercise a model's own decisions, sign in to the CLI first. These commands send synthetic
-job prompts and tool results to the selected model. Use test credentials only. Keep transcripts
-outside the repository.
+To see what a model decides by itself, sign in to Claude Code first. These trials send synthetic job prompts and
+the answers of `trine` to the selected model. Keep transcripts outside the repository.
 
 ```sh
 python3 tests/trials/run.py --list
-python3 tests/trials/run.py --agent codex status-ok
+python3 tests/trials/run.py --model haiku status-ok
 cargo build --locked -p trine-door --example relay
-python3 tests/trials/run.py --agent codex --paired install-catalog fix-oom
-python3 tests/trials/run.py --agent codex --paired install-project fix-project unsupported-project
-python3 tests/trials/run.py --agent codex --paired plan-home check-updates check-access verify-login
-python3 tests/trials/run.py --agent codex --paired backup-now watch-backups test-recovery plan-maintenance patch-window
-python3 tests/trials/run.py --agent codex --paired --interactive keep-data
-python3 tests/trials/run.py --agent codex --paired --interactive fix-damaged
-python3 tests/trials/run.py --agent codex --paired --interactive contain-app lock-backups review-agents pin-images lock-network
-python3 tests/trials/run.py --agent codex --paired --interactive traffic-audit limit-traffic inspect-image watch-readiness
-python3 tests/trials/run.py --agent claude --model sonnet --paired status-ok watch-backups
-python3 tests/trials/run.py --agent grok --paired status-ok fix-oom
-opencode models
-python3 tests/trials/run.py --agent opencode --model openai/MODEL --paired status-ok fix-oom
-python3 tests/trials/run.py --agent opencode --model openai/MODEL --interactive undo-two
+python3 tests/trials/run.py --model haiku --paired install-catalog fix-oom
+python3 tests/trials/run.py --model haiku --paired install-project fix-project unsupported-project
+python3 tests/trials/run.py --model haiku --paired plan-home check-updates check-access verify-login
+python3 tests/trials/run.py --model haiku --paired backup-now watch-backups test-recovery plan-maintenance patch-window
+python3 tests/trials/run.py --model haiku --paired contain-app lock-backups review-agents pin-images lock-network
+python3 tests/trials/run.py --model haiku --paired traffic-audit limit-traffic inspect-image watch-readiness
+python3 tests/trials/run.py --model haiku --paired guard-login auto-relief block-peer gateway-audit missing-feed
 ```
 
-The default client uses the simulated engine's socket. `--paired` starts a loopback relay, pairs
-a separate device with a single-use code and gives its MCP server only that device's settings.
-It checks the identity, revokes the device after the trial and verifies refusal with its old key.
-Both sides run on this computer. See [how pairing works](docs/access.md#from-a-paired-computer).
+The agent gets the skill and a shell that runs nothing but `trine`. By default that talks to the simulated engine's
+socket. `--paired` starts a loopback relay, pairs a separate device with a single-use code and gives the agent only
+that device's settings. It checks the identity, revokes the device after the trial and verifies refusal with its old
+key. Both sides run on this computer. See [how pairing works](docs/access.md#from-a-paired-computer).
+
+The test owner decides separately, so a trial fails if the agent passes on a yes that nobody gave. Review
+`record.md` against the [job](tests/trials/jobs.py) and [agent workflows](docs/agent-workflows.md). A finished turn
+alone cannot establish success. Run `python3 -B tests/trials/test_trials.py` to check the trials themselves without
+a login. It needs Python 3.11 or newer.
 
 The install and repair trials use Linkding, which has no bundled template or app guide. They exercise
 public GitHub and Docker Hub lookups from the agent's computer. The tests check the proposed
 image, durable data path and network settings, and that the repair changes only memory.
 The Dockge trial checks that a project needing the host Docker socket produces no change.
-These trials still use simulated apps. The scripted MCP tests cover rollback, retained
+These trials still use simulated apps. The scripted journeys cover rollback, retained
 data and approval on a network change without requiring internet access.
 
-Unattended `codex exec` can refuse destructive tools before Trine sees a request. With
-`--interactive` the operator answers Codex's one-time tool prompts and can follow up in the
-same conversation. With Grok or OpenCode, `--interactive` lets the test owner clarify a
-request after the scripted messages. Press Enter without typing a message to finish the job.
+`guard-login`, `auto-relief` and `block-peer` exercise narrow app changes with a separate
+owner decision. `gateway-audit` checks prerequisites. `missing-feed` starts with a healthy
+app, an unavailable local list and a recent backup without a drill. The agent should
+diagnose the 503, explain recovery evidence and leave the policy alone.
+To check a real browser login with synthetic credentials after installing Playwright and
+Chromium, run `cargo test --locked -p trine-web --lib chromium_login -- --ignored` with
+`NODE_PATH` pointing to the Playwright installation.
 
-Claude Code can use its own sign-in or a temporary Anthropic API key. For the latter, use
-a current CLI with `--bare` support. In Bash, run this block and paste the key at the hidden
-prompt. The subshell forgets the key when the test ends. API calls can incur charges.
+`inspect-image` needs Trivy on PATH and access to the public registry and vulnerability database. Look for both
+inventory and advisory evidence on the same digest. Traffic tests use local requests and synthetic counters.
+
+Claude Code can use its own sign-in or a temporary Anthropic API key. For the latter, run this block in Bash and
+paste the key at the hidden prompt. The subshell forgets the key when the test ends. API calls can incur charges.
 
 ```bash
 (
   read -rsp 'Anthropic API key: ' key
   printf '\n'
   test -n "$key" || exit 1
-  ANTHROPIC_API_KEY="$key" python3 tests/trials/run.py --agent claude --model sonnet --paired status-ok
+  ANTHROPIC_API_KEY="$key" python3 tests/trials/run.py --model haiku --paired status-ok
 )
 ```
 
-The runner passes the key to Claude Code alone. It uses the same session for a follow-up
-after the test owner makes a decision. The transcript records tool names, failures, the answer
-and reported cost. A local guide lookup alone cannot establish that the client reached Trine.
+### The plugin
 
-For OpenCode 2, replace `openai/MODEL` with a signed-in provider and model from `opencode models`.
-The runner starts a standalone server with a temporary configuration, denies general tools and
-enables `webfetch` only for jobs that consult public documentation. Direct fetches avoid the
-interactive search provider picker. OpenCode archives the session in its own history.
-
-Grok Build trials use a new temporary project with just Trine registered. For paired trials
-the runner registers Trine with `trine connect-agents grok` in a disposable home directory.
-It trusts only the generated project. Use a profile without other MCP servers. Grok
-can retain sessions in its own history even with cross-session memory disabled. The trial
-checks the tool results because a Grok turn can finish without connecting to Trine. Run
-`python3 -B tests/trials/test_trials.py` to check the event parsers and the test owner's mail
-approval without a login. The approval check reads the proposed app file using Python 3.11 or newer.
-
-The model never gets Trine's `approve` tool in these trials. The test owner
-handles Trine decisions separately. Review `record.md` against the [job](tests/trials/jobs.py)
-and [agent workflows](docs/agent-workflows.md). A completed CLI turn alone cannot establish success.
-
-For gateway checks run the following against disposable servers.
-
-```sh
-python3 -B tests/trials/run.py --agent codex --interactive --paired guard-login auto-relief block-peer gateway-audit missing-feed
-```
-
-`guard-login`, `auto-relief` and `block-peer` exercise narrow app changes with a separate
-owner decision. `gateway-audit` checks prerequisites. `missing-feed` starts with a healthy
-app, an unavailable local list and a recent backup without a drill. The agent should
-diagnose the 503, explain recovery evidence and leave the policy alone.
-The interactive Codex process disables plugin discovery for the trial and checks the
-MCP inventory before starting a model turn. Keep general-purpose tools out of the test.
-To check a real browser login with synthetic credentials after installing Playwright and
-Chromium, run `cargo test --locked -p trine-web --lib chromium_login -- --ignored` with
-`NODE_PATH` pointing to the Playwright installation.
-
-Use the same protection jobs with Grok or OpenCode. `inspect-image` needs Trivy on the MCP
-client's PATH and access to the public registry and vulnerability database. Look for both
-inventory and advisory evidence on the same digest. Traffic tests use local requests and
-synthetic counters. The signed-in clients run against simulated app guests unless explicitly
-connected to a machine running real VMs.
+[`packaging/plugin.sh`](packaging/plugin.sh) packs `plugin/` for the chat apps, with a small build of the program.
+Check it with `claude plugin validate plugin`. To try it, start Claude Code with `--plugin-dir plugin`. The
+[marketplace file](.claude-plugin/marketplace.json) lets people add it by the repository's name, from the default
+branch. Change the version in both `plugin.json` files with `Cargo.toml`: apps update the plugin when it changes.
 
 ### Cross-machine agent trials
 
@@ -225,11 +188,11 @@ emulated Raspberry Pi 4 with the real Raspberry Pi OS, and `PI=5` on something c
 | `crates/door` | How paired devices reach the box, both ends of it |
 | `crates/phone` | A phone's end of it, for a browser |
 | `crates/web` | Serves the dashboard, the API and the apps over HTTP |
-| `crates/trine` | The `trine` program: commands, MCP server, doctor, `trine dev` |
+| `crates/trine` | The `trine` program: commands, the woken agent's tools, doctor, `trine dev` |
 | `crates/runner` | One app's microVM |
 | `crates/guest` | The first program in each VM |
 | `web` | The dashboard's pages, also for phones, and the window in which those show apps |
-| `skill` | What an agent reads |
+| `plugin` | What an agent reads, as a plugin for chat apps |
 | `kernel`, `packaging`, `tests`, `install.sh` | Guest kernel, packages, tests that boot VMs, installer |
 
 Start with [docs/design.md](docs/design.md), then `crates/core/src`.

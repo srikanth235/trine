@@ -20,4 +20,4 @@ read its effect back to the owner and consider how a typo changes it.
   catch only the expected exception. A failed check must stay visible to the caller.
 
 For an approval change, test that an earlier preview cannot authorize a new consequence. Check the
-[chat tests](../../../../../../crates/engine/src/tests/chat.rs) alongside the dashboard and MCP client.
+[chat tests](../../../../../../crates/engine/src/tests/chat.rs) alongside the dashboard and the command.

@@ -3,7 +3,7 @@
 //   cargo build && cargo build -p trine-door --example relay && cd web && pnpm test:phone
 // `node phone.mjs FOLDER` also saves a picture of every screen there.
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash, createHmac } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer, request as ask } from "node:http";
@@ -120,12 +120,13 @@ const asks = async (action = { do: "show_secret", app: "miniflux", secret: "admi
   return change;
 };
 const state = async (id) => (await asAgent({ op: "change", id })).state;
-/** What an agent gets from one of Trine's tools. */
-const tool = (name, args = {}) => {
-  const message = { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } };
+/** What an agent gets from one of Trine's commands. */
+const typed = (...words) => {
   const socket = join(folder, "box/run/engine.sock");
-  const options = { input: JSON.stringify(message) + "\n", env: { ...env, HOME: folder, TRINE_SOCKET: socket, TRINE_TOKEN: agentToken } };
-  return JSON.parse(execFileSync(program("trine"), ["mcp"], options)).result.structuredContent;
+  const options = { env: { ...env, HOME: folder, TRINE_SOCKET: socket, TRINE_TOKEN: agentToken } };
+  // A change that waits for the owner is no failure here, though it ends with a status of its own.
+  const answer = JSON.parse(spawnSync(program("trine"), [...words, "--json"], options).stdout);
+  return answer.data ?? answer;
 };
 
 /** A phone with a fingerprint sensor, or without some of it. */
@@ -761,12 +762,12 @@ async function opens(p, desk) {
     await desk.getByText("Kim’s phone").waitFor();
     await desk.getByText(/^For their apps\./).waitFor();
     // An agent can do the same, and only the owner gets to see the picture.
-    assert.equal(tool("people").phones, true);
-    assert.deepEqual(tool("agents").places.flatMap(({ person }) => person ?? []), ["kim"]);
-    const asked = tool("pair", { name: "tablet", phone: true, person: "kim", why: "For the train." });
+    assert.equal(typed("people").phones, true);
+    assert.deepEqual(typed("agents").places.flatMap(({ person }) => person ?? []), ["kim"]);
+    const asked = typed("pair", "tablet", "--phone", "--person", "kim", "--why", "For the train.");
     assert.equal(asked.state, "waiting", JSON.stringify(asked));
     assert.equal((await asOwner({ op: "approve", id: asked.id, digest: asked.preview.review.digest })).state, "done");
-    assert.doesNotMatch(JSON.stringify(tool("change", { id: asked.id })), /#pair=/);
+    assert.doesNotMatch(JSON.stringify(typed("change", asked.id)), /#pair=/);
     await does({ do: "remove_person", person: "kim" });
     await heading("This phone was disconnected", theirs);
     await context.close();

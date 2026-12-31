@@ -11,6 +11,3 @@ Use the [API client](../../../web/src/api.ts) for session handling and the
 A cookie shared with app hosts could expose it to an app. Handle stale answers after navigation.
 Use [Design](../design/SKILL.md) for owner-facing choices and [flows](../../../web/flows.mjs) for
 browser assertions by role and accessible name.
-
-The [agent add-ons](../../../crates/trine/src/addons) run in their clients. Check the client's actual
-tool registration and approval prompt when changing one. Dashboard tests do not load these scripts.

@@ -74,18 +74,17 @@ pub fn fake(socket: &Path, answer: impl Fn(Value) -> Value + Send + 'static) {
     });
 }
 
-/// A client of `trine mcp`.
-pub struct Mcp {
+/// The agent that Trine woke, as a client of `trine woken-tools`.
+pub struct Woken {
     child: Child,
     write: ChildStdin,
     read: BufReader<ChildStdout>,
     next: u64,
 }
-impl Mcp {
-    pub fn start(mut command: Command, args: &[&str]) -> Self {
+impl Woken {
+    pub fn start(mut command: Command) -> Self {
         let mut child = command
-            .arg("mcp")
-            .args(args)
+            .arg("woken-tools")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
@@ -114,14 +113,13 @@ impl Mcp {
         assert_eq!(answer["id"], id);
         answer
     }
-    /// Whether it is an error, its text and its data.
-    pub fn call(&mut self, tool: &str, arguments: Value) -> (bool, String, Value) {
+    /// Whether it is an error, and its text.
+    pub fn call(&mut self, tool: &str, arguments: Value) -> (bool, String) {
         let answer = self.ask("tools/call", json!({"name": tool, "arguments": arguments}));
         let result = &answer["result"];
         (
             result["isError"].as_bool().unwrap(),
             result["content"][0]["text"].as_str().unwrap().into(),
-            result["structuredContent"].clone(),
         )
     }
     /// Closes its input. It has to end by itself.

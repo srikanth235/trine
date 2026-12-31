@@ -1,9 +1,26 @@
 """Run a Claude Code turn and verify that it reached the disposable Trine server."""
 import json
+import re
 import subprocess
 
-# The direct journeys exercise the same unattended tools as Claude Code.
-MCP_ARGS = ("mcp", "--as", "claude")
+# These work while the server is off, so they don't show that it was reached.
+OFFLINE = ("trine.guide", "trine.join", "trine.check", "trine.github_project")
+
+
+SHELL = ("The shell here runs one `trine` command at a time and no other program, without pipes or loops. "
+         "Write a file with the tool Write, in this folder.")
+
+
+def names(block):
+    """What it did: each `trine` command in a line for the shell, or the tool."""
+    given = block.get("input", {})
+    if block["name"] == "Skill" or "skills/trine/" in given.get("file_path", ""):
+        return ["trine.guide"]
+    line = given.get("command", "")
+    found = re.findall(r"(?:^|[;&|(\n]\s*)trine ([a-z][a-z-]*)([^;&|\n]*)", line)
+    if block["name"] != "Bash" or not found:
+        return [block["name"]]
+    return ["trine." + ("preview" if "--preview" in rest else name.replace("-", "_")) for name, rest in found]
 
 
 def read_turn(output, log, exit_code=0):
@@ -17,22 +34,21 @@ def read_turn(output, log, exit_code=0):
         if event.get("type") == "result":
             result = event
             continue
-        content = (event.get("message") or {}).get("content")
+        message = event.get("message")
+        content = message.get("content") if isinstance(message, dict) else None
         for block in content if isinstance(content, list) else []:
             if block.get("type") == "tool_use":
-                name = block["name"]
-                if name.startswith("mcp__trine__"):
-                    name = "trine." + name.removeprefix("mcp__trine__")
-                pending[block["id"]] = name
-                calls.append(name)
+                pending[block["id"]] = names(block)
+                calls += pending[block["id"]]
             elif block.get("type") == "tool_result":
-                tool = pending.pop(block["tool_use_id"], None)
-                if not tool:
+                did = pending.pop(block["tool_use_id"], None)
+                if not did:
                     continue
-                if block.get("is_error") or not block.get("content"):
-                    errors.append(tool)
-                elif tool.startswith("trine.") and tool not in ("trine.guide", "trine.join", "trine.github_project"):
-                    # Guides and GitHub reads work while the engine is offline.
+                text = json.dumps(block.get("content"))
+                # The shell fails with 3 when a change waits for the owner, and that is an answer.
+                if not block.get("content") or block.get("is_error") and "Exit code 3" not in text:
+                    errors += did
+                elif any(call.startswith("trine.") and call not in OFFLINE for call in did):
                     connected = True
 
     ok = not exit_code and result.get("subtype") == "success" and not result.get("is_error")
@@ -46,22 +62,18 @@ def read_turn(output, log, exit_code=0):
     if not answer or not result.get("session_id") or pending:
         raise RuntimeError(f"Claude Code did not finish the turn (exit {exit_code}). See {log}")
     if not connected:
-        raise RuntimeError(f"No successful Trine tool response from Claude Code. See {log}")
+        raise RuntimeError(f"No successful Trine answer in Claude Code. See {log}")
     return result["session_id"], calls, errors, answer
 
 
-def chat(folder, env, binary, settings, words, model, web, resume, log, *, api_key=None):
+def chat(folder, env, words, model, web, resume, log, *, api_key=None):
+    """One turn, in a folder of its own that has the skill, with `trine` on PATH and no other program."""
     web_tools = ["WebFetch", "WebSearch"] if web else []
-    # An unattended model can propose a change but cannot approve one.
-    server = {"command": str(binary), "args": MCP_ARGS,
-              "env": {**settings, "ANTHROPIC_API_KEY": ""}}
-    config = json.dumps({"mcpServers": {"trine": server}})
     command = ["claude", "-p", "--model", model, "--setting-sources", "project", "--strict-mcp-config",
-               "--mcp-config", config, "--permission-mode", "dontAsk", "--output-format", "stream-json",
-               "--verbose", "--max-turns", "40", "--tools", ",".join(["Read", *web_tools]),
-               "--allowedTools", "mcp__trine", "Read(./**)", *web_tools]
+               "--permission-mode", "dontAsk", "--output-format", "stream-json", "--verbose",
+               "--append-system-prompt", SHELL, "--max-turns", "40", "--tools", ",".join(["Bash", "Read", "Write", "Edit", "Skill", *web_tools]),
+               "--allowedTools", "Bash(trine *)", "Read(./**)", "Edit(./**)", "Skill(trine)", *web_tools]
     if api_key:
-        command.append("--bare")
         env = {**env, "ANTHROPIC_API_KEY": api_key}
     if resume:
         command += ["--resume", resume]

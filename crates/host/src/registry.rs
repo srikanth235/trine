@@ -142,7 +142,7 @@ fn challenge(header: &str) -> Option<(String, Vec<(String, String)>)> {
     }
     Some((realm.filter(|r| r.starts_with("https://"))?, query))
 }
-/// The MCP client can be on a different CPU from the server. Read only public
+/// The agent can be on a different CPU from the server. Read only public
 /// metadata, without downloading layers, exposing image settings or writing to disk.
 pub fn check_image(text: &str, architecture: &str) -> Result<String> {
     if text.contains('@') {

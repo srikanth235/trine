@@ -715,7 +715,7 @@ impl Engine {
             Some(name) if apps.is_empty() => fail(
                 Code::NotFound,
                 format!(
-                    "The catalog has no \"{}\". You can still preview and apply a custom app.toml. Read the projects and app_files guides for the project's published deployment instructions.",
+                    "The catalog has no \"{}\". You can still preview and apply a custom app.toml. Read the projects and app-files guides for the project's published deployment instructions.",
                     clean(name, 40)
                 ),
             ),

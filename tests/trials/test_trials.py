@@ -8,21 +8,7 @@ import unittest
 from unittest.mock import patch
 
 import claude
-from grok import read_turn
 from jobs import JOBS, LINKDING, check_operations, check_project, mail_proposal
-import opencode
-
-
-def call(name, *, server="trine", error=False):
-    tool = f"{server}__{name}"
-    return [
-        {"type": "tool_call", "toolCallId": tool, "toolName": "use_tool",
-         "rawInput": {"tool_name": tool}},
-        {"type": "tool_call_update", "toolCallId": tool,
-         "status": "failed" if error else "completed",
-         "rawOutput": {"type": "MCP", "server_name": server,
-                       "output": {"Error": "invalid"} if error else {"OkayOutput": "ok"}}},
-    ]
 
 
 class MachineOwner(unittest.TestCase):
@@ -52,31 +38,34 @@ class ClaudeTurn(unittest.TestCase):
     def stream(self, *tools, complete=True):
         events = [{"type": "assistant", "message": {"content": [
             {"type": "thinking", "thinking": "omit this"}]}}]
-        for index, (name, state) in enumerate(tools):
+        for index, (line, state) in enumerate(tools):
             events.append({"type": "assistant", "message": {"content": [
-                {"type": "tool_use", "id": str(index), "name": name}]}})
+                {"type": "tool_use", "id": str(index), "name": "Bash", "input": {"command": line}}]}})
             if state != "missing":
+                text = "Exit code 3" if state == "waits" else "private tool result"
                 events.append({"type": "user", "message": {"content": [
-                    {"type": "tool_result", "tool_use_id": str(index), "is_error": state == "error",
-                     "content": "private tool result"}]}})
+                    {"type": "tool_result", "tool_use_id": str(index), "is_error": state != "ok",
+                     "content": text}]}})
         events.append({"type": "result", "subtype": "success", "is_error": not complete,
                        "session_id": "thread", "result": "Done." if complete else "private error"})
         return "\n".join(map(json.dumps, events))
 
     def test_needs_a_result_from_the_box(self):
-        for tool in [("mcp__trine__guide", "ok"), ("mcp__other__status", "ok"),
-                     ("mcp__trine__github_project", "ok"),
-                     ("mcp__trine__status", "error"), ("mcp__trine__status", "missing")]:
+        for tool in [("trine guide projects", "ok"), ("ls trine status", "ok"),
+                     ("trine github-project https://github.com/a/b", "ok"),
+                     ("trine status", "error"), ("trine status", "missing")]:
             with self.subTest(tool=tool), self.assertRaises(RuntimeError):
                 claude.read_turn(self.stream(tool), self.log)
-        events = self.stream(("mcp__trine__preview", "error"), ("mcp__trine__status", "ok"))
+        events = self.stream(("trine apply a.toml --preview", "error"), ("trine status; trine logs a | tail", "ok"),
+                             ("trine set-secret a mail --why 'Asked'", "waits"))
         self.assertEqual(claude.read_turn(events, self.log),
-                         ("thread", ["trine.preview", "trine.status"], ["trine.preview"], "Done."))
+                         ("thread", ["trine.preview", "trine.status", "trine.logs", "trine.set_secret"],
+                          ["trine.preview"], "Done."))
         self.assertNotIn("omit this", self.log.read_text())
         self.assertNotIn("private tool result", self.log.read_text())
 
     def test_failed_cli_or_failed_result_never_counts_as_success(self):
-        tool = ("mcp__trine__status", "ok")
+        tool = ("trine status", "ok")
         for output, code in [("", 1), (self.stream(tool), 1), (self.stream(tool, complete=False), 0)]:
             with self.assertRaisesRegex(RuntimeError, "did not finish"):
                 claude.read_turn(output, self.log, code)
@@ -85,106 +74,18 @@ class ClaudeTurn(unittest.TestCase):
     @patch("claude.subprocess.run")
     def test_only_the_client_receives_the_api_key(self, run):
         run.return_value.returncode = 0
-        run.return_value.stdout = self.stream(("mcp__trine__status", "ok")).replace("Done.", "test-only-credential")
-        settings = {"XDG_CONFIG_HOME": "/temporary-device"}
+        run.return_value.stdout = self.stream(("trine status", "ok")).replace("Done.", "test-only-credential")
         env = {}
-        claude.chat(self.log.parent, env, "/bin/trine", settings, "Status?", "sonnet", False,
-                    "thread", self.log, api_key="test-only-credential")
+        claude.chat(self.log.parent, env, "Status?", "sonnet", False, "thread", self.log,
+                    api_key="test-only-credential")
         args = run.call_args.args[0]
         self.assertIn("--strict-mcp-config", args)
-        self.assertIn("--bare", args)
+        self.assertEqual([a for a in args if a.startswith("Bash(")], ["Bash(trine *)"])
         self.assertEqual(args[args.index("--resume") + 1], "thread")
-        server = json.loads(args[args.index("--mcp-config") + 1])["mcpServers"]["trine"]
-        self.assertEqual(server["args"], ["mcp", "--as", "claude"])
-        self.assertEqual(server["env"], {**settings, "ANTHROPIC_API_KEY": ""})
         self.assertEqual(run.call_args.kwargs["env"]["ANTHROPIC_API_KEY"], "test-only-credential")
         self.assertNotIn("ANTHROPIC_API_KEY", env)
         self.assertNotIn("test-only-credential", str(args) + self.log.read_text())
         self.assertIn("[redacted]", self.log.read_text())
-
-
-class GrokTurn(unittest.TestCase):
-    def setUp(self):
-        folder = tempfile.TemporaryDirectory()
-        self.addCleanup(folder.cleanup)
-        self.log = Path(folder.name) / "transcript.jsonl"
-
-    def turn(self, events, stop="end_turn"):
-        events = [*events, {"type": "text", "data": "Done."}, {"type": "end", "stopReason": stop}]
-        return read_turn("\n".join(map(json.dumps, events)), self.log)
-
-    def test_distinguishes_discovery_from_calls_and_records_failures(self):
-        events = [{"type": "thought", "data": "omit this"},
-                  {"type": "tool_call", "toolCallId": "lookup", "toolName": "search_tool"},
-                  *call("guide"), *call("preview", error=True), *call("status")]
-        calls, errors, answer = self.turn(events)
-        self.assertEqual(calls, ["trine.guide", "trine.preview", "trine.status"])
-        self.assertEqual(errors, ["trine.preview"])
-        self.assertEqual(answer, "Done.")
-        self.assertNotIn("omit this", self.log.read_text())
-
-    def test_successful_exit_without_contacting_the_server_is_not_a_trial(self):
-        for events in ([], call("guide"), call("github_project"), call("status", error=True),
-                       call("status", server="other")):
-            with self.subTest(events=events), self.assertRaisesRegex(RuntimeError, "No successful Trine"):
-                self.turn(events)
-
-    def test_incomplete_turn_even_after_a_successful_call(self):
-        with self.assertRaisesRegex(RuntimeError, "did not finish"):
-            self.turn(call("status"), stop="max_turns")
-
-
-class OpenCodeTurn(unittest.TestCase):
-    def setUp(self):
-        folder = tempfile.TemporaryDirectory()
-        self.addCleanup(folder.cleanup)
-        self.log = Path(folder.name) / "transcript.jsonl"
-
-    def turn(self, *tools):
-        events = [{"type": "reasoning", "part": {"text": "omit this"}}]
-        for name, state in tools:
-            events.append({"type": "tool_use", "part": {"tool": name, "state": state}})
-        events.extend([{"type": "text", "part": {"text": "Done."}},
-                       {"type": "step_finish", "part": {"reason": "stop"}}])
-        return "\n".join(map(json.dumps, events))
-
-    def test_checks_the_actual_mcp_result(self):
-        ok = {"status": "completed", "output": "ok"}
-        for tool in (("webfetch", ok), ("trine_guide", ok), ("trine_status", {"status": "error"}),
-                     ("trine_github_project", ok),
-                     ("trine_status", {**ok, "metadata": {"isError": True}})):
-            with self.subTest(tool=tool), self.assertRaisesRegex(RuntimeError, "No successful Trine"):
-                opencode.read_turn(self.turn(tool), self.log)
-        events = self.turn(("trine_catalog", {"status": "error"}), ("trine_status", ok))
-        calls, errors, answer = opencode.read_turn(events, self.log)
-        self.assertEqual(calls, ["trine.catalog", "trine.status"])
-        self.assertEqual(errors, ["trine.catalog"])
-        self.assertEqual(answer, "Done.")
-        self.assertNotIn("omit this", self.log.read_text())
-
-    def test_a_cancelled_request_after_a_tool_call_is_a_failed_turn(self):
-        events = self.turn(("trine_status", {"status": "completed", "output": "ok"}))
-        error = json.dumps({"type": "error", "error": {"type": "cancelled"}})
-        with self.assertRaisesRegex(RuntimeError, "cancelled"):
-            opencode.read_turn(events + "\n" + error, self.log, 1)
-        self.assertIn("cancelled", self.log.read_text())
-
-    @patch("opencode.subprocess.run")
-    def test_standalone_profile_never_enables_approval_or_general_tools(self, run):
-        run.return_value.returncode = 0
-        run.return_value.stdout = self.turn(("trine_status", {"status": "completed", "output": "ok"}))
-        folder = self.log.parent
-        env = {"OPENCODE_CONFIG_CONTENT": "external"}
-        for web in (False, True):
-            opencode.chat(folder, env, "/bin/trine", {}, "Status?", "openai/model", web, self.log)
-            self.assertIn("--standalone", run.call_args.args[0])
-            self.assertNotIn("--auto", run.call_args.args[0])
-            self.assertNotIn("OPENCODE_CONFIG_CONTENT", run.call_args.kwargs["env"])
-            config = json.loads((folder / ".config/opencode/opencode.json").read_text())
-            self.assertEqual(config["mcp"]["trine"]["command"], ["/bin/trine", "mcp", "--as", "opencode"])
-            self.assertFalse(config["websearch"])
-            self.assertEqual(config["permission"]["*"], "deny")
-            self.assertEqual("webfetch" in config["permission"], web)
 
 
 class TestOwner(unittest.TestCase):
@@ -249,8 +150,13 @@ class TestOwner(unittest.TestCase):
             check_operations("plan-maintenance", [backup])
 
     def test_an_install_or_recovery_must_act_on_the_requested_app(self):
-        for job, action, app in [("install-catalog", "apply", "vaultwarden"),
-                                 ("fix-damaged", "restore", "mealie"), ("keep-data", "remove", "mealie")]:
+        def plan(name):
+            return {"action": {"do": "plan", "actions": [{"file": f'name = "{name}"'}]}, "state": "waiting"}
+
+        check_operations("install-catalog", [plan("uptime-kuma")])
+        with self.assertRaises(RuntimeError):
+            check_operations("install-catalog", [plan("another")])
+        for job, action, app in [("fix-damaged", "restore", "mealie"), ("keep-data", "remove", "mealie")]:
             change = {"action": {"do": action}, "state": "done", "app": app}
             check_operations(job, [change])
             with self.assertRaises(RuntimeError):

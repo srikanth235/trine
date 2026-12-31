@@ -33,9 +33,9 @@ has its own policy. Review existing schedules when changing a rule.
 
 ## Prepare before a disk fails
 
-Keep a repository on independent storage. Use `recovery_kit` to check the inventory,
+Keep a repository on independent storage. Use `recovery-kit` to check the inventory,
 latest copy of each app, last successful drill and whether you confirmed keeping the
-backup password. Ask for `export_kit`. Save the one-time private result off the server.
+backup password. Ask for `export-kit`. Save the one-time private result off the server.
 It includes your backup location and recovery instructions. Refresh it after changes.
 Keep the backup password, storage credentials, owner emergency key and second-factor
 recovery material separately. Test retrieving them from a spare device.
@@ -47,10 +47,10 @@ recovery material separately. Test retrieving them from a spare device.
    loopback with a matching localhost URL. Keep reverse proxies and public forwarding off.
    Pair a trusted computer. Protect access to the paired computer and the server.
 2. Attach a copy of the encrypted repository. Configure the backup location and storage
-   credentials privately. Ask your agent to preview `restore_isolated` with the repository
+   credentials privately. Ask your agent to preview `restore-isolated` with the repository
    address as `to`. Enter the old backup password in the private approval prompt. The
-   original `restore_box` path can resume network activity immediately.
-3. Read `recovery_kit` and compare it to the saved inventory. Investigate every missing,
+   original `restore-box` path can resume network activity immediately.
+3. Read `recovery-kit` and compare it to the saved inventory. Investigate every missing,
    unhealthy or stopped app. Retry the isolated restore for missing apps. Each restored app
    has its own data, services and secrets. Its original outbound access and links to
    other apps are withheld. Local jobs inside a guest may still run. An app that requires
@@ -60,7 +60,7 @@ recovery material separately. Test retrieving them from a spare device.
    the data, stop and keep the old repository intact. Do not authorize a guessed result.
 5. Review access rules and set up trusted devices again. The app repository does not carry
    over dashboard credentials, gateway policies, agent grants, schedules or confirmations.
-   For each verified app, approve `confirm_check` with `check="restored_data"` and its
+   For each verified app, approve `confirm-check` with `check="restored_data"` and its
    current `revision`. This records your observation. It cannot inspect private data for you.
 6. Rule out duplicate senders, sync jobs and webhooks. Preview and approve `reconnect`
    for that exact revision, providers before dependent apps. Review the expected network

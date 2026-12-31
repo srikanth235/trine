@@ -1,9 +1,10 @@
-//! What an agent gets to read in a chat of the owner's Claude, ChatGPT or Grok app. All it has there is
-//! a shell on a computer of the app's maker, so it uses the `trine` command. The owner answers in
-//! the chat, where Trine can't see who typed: only what may be decided in a chat goes that way.
+//! What an agent gets to read that uses the `trine` command: in a chat of the owner's Claude, ChatGPT or
+//! Grok app, where it has a shell on a computer of the app's maker, or on a computer of the owner's.
+//! The owner answers in the chat, where Trine can't see who typed: only what may be decided in a chat
+//! goes that way.
 use crate::{
     args::Args,
-    client::Client,
+    client::{At, Client},
     commands::{self, Problem, print},
     show, skill,
 };
@@ -47,7 +48,7 @@ fn how(trine: &str) -> String {
 }
 pub fn guide(args: &Args) -> commands::Result {
     let topic = args.words.first().map_or("index", String::as_str);
-    let text = skill::guide(&topic.replace('-', "_")).ok_or_else(|| {
+    let text = skill::guide(topic).ok_or_else(|| {
         Problem::Usage(format!(
             "There is no guide \"{topic}\". `trine guide` lists them."
         ))
@@ -57,17 +58,16 @@ pub fn guide(args: &Args) -> commands::Result {
 }
 
 /// How the owner decides about it: with an answer here, or in Trine itself.
-pub fn asks(change: &Change) -> String {
+pub fn asks(client: &Client, change: &Change) -> String {
     let (Some(allows), Some(review)) = (&change.allows, &change.preview.review) else {
-        let away = match change.phone_link {
-            Some(_) => "",
-            None => {
-                " It opens only on the server itself. For a link that opens anywhere, they connect their phone once: in Trine, under Agents."
-            }
+        let link = change.phone_link.as_ref().unwrap_or(&change.link);
+        let secret = match change.preview.asks.is_empty() {
+            true => "",
+            false => " They type a secret there. It never goes through this chat.",
         };
         return format!(
-            "The owner decides this in Trine itself, not here. Tell them in a sentence what it does and why, and give them this link: [Decide in Trine]({}).{away} Never open it yourself, and don't look for a way around it. Then: `trine wait {}`.",
-            change.phone_link.as_ref().unwrap_or(&change.link),
+            "The owner decides this in Trine itself, not here. Tell them in a sentence what it does and why, and give them this link: [Decide in Trine]({link}).{}{secret} Never open it yourself, and don't look for a way around it. Then: `trine wait {}`.",
+            opens(client, link),
             change.id
         );
     };
@@ -86,13 +86,26 @@ pub fn asks(change: &Change) -> String {
         show::clean(allows)
     )
 }
+/// Where the link opens, when that isn't everywhere.
+fn opens(client: &Client, link: &str) -> &'static str {
+    let host = link.split("://").nth(1).unwrap_or_default();
+    if !host.starts_with("localhost") && !host.starts_with("127.0.0.1") {
+        return "";
+    }
+    match client.runs_at() {
+        At::Server => {
+            " It opens on this server. For a link that opens anywhere, they connect their phone once: in Trine, under Agents."
+        }
+        At::PairedComputer => {
+            " It opens on the server, and on this computer while they run `trine connect`. For a link that opens anywhere, they connect their phone once: in Trine, under Agents."
+        }
+        At::Elsewhere => {
+            " It opens only on the server itself. For a link that opens anywhere, they connect their phone once: in Trine, under Agents."
+        }
+    }
+}
 /// Passes on what the owner answered here.
 pub fn approve(client: &Client, id: u64, args: &Args) -> Result<Change, Problem> {
-    if !client.in_a_chat() {
-        return Err(Problem::Usage(
-            "The owner decides in Trine itself. Only a chat of the Claude, ChatGPT or Grok app passes on an answer.".into(),
-        ));
-    }
     let change = client.change(id)?;
     if change.state != State::Waiting {
         return Ok(change);

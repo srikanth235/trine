@@ -9,47 +9,40 @@ path to an app, stop a network link filling up, or guarantee that an app is safe
 Trine uses the socket address and ignores forwarded client IP headers for enforcement.
 Shared proxies and tunnels can group people under a single address or country.
 
-## A first change through MCP
+## A first change
 
-1. Call `guide` with `topic` set to `gateway`, then `gateway` with `app` set to the
-   installed app name. Check the service's sample time, current rules and policy versions.
-2. For a new filter on an app called `notes`, call `preview` with these arguments.
+1. Read `trine guide gateway`, then `trine gateway notes` with the name of the installed app. Check the service's sample time, current rules and policy versions.
+2. Preview a new filter on that app.
 
-```json
-{
-  "do": "web_policy",
-  "app": "notes",
-  "section": "filter",
-  "policy": "{\"waf\":true,\"per_ip\":8}"
-}
-```
+   ```sh
+   trine web-policy notes filter '{"waf":true,"per_ip":8}' --preview
+   ```
 
-3. Explain who could lose access. Call `web_policy` with the same app, section and
-   policy, a reason in `why`, a new `request_id` and the current `expected_revision`.
-   Leave `do` out. The owner checks the proposal and approves in Trine.
+3. Explain who could lose access. Run the same with a reason in `--why` instead, a new
+   `--request-id` and the current `--expected-revision`. The owner checks the proposal and approves in Trine.
 4. Check the change and read `gateway` again. Wait for the web service to report the same
    installation and section versions. Try a normal request through the owner's actual route.
    The web service normally exchanges reports once a second. An app stops accepting web
    requests when the service goes more than 15 seconds without fresh rules.
-5. To edit or undo the setting, send the entire desired section and the current `version`
-   from `apps.notes.versions.filter`. `"{}"` clears that section. Confirm all other rules in
+5. To edit or undo the setting, send the entire desired section and, as `--version`, the current one
+   from `apps.notes.versions.filter`. `'{}'` clears that section. Confirm all other rules in
    the same section before submitting. Removing an app and installing a new one with the same
    name gives it a new identity. Review protection again for the new installation.
 
-| Owner's request | MCP operation | What to verify |
+| Owner's request | Command | What to verify |
 | --- | --- | --- |
-| Limit sign-in attempts, filter bots, protect the API or limit particular routes | `web_policy` with [filter](request-filter.md) | Test the real routes and legitimate clients. Check refusals and login lockouts. |
+| Limit sign-in attempts, filter bots, protect the API or limit particular routes | `web-policy` with [filter](request-filter.md) | Test the real routes and legitimate clients. Check refusals and login lockouts. |
 | Let only people I know in | `[sign_in]` in the app's file, and [people](people.md) | Read `people` for who opens it. Check `ready` for each person and have one of them sign in. |
 | Serve a site over HTTPS | [https](https.md) | Approve exact hostnames, verify certificate status and test the public or private route. |
-| Block an address temporarily | `block_ip` | Review the peer, app and expiry. Check `apps[name].blocks`. |
-| Use an IP denylist, reputation feed or geographic restrictions | `web_policy` with `sources` | Check `datasets` and test allowed and refused peers. |
-| Cache anonymous public static assets | `web_policy` with [cache](request-filter.md) | Check cache counters. Confirm private requests still reach the app. |
-| Automatically limit sustained traffic | `web_policy` with `mitigation` | Check `activations`, `web_rule`, `traffic` and the cooldown. |
+| Block an address temporarily | `block-ip` | Review the peer, app and expiry. Check `apps[name].blocks`. |
+| Use an IP denylist, reputation feed or geographic restrictions | `web-policy` with `sources` | Check `datasets` and test allowed and refused peers. |
+| Cache anonymous public static assets | `web-policy` with [cache](request-filter.md) | Check cache counters. Confirm private requests still reach the app. |
+| Automatically limit sustained traffic | `web-policy` with `mitigation` | Check `activations`, `web_rule`, `traffic` and the cooldown. |
 
 ## Source restrictions and local files
 
-Use `block_ip` with an app, a canonical IPv4 or IPv6 address or CIDR in `address`, and
-an absolute Unix timestamp in `until`. Base it on `gateway.now`. Blocks expire within 30
+Use `block-ip` with an app, a canonical IPv4 or IPv6 address or CIDR, and
+an absolute Unix timestamp for its end. Base it on `gateway.now`. Blocks expire within 30
 days and survive a restart. Up to 64 can be active per installation. Zero removes the
 matching timed entry. Other overlapping rules still apply.
 
@@ -99,7 +92,7 @@ The shared limit accepts 1 to 10,000 requests per second for 30 to 3,600 seconds
 expiry the cooldown lasts 60 to 86,400 seconds. The stricter active manual or automatic
 limit applies. Extra requests get 429. Existing streams continue. Trine keeps up to 20
 activations per installation with their triggering counts and deadlines. To disarm, replace
-`mitigation` with `"{}"`. A manual cap or closure remains in force. A `traffic_watch` that
+`mitigation` with `"{}"`. A manual cap or closure remains in force. A `traffic-watch` that
 wakes a read-only agent is independent of this response.
 
 ## Verifying protections and backups

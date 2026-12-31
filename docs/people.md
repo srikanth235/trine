@@ -40,7 +40,7 @@ approve anything there. The phone stays connected until you disconnect it under 
 | Member | Uses the apps for the household, with an account of their own in each. |
 | Viewer | Opens only the apps that can show things without letting people change them. |
 
-An app's file says who it is for, under [`[sign_in]`](../skill/trine/references/app-files.md#one-sign-in-for-everyone).
+An app's file says who it is for, under [`[sign_in]`](../plugin/skills/trine/references/app-files.md#one-sign-in-for-everyone).
 `trine people` and the People page list everyone and what each role opens. A role is about the apps. It
 gives nobody the dashboard, and says nothing about agents or the owner's own phone.
 
@@ -70,12 +70,12 @@ There is always an admin: Trine refuses to remove the last one, or to make them 
 
 ## Ask your agent
 
-Agents use `people`, `invite`, `set_role` and `remove_person`, and `pair` with `phone` and `person` for someone's phone.
+Agents use `people`, `invite`, `set-role` and `remove-person`, and `pair` with `phone` and `person` for someone's phone.
 All but the first wait for your private decision, and only you see an invitation link or the picture for a phone. An
 agent should never ask for either.
 
 > Give Sam a sign-in as a member, and tell me what they can open.
 
-The agent reads `people`, previews `invite` with `person="sam"` and `role="member"`, submits it and gives you the
+The agent reads `people`, previews `trine invite sam member`, submits it and gives you the
 page to decide on. Afterwards it reads `people` again: `ready` turns true once Sam has made a passkey. The engine's
 rules are in [people.rs](../crates/engine/src/people.rs) and the door in [gate.rs](../crates/web/src/gate.rs).

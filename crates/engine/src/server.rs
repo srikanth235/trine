@@ -102,7 +102,7 @@ type Connection = (UnixStream, Place);
 type Idle = Mutex<Vec<mpsc::Sender<Connection>>>;
 const MAX_IDLE: usize = 8;
 
-/// Local MCP and the door open short connections. Keep a few threads warm,
+/// Local commands and the door open short connections. Keep a few threads warm,
 /// after dropping the socket, peer, partial input and connection allowance.
 /// Each sender is handed out once. Only the listener owns the idle list, so
 /// dropping it wakes every waiting thread without retaining the engine.

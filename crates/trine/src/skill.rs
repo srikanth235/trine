@@ -1,14 +1,11 @@
-//! The skill: how an agent uses Trine well. The program carries it, so it always fits. Agents get it
-//! from `trine mcp`, and those that can't read skills there have it put where they look for them.
-use serde_json::{Map, Value, json};
-use sha2::{Digest, Sha256};
-use std::{env, fs, path::PathBuf, sync::LazyLock};
-use trine_core::paths::Paths;
+//! The skill: how an agent uses Trine well. The program carries it, so it always fits. `trine guide` reads
+//! from it, `trine connect-agents` puts it where agents look for skills, and the plugin has it too.
+use std::{env, fs, path::PathBuf};
 
 macro_rules! files {
     ($($path:literal),+ $(,)?) => {
-        &[$(($path, include_str!(concat!("../../../skill/trine/", $path)))),+,
-          ("references/setup.md", include_str!("../../../skill/trine-setup/SKILL.md"))]
+        &[$(($path, include_str!(concat!("../../../plugin/skills/trine/", $path)))),+,
+          ("references/setup.md", include_str!("../../../plugin/skills/trine-setup/SKILL.md"))]
     };
 }
 const FILES: &[(&str, &str)] = files![
@@ -54,8 +51,7 @@ fn topic(path: &str) -> String {
     }
     path.trim_start_matches("references/")
         .trim_end_matches(".md")
-        .replace("apps/", "app_")
-        .replace('-', "_")
+        .replace("apps/", "app-")
 }
 
 pub fn topics() -> Vec<String> {
@@ -65,6 +61,7 @@ pub fn topics() -> Vec<String> {
 }
 
 pub fn guide(wanted: &str) -> Option<String> {
+    let wanted = wanted.replace('_', "-");
     if wanted == "index" {
         return Some(
             FILES
@@ -86,45 +83,6 @@ pub fn guide(wanted: &str) -> Option<String> {
         .map(|(_, text)| (*text).into())
 }
 
-/// What it is called over MCP. Each file has its path below this.
-const ROOT: &str = "skill://trine/";
-
-/// The skill as MCP's skills extension describes one: what it is for, and every file with its digest.
-pub static ENTRY: LazyLock<Value> = LazyLock::new(|| {
-    let head = FILES[0].1.split("---\n").nth(1).expect("it has a head");
-    let about: Map<_, _> = head
-        .lines()
-        .filter_map(|line| line.split_once(": "))
-        .map(|(name, value)| (name.into(), value.into()))
-        .collect();
-    let files = FILES.iter().map(|(name, text)| {
-        let digest: String = Sha256::digest(text)
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect();
-        json!({"uri": format!("{ROOT}{name}"), "digest": format!("sha256:{digest}"), "size": text.len()})
-    });
-    json!({
-        "uri": format!("{ROOT}{}", FILES[0].0),
-        "frontmatter": about,
-        "resources": files.collect::<Vec<_>>(),
-    })
-});
-/// The files as MCP resources.
-pub fn resources() -> Value {
-    let files = FILES.iter().map(
-        |(name, _)| json!({"uri": format!("{ROOT}{name}"), "name": name, "mimeType": "text/markdown"}),
-    );
-    files.collect()
-}
-pub fn read(uri: &str) -> Option<&'static str> {
-    let wanted = uri.strip_prefix(ROOT)?;
-    let mut files = FILES.iter();
-    files
-        .find(|(name, _)| *name == wanted)
-        .map(|(_, text)| *text)
-}
-
 /// Where each agent's documentation says it reads a user's skills from.
 fn skills(agent: &str, set: impl Fn(&str) -> Option<PathBuf>) -> Result<PathBuf, String> {
     let home = || set("HOME").ok_or("HOME isn't set, so there is nowhere to put the skill.");
@@ -137,18 +95,14 @@ fn skills(agent: &str, set: impl Fn(&str) -> Option<PathBuf>) -> Result<PathBuf,
             Some(dir) => dir,
             None => home()?.join(".grok"),
         },
+        "codex" => home()?.join(".agents"),
         "opencode" => match set("XDG_CONFIG_HOME") {
             Some(dir) => dir,
             None => home()?.join(".config"),
         }
         .join("opencode"),
         "pi" => home()?.join(".pi/agent"),
-        _ => {
-            return Err(format!(
-                "There is no agent \"{agent}\" here. Say claude, grok, opencode or pi. For another one, copy {} to where it reads skills.",
-                Paths::default().apps.with_file_name("skill/trine").display()
-            ));
-        }
+        _ => return Err(format!("There is no agent \"{agent}\" here.")),
     }
     .join("skills"))
 }
@@ -182,6 +136,7 @@ mod tests {
         let home = |name: &str| (name == "HOME").then(|| PathBuf::from("/home/a"));
         for (agent, dir) in [
             ("claude", "/home/a/.claude/skills"),
+            ("codex", "/home/a/.agents/skills"),
             ("grok", "/home/a/.grok/skills"),
             ("opencode", "/home/a/.config/opencode/skills"),
             ("pi", "/home/a/.pi/agent/skills"),
@@ -192,11 +147,12 @@ mod tests {
     }
     #[test]
     fn every_file_of_the_skill_is_carried() {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../skill/trine");
+        let dir =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugin/skills/trine");
         let there = fs::read_dir(dir.join("references")).unwrap().count()
             + fs::read_dir(dir.join("apps")).unwrap().count()
             + 2;
-        for entry in fs::read_dir(dir.join("../../apps")).unwrap() {
+        for entry in fs::read_dir(dir.join("../../../apps")).unwrap() {
             let file = entry.unwrap().path();
             if file.extension().is_some_and(|ext| ext == "toml") {
                 let name = file.file_stem().unwrap().to_str().unwrap();

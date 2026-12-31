@@ -108,12 +108,12 @@ fn exclusive(dir: &Path) -> client::Result<File> {
         return Err(error(STORAGE));
     }
     lock.try_lock()
-        .map_err(|_| error("Another observer check is running. Read observer_status."))?;
+        .map_err(|_| error("Another observer check is running. Read `trine observe status`."))?;
     Ok(lock)
 }
 
 // The observer is bound to the device's on-disk pairing. Never fall back to
-// an engine socket, a cloud session or a destination from an MCP request.
+// an engine socket, a cloud session or a destination that an agent names.
 fn paired_key(dir: &Path) -> client::Result<(Key, [u8; 32])> {
     let raw = contents(&dir.join("key"), 4096)?.ok_or_else(|| error(PAIR))?;
     let key = std::str::from_utf8(&raw)
@@ -255,7 +255,7 @@ fn perform(dir: &Path, task: Task) -> client::Result<Value> {
         observer.save(dir)?;
         if !ok {
             return Err(error(
-                "The local receiver did not accept the test. Check observer_status.",
+                "The local receiver did not accept the test. Check `trine observe status`.",
             ));
         }
         return Ok(observer.report(endpoint.as_ref(), identity, false));
@@ -271,16 +271,12 @@ fn perform(dir: &Path, task: Task) -> client::Result<Value> {
     Ok(observer.report(endpoint.as_ref(), identity, true))
 }
 
-/// Read-only status or a due probe on a device the owner has already armed.
-pub(crate) fn report(check: bool) -> client::Result<Value> {
-    perform(&folder()?, if check { Task::Check } else { Task::Status })
-}
-
 pub(crate) fn run(args: &[String]) -> commands::Result {
     let dir = folder()?;
     let task = match args {
         [] => Task::Start,
         [word] if word == "once" => Task::Start,
+        [word] if word == "check" => Task::Check,
         [word] if word == "status" => Task::Status,
         [word] if word == "test" => Task::Test,
         [word] if word == "disable" => Task::Disable,
@@ -289,9 +285,11 @@ pub(crate) fn run(args: &[String]) -> commands::Result {
                 .map_err(|_| "Supply the incident number.".to_owned())?,
         ),
         _ => {
-            return Err("Choose once, status, test, disable or acknowledge ID."
-                .to_owned()
-                .into());
+            return Err(
+                "Choose once, check, status, test, disable or acknowledge ID."
+                    .to_owned()
+                    .into(),
+            );
         }
     };
     let state = perform(&dir, task)?;

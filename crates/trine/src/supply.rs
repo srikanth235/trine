@@ -1,4 +1,4 @@
-//! Static inspection on the MCP client. Give the scanners neither Trine credentials
+//! Static inspection on the agent's computer. Give the scanners neither Trine credentials
 //! nor a local container socket, project config, shell or user-selected arguments.
 use crate::{
     client::{Result, internal},
@@ -38,7 +38,7 @@ fn workflow(id: &str) -> bool {
 fn run(binary: &str, args: &[&str]) -> Result<Vec<u8>> {
     let missing = || {
         internal(format!(
-            "Install {binary} on the computer running Trine MCP. No result was verified."
+            "Install {binary} on this computer. No result was verified."
         ))
     };
     let path = env::var_os("PATH").ok_or_else(missing)?;

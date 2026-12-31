@@ -70,12 +70,11 @@ An existing warning stays visible during a refresh. For a current answer use `re
 A resize needs a fresh check at proposal and approval, and the vault checks the expected size
 when applying it.
 
-1. Call `readiness`. In `storage.backup` check `kind` is `vault`, `enforced` and
+1. Run `trine readiness`. In `storage.backup` check `kind` is `vault`, `enforced` and
    `ready` are true and read `limit_mib`, `maximum_mib`, `used_mib`,
    `repository_free_mib` and `app_write_limit_mib`.
-2. For example, to reduce a new 20 GiB vault to 16 GiB, call `preview` with
-   `{"do":"storage_quota","store":"vault","expected_mib":20480,"limit_mib":16384}`.
-   Submit `storage_quota` with the same arguments except `do`, and include `why`.
+2. For example, to reduce a new 20 GiB vault to 16 GiB, run
+   `trine storage-quota vault 20480 16384 --preview`. Then give a reason with `--why` instead.
    Wait for the owner in the dashboard. Read `change` and a fresh `readiness`.
 3. Run `backup` and check `recovery` for skipped apps. Verify a known record
    with an isolated restore. If space runs out, keep the last good snapshots,

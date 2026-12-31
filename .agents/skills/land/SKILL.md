@@ -12,8 +12,9 @@ and the [CI jobs](../../../.github/workflows/check.yml) for prerequisites.
 | Area | Evidence |
 | --- | --- |
 | Rust | `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings` and `cargo test --locked`. On macOS follow CI's package exclusions. |
-| Commands, MCP or pairing | Run the affected `cargo test -p trine --test command`, `--test story` or `--test paired` suite. Distinguish a protocol check from a real agent trial. |
-| Agent workflows | After building Trine and the dashboard, run `python3 tests/trials/mcp.py -v` with restic on PATH. Use [Codex trials](../../../CONTRIBUTING.md#agent-trials) for client behaviour, model choices and iroh. Record which transport was exercised. |
+| Commands or pairing | Run the affected `cargo test -p trine --test command`, `--test story` or `--test paired` suite. Distinguish a command check from a real agent trial. |
+| Agent workflows | After building Trine and the dashboard, run `python3 tests/trials/journeys.py -v` with restic on PATH. Use [agent trials](../../../CONTRIBUTING.md#agent-trials) for a model's own choices and iroh. Record which model it was and whether it was paired. |
+| Plugin | `claude plugin validate plugin`, then `packaging/plugin.sh`. Unpack the zip and connect with the program in it. Say which chat app was tried, if any. |
 | Dashboard or shared API | `cargo build --locked` then `(cd web && pnpm install --frozen-lockfile && pnpm test)` with Playwright and Chromium available. Check the affected flow. |
 | Catalog, host or VM | Select the matching [catalog check](../apps/SKILL.md) or [machine test](../../../CONTRIBUTING.md#packages-and-real-machines). Record the platform and what actually booted. |
 | Contributor guidance and hooks | Run `python3 tests/skills.py`, review the [decision cases](../../../tests/skills.md) and run `tests/hooks.sh` for the hooks. |

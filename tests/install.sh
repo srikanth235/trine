@@ -165,8 +165,8 @@ ask '{"op":"status"}' | field reply
 step "connect the agents of a user"
 useradd -m ana
 mkdir -p /home/ana/.local/bin
-# Stands in for Claude Code: it writes down the server that it is given.
-printf '#!/bin/sh\necho "$@" >>~/asked\n' >/home/ana/.local/bin/claude
+# Stands in for Claude Code.
+printf '#!/bin/sh\n' >/home/ana/.local/bin/claude
 chmod 755 /home/ana/.local/bin/claude
 cp web.toml terminal.py /home/ana/
 chown -R ana: /home/ana
@@ -175,14 +175,13 @@ as_ana() { runuser -u ana -- env HOME=/home/ana "$@"; }
 trine() { as_ana trine "$@"; }
 no trine status
 as_ana python3 /home/ana/terminal.py "$password" trine connect-agents claude
-grep -qx "mcp add --scope user trine -- /usr/bin/trine mcp --as claude --approve" /home/ana/asked
+as_ana test -s /home/ana/.claude/skills/trine/SKILL.md
 trine status
 # Root isn't let in with ana, and neither is who asks over the network.
 no command trine status
 no curl -fsS -d '{"op":"status","agent":"claude"}' http://localhost:7474/api
-# It stops when its input ends, so the input stays open for the answer.
-(echo '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"status"}}'; sleep 3) | trine mcp --as claude >mcp.out
-grep -q '"claude@ana"' mcp.out
+# Claude Code says so in the environment of what it runs.
+as_ana CLAUDECODE=1 trine status | grep "claude@ana"
 
 # It is built for this computer's C library, and the box may have an older one.
 if ! ldd relay 2>&1 | grep "not found"; then

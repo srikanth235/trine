@@ -9,9 +9,9 @@ Trace a similar operation from the caller to the durable outcome. For an app upd
 `Action::Apply` through these boundaries.
 
 1. **Contract.** Define requests, replies and actions in the [shared API](../../../crates/core/src/api.rs).
-   Its schemas feed [commands and MCP tools](../../../crates/trine/src/tools.rs) and
+   Its schemas feed [commands](../../../crates/trine/src/tools.rs) and
    [dashboard types](../../../crates/core/examples/types.rs). Check which operations are private.
-   A public description can become a tool instruction. Exercise a dashboard action over MCP too,
+   A public description becomes the help that an agent reads. Exercise a dashboard action as a command too,
    including a read-only preview, approval or refusal as needed and verification by a fresh client.
 2. **Decision.** [Authentication](../../../crates/engine/src/auth.rs) establishes who is asking.
    [Policy](../../../crates/engine/src/policy.rs) compares the current record with the proposed result.

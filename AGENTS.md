@@ -4,7 +4,7 @@ Trine runs self-hosted apps for people who would rather leave administration to 
 The agent proposes work. The engine decides what may happen, records it and keeps apps running
 when the agent is gone. Start with the [design](docs/design.md) and the [code map](CONTRIBUTING.md#layout).
 
-Design [the MCP workflow](docs/agent-workflows.md) first. Every dashboard administration task
+Design [the agent's workflow](docs/agent-workflows.md) first. Every dashboard administration task
 needs an agent path through the same engine. Keep owner authentication, consent and secret entry private.
 
 ## Checks
@@ -19,7 +19,7 @@ needs an agent path through the same engine. Keep owner authentication, consent 
 ## Skills
 
 Edit contributor guidance in [.agents/skills](.agents/skills). Claude Code reads the same files through
-`CLAUDE.md` and `.claude/skills`. The [skill shipped with Trine](skill/trine/SKILL.md) teaches an agent
+`CLAUDE.md` and `.claude/skills`. The [skill shipped with Trine](plugin/skills/trine/SKILL.md) teaches an agent
 to operate a server. Keep development instructions out of that skill.
 
 Read [Stack](.agents/skills/stack/SKILL.md) before writing or reviewing code. Follow the relevant links
