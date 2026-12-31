@@ -84,11 +84,11 @@ impl Api {
                 "Use a private terminal on the server.",
             );
         }
-        if matches!(request, Ask::WebSample { .. }) {
+        if matches!(request, Ask::WebSample { .. } | Ask::Vouch) {
             return refuse(
                 StatusCode::FORBIDDEN,
                 Code::OwnerOnly,
-                "Only the web process can report traffic.",
+                "Only the web process itself can ask this.",
             );
         }
         let envelope = Envelope {

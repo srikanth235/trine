@@ -289,6 +289,9 @@ impl Engine {
         {
             return self.sign_in_phone(&token, password, owner_code.as_deref(), passkey, from);
         }
+        if matches!(request, Request::Vouch) && agent.is_none() {
+            return self.vouch(&token, from);
+        }
         let Some(you) = auth::who(&self.store, &token, agent.as_deref(), from).map_err(internal)?
         else {
             return fail(

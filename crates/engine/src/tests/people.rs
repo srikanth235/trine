@@ -44,14 +44,14 @@ pub fn install(home: &Home, file: &str) -> Change {
     done
 }
 /// Without an extra app, `notes` lets Trine ask who comes.
-fn asking(who: &str) -> String {
+pub fn asking(who: &str) -> String {
     swap(
         NOTES,
         "[secrets]",
         &format!("[sign_in]\nwho = {who}\n[secrets]"),
     )
 }
-fn invite(person: &str, role: Option<Role>) -> Action {
+pub fn invite(person: &str, role: Option<Role>) -> Action {
     Action::Invite {
         person: person.into(),
         title: None,
@@ -73,8 +73,14 @@ fn directory(home: &Home) -> Directory {
 }
 /// What a browser gets from Pocket ID, with what it has of cookies.
 fn browse(home: &Home, path: &str, cookie: &str) -> String {
+    ask_pocket_id(home, &format!("GET {path}"), cookie, "")
+}
+pub fn ask_pocket_id(home: &Home, what: &str, cookie: &str, body: &str) -> String {
     let mut stream = UnixStream::connect(directory(home).socket).unwrap();
-    let ask = format!("GET {path} HTTP/1.1\r\nHost: pocket-id\r\nCookie: {cookie}\r\n\r\n");
+    let ask = format!(
+        "{what} HTTP/1.1\r\nHost: pocket-id\r\nCookie: {cookie}\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
+    );
     stream.write_all(ask.as_bytes()).unwrap();
     let mut answer = String::new();
     stream.read_to_string(&mut answer).unwrap();
@@ -184,7 +190,7 @@ fn people_come_with_a_link_and_open_what_their_role_opens() {
     };
     let inside = || {
         let gate = home.engine.gate(&home.engine.present("notes").unwrap());
-        gate.unwrap().people.unwrap()
+        gate.unwrap().unwrap().people.unwrap()
     };
     let before = inside();
     assert_eq!(before.len(), 2);

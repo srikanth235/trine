@@ -206,7 +206,7 @@ impl Engine {
             revision: app.last,
             running: app.wanted && !app.removed,
             blocks: self.store.blocked_ips(app.born).map_err(internal)?,
-            gate: self.gate(app),
+            gate: self.gate(app).map_err(internal)?,
             ..Default::default()
         };
         if let Some(version) = self

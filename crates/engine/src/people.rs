@@ -2,6 +2,7 @@
 //! an app like the others keeps: Pocket ID. This is the only place that alters anything there, so
 //! whom an app lets in is always what its file says.
 mod directory;
+mod phones;
 
 use crate::{
     auth,
@@ -22,6 +23,7 @@ use trine_core::{
 };
 
 const CLIENTS: &str = "sign_in_clients";
+const KNOWN: &str = "people";
 /// How long a link for making a passkey works. Someone may get it in the evening.
 const LINK_HOURS: u32 = 24;
 /// Apps give these names to accounts that they come with.
@@ -32,8 +34,6 @@ const NOT_YET: &str = "Nobody has a sign-in on this server yet. Install `pocket-
 pub(crate) struct People {
     /// As they were when last seen. Deciding about one takes no asking while others wait.
     seen: Mutex<Vec<Person>>,
-    /// The same people by their ids, for the web server. It stays when Pocket ID is down.
-    known: Mutex<Option<Vec<(String, Role)>>>,
     /// One at a time, so that none undoes what another did.
     registering: Mutex<()>,
     next: Mutex<Option<Instant>>,
@@ -43,6 +43,14 @@ impl People {
     pub fn soon(&self) {
         *lock(&self.next) = None;
     }
+}
+/// Someone by their id at Pocket ID, for the web server. These are on record, so that nobody is put
+/// out when Pocket ID is down. Whoever was there first is first.
+#[derive(Serialize, Deserialize, PartialEq)]
+struct Known {
+    id: String,
+    name: String,
+    role: Role,
 }
 /// What Pocket ID was told about an app.
 #[derive(Serialize, Deserialize, Clone, Default)]
@@ -224,9 +232,14 @@ impl Engine {
     /// Asks who there is.
     fn look_up_people(&self) -> Result<(), String> {
         let directory = self.directory()?;
+        let before = self.known()?;
         let (mut people, mut known) = (vec![], vec![]);
         for user in directory.users()? {
-            known.push((user.id.clone(), user.role()));
+            known.push(Known {
+                id: user.id.clone(),
+                name: clean(&user.username, 64),
+                role: user.role(),
+            });
             people.push(Person {
                 role: user.role(),
                 ready: directory.has_passkey(&user.id)?,
@@ -235,7 +248,15 @@ impl Engine {
             });
         }
         people.sort_by(|a, b| (a.role, &a.name).cmp(&(b.role, &b.name)));
-        *lock(&self.people.known) = Some(known);
+        let old = before.as_deref().unwrap_or_default();
+        known.sort_by_key(|one| {
+            let was = old.iter().position(|had| had.id == one.id);
+            was.unwrap_or(old.len())
+        });
+        if before.as_ref() != Some(&known) {
+            let text = serde_json::to_string(&known).map_err(|e| e.to_string())?;
+            self.store.set(KNOWN, Some(&text))?;
+        }
         let mut seen = lock(&self.people.seen);
         if *seen != people {
             *seen = people;
@@ -243,6 +264,14 @@ impl Engine {
             self.store.news.tell();
         }
         Ok(())
+    }
+    /// `None` when nobody ever asked.
+    fn known(&self) -> Result<Option<Vec<Known>>, String> {
+        let text = self.store.get(KNOWN)?;
+        let read = |text: String| serde_json::from_str(&text);
+        text.map(read)
+            .transpose()
+            .map_err(|_| "Unreadable record of the people here.".into())
     }
     pub(crate) fn nobody_signs_in(&self) -> bool {
         self.look_up_people().is_ok() && !lock(&self.people.seen).iter().any(|p| p.ready)
@@ -332,19 +361,20 @@ impl Engine {
     }
 
     /// What the web server asks for in front of this app.
-    pub(crate) fn gate(&self, app: &App) -> Option<Gate> {
+    pub(crate) fn gate(&self, app: &App) -> Result<Option<Gate>, String> {
         let sign_in = app.manifest.sign_in.as_ref();
-        let sign_in = sign_in.filter(|sign_in| !sign_in.is_its_own())?;
-        let known = lock(&self.people.known);
-        let of = |people: &Vec<(String, Role)>| {
-            let may = people.iter().filter(|(_, role)| sign_in.who.contains(role));
-            may.map(|(id, _)| id.clone()).collect()
+        let Some(sign_in) = sign_in.filter(|sign_in| !sign_in.is_its_own()) else {
+            return Ok(None);
         };
-        Some(Gate {
+        let of = |people: Vec<Known>| {
+            let may = people.into_iter().filter(|p| sign_in.who.contains(&p.role));
+            may.map(|person| person.id).collect()
+        };
+        Ok(Some(Gate {
             issuer: self.config.app_url(PEOPLE),
             back: self.config.app_url(&app.manifest.name) + GATE_BACK,
-            people: known.as_ref().map(of),
-        })
+            people: self.known()?.map(of),
+        }))
     }
 
     // What the owner decides.
@@ -556,7 +586,9 @@ impl Engine {
                 } else {
                     user(person)?.id
                 };
-                let token = directory.one_time(&id, LINK_HOURS).map_err(refused)?;
+                let token = directory
+                    .one_time(&id, &format!("{LINK_HOURS}h"))
+                    .map_err(refused)?;
                 self.look_up_people().map_err(internal)?;
                 let link = format!("{}/lc/{token}", self.config.app_url(PEOPLE));
                 // A phone's camera would lead it to an address that only this server has.
