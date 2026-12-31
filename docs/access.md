@@ -9,7 +9,7 @@ Agents elsewhere need only the first.
 | Way | Works for | Encrypted | Who can reach the sign-in page |
 |---|---|---|---|
 | Paired computer | a laptop or desktop, anywhere | yes | only the computers you paired |
-| [Your phone](#from-your-phone) | seeing how things are and approving changes, anywhere. Not the apps yet | yes | only the phones you paired |
+| [Your phone](#from-your-phone) | seeing how things are and approving changes, anywhere, and [your apps](#your-apps-on-the-phone) with a second website | yes | only the phones you paired |
 | Home network | every device at home | **no** | everyone on your network |
 | VPN | your devices, anywhere | yes | everyone on your VPN |
 | [Built-in HTTPS](https.md) | browsers with DNS access to selected names | yes | everyone who can reach the HTTPS listener |
@@ -127,8 +127,7 @@ You need a current Chrome or Safari and a phone with a screen lock. The page is 
 
 **From then on** you see there what the dashboard shows and can approve any change. Your agent gives you the
 phone's link first. On an iPhone a link in a chat opens in Safari. Open Trine from the home screen instead:
-the change waits there too. The apps' own pages don't open on the phone yet. That is planned. Until then use
-[HTTPS](https.md) or a [VPN](#vpn-such-as-tailscale) for those.
+the change waits there too.
 
 Trine opens on the phone with your fingerprint, face or screen lock. It asks for your password again only
 after you sign out there, change it or [lock Trine down](emergency.md). The phone stays connected until you
@@ -159,6 +158,43 @@ It is the address of a folder and ends in `/`. Restart Trine as [above](#reachin
 and pair your phones again: a passkey belongs to one website. With a [`relay` of your own](#from-a-paired-computer)
 you need a copy too, built for that relay. Trine's page may only call the public ones, so the server refuses
 to pair a phone until `phone_page` names yours.
+
+### Your apps on the phone
+
+Choose **Open** at an app, and it fills the screen of the phone, at home or away. You needn't sign in to the
+apps that use [the one sign-in](people.md): your server knows whose phone it is. The owner's phone opens them
+as the first admin. **Trine** at the top leads back.
+
+**Trine's own page can't do this yet.** It takes a second website, and so far you have to provide both. An app
+is somebody else's program. On a website of its own, the browser keeps it away from your phone's key and from
+what Trine shows. So the second one needs an https address that differs from the page's in more than the folder,
+with nothing else there. Then [build the page](../web/phone.sh) for it:
+
+```sh
+TRINE_WINDOW=https://apps.example.org pnpm --dir web build:phone
+```
+
+Put `web/phone` where your page is, and what is in `web/window` at the top of the second website. Then name both
+in the settings and restart Trine:
+
+```toml
+phone_page = "https://trine-phone.example.org/"
+phone_window = "https://apps.example.org"
+```
+
+From then on the others at home can [connect their phones](people.md#on-their-own-phones) too.
+
+It is for looking something up or adding an entry, not for films or a first upload of all your photos: the
+public relays pass on about 50 KB a second. Besides that:
+
+- One app is open at a time in each browser. What you typed and didn't save is gone when you leave it.
+- Links that lead out of the app open in the browser. Addresses that an app shows for other programs to use,
+  such as Forgejo's for a clone, don't work elsewhere.
+- Actual asks for one tap on its sign-in button each time.
+- An app's own phone app, such as Immich's, can't use this way. It needs [HTTPS](https.md) or a
+  [VPN](#vpn-such-as-tailscale).
+
+This has been tested in Chromium against a simulated server, not yet on an iPhone or with every app.
 
 ## Cloud sessions, such as Claude Code on your phone
 

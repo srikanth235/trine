@@ -16,8 +16,21 @@ Send each link only to its person. Whoever opens it first is that person on your
 someone loses their phone, use **New link**. Their old passkeys keep working until you remove the person.
 
 Browsers keep passkeys only for `https://` addresses and for `localhost`. As long as your server's `url` ends in
-`localhost`, a link opens only on the server itself or on a computer that runs `trine connect`. Set up
-[HTTPS](https.md) before you invite people who use their own phones.
+`localhost`, a link opens only on the server itself or on a computer that runs `trine connect`. For people who
+use their own phones, set up [HTTPS](https.md) before you invite them, or connect their phones.
+
+## On their own phones
+
+Once [the page for phones shows apps](access.md#your-apps-on-the-phone), the others can open theirs from anywhere.
+Your server needs no HTTPS for this.
+
+1. Invite them first. They needn't open the link for this.
+2. On the **People** page choose **Connect phone** at their name. Or ask your agent: “Connect Sam's phone.”
+3. Let them point their phone's camera at the picture and follow the page. It works once, for ten minutes.
+   Whoever scans it is that person on your server, so show it to nobody else.
+
+They see the apps that their role opens, already signed in. Of the server they see nothing, and they can't change or
+approve anything there. The phone stays connected until you shut it out under **Agents** or remove the person.
 
 ## Who opens what
 
@@ -29,7 +42,7 @@ Browsers keep passkeys only for `https://` addresses and for `localhost`. As lon
 
 An app's file says who it is for, under [`[sign_in]`](../skill/trine/references/app-files.md#one-sign-in-for-everyone).
 `trine people` and the People page list everyone and what each role opens. A role is about the apps. It
-gives nobody the dashboard, and says nothing about paired phones or agents.
+gives nobody the dashboard, and says nothing about agents or the owner's own phone.
 
 There are two ways in, and the app's file decides which one holds:
 
@@ -45,6 +58,8 @@ There are two ways in, and the app's file decides which one holds:
 - **You remove someone, or change their role.** Trine's own door asks them again at once, and ends the connections
   they have open. An app that signs people in itself goes by the change when they next sign in there. To
   cut them off at once, also end their sessions in that app. What they have in the apps stays.
+- **Their connected phone loses an app at once**, whichever way that app signs people in. Removing someone
+  disconnects their phones as well.
 - **Pocket ID is down.** Nobody new gets in, and `status` says why. The dashboard has a password of its own, so you can
   still put it right. Most apps keep a first account for this case: the comment in their file says how to turn it on.
 - **You change the server's `url`.** Passkeys belong to an address. Everyone needs a new link afterwards.
@@ -55,8 +70,9 @@ There is always an admin: Trine refuses to remove the last one, or to make them 
 
 ## Ask your agent
 
-Agents use `people`, `invite`, `set_role` and `remove_person`. The last three wait for your private decision, and
-only you see an invitation link. An agent should never ask for it.
+Agents use `people`, `invite`, `set_role` and `remove_person`, and `pair` with `phone` and `person` for someone's phone.
+All but the first wait for your private decision, and only you see an invitation link or the picture for a phone. An
+agent should never ask for either.
 
 > Give Sam a sign-in as a member, and tell me what they can open.
 

@@ -12,7 +12,8 @@ Read `people`. It lists each person with `role` and `ready`, and in `opens` whic
 both in one plan. If someone has no passkey yet, `ready` is false and they need a link.
 
 Check that the address works for them. With a `url` that ends in `localhost` a link opens only on the server, or on a
-computer that runs `trine connect`. For people who use their own phones, set up HTTPS first with the `gateway` guide.
+computer that runs `trine connect`. For people who use their own phones, connect those with the `connectivity` guide if
+`phones` is true, or set up HTTPS first with the `gateway` guide.
 
 ## Let someone in
 
@@ -32,9 +33,9 @@ app's guide whether it knows them again.
 
 ## Change or take away
 
-Use `set_role` or `remove_person`. The last admin stays. Where Trine itself asks who comes, it holds at once and open
-pages end. An app with its own sign-in keeps someone in until it next asks. Tell the owner, and how to
-end the sessions in that app. What the person has in the apps stays.
+Use `set_role` or `remove_person`. The last admin stays. Where Trine itself asks who comes, and on a phone of theirs that
+is connected, it holds at once and open pages end. `remove_person` disconnects their phones too. Anywhere else an app
+with its own sign-in keeps someone in until it next asks. Tell the owner, and how to end the sessions in that app. What the person has in the apps stays.
 
 ## When someone can't sign in
 

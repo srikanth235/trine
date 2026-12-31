@@ -120,6 +120,13 @@ const asks = async (action = { do: "show_secret", app: "miniflux", secret: "admi
   return change;
 };
 const state = async (id) => (await asAgent({ op: "change", id })).state;
+/** What an agent gets from one of Trine's tools. */
+const tool = (name, args = {}) => {
+  const message = { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } };
+  const socket = join(folder, "box/run/engine.sock");
+  const options = { input: JSON.stringify(message) + "\n", env: { ...env, HOME: folder, TRINE_SOCKET: socket, TRINE_TOKEN: agentToken } };
+  return JSON.parse(execFileSync(program("trine"), ["mcp"], options)).result.structuredContent;
+};
 
 /** A phone with a fingerprint sensor, or without some of it. */
 async function phone({ device = "Pixel 7", sensor = {} } = {}) {
@@ -735,6 +742,13 @@ async function opens(p, desk) {
     await looks(theirs, "family-refused");
     await desk.goto(box + "/agents");
     await desk.getByText("Kim’s phone, for their apps.").waitFor();
+    // An agent can do the same, and only the owner gets to see the picture.
+    assert.equal(tool("people").phones, true);
+    assert.deepEqual(tool("agents").places.flatMap(({ person }) => person ?? []), ["kim"]);
+    const asked = tool("pair", { name: "tablet", phone: true, person: "kim", why: "For the train." });
+    assert.equal(asked.state, "waiting", JSON.stringify(asked));
+    assert.equal((await asOwner({ op: "approve", id: asked.id, digest: asked.preview.review.digest })).state, "done");
+    assert.doesNotMatch(JSON.stringify(tool("change", { id: asked.id })), /#pair=/);
     await does({ do: "remove_person", person: "kim" });
     await heading("This phone was disconnected", theirs);
     await context.close();
