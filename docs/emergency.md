@@ -76,7 +76,7 @@ your phone again.
   `last_lockdown` matches what you intended. Check the cancelled requests and
   jobs, then review any work that was already running.
 - Check each affected app. Dashboard sign-out cannot revoke an app's own
-  credentials, [gateway accounts](identity.md), VPN or SSH access. Revoke these
+  credentials, [people's sign-ins](people.md), VPN or SSH access. Revoke these
   separately where needed. Check for data changes and verify your backups.
 - [Pair a trusted device](access.md) and verify its identity. Review permissions.
   Use `trine agent-guard review --owner` to require private approval on agent

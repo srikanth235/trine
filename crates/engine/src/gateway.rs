@@ -15,13 +15,12 @@ use std::{
 use trine_core::{
     api::{Action, Code, Failure, WebRule},
     filter::FilterPolicy,
-    gateway::{CachePolicy, Gateway, IdentityPolicy, Mitigation, Sources},
+    gateway::{CachePolicy, Gateway, Mitigation, Sources},
     https::HttpsPolicy,
-    manifest::is_name,
 };
 
 type Result<T> = std::result::Result<T, Failure>;
-const SECTIONS: [&str; 5] = ["filter", "sources", "identity", "cache", "mitigation"];
+const SECTIONS: [&str; 4] = ["filter", "sources", "cache", "mitigation"];
 
 fn unique(values: &[String]) -> bool {
     values.iter().collect::<BTreeSet<_>>().len() == values.len()
@@ -61,28 +60,6 @@ fn install(
             rules.validate()?;
             g.filter = rules;
             "Apply request checks before forwarding. Browser challenges and login limits may interrupt API clients."
-        }
-        "identity" => {
-            let mut policy: IdentityPolicy = decode(text)?;
-            if policy.revision != 0
-                || !unique(&policy.users)
-                || policy.users.len() > 32
-                || !policy.users.iter().all(|s| is_name(s))
-                || if policy.users.is_empty() {
-                    policy.session_minutes != 0
-                } else {
-                    !(1..=1440).contains(&policy.session_minutes)
-                }
-            {
-                return Err("Give 1 to 32 unique enrolled user names and session_minutes from 1 to 1440. Use {} to remove the MFA gate.".into());
-            }
-            policy.revision = version;
-            g.identity = policy;
-            if g.identity.users.is_empty() {
-                "Remove gateway authentication. Anyone on an existing route can reach the app login."
-            } else {
-                "Require HTTPS, a gateway password and an authenticator code. Users without enrolled credentials and plain HTTP clients will lose access. Existing app login still applies."
-            }
         }
         "sources" => {
             let policy: Sources = decode(text)?;
@@ -149,7 +126,7 @@ fn install(
         }
         _ => {
             return Err(
-                "Use filter, identity, sources, cache or mitigation. Read guide gateway.".into(),
+                "Use filter, sources, cache or mitigation. Who signs in to an app is in its file, under `sign_in`. Read guide gateway.".into(),
             );
         }
     };
@@ -180,7 +157,6 @@ fn describe(section: &str, g: &Gateway) -> String {
             }
         }
         "cache" if g.cache.seconds>0=>text.push(format!("Cache public files under {} for up to {} seconds.",g.cache.paths.join(", "),g.cache.seconds)),
-        "identity" if !g.identity.users.is_empty()=>text.push(format!("Only {} may pass the extra login. Sessions last {} minutes.",g.identity.users.join(", "),g.identity.session_minutes)),
         "sources"=>{
             let s=&g.sources;
             if !s.deny.is_empty(){text.push(format!("Deny {} addresses or networks.",s.deny.len()));}
@@ -230,6 +206,7 @@ impl Engine {
             revision: app.last,
             running: app.wanted && !app.removed,
             blocks: self.store.blocked_ips(app.born).map_err(internal)?,
+            gate: self.gate(app),
             ..Default::default()
         };
         if let Some(version) = self
@@ -394,16 +371,6 @@ impl Engine {
                     Ok(s) => s,
                     Err(e) => return fail(Code::Invalid, e),
                 };
-                if section == "identity"
-                    && !current.identity.users.is_empty()
-                    && (!self.config.url.starts_with("https://")
-                        || !self.config.listen.ip().is_loopback())
-                {
-                    return fail(
-                        Code::Invalid,
-                        "Configure an HTTPS url and loopback HTTP listener first. Then configure HTTPS and enroll gateway users privately.",
-                    );
-                }
                 let public = serde_json::to_string(
                     &serde_json::from_str::<Value>(policy)
                         .map_err(|_| internal("Malformed web policy.".into()))?,
@@ -493,9 +460,7 @@ impl Engine {
             let mut rule = self.web_rule(g.born)?;
             self.combine_limits(&g, &mut rule)?;
             let mut data = json!(g);
-            if let Some(identity) = data["identity"].as_object_mut() {
-                identity.remove("revision");
-            }
+            data["sign_in"] = json!(record.manifest.sign_in);
             data["web_rule"] = json!(rule);
             data["activations"] = json!(self.activations(g.born)?);
             data["observed"] = runtime["apps"][name].clone();

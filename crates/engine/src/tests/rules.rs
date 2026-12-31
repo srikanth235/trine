@@ -440,6 +440,9 @@ struct Buggy(
     Vec<trine_core::api::LogLine>,
 );
 impl Host for Buggy {
+    fn web_socket(&self, app: &str) -> std::path::PathBuf {
+        self.0.web_socket(app)
+    }
     fn start(&self, launch: &trine_core::host::Launch) -> trine_core::host::Result {
         assert!(
             !launch.manifest.services["app"].image.ends_with(":1.1"),

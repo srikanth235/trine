@@ -3,6 +3,7 @@ use crate::{
     auth, catalog,
     engine::{Engine, internal, lock, place},
     now,
+    people::signs_in,
     policy::{Plan, Target},
     record::App,
 };
@@ -10,7 +11,7 @@ use std::collections::BTreeMap;
 use trine_core::{
     api::{Action, Actor, Failure, Health, Review, RiskTier, RiskTier::*},
     config::Approve,
-    manifest::{Image, Manifest},
+    manifest::{Image, Manifest, PEOPLE},
 };
 
 pub(crate) const TTL: i64 = 1800;
@@ -57,7 +58,9 @@ fn application(
                 "New software outside a digest-pinned catalog installation.",
             );
         }
-        if !n.outbound.is_empty() || !n.uses.is_empty() || !n.provides.is_empty() {
+        // What everyone signs in with is part of Trine, though it runs as an app.
+        let offers = n.provides.keys().any(|name| name != PEOPLE);
+        if !n.outbound.is_empty() || !n.uses.is_empty() || offers {
             return (T3, "New software receives network access.");
         }
         return (T1, "Install a pinned catalog app in isolation.");
@@ -72,6 +75,9 @@ fn application(
     let prior = &old.network;
     if n.outbound.iter().any(|host| !prior.outbound.contains(host)) {
         return (T3, "Allow a new internet destination.");
+    }
+    if old.sign_in != m.sign_in {
+        return (T3, "Change who can open the app.");
     }
     if old.web.as_ref().map(|w| w.port) != m.web.as_ref().map(|w| w.port) {
         return (T3, "Change the web endpoint or its reachability.");
@@ -175,8 +181,11 @@ impl Engine {
     ) -> Result<(), Failure> {
         let old = apps.get(&plan.app);
         let dependent = old.is_some_and(|app| {
-            apps.values()
-                .any(|a| !a.removed && a.links.values().any(|l| l.born == app.born))
+            let everyone = plan.app == PEOPLE;
+            apps.values().any(|a| {
+                !a.removed && a.links.values().any(|l| l.born == app.born)
+                    || everyone && signs_in(a)
+            })
         });
         let mut delegated = None;
         let agent = matches!(by, Actor::Agent { .. });
@@ -245,6 +254,9 @@ impl Engine {
             | Action::KeptBackupPassword => (T3, "Private credentials or recovery material."),
             Action::Pair { .. }
             | Action::ShutOut { .. }
+            | Action::Invite { .. }
+            | Action::SetRole { .. }
+            | Action::RemovePerson { .. }
             | Action::Delegate { .. }
             | Action::AgentGuard { .. }
             | Action::Emergency { .. } => (T3, "Change access to the server."),

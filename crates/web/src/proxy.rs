@@ -1,6 +1,8 @@
 //! Passes a request to an app and its answer back, without reading either.
 use crate::{
-    Body, Slot, connect, pages,
+    Body, Slot, connect,
+    gate::Over,
+    pages,
     site::{Place, Site},
 };
 use http_body_util::BodyExt;
@@ -36,7 +38,10 @@ impl Proxy {
         }
     }
     pub(crate) fn installed(&self, app: &str) -> bool {
-        self.folder.join(format!("{app}.sock")).exists()
+        self.socket(app).exists()
+    }
+    pub(crate) fn socket(&self, app: &str) -> PathBuf {
+        self.folder.join(format!("{app}.sock"))
     }
     pub async fn pass(
         &self,
@@ -47,7 +52,7 @@ impl Proxy {
         peer: SocketAddr,
     ) -> Response<Body> {
         // Connecting comes first, so names without an app are never remembered.
-        let Ok(stream) = connect(&self.folder.join(format!("{app}.sock"))).await else {
+        let Ok(stream) = connect(&self.socket(app)).await else {
             return pages::absent(app, dashboard);
         };
         let Some(slot) = self.slot(app) else {
@@ -67,9 +72,14 @@ impl Proxy {
             return pages::absent(app, dashboard);
         };
         let slots = (slot.clone(), request.extensions().get::<Slot>().cloned());
+        let over = request.extensions().get::<Over>().cloned();
+        let ends = Over::wait(over.clone());
         tokio::spawn(async move {
             let _slot = slot;
-            let _ = connection.with_upgrades().await;
+            tokio::select! {
+                _ = connection.with_upgrades() => {}
+                () = ends => {}
+            }
         });
         let Ok(mut response) = sender.send_request(request).await else {
             return pages::absent(app, dashboard);
@@ -86,7 +96,10 @@ impl Proxy {
                 let _slots = slots;
                 if let (Ok(client), Ok(app)) = tokio::join!(client, app) {
                     let (mut client, mut app) = (TokioIo::new(client), TokioIo::new(app));
-                    let _ = tokio::io::copy_bidirectional(&mut client, &mut app).await;
+                    tokio::select! {
+                        _ = tokio::io::copy_bidirectional(&mut client, &mut app) => {}
+                        () = Over::wait(over) => {}
+                    }
                 }
             });
         } else {

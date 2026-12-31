@@ -430,7 +430,7 @@ fn status_finds_all_configured_checks_by_installation() {
     let home = Home::new();
     let store = &home.engine.store;
     for key in [
-        "gateway:1:identity",
+        "gateway:1:sources",
         "objective:2",
         "ip:3:2001:db8::1",
         "block_version:4",

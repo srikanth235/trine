@@ -8,7 +8,7 @@ use crate::{
     vm::{Alias, Vitals},
 };
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, path::PathBuf};
 
 pub type Result<T = ()> = std::result::Result<T, String>;
 
@@ -50,6 +50,8 @@ pub trait Host: Send + Sync + 'static {
     fn state(&self, app: &str) -> Result<Running>;
     /// Whether a GET of `path` on the app's web port answers below 400.
     fn answers(&self, app: &str, port: u16, path: &str) -> bool;
+    /// Where the app's web server listens, for as long as the app runs.
+    fn web_socket(&self, app: &str) -> PathBuf;
     /// Oldest first. Only the last `lines`.
     fn logs(&self, app: &str, lines: u32) -> Result<Vec<LogLine>>;
 
@@ -144,6 +146,16 @@ pub struct Snapshot {
     pub app: Option<String>,
     pub at: i64,
 }
+impl Launch {
+    /// What `{{word}}` in the app's file stands for.
+    pub fn value(&self, word: &str) -> Option<String> {
+        match word {
+            "url" => Some(self.url.clone()),
+            "sign_in.url" => Some(self.sign_in.clone()),
+            _ => self.secrets.get(word.strip_prefix("secret.")?).cloned(),
+        }
+    }
+}
 /// All it takes to start an app.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Launch {
@@ -153,6 +165,8 @@ pub struct Launch {
     pub secrets: BTreeMap<String, String>,
     /// For `{{url}}`.
     pub url: String,
+    /// For `{{sign_in.url}}`.
+    pub sign_in: String,
     /// Where each name in `uses` leads. Names that no app provides are left out.
     pub uses: BTreeMap<String, Provided>,
 }

@@ -2,7 +2,7 @@ name = "immich"
 title = "Immich"
 about = "Your photos and videos, with search and face recognition."
 website = "https://immich.app"
-first_use = "Sign in as admin@immich.localhost. The password is under Secrets on the app's page. The first face and text searches wait while models download."
+first_use = "Sign in with Pocket ID. Admins manage it, members get their own library. Viewers are not let in, because Immich has no read-only role. The first face and text searches wait while models download."
 memory = "4G"
 disk = "50G"
 cpus = 2
@@ -10,6 +10,10 @@ cpus = 2
 [web]
 port = 2283
 health = "/api/server/ping"
+
+# The last one is the phone app.
+[sign_in]
+callbacks = ["/auth/login", "/user-settings", "app.immich:///oauth-callback"]
 
 # The search and face models download from Hugging Face the first time they are used.
 # Nothing is sent there.
@@ -19,6 +23,7 @@ outbound = ["huggingface.co:443", "us.aws.cdn.hf.co:443"]
 [secrets]
 database = { generate = 32 }
 admin = { generate = 24, about = "Password for admin@immich.localhost" }
+sign_in = { generate = 32, about = "What the app shows Pocket ID" }
 
 [services.app]
 image = "ghcr.io/immich-app/immich-server:v4.0.1@sha256:f77527b0defb6cb2a031913d654664096258383d80888cae77c15661b9593907"
@@ -34,6 +39,19 @@ DB_DATABASE_NAME = "immich"
 REDIS_HOSTNAME = "redis"
 IMMICH_MACHINE_LEARNING_URL = "http://machine-learning:3003"
 ADMIN_PASSWORD = "{{secret.admin}}"
+# People sign in with Pocket ID. Their account is made the first time they do. Pocket ID says
+# who manages it.
+IMMICH_CONFIG_OAUTH_ENABLED = "true"
+IMMICH_CONFIG_OAUTH_ISSUER_URL = "{{sign_in.url}}"
+IMMICH_CONFIG_OAUTH_CLIENT_ID = "immich"
+IMMICH_CONFIG_OAUTH_CLIENT_SECRET = "{{secret.sign_in}}"
+IMMICH_CONFIG_OAUTH_BUTTON_TEXT = "Sign in with Pocket ID"
+IMMICH_CONFIG_OAUTH_AUTO_REGISTER = "true"
+IMMICH_CONFIG_OAUTH_ROLE_CLAIM = "role"
+IMMICH_CONFIG_OAUTH_AUTO_LAUNCH = "true"
+IMMICH_CONFIG_PASSKEY_ENABLED = "false"
+# If Pocket ID is down, set this to "true" and sign in as admin@immich.localhost.
+IMMICH_CONFIG_PASSWORD_LOGIN_ENABLED = "false"
 
 # Immich makes whoever signs up first the admin. This signs up on a port that nothing
 # outside reaches, before the web page is up.

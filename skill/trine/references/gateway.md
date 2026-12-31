@@ -1,6 +1,6 @@
 # Protect a web app and verify its gateway
 
-**When** — The owner asks for HTTPS, MFA, filtering, caching, IP blocks or automatic flood relief.
+**When** — The owner asks for HTTPS, filtering, caching, IP blocks or automatic flood relief.
 
 Read `gateway` with optional `app` first. Inspect `apps[name]`, `https`, `datasets`, `sample_at`
 and `stale`. Understand the owner's route, recovery access and API clients. All IP decisions
@@ -28,10 +28,6 @@ below shows the decoded content. For example, to enable only the WAF on a fresh 
   required dataset closes the app. No feed URL is fetched. For temporary blocks use `block_ip`
   with `app`, canonical `address` (IP or CIDR) and Unix `until` within 30 days of `gateway.now`.
   Use zero to remove that timed block.
-- `identity` example `{"users":["alex"],"session_minutes":60}`. Check HTTPS and private owner
-  access first. The owner enrolls each name locally with `sudo trine enroll alex` and can revoke
-  with `sudo trine unenroll alex`. Never request a password, authenticator seed or code. The
-  additional login can interrupt mobile apps. Keep application authentication.
 - `cache` example `{"paths":["/assets/"],"seconds":300}`. Only use for anonymous static files
   the origin explicitly marks public. Never select personal content. The TTL is a ceiling.
 - `mitigation` example `{"per_second":20,"duration_seconds":300,"cooldown_seconds":900}`.
@@ -39,6 +35,8 @@ below shows the decoded content. For example, to enable only the WAF on a fresh 
   limit, expires it and waits through cooldown. No model or further approval is needed.
   This can slow legitimate users. Check `activations`, `web_rule` and `traffic`. The stricter
   active manual or automatic limit wins. For a one-time shared cap use `rate_limit` instead.
+
+Who gets into an app isn't a web policy. Its file says so: see the `people` and `app_files` guides.
 
 ## Manage HTTPS
 
@@ -53,7 +51,7 @@ with its `port` and omit `url` and `hosts`. Retain a private recovery route.
 ## Verify
 
 The `protection` report includes `gateway_check` and `recovery_check`. Look for stale or
-pending versions, login lockouts, missing enrollments and unavailable local data. A 503
+pending versions, login lockouts and unavailable local data. A 503
 can come from a missing required file even when the guest is healthy. Restore the data
 without weakening the rule. Check the backup age target and latest copy's drill separately.
 

@@ -8,6 +8,7 @@ mod emergency;
 mod gateway;
 mod objectives;
 mod ops;
+mod people;
 mod phone;
 mod places;
 mod policy;
@@ -102,7 +103,8 @@ fn engine_parts(
     config: &Config,
     outside: Arc<wake::Fake>,
 ) -> Arc<Engine> {
-    let paths = Paths::inside(dir);
+    let mut paths = Paths::inside(dir);
+    paths.apps = dir.join("apps");
     let store = Store::open(&paths).unwrap();
     Engine::new(store, &paths, config, host, outside, true, quick())
 }

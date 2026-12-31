@@ -27,11 +27,14 @@ rm -rf "$dir"
 mkdir -p "$dir/checks" build/check/store
 cp "apps/$name.toml" "$dir/"
 cp apps/checks/* "$dir/checks/"
+# There is no Pocket ID here. This turns on the app's own sign-in, as its file says to when Pocket ID is down.
+without_pocket_id() { if [ -f "apps/checks/$name.sed" ]; then sed -i -f "apps/checks/$name.sed" "$1"; fi; }
+without_pocket_id "$dir/$name.toml"
 files=("$dir/$name.toml")
 old=
 if [ $# != 0 ]; then
     old=old.toml
-    cp "apps/$name.toml" "$dir/old.toml"
+    cp "$dir/$name.toml" "$dir/old.toml"
     for change in "$@"; do
         service=${change%%=*}
         tag=${change#*=}

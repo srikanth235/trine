@@ -77,68 +77,47 @@ fn sample(home: &Home, at: i64, seconds: u32, requests: u64) -> Value {
 #[test]
 fn replacing_a_section_preserves_the_others_and_stale_approvals_are_refused() {
     let home = installed();
-    let identity = policy(
-        "identity",
-        0,
-        json!({"users":["alex"],"session_minutes":60}),
-    );
+    let sources = policy("sources", 0, json!({"deny_countries":["DE"]}));
     let Reply::Preview(preview) = home.agent(Request::Preview {
-        action: identity.clone(),
+        action: sources.clone(),
     }) else {
         panic!("Expected a preview")
     };
     assert!(!preview.needs_approval.is_empty());
-    assert!(preview.effects.iter().any(|text| text.contains("alex")));
-    let version = approved(&home, identity.clone());
+    assert!(
+        preview
+            .effects
+            .iter()
+            .any(|text| text.contains("Deny countries DE"))
+    );
+    let version = approved(&home, sources.clone());
     let filter = approved(&home, policy("filter", 0, json!({"waf":true})));
-    assert_eq!(error(home.agent(propose(identity))).0, Code::Conflict);
-    let pending = home.agent_does(policy("identity", version, json!({})));
+    assert_eq!(error(home.agent(propose(sources))).0, Code::Conflict);
+    let pending = home.agent_does(policy("sources", version, json!({})));
     assert_eq!(pending.state, State::Waiting);
-    let update = home.owner_does(policy(
-        "identity",
-        version,
-        json!({"users":["pat"],"session_minutes":5}),
-    ));
+    let update = home.owner_does(policy("sources", version, json!({"deny_countries":["US"]})));
     assert_eq!(update.state, State::Done);
     assert_eq!(error(home.owner(approve(&pending, &[]))).0, Code::Conflict);
     let data = report(&home);
     let notes = &data["apps"]["notes"];
-    assert_eq!(notes["versions"]["identity"], update.id);
+    assert_eq!(notes["versions"]["sources"], update.id);
     assert_eq!(notes["versions"]["filter"], filter);
     assert_eq!(notes["filter"]["waf"], true);
-    assert_eq!(notes["identity"]["users"], json!(["pat"]));
-    assert!(notes["identity"].get("revision").is_none());
+    assert_eq!(notes["sources"]["deny_countries"], json!(["US"]));
     let dispatch = sample(&home, crate::now(), 1, 0);
     assert_eq!(
-        dispatch["gateways"]["notes"]["identity"]["revision"],
+        dispatch["gateways"]["notes"]["versions"]["sources"],
         update.id
     );
     approved(&home, policy("filter", filter, json!({})));
-    assert_eq!(
-        report(&home)["apps"]["notes"]["identity"],
-        notes["identity"]
-    );
+    assert_eq!(report(&home)["apps"]["notes"]["sources"], notes["sources"]);
 }
 
 #[test]
 fn invalid_rules_and_mismatched_domains_are_rejected_before_approval() {
     let home = installed();
     for action in [
-        policy(
-            "identity",
-            0,
-            json!({"users":["alex","alex"],"session_minutes":10}),
-        ),
-        policy(
-            "identity",
-            0,
-            json!({"users":["alex"],"session_minutes":1441}),
-        ),
-        policy(
-            "identity",
-            0,
-            json!({"users":["alex"],"session_minutes":1,"revision":2}),
-        ),
+        policy("identity", 0, json!({"users":["alex"]})),
         policy("cache", 0, json!({"paths":["/assets/../"],"seconds":2})),
         policy("sources", 0, json!({"deny":["192.0.2.4/24"]})),
         policy(
@@ -164,10 +143,6 @@ fn invalid_rules_and_mismatched_domains_are_rejected_before_approval() {
             Code::Invalid
         );
     }
-    let http = Home::new();
-    http.owner_does(apply(NOTES));
-    let guarded = policy("identity", 0, json!({"users":["alex"],"session_minutes":1}));
-    assert_eq!(error(http.agent(propose(guarded))).0, Code::Invalid);
 }
 
 #[test]

@@ -169,8 +169,8 @@ impl Paths {
     pub fn door(&self) -> PathBuf {
         self.sibling("-door")
     }
-    /// The web service's private TLS keys and MFA replay ledger. Sibling
-    /// installations cannot share these files even with a common parent.
+    /// The web service's private TLS keys. Sibling installations cannot share these files even
+    /// with a common parent.
     pub fn web_state(&self) -> PathBuf {
         self.sibling("-web")
     }

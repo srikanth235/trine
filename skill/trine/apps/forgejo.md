@@ -12,7 +12,7 @@ The app has no outbound network access.
 
 ## First use
 
-Sign in as `owner` with the password in Secrets. Registration is closed. Use the HTTP Git URL through the private connection. SSH is unavailable.
+People sign in with Pocket ID. Read the `people` guide to let someone in. Admins manage it. Registration is closed. Git doesn't know Pocket ID: each person makes an access token under Settings, Applications, and uses it as the password for the HTTP Git URL. SSH is unavailable. Only if Pocket ID can't be repaired, the comment in its file says how to turn the app's own login on.
 
 ## Prove the workflow
 

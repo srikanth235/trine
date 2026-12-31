@@ -19,9 +19,11 @@ you can't lose.
 - [Schedule maintenance](docs/recurring.md), [monitor from a second computer](docs/alerts.md)
   and [prepare for a lost phone](docs/emergency.md). A replacement server can boot recovered
   apps with external connections disabled while you check your data.
-- Ask your agent to [protect a web app](docs/gateway.md) with HTTPS, two-factor sign-in,
-  request filtering or automatic temporary limits. Check what the web service is enforcing
-  and whether your latest backup has passed a restore drill.
+- Everyone at home has [one sign-in for all apps](docs/people.md), with a passkey. You say who is an admin, a
+  member or a viewer.
+- Ask your agent to [protect a web app](docs/gateway.md) with HTTPS, request filtering or
+  automatic temporary limits. Check what the web service is enforcing and whether your latest
+  backup has passed a restore drill.
 - Ask your agent to [review traffic, restrict access or quarantine an app](docs/agent-workflows.md#protection-through-mcp).
   Trine enforces approved rules locally, even after the agent disconnects.
 - Every change is on record, with who did it and why. An app that is unwell after a change is put

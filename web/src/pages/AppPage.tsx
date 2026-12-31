@@ -211,6 +211,7 @@ function Overview({ detail, app }: { detail: AppDetail; app: App }) {
                     </a>
                   ),
                 ],
+                ["Who gets in", whoGetsIn(m)],
                 ["May reach", reaches.length ? list(reaches) : "Nothing outside itself"],
                 ...(Object.keys(provides).length ? ([["Offers to apps", list(Object.keys(provides))]] as [string, string][]) : []),
                 ["Limits", written(m.memory) + " of memory, " + written(m.disk) + " of disk"],
@@ -260,6 +261,10 @@ function Overview({ detail, app }: { detail: AppDetail; app: App }) {
       </section>
     </>
   );
+}
+function whoGetsIn({ web, sign_in }: AppDetail["manifest"]) {
+  if (sign_in) return <><a href="/people">People</a> who are {list(sign_in.who!.map((role) => role + "s"))}</>;
+  return web ? "Whoever the app lets in. It asks for its own sign-in, or for none" : "Nobody. It has no web page";
 }
 function RemoveButton({ app }: { app: App }) {
   const { show, change } = useTrine();

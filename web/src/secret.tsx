@@ -60,8 +60,10 @@ export type ToldText = NonNullable<Change["told"]>;
 /** What the owner gets to see once, for having approved it. */
 export function Told({ action, told, done }: { action: Action; told: ToldText; done: () => void }) {
   const phone = action.do === "pair" && action.phone;
-  const title =
-    action.do === "pair"
+  const guest = action.do === "invite" ? action.title || action.person : null;
+  const title = guest
+    ? "The link for " + guest
+    : action.do === "pair"
       ? phone
         ? "Scan this with your phone"
         : action.cloud
@@ -76,11 +78,13 @@ export function Told({ action, told, done }: { action: Action; told: ToldText; d
       <p className="mute">
         {phone
           ? "This is the only time you see it. Your phone can be anywhere, also away from your network."
-          : told.steps?.length
-            ? "This is the only time you see it. Whoever has it can do what your agents can."
-            : "Only you see this. Your agent doesn’t."}
+          : guest
+            ? "This is the only time you see it. Whoever opens it first gets this sign-in."
+            : told.steps?.length
+              ? "This is the only time you see it. Whoever has it can do what your agents can."
+              : "Only you see this. Your agent doesn’t."}
       </p>
-      {!!told.qr?.length && <Picture rows={told.qr} label={phone ? "Code that connects your phone" : "QR code"} />}
+      {!!told.qr?.length && <Picture rows={told.qr} label={phone ? "Code that connects your phone" : guest ? "Code with the link" : "QR code"} />}
       {told.steps?.length ? (
         told.steps.map((step) => (
           <div className="stack tight" key={step.copy}>

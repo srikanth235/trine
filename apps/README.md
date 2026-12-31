@@ -12,6 +12,11 @@ examples, in `skill/trine/references/app-files.md`.
 - Nobody but the owner can make the first account. If the app gives it to whoever comes first, make it
   from the file, before the web page is up.
 - Passwords and keys are generated secrets.
+- People sign in with Pocket ID. An app that can do that itself names its `callbacks` under `[sign_in]`,
+  makes an account the first time someone comes, and takes who is an admin from the groups `admins`,
+  `members` and `viewers`. Its own sign-in is off, and a comment says how to turn it on when Pocket ID
+  is down. For an app that can't, `[sign_in]` without `callbacks` makes Trine's web server ask who
+  comes. Say in `first_use` whom the app lets in.
 - The least network reach that makes the app useful, with a comment that says why. An app without any
   has a line that starts `# No network.`
 - `health` is a path that answers below 400 without signing in.
@@ -26,9 +31,11 @@ examples, in `skill/trine/references/app-files.md`.
 
 1. Write `NAME.toml`.
 2. Write `checks/NAME.sh` with two functions: `seed` signs in and makes something, `verify` signs in
-   and finds it again.
+   and finds it again. The check has no Pocket ID. Where the app's own sign-in is off, `checks/NAME.sed`
+   turns it on in a copy of the file.
 3. Run it for real: `apps/check.sh NAME`. It installs the app on an emulated box, stops and starts it,
    and lists what it wrote outside `data`. Look through that list.
+   Then sign in with Pocket ID in a browser, as an admin and as a member.
 4. For an update, also start from the version before: `apps/check.sh NAME app=OLD_TAG`, where `app` is
    the service.
 

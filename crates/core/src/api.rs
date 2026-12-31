@@ -1,6 +1,9 @@
 //! The one API. The command, the MCP server and the dashboard all send a [`Request`] and get a
 //! [`Reply`]. Everything that alters the box is a [`Change`].
-use crate::{manifest::Manifest, vm::Vital};
+use crate::{
+    manifest::{Manifest, Role},
+    vm::Vital,
+};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -66,7 +69,7 @@ pub enum Request {
     RecoveryKit,
     /// Check private emergency key readiness, access restrictions and the last drill. Never asks for the key.
     EmergencyStatus,
-    /// Show effective web controls and evidence for one app or all apps. Includes HTTPS, IP blocks, WAF, login defenses, bots, API validation, geo, MFA, caching and authorized incident response. Read guide gateway before changing them.
+    /// Show effective web controls and evidence for one app or all apps. Includes HTTPS, IP blocks, WAF, login defenses, bots, API validation, geo, sign-in, caching and authorized incident response. Read guide gateway before changing them.
     Gateway {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         app: Option<String>,
@@ -153,6 +156,8 @@ pub enum Request {
     },
     /// From where agents are let in: users of this server, paired devices and cloud sessions. The phones that the owner decides on are there too. `claude@laptop` is the agent `claude` on the device `laptop`.
     Agents,
+    /// Who has a sign-in for the apps here, with their role and whether they made a passkey yet, and which roles open which app.
+    People,
     /// What `action` would do, without doing it.
     #[schemars(extend("private" = "the tool `preview` takes the action's fields directly"))]
     Preview { action: Action },
@@ -292,11 +297,8 @@ pub enum Action {
     #[schemars(extend("destructive"=true))]
     Objective {
         app: String,
-        /// configured, closed, mfa or clear. mfa requires an existing matching identity policy.
+        /// configured, closed, sign_in or clear. sign_in closes the app if its file ever stops asking people to sign in.
         access: String,
-        /// Exact comma-separated gateway user names for mfa only.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        users: Option<String>,
         /// Maximum age in hours of an independent repository copy. 0 skips this goal.
         #[serde(default, skip_serializing_if = "zero_hours_or_days")]
         backup_hours: u32,
@@ -360,7 +362,7 @@ pub enum Action {
     #[schemars(extend("destructive" = true))]
     WebPolicy {
         app: String,
-        /// filter (WAF, bots, login, per-IP, endpoint and API rules), sources (IP reputation and countries), identity (MFA), cache or mitigation
+        /// filter (WAF, bots, login, per-IP, endpoint and API rules), sources (IP reputation and countries), cache or mitigation
         section: String,
         /// A JSON object encoded as a string. No credentials or private keys. Read guide gateway for examples.
         policy: String,
@@ -551,6 +553,36 @@ pub enum Action {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         phone: bool,
     },
+    /// Gives someone in the household a sign-in for the apps, or a new link when they lost theirs. The first one is the owner. The owner gets a private link to pass on, with which that person makes a passkey. Never ask for it in chat.
+    Invite {
+        /// Their short name, such as `sam`: lowercase letters, digits and dashes. It is their name in the apps
+        person: String,
+        /// What to call them, such as Sam
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        title: Option<String>,
+        /// Only if they want apps to show it. Without it, Trine makes one up that nothing is sent to
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        email: Option<String>,
+        /// admin runs the apps, member uses them, viewer opens only those that say so. member unless you say otherwise, and admin for the first person
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[schemars(with = "Option<String>")]
+        role: Option<Role>,
+    },
+    /// Changes what someone can do in the apps.
+    #[schemars(extend("destructive" = true))]
+    SetRole {
+        /// As in `people`
+        person: String,
+        /// admin, member or viewer
+        #[schemars(with = "String")]
+        role: Role,
+    },
+    /// Takes away someone's sign-in for every app. What they have in the apps stays.
+    #[schemars(extend("destructive" = true))]
+    RemovePerson {
+        /// As in `people`
+        person: String,
+    },
     /// Shuts out a paired device or phone, or a user of this server, with all agents there.
     #[schemars(extend("destructive" = true))]
     ShutOut {
@@ -606,6 +638,9 @@ impl Action {
             | Self::ShowBackupPassword
             | Self::KeptBackupPassword
             | Self::Pair { .. }
+            | Self::Invite { .. }
+            | Self::SetRole { .. }
+            | Self::RemovePerson { .. }
             | Self::ShutOut { .. } => None,
         }
     }
@@ -636,6 +671,9 @@ impl Action {
                 | Self::ShowBackupPassword
                 | Self::KeptBackupPassword
                 | Self::Pair { .. }
+                | Self::Invite { .. }
+                | Self::SetRole { .. }
+                | Self::RemovePerson { .. }
                 | Self::ShutOut { .. }
         )
     }
@@ -647,6 +685,7 @@ impl Action {
                 | Self::ShowSecret { .. }
                 | Self::ShowBackupPassword
                 | Self::Pair { .. }
+                | Self::Invite { .. }
         ) || matches!(self,Self::Emergency{mode,..} if mode=="prepare")
     }
     /// What it does to what: to ask for it, while it happens, and once it is done.
@@ -772,6 +811,15 @@ impl Action {
                     _ => format!("the device {name}"),
                 },
             ),
+            Self::Invite { person, .. } => (["Invite", "Inviting", "Invited"], person.clone()),
+            Self::SetRole { person, role } => (
+                ["Make", "Making", "Made"],
+                format!("{person} {}", role.with_article()),
+            ),
+            Self::RemovePerson { person } => (
+                ["Remove", "Removing", "Removed"],
+                format!("{person}'s sign-in"),
+            ),
             Self::ShutOut { name } => (["Shut out", "Shutting out", "Shut out"], name.clone()),
         }
     }
@@ -782,18 +830,39 @@ impl Action {
 #[allow(clippy::large_enum_variant)] // One exists at a time.
 pub enum Reply {
     Status(Status),
-    Report { data: serde_json::Value },
+    Report {
+        data: serde_json::Value,
+    },
     App(AppDetail),
-    Logs { lines: Vec<LogLine> },
-    Catalog { apps: Vec<CatalogEntry> },
-    Changes { changes: Vec<Change> },
+    Logs {
+        lines: Vec<LogLine>,
+    },
+    Catalog {
+        apps: Vec<CatalogEntry>,
+    },
+    Changes {
+        changes: Vec<Change>,
+    },
     Change(Change),
     Preview(Preview),
-    Agents { places: Vec<Place> },
-    Token { token: String },
+    Agents {
+        places: Vec<Place>,
+    },
+    People {
+        people: Vec<Person>,
+        /// Pocket ID is installed. Without it nobody has a sign-in.
+        there: bool,
+        /// By app that people sign in to.
+        opens: BTreeMap<String, Vec<Role>>,
+    },
+    Token {
+        token: String,
+    },
     Joined(Joined),
     Door(Door),
-    News { since: u64 },
+    News {
+        since: u64,
+    },
     Done,
     Error(Failure),
 }
@@ -1117,6 +1186,15 @@ pub struct Change {
     /// record.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub told: Option<Told>,
+}
+/// Someone who opens the apps.
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+pub struct Person {
+    pub name: String,
+    pub title: String,
+    pub role: Role,
+    /// They have a passkey. Until then they need the link from `invite`.
+    pub ready: bool,
 }
 #[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 pub struct Told {

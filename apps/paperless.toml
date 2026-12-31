@@ -2,7 +2,7 @@ name = "paperless"
 title = "Paperless-ngx"
 about = "Scans and documents, searchable."
 website = "https://docs.paperless-ngx.com"
-first_use = "Sign in as admin. The password is under Secrets on the app's page. Add documents with Upload. Text is recognised in English, German, French, Italian and Spanish."
+first_use = "Sign in with Pocket ID. Admins manage it, members add documents and viewers only read. Add documents with Upload. Only you see them until you share them, under Permissions on the document. Text is recognised in English, German, French, Italian and Spanish."
 memory = "2G"
 disk = "20G"
 cpus = 2
@@ -11,12 +11,16 @@ cpus = 2
 port = 8000
 health = "/accounts/login/"
 
-# No network. It fetches no mail and sends none.
+[sign_in]
+callbacks = ["/accounts/oidc/pocket-id/login/callback/"]
+who = ["admin", "member", "viewer"]
 
+# No network. It fetches no mail and sends none.
 [secrets]
 database = { generate = 32 }
 key = { generate = 64, about = "Signs sign-in sessions" }
 admin = { generate = 24, about = "Password for the user admin" }
+sign_in = { generate = 32, about = "What the app shows Pocket ID" }
 
 [services.app]
 image = "ghcr.io/paperless-ngx/paperless-ngx:3.6.3@sha256:51992fd0d2b070a52c55b389025ee13d80991f05828f3c07b360e15d6a58b517"
@@ -32,6 +36,47 @@ PAPERLESS_REDIS = "redis://broker:6379"
 PAPERLESS_DBENGINE = "postgresql"
 PAPERLESS_DBHOST = "db"
 PAPERLESS_DBPASS = "{{secret.database}}"
+# People sign in with Pocket ID. Their account is made the first time they do. What they may
+# do follows their groups at each sign-in.
+PAPERLESS_APPS = "allauth.socialaccount.providers.openid_connect"
+PAPERLESS_SOCIALACCOUNT_PROVIDERS = """{"openid_connect": {"OAUTH_PKCE_ENABLED": true,
+ "SCOPE": ["openid", "profile", "email", "groups"],
+ "APPS": [{"provider_id": "pocket-id", "name": "Pocket ID", "client_id": "paperless", "secret": "{{secret.sign_in}}",
+ "settings": {"server_url": "{{sign_in.url}}"}}]}}"""
+PAPERLESS_SOCIAL_AUTO_SIGNUP = "true"
+PAPERLESS_SOCIAL_ACCOUNT_SYNC_GROUPS = "true"
+PAPERLESS_SOCIAL_ACCOUNT_SYNC_SUPERUSER_GROUP = "admins"
+PAPERLESS_SOCIAL_ACCOUNT_SYNC_STAFF_GROUP = "admins"
+# Paperless assumes https. This takes http or https from the address people use.
+PAPERLESS_ACCOUNT_DEFAULT_HTTP_PROTOCOL = "http"
+PAPERLESS_PROXY_SSL_HEADER = '["HTTP_X_FORWARDED_PROTO", "https"]'
+# If Pocket ID is down, set this to "false" and sign in as admin.
+PAPERLESS_DISABLE_REGULAR_LOGIN = "true"
+PAPERLESS_REDIRECT_LOGIN_TO_SSO = "true"
+
+# Paperless fills groups from Pocket ID but doesn't make them. This makes them once, so
+# changes to them under Users & Groups stay.
+[services.app.files]
+"/custom-cont-init.d/groups.sh" = """
+cd /usr/src/paperless/src
+s6-setuidgid paperless python3 manage.py shell -c "$(cat /trine/groups.py)"
+"""
+"/trine/groups.py" = """
+from django.contrib.auth.models import Group, Permission
+
+read = ["document", "correspondent", "documenttype", "tag", "storagepath", "customfield", "note", "savedview"]
+write = [*read, "sharelink", "sharelinkbundle", "uisettings"]
+may = {
+    "viewers": [f"view_{m}" for m in [*read, "uisettings", "global_statistics"]],
+    "members": [f"{do}_{m}" for m in write for do in ("add", "change", "delete", "view")]
+    + ["view_paperlesstask", "change_paperlesstask", "view_global_statistics", "view_logentry", "view_user", "view_group"],
+}
+for name, codes in may.items():
+    group, new = Group.objects.get_or_create(name=name)
+    if new:
+        group.permissions.set(Permission.objects.filter(codename__in=codes))
+        print("Trine made the group", name)
+"""
 
 [services.db]
 image = "docker.io/library/postgres:18.7@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579"

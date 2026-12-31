@@ -28,7 +28,6 @@ fn objective(access: &str, version: Option<u64>) -> Action {
         app: "notes".into(),
         access: access.into(),
         version,
-        users: (access == "mfa").then(|| "alex".into()),
         repairs: None,
         backup_hours: 0,
         drill_days: 0,
@@ -57,7 +56,7 @@ fn sample(h: &Home, at: i64, gateway: Value) -> Value {
 }
 fn seen(dispatch: &Value) -> Value {
     let policy = &dispatch["gateways"]["notes"];
-    json!({"apps":{"notes":{"born":policy["born"],"versions":policy["versions"],"identity":{"missing_enrollments":0}}}})
+    json!({"apps":{"notes":{"born":policy["born"],"versions":policy["versions"]}}})
 }
 
 #[test]
@@ -113,82 +112,26 @@ fn a_closed_route_requires_current_enforcement_evidence_and_ignores_a_reopen() {
     assert_eq!(observed(&h)["state"], "met");
 }
 
-fn login(version: u64, user: &str) -> Action {
-    Action::WebPolicy {
-        app: "notes".into(),
-        section: "identity".into(),
-        version: Some(version),
-        policy: json!({"users":[user],"session_minutes":30}).to_string(),
-    }
-}
-fn mfa() -> (Home, Value, u64) {
-    let h = configured(false);
-    assert_eq!(
-        error(h.agent(propose(objective("mfa", None)))).0,
-        Code::Invalid
-    );
-    let login = h.owner_does(login(0, "alex"));
-    let born = h.engine.present("notes").unwrap().born;
-    let https = h.owner_does(Action::Https {
-        mode: "local".into(),
-        port: 8443,
-        url: Some(URL.into()),
-        hosts: Some(format!("notes:{born}")),
-    });
-    assert_eq!(https.state, State::Done);
-    h.owner_does(objective("mfa", None));
-    let dispatch = sample(&h, now(), json!({}));
-    let mut evidence = seen(&dispatch);
-    evidence["https"] = json!({"mode":"local","port":8443,"listening":true,"certificate":"local","error":null,
-        "domains":["home.example.org","notes.home.example.org"]});
-    (h, evidence, login.id)
-}
-
 #[test]
-fn a_changed_login_group_closes_the_route_even_if_the_new_policy_was_observed() {
-    let (h, mut evidence, version) = mfa();
-    let dispatch = sample(&h, now(), evidence.clone());
+fn an_app_that_stops_asking_people_to_sign_in_closes_when_the_owner_wants_them_to() {
+    let h = configured(false);
+    let sign_in = |version| h.agent(propose(objective("sign_in", version)));
+    assert_eq!(error(sign_in(None)).0, Code::Invalid);
+    let asks = swap(NOTES, "[secrets]", "[sign_in]\n[secrets]");
+    people::install(&h, &asks);
+    h.owner_does(objective("sign_in", None));
+    let dispatch = sample(&h, now(), json!({}));
     assert_eq!(dispatch["rules"]["notes"]["closed"], false);
+    sample(&h, now(), seen(&dispatch));
     assert_eq!(observed(&h)["state"], "met");
-    evidence["apps"]["notes"]["identity"]["missing_enrollments"] = json!(1);
-    sample(&h, now(), evidence.clone());
-    assert_eq!(observed(&h)["state"], "attention");
-    let changed = h.owner_does(login(version, "pat"));
+    assert_eq!(h.owner_does(apply(NOTES)).state, State::Done);
     let dispatch = sample(&h, now(), json!({}));
     assert_eq!(dispatch["rules"]["notes"]["closed"], true);
-    evidence["apps"] = seen(&dispatch)["apps"].clone();
-    sample(&h, now(), evidence.clone());
+    sample(&h, now(), seen(&dispatch));
     assert_eq!(observed(&h)["state"], "attention");
-    h.owner_does(login(changed.id, "alex"));
+    h.owner_does(apply(&asks));
     let dispatch = sample(&h, now(), json!({}));
     assert_eq!(dispatch["rules"]["notes"]["closed"], false);
-    evidence["apps"] = seen(&dispatch)["apps"].clone();
-    sample(&h, now(), evidence);
-    assert_eq!(observed(&h)["state"], "met");
-}
-
-#[test]
-fn the_login_goal_needs_a_listener_and_certificate_for_this_installation() {
-    let (h, evidence, _) = mfa();
-    for (field, value) in [
-        ("mode", json!("disabled")),
-        ("listening", json!(false)),
-        ("certificate", json!("off")),
-        ("domains", json!(["home.example.org"])),
-        ("port", json!(9443)),
-        ("error", json!("unavailable")),
-    ] {
-        let mut missing = evidence.clone();
-        missing["https"][field] = value;
-        sample(&h, now(), missing);
-        assert_eq!(observed(&h)["state"], "attention", "{field}");
-    }
-    let mut missing = evidence.clone();
-    missing.as_object_mut().unwrap().remove("https");
-    sample(&h, now(), missing);
-    assert_eq!(observed(&h)["state"], "attention");
-    sample(&h, now(), evidence);
-    assert_eq!(observed(&h)["state"], "met");
 }
 
 #[test]

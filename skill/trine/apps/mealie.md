@@ -12,7 +12,7 @@ The app may reach `https`.
 
 ## First use
 
-Use `changeme@example.com` and the private password from Secrets. Change the profile address. Invitations control membership.
+People sign in with Pocket ID. Read the `people` guide to let someone in. Each person gets an account at their first sign-in, in the same household, and admins manage it. Only if Pocket ID can't be repaired, the comment in its file says how to turn the app's own login on.
 
 ## Prove the workflow
 

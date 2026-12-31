@@ -1,0 +1,209 @@
+import { useState } from "react";
+import type { Action, Reply, Role } from "../api";
+import { glyphs } from "../art";
+import { Told, type ToldText } from "../secret";
+import { useAsk, useTrine } from "../state";
+import { Button, Field, Glyph, Input, Problem, Question, Says } from "../ui";
+import { capital, list, nameFrom, titleOf } from "../words";
+
+type Everyone = Extract<Reply, { reply: "people" }>;
+type Person = Everyone["people"][number];
+type Made = { action: Action; told: ToldText };
+type Guest = Omit<Extract<Action, { do: "invite" }>, "do">;
+const roles: Record<Role, { is: string; about: string }> = {
+  admin: { is: "an admin", about: "Runs the apps." },
+  member: { is: "a member", about: "Uses the apps." },
+  viewer: { is: "a viewer", about: "Only looks." },
+};
+
+export function People() {
+  const { data, error } = useAsk("people", {});
+  const { change } = useTrine();
+  const [made, setMade] = useState<Made | null>(null);
+  const invite = async (guest: Guest) => {
+    const action: Action = { do: "invite", ...guest };
+    const { told } = await change(action);
+    if (told) setMade({ action, told });
+    scrollTo(0, 0);
+  };
+  return (
+    <>
+      <section className="title">
+        <div>
+          <h1>People</h1>
+          <p>Everyone has one sign-in for all their apps. It’s a passkey on their own phone or computer, so there are no passwords to share.</p>
+        </div>
+      </section>
+      {made && <Told {...made} done={() => setMade(null)} />}
+      {error && (
+        <p>
+          <Says>{error.message}</Says>
+        </p>
+      )}
+      {data && !data.there && (
+        <section className="narrow">
+          <h2>Nobody has a sign-in yet</h2>
+          <p className="mute">The app Pocket ID keeps them. It comes along with the first app that needs it, or you can get it now.</p>
+          <div>
+            <a className="btn primary" href="/catalog/pocket-id">
+              Get Pocket ID
+            </a>
+          </div>
+        </section>
+      )}
+      {data?.there && data.people.length > 0 && (
+        <section className="narrow">
+          <h2>They can sign in</h2>
+          <div>
+            {data.people.map((person) => (
+              <Line key={person.name} person={person} opens={data.opens} invite={invite} />
+            ))}
+          </div>
+        </section>
+      )}
+      {data?.there && !made && <Invite first={!data.people.length} opens={data.opens} invite={invite} />}
+    </>
+  );
+}
+type Inviting = { opens: Everyone["opens"]; invite: (guest: Guest) => Promise<void> };
+function Line({ person, opens, invite }: Inviting & { person: Person }) {
+  const { show, change, setNotice } = useTrine();
+  const { name, title, role, ready } = person;
+  return (
+    <div className="line person">
+      <span className="agent-icon">
+        <Glyph d={glyphs.person} size={22} />
+      </span>
+      <span>
+        <strong>{title}</strong>
+        <small>
+          {capital(role)}. {ready ? "Signs in with a passkey." : "Hasn’t made a passkey yet."}
+        </small>
+      </span>
+      <span className="actions">
+        <Button
+          aria-label={"New link for " + title}
+          title="For a first passkey, or one for another device"
+          onClick={() => void invite({ person: name, title }).catch((e: Error) => setNotice({ text: e.message }))}
+        >
+          New link
+        </Button>
+        <Button aria-label={"Change what " + title + " can do"} onClick={() => show(<Change person={person} opens={opens} />)}>
+          Change
+        </Button>
+        <Button
+          kind="danger"
+          aria-label={"Remove " + title}
+          onClick={() =>
+            show(
+              <Question
+                title={"Remove " + title + "?"}
+                body="They can’t sign in to any app any more. An app they have open can stay open until they sign out there. What they have in the apps stays."
+                word="Remove"
+                danger
+                run={() => change({ do: "remove_person", person: name })}
+              />,
+            )
+          }
+        >
+          Remove
+        </Button>
+      </span>
+    </div>
+  );
+}
+function Change({ person, opens }: { person: Person; opens: Everyone["opens"] }) {
+  const { change } = useTrine();
+  const [role, setRole] = useState(person.role);
+  return (
+    <Question
+      title={"What can " + person.title + " do?"}
+      body="It counts in an app from the next time they sign in there."
+      word="Change"
+      ready={role !== person.role}
+      run={() => change({ do: "set_role", person: person.name, role })}
+    >
+      <Roles role={role} pick={setRole} opens={opens} />
+    </Question>
+  );
+}
+function Roles({ role, pick, opens }: { role: Role; pick: (role: Role) => void; opens: Everyone["opens"] }) {
+  const { status } = useTrine();
+  const apps = (role: Role) =>
+    Object.entries(opens)
+      .filter(([, who]) => who.includes(role))
+      .map(([app]) => titleOf(app, status));
+  return (
+    <fieldset>
+      <legend className="sr">What they can do</legend>
+      {(Object.keys(roles) as Role[]).map((is) => (
+        <label key={is} className="tick">
+          <input type="radio" name="role" checked={role === is} onChange={() => pick(is)} />
+          <span>
+            {capital(is)}
+            <small>
+              {roles[is].about} {apps(is).length ? "Opens " + list(apps(is)) + "." : "No app lets them in yet."}
+            </small>
+          </span>
+        </label>
+      ))}
+    </fieldset>
+  );
+}
+function Invite({ first, opens, invite }: Inviting & { first: boolean }) {
+  const [title, setTitle] = useState("");
+  const [role, setRole] = useState<Role>("member");
+  const [error, setError] = useState("");
+  const person = nameFrom(title);
+  return (
+    <section className="connect" aria-label={first ? "Make your own sign-in" : "Invite someone"}>
+      <h2>{first ? "Make your own sign-in first" : "Invite someone"}</h2>
+      <p className="mute">
+        {first
+          ? "You get a link that works once. Open it on your phone or computer and make a passkey there. After that you can invite others."
+          : "You get a link that works once. They open it on their own phone or computer and make a passkey there."}
+      </p>
+      <form
+        className="stack tight slender"
+        onSubmit={async (e) => {
+          e.preventDefault();
+          setError("");
+          try {
+            await invite({ person, title: title.trim(), role: first ? "admin" : role });
+          } catch (e) {
+            setError((e as Error).message);
+          }
+        }}
+      >
+        <Field label={first ? "Your name" : "Their name"} hint="The apps show it.">
+          <Input required maxLength={40} autoCapitalize="words" placeholder="Sam" value={title} onChange={(e) => setTitle(e.target.value)} />
+        </Field>
+        {!first && <Roles role={role} pick={setRole} opens={opens} />}
+        <Problem>{error}</Problem>
+        <div>
+          <Button type="submit" kind="primary" disabled={!person}>
+            Get the link
+          </Button>
+        </div>
+      </form>
+    </section>
+  );
+}
+/** Until someone has a sign-in, the apps that ask for one let nobody in. */
+export function FirstSignIn() {
+  const { status } = useTrine();
+  const there = status.apps.some((app) => app.name === "pocket-id" && app.health === "healthy");
+  const { data } = useAsk("people", there ? {} : null);
+  if (!data?.there || data.people.length) return null;
+  return (
+    <section className="needs-you">
+      <h2>Make your own sign-in</h2>
+      <p>Your apps ask who you are, and nobody has a sign-in yet. It takes a minute, and then it’s one passkey for all of them.</p>
+      <div>
+        <a className="btn primary" href="/people">
+          Make it
+        </a>
+      </div>
+    </section>
+  );
+}

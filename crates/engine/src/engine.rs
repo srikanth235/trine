@@ -6,6 +6,7 @@ use crate::{
     auth::{self, Attempts},
     catalog, chat, now,
     outside::Outside,
+    people::People,
     places::At,
     policy::{self, Past, Plan, Target, World},
     quotas::{Reading, VaultCache},
@@ -28,6 +29,7 @@ use trine_core::{
     config::Config,
     config::is_address,
     host::{Host, Launch, Provided},
+    manifest::PEOPLE,
     paths::Paths,
     vm::Alias,
     wake::AGENT,
@@ -123,6 +125,7 @@ pub(crate) struct Engine {
     pub(crate) vault_status: VaultCache,
     pub(crate) storage_checks: crate::reports::StorageChecks,
     pub(crate) outside: Arc<dyn Outside>,
+    pub(crate) people: People,
     /// What `wake` remembers.
     pub(crate) memory: Mutex<Memory>,
 }
@@ -221,6 +224,7 @@ impl Engine {
             images: RwLock::default(),
             vault_status: VaultCache::default(),
             storage_checks: Default::default(),
+            people: People::default(),
         })
     }
     /// Answers one request of the box's user `from`.
@@ -236,6 +240,7 @@ impl Engine {
         // Remote probes must finish before either decision lock. Authenticate
         // again below, in case access changed while the network was slow.
         let quota = self.probe_for(&envelope, from);
+        self.meet_people(&envelope);
         let Envelope {
             token,
             agent,
@@ -408,6 +413,7 @@ impl Engine {
                 let places = places.into_iter().map(|(place, _)| place).collect();
                 Ok(Reply::Agents { places })
             }
+            Request::People => self.people(),
             // From the web server, this would let in everyone who reaches it.
             Request::LetIn { .. } if agent.is_none() => fail(
                 Code::Invalid,
@@ -539,6 +545,7 @@ impl Engine {
         problems.extend(self.traffic_alerts());
         problems.extend(self.gateway_problems(&apps, &checks)?);
         problems.extend(self.objective_problems(&apps, &checks)?);
+        problems.extend(self.people_problem());
         Ok(Reply::Status(Status {
             runs: self.runs()?,
             host: facts.name,
@@ -780,7 +787,17 @@ impl Engine {
             if !given.is_empty() {
                 return fail(Code::Invalid, "Enter credentials separately.");
             }
-            return self.batch(busy, by, actions);
+            let more = self.with_pocket_id(actions)?;
+            return self.batch(busy, by, more.as_deref().unwrap_or(actions));
+        }
+        if let Some(both) = self.with_pocket_id(std::slice::from_ref(action))? {
+            if !given.is_empty() {
+                return fail(
+                    Code::Invalid,
+                    "Install `pocket-id` from the catalog first. Then this app, with its secret.",
+                );
+            }
+            return self.batch(busy, by, &both);
         }
         let mut plan = if matches!(action, Action::StorageQuota { .. }) {
             free(busy, "")?;
@@ -1085,6 +1102,9 @@ impl Engine {
                 "Change this secret separately in private review.",
             );
         }
+        // With Pocket ID in front of it, it is new.
+        let alone = !matches!(plan.action, Action::Plan { .. }) || plan.action == *action;
+        let expected_revision = expected_revision.filter(|revision| alone || *revision != 0);
         self.check_revision(&plan.app, expected_revision)?;
         let reason = Redactor::new(given.values().map(String::as_str)).cut(&clean(reason, 300));
         let (id, ready) = self.record(
@@ -1653,6 +1673,7 @@ impl Engine {
                 .map(|(name, held)| (name.clone(), held.value.clone()))
                 .collect(),
             url: self.config.app_url(&app.manifest.name),
+            sign_in: self.config.app_url(PEOPLE),
             uses,
         })
     }

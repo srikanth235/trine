@@ -1,0 +1,42 @@
+name = "pocket-id"
+title = "Pocket ID"
+about = "One sign-in for everyone, for all apps. With a passkey instead of passwords."
+website = "https://pocket-id.org"
+first_use = "Trine looks after it. Under People you invite someone, and give them a link for their own passkey."
+memory = "256M"
+disk = "1G"
+
+[web]
+port = 1411
+health = "/healthz"
+# Browsers keep passkeys for https:// addresses and for localhost.
+needs_https = "except_localhost"
+
+# It reaches nothing itself. Apps ask it who signed in.
+[network.provides]
+pocket-id = 1411
+
+[secrets]
+key = { generate = 32, about = "Protects the sign-in keys. Never change it." }
+api = { generate = 40, about = "What Trine sets up people and apps with" }
+
+[services.app]
+image = "ghcr.io/pocket-id/pocket-id:v3.5.0@sha256:4d77342345b9c2a8019e22d1364d71a02a3d1a04d3ff9e49d8d15bdefdd37a89"
+data = ["/app/data"]
+
+[services.app.env]
+APP_URL = "{{url}}"
+ENCRYPTION_KEY = "{{secret.key}}"
+STATIC_API_KEY = "{{secret.api}}"
+TRUST_PROXY = "true"
+VERSION_CHECK_DISABLED = "true"
+ANALYTICS_DISABLED = "true"
+# Trine decides who there is and what they may do. Nobody signs up by themselves, or changes the
+# address that an app may know someone by.
+UI_CONFIG_DISABLED = "true"
+ALLOW_USER_SIGNUPS = "disabled"
+ALLOW_OWN_ACCOUNT_EDIT = "false"
+EMAILS_VERIFIED = "true"
+APP_NAME = "Your server"
+# A week, in minutes.
+SESSION_DURATION = "10080"

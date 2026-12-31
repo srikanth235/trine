@@ -81,6 +81,8 @@ impl App {
             web.health.clear();
             web.needs_https = None;
         }
+        // Pocket ID is told about this, not the app. What the app has to know is in its services.
+        manifest.sign_in = None;
         manifest.secrets.clear();
         (manifest, &self.secrets, &self.links)
     }

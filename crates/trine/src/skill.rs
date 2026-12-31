@@ -28,6 +28,7 @@ const FILES: &[(&str, &str)] = files![
     "references/recovery.md",
     "references/security.md",
     "references/protection.md",
+    "references/people.md",
     "references/gateway.md",
     "references/operations.md",
     "references/monitoring.md",
@@ -43,6 +44,7 @@ const FILES: &[(&str, &str)] = files![
     "apps/miniflux.md",
     "apps/opencode.md",
     "apps/paperless.md",
+    "apps/pocket-id.md",
     "apps/uptime-kuma.md",
     "apps/vaultwarden.md",
 ];

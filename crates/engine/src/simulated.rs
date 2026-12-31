@@ -1,13 +1,15 @@
 //! A pretend machine for `trine dev` and tests. No app really runs, but everything the engine can
 //! see behaves as if one did: images take a moment, services become ready one after the other, each
 //! app with a web page has a real socket, and data and copies can be told apart.
+mod people;
+
 use crate::{now, text::clean};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
-    io::{BufRead, BufReader, Write},
+    io::{BufRead, BufReader, Read, Write},
     os::unix::net::{UnixListener, UnixStream},
     path::PathBuf,
     sync::{
@@ -20,7 +22,7 @@ use std::{
 use trine_core::{
     api::{Fault, LogLine, Usage},
     host::{Facts, Fetched, Host, Launch, Repository, Result, Running, Snapshot},
-    manifest::{Image, Manifest},
+    manifest::{Image, Manifest, PEOPLE},
     paths::Paths,
     vm::{Vital, Vitals},
 };
@@ -59,6 +61,9 @@ struct Machine {
     copies: BTreeMap<String, Data>,
     logs: Vec<LogLine>,
     trouble: Trouble,
+    /// What Pocket ID takes from Trine alone.
+    #[serde(default)]
+    key: String,
 }
 /// What stands for an app's data. Each visit to its page adds one entry.
 #[derive(Serialize, Deserialize, Default, Clone)]
@@ -66,6 +71,8 @@ struct Data {
     created: i64,
     entries: u64,
     damaged: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    people: Option<people::Household>,
 }
 #[derive(Serialize, Deserialize, Default)]
 struct Trouble {
@@ -253,6 +260,7 @@ impl Host for Simulated {
             app.data.created = now();
         }
         app.manifest = Some(launch.manifest.clone());
+        app.key = launch.value("secret.api").unwrap_or_default();
         app.up = true;
         app.crashed = false;
         app.started = millis();
@@ -312,6 +320,9 @@ impl Host for Simulated {
             let web = machine.manifest.as_ref().and_then(|m| m.web.as_ref());
             web.is_some_and(|web| web.port == port) && machine.works(self.inner.pace())
         })
+    }
+    fn web_socket(&self, app: &str) -> PathBuf {
+        self.inner.web.join(format!("{app}.sock"))
     }
     fn logs(&self, app: &str, lines: u32) -> Result<Vec<LogLine>> {
         let world = guard(&self.inner.world);
@@ -739,11 +750,23 @@ fn serve(inner: &Inner, app: &str, stream: UnixStream) -> std::io::Result<()> {
     let mut lines = BufReader::new(&stream);
     let mut first = String::new();
     lines.read_line(&mut first)?;
-    let mut line = String::new();
+    let (mut line, mut headers) = (String::new(), BTreeMap::new());
     while lines.read_line(&mut line)? > 2 {
+        if let Some((name, value)) = line.split_once(':') {
+            headers.insert(name.to_ascii_lowercase(), value.trim().to_owned());
+        }
         line.clear();
     }
-    let path = clean(first.split(' ').nth(1).unwrap_or("/"), 200);
+    let header = |name: &str| headers.get(name).map(String::as_str);
+    let length = header("content-length").and_then(|length| length.parse().ok());
+    let mut body = vec![];
+    (&mut lines)
+        .take(length.unwrap_or(0))
+        .read_to_end(&mut body)?;
+    let mut asked = first.split(' ');
+    let method = asked.next().unwrap_or("GET");
+    let target = asked.next().unwrap_or("/");
+    let path = clean(target, 200);
     let (status, page) = {
         let mut world = guard(&inner.world);
         let Some(machine) = world.apps.get_mut(app) else {
@@ -753,6 +776,27 @@ fn serve(inner: &Inner, app: &str, stream: UnixStream) -> std::io::Result<()> {
             return Ok(());
         };
         let main = main_service(&manifest);
+        if app == PEOPLE && machine.works(inner.pace()) {
+            let trusted = header("x-api-key").is_some_and(|key| key == machine.key);
+            let household = machine.data.people.get_or_insert_default();
+            let said = household.answer(&people::Asked {
+                method,
+                target,
+                cookie: header("cookie"),
+                trusted,
+                body: &body,
+            });
+            let _ = inner.save(&world);
+            drop(world);
+            return write!(
+                &stream,
+                "HTTP/1.1 {}\r\n{}Content-Length: {}\r\nConnection: close\r\n\r\n{}",
+                said.status,
+                said.headers,
+                said.body.len(),
+                said.body
+            );
+        }
         if machine.works(inner.pace()) {
             let health = manifest.web.as_ref().is_some_and(|w| w.health == path);
             if path == "/" || !health {

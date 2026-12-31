@@ -14,7 +14,7 @@ The app has no outbound network access.
 
 ## First use
 
-Sign in as `admin` via Secrets. Use Upload. The catalog supports OCR in English, German, French, Italian and Spanish.
+People sign in with Pocket ID. Read the `people` guide to let someone in. Admins manage it, members add documents and viewers only read. A new document is private to whoever added it until they share it, under Permissions on the document. Use Upload. The catalog supports OCR in English, German, French, Italian and Spanish. Only if Pocket ID can't be repaired, the comment in its file says how to turn the app's own login on.
 
 ## Prove the workflow
 

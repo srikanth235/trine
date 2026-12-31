@@ -9,12 +9,11 @@ account credentials and checks that require opening private data.
 > Keep our photos private. Check for a backup less than a day old and a recent restore drill.
 > You may schedule a weekly storage check. Ask before changing the app.
 
-1. Ask the agent to check `objectives`, `gateway` and `recovery` for the installed album.
-   A missing rule is reported as `unset`. Review the current revision and each user.
-2. To require a second login, [set up HTTPS and gateway users](gateway.md). Enroll them
-   privately. Preview an `objective` for the album with `access="mfa"`, the exact user names
-   in `users`, `backup_hours=24`, `drill_days=7` and `repairs="drill"`. Approve privately.
-   A different allowed group closes new web access until the rule and policy agree.
+1. Ask the agent to check `objectives`, `people` and `recovery` for the installed album.
+   A missing rule is reported as `unset`. Review the current revision and [who opens it](people.md).
+2. Preview an `objective` for the album with `access="sign_in"`, `backup_hours=24`,
+   `drill_days=7` and `repairs="drill"`. Approve privately. If the album's file ever stops asking
+   people to sign in, Trine then refuses new web requests to it.
 3. Check for a current gateway sample and HTTPS certificate. Sign in from an intended
    device. An `attention` result lists missing evidence or drift. A `met` result describes
    the requested Trine checks. It cannot establish that a specific person can still open

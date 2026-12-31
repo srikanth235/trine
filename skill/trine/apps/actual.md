@@ -14,7 +14,7 @@ The app has no outbound network access.
 
 The page works at `*.localhost` and at `https://` addresses. At another `http://` name it stops with a SharedArrayBuffer error. `page_problem` in `catalog` and `app` says when that applies here.
 
-The owner enters the server password from Secrets and creates a disposable budget. Keep financial data and any encryption passphrase private.
+An admin signs in first and becomes the owner of the server. Until then Trine turns everyone else away. There is no server password. Actual knows people by their name in Pocket ID, so if Pocket ID has to start over, the same names open the same accounts. The owner shares a budget from its menu, under User Access Management. Keep financial data and any encryption passphrase private.
 
 ## Prove the workflow
 

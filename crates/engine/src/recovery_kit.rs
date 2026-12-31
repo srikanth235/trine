@@ -293,7 +293,7 @@ impl Engine {
              3. Preview restore_isolated for the repository. Type the backup password only into the \
              owner's private prompt. Review recovery_kit, app health and original data in the \
              isolated apps.\n\
-             4. Rebuild identity, web restrictions, owner objectives and device grants. Confirm \
+             4. Check who has a sign-in with people. Rebuild web restrictions, owner objectives and device grants. Confirm \
              restored_data per app only after opening a known record. Approve reconnect for \
              providers before dependents once duplicate jobs are ruled out.\n\
              5. Verify user sign-in and data again. Test a new backup and alerts. Retire lost \

@@ -3,7 +3,7 @@
 // `node flows.mjs FOLDER` also saves a picture of every page there.
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { createHmac } from "node:crypto";
 import { createRequire } from "node:module";
@@ -52,6 +52,7 @@ image = "docker.io/listmonk/listmonk:v5.1.0"
 env = { MAIL_PASSWORD = "{{secret.mail_password}}" }
 `,
 );
+for (const shipped of ["pocket-id.toml", "uptime-kuma.toml"]) copyFileSync(join(import.meta.dirname, "../apps", shipped), join(folder, "apps", shipped));
 // Trine finds the catalog in the folder it is started from.
 // Pairing would call a relay on the internet. Nothing answers at this address.
 const relay = ["--relay", "http://localhost:9"];
@@ -130,6 +131,18 @@ const direct = (request, token = "") =>
       .on("error", fail);
   });
 const app = async (name) => (await asAgent({ op: "status" })).apps.find((a) => a.name === name);
+/** Sends the form for an invitation, and reads the link that only the owner sees. */
+const linkFor = async (person) => {
+  await button("Get the link").click();
+  const shown = page.getByRole("region", { name: "Only shown now" });
+  const link = await shown.locator(".command pre").textContent();
+  assert.match(link, new RegExp(`^http://pocket-id\\.localhost:${PORT}/lc/\\S+$`));
+  if (pictures) await page.screenshot({ path: join(pictures, `invited-${person}.png`), fullPage: true });
+  await button("Done").click();
+  assert(!(await page.content()).includes(link));
+  assert(!JSON.stringify(await asAgent({ op: "changes" })).includes(link));
+  return link;
+};
 /** Until the app is as expected. */
 const until = async (name, test) => {
   for (let i = 0; i < 100; i++) {
@@ -493,6 +506,51 @@ async function flows() {
     const { changes } = await asAgent({ op: "changes", app: "linkding", limit: 1 });
     assert.equal(changes[0].preview.effects[0], "Deletes the data of `linkding` and every copy of it on this box and in the backup, for good.");
   });
+  await step("an app that asks who comes lets nobody in until the owner has a sign-in", async () => {
+    await open("/people");
+    await page.getByRole("heading", { name: "Nobody has a sign-in yet" }).waitFor();
+    await open("/catalog/uptime-kuma");
+    await button("Install").click();
+    await until("uptime-kuma", (a) => a && well(a));
+    await until("pocket-id", well);
+    await open("/apps/uptime-kuma");
+    await page.getByText("People who are admins").waitFor();
+    await open("/");
+    await page.getByRole("link", { name: "Make it" }).click();
+    await page.getByRole("heading", { name: "Make your own sign-in first" }).waitFor();
+    await page.getByLabel("Your name").fill("Zoë Lee");
+    const link = await linkFor("zoe-lee");
+    await open("/people");
+    await page.getByText("Admin. Hasn’t made a passkey yet.").waitFor();
+    const kuma = await context.newPage();
+    await kuma.goto(`http://uptime-kuma.localhost:${PORT}/settings`);
+    assert.equal(new URL(kuma.url()).host, `pocket-id.localhost:${PORT}`);
+    await kuma.goto(link);
+    await kuma.goto(`http://uptime-kuma.localhost:${PORT}/settings`);
+    assert.equal(kuma.url(), `http://uptime-kuma.localhost:${PORT}/settings`);
+    assert.match(await kuma.title(), /Uptime Kuma/);
+    await kuma.close();
+    await open("/people");
+    await page.getByText("Admin. Signs in with a passkey.").waitFor();
+  });
+  await step("someone is invited, gets another role, and is removed", async () => {
+    await page.getByLabel("Their name").fill("Sam");
+    await page.getByRole("radio", { name: /^Viewer/ }).check();
+    await linkFor("sam");
+    await open("/people");
+    const sam = page.locator(".person", { hasText: "Sam" });
+    await sam.getByText("Viewer.").waitFor();
+    await button("Change what Sam can do").click();
+    assert(await button("Change", dialog).isDisabled());
+    await dialog.getByRole("radio", { name: /^Member/ }).check();
+    await button("Change", dialog).click();
+    await sam.getByText("Member.").waitFor();
+    if (pictures) await page.screenshot({ path: join(pictures, "people-two.png"), fullPage: true });
+    await button("Remove Sam").click();
+    await button("Remove", dialog).click();
+    await sam.waitFor({ state: "detached" });
+    await page.getByText("Zoë Lee").waitFor();
+  });
   await step("another computer is paired with a code that works once, until it is shut out", async () => {
     await open("/agents");
     await page.getByRole("radio", { name: /^Another computer/ }).check();
@@ -741,6 +799,7 @@ async function pages() {
     file: "/apps/miniflux/file",
     activity: "/activity",
     agents: "/agents",
+    people: "/people",
     catalog: "/catalog",
     "catalog-app": "/catalog/linkding",
     nothing: "/nowhere",

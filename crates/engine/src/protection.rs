@@ -10,7 +10,7 @@ use crate::{
 use serde_json::{Value, json};
 use trine_core::{
     api::{Action, Actor, Code, Failure, State},
-    manifest::{Image, Network},
+    manifest::{Image, Manifest, Network},
 };
 
 type Result<T> = std::result::Result<T, Failure>;
@@ -19,22 +19,24 @@ pub(crate) const REVIEW_IMAGE: &str = "The owner must review image changes priva
 fn broad(net: &Network) -> bool {
     net.outbound.iter().any(|s| s == "https")
 }
-fn isolated(net: &Network) -> bool {
-    net.outbound.is_empty() && net.uses.is_empty() && net.provides.is_empty()
+fn isolated(app: &Manifest) -> bool {
+    app.network.outbound.is_empty()
+        && app.uses().next().is_none()
+        && app.network.provides.is_empty()
 }
 fn permits(mode: &str, old: &App, target: &App) -> bool {
     let previous = &old.manifest.network;
     let next = &target.manifest.network;
     match mode {
         "manifest" => true,
-        "offline" => isolated(next),
+        "offline" => isolated(&target.manifest),
         "allowlist" => !broad(next),
         "locked" => {
             next.outbound.iter().all(|s| previous.outbound.contains(s))
-                && next
-                    .uses
-                    .iter()
-                    .all(|s| previous.uses.contains(s) && target.links.get(s) == old.links.get(s))
+                && target.manifest.uses().all(|s| {
+                    old.manifest.uses().any(|had| had == s)
+                        && target.links.get(s) == old.links.get(s)
+                })
                 && next
                     .provides
                     .iter()

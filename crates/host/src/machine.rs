@@ -18,10 +18,7 @@ pub fn plan(
     programs: &Path,
 ) -> Result<(Machine, List)> {
     let app = &launch.manifest;
-    let value = |word: &str| match word.strip_prefix("secret.") {
-        Some(name) => launch.secrets.get(name).cloned(),
-        None => (word == "url").then(|| launch.url.clone()),
-    };
+    let value = |word: &str| launch.value(word);
     let mut digests: Vec<&str> = vec![];
     let mut services = vec![];
     let mut files = vec![];

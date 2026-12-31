@@ -73,7 +73,7 @@ impl Traffic {
         let state = self.0.lock().unwrap_or_else(|e| e.into_inner());
         state.gateways.get(name).cloned()
     }
-    async fn stats(&self, server: &Server) -> serde_json::Value {
+    fn stats(&self, server: &Server) -> serde_json::Value {
         let apps = self
             .0
             .lock()
@@ -84,7 +84,7 @@ impl Traffic {
         for (name, g) in apps {
             let key = format!("{name}:{}", g.born);
             stats.insert(name.clone(),serde_json::json!({"born":g.born,"versions":g.versions,
-                "filter":server.filter.counts(&key),"cache":server.cache.counts(&key),"identity":server.identity.status(&name,&g.identity).await}));
+                "filter":server.filter.counts(&key),"cache":server.cache.counts(&key),"sessions":server.gates.count(&key)}));
         }
         serde_json::json!({"apps":stats,"https":server.https.status(),"datasets":server.sources.status()})
     }
@@ -184,7 +184,7 @@ pub async fn exchange(server: &Server, slots: &Semaphore) {
     let _exchange = server.exchange.lock().await;
     let open = (super::CONNECTIONS - slots.available_permits()) as u32;
     let mut sample = server.traffic.sample(open);
-    sample.gateway = server.traffic.stats(server).await;
+    sample.gateway = server.traffic.stats(server);
     let request = Envelope {
         token: String::new(),
         agent: None,
@@ -201,6 +201,13 @@ pub async fn exchange(server: &Server, slots: &Semaphore) {
             server.https.update(Default::default(), Vec::new());
         }
         server.traffic.update(rules.rules, rules.gateways);
+        let now = |app: &str| {
+            server
+                .traffic
+                .gateway(app)
+                .map(|gateway| (*gateway).clone())
+        };
+        server.gates.keep(now);
     }
 }
 

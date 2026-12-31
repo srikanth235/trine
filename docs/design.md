@@ -105,6 +105,26 @@ and app gateway users are separate identities. Keep access to the gateway's priv
 as narrow as access to the server itself. Back up web credentials and recovery information
 separately from app data.
 
+## People
+
+The household has [one list of people](people.md), and Pocket ID holds it. Trine needed a passkey sign-in that
+apps already understand, and one that is small enough to run beside them.
+
+- **Only Trine writes there.** What an app's file says under `[sign_in]` is what Pocket ID is told, at each start
+  and again every few watch rounds. Someone who changes a setting in Pocket ID finds it put back. So the file and the
+  record of changes stay the truth about who gets in where.
+- **It is prepared before anyone reaches it.** A new Pocket ID makes whoever opens it first its administrator.
+  Trine claims that on the app's private socket before the web server knows the app.
+- **An app that can't ask has the web server ask for it.** The engine sends the rule along with the others each
+  second, with a number that goes up when someone lost something. A session holds for the number it began with,
+  so a removed person is out within a second, open connections included.
+- **A person isn't a place.** People never reach the engine. A role opens apps and nothing of Trine's, and
+  whether someone may decide about a change stays a question of [who is asking](#who-is-asking).
+- **The owner's own way in doesn't depend on it.** The dashboard keeps its password, so a broken Pocket ID can
+  be put right from there.
+
+Read [people.rs](../crates/engine/src/people.rs) for the rules and [gate.rs](../crates/web/src/gate.rs) for the door.
+
 ## What an agent may do
 
 Read status, logs and previews without a decision. For writes, the [engine](../crates/engine/src/approval.rs)
@@ -172,7 +192,7 @@ Use `preview` with `do=plan`, then submit `plan` with the same ordered `actions`
 Choose up to eight distinct apps with one apply, start, stop, restart, remove or undo each.
 Set up required credentials privately first. The highest tier governs the whole plan. For example,
 installing an identity provider with its internal service and connecting three apps needs one
-private review because the link carries identity traffic.
+private review because the link carries sign-ins.
 
 Follow the parent with `wait` or `change`. Inspect `children` for individual outcomes. Failure stops
 later steps and preserves earlier successes. `plan_cancel` stops before the next step. After completion

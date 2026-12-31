@@ -18,6 +18,9 @@ impl Engine {
                 "Keep this document off the server. Store credentials separately.",
             ),
             Action::Emergency { .. } => return self.plan_operation(action, by),
+            Action::Invite { .. } | Action::SetRole { .. } | Action::RemovePerson { .. } => {
+                return self.plan_person(action, by);
+            }
             Action::Alerts { .. }
             | Action::Objective { .. }
             | Action::Recurring { .. }
@@ -132,6 +135,9 @@ impl Engine {
             Action::Pair { name, cloud, phone } => kind(*cloud, *phone)
                 .and_then(|kind| self.pair(name, kind))
                 .map(Some),
+            Action::Invite { .. } | Action::SetRole { .. } | Action::RemovePerson { .. } => {
+                self.do_to_person(action)
+            }
             Action::ShutOut { name } => self.shut_out(name).map(|()| None),
             _ => unreachable!("the others are about an app"),
         };

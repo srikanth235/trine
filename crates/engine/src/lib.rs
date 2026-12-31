@@ -5,6 +5,7 @@
 //! - `at_once`: what touches no app, such as showing the owner a secret.
 //! - `auth`: who is asking.
 //! - `places`: from where agents are let in: this server's users, and paired devices.
+//! - `people`: who has a sign-in, and which apps ask for it. Pocket ID keeps that.
 //! - `work`: carries a change out, and puts things back when it doesn't work.
 //! - `watch`: keeps apps running without an AI.
 //! - `backup`: the nightly backup, and bringing a box back from it.
@@ -42,6 +43,7 @@ mod objectives;
 mod ops;
 mod outside;
 mod passkey;
+mod people;
 mod places;
 mod policy;
 mod protection;

@@ -278,37 +278,67 @@ fn done(client: &Client, change: &Change) -> String {
             out.push_str(&format!("\n{}\n\n  {}\n", step.about, step.copy));
         }
     }
+    if matches!(change.action, Action::Plan { .. }) {
+        for id in &change.children {
+            if let Ok(Reply::Change(step)) = client.send(Request::Change { id: *id }) {
+                out.push_str(&now(client, &step).replacen(' ', "\n", 1));
+            }
+        }
+    } else {
+        out.push_str(&now(client, change));
+    }
+    if puts_in(change).any(|app| app.sign_in.is_some())
+        && let Ok(Reply::People { people, .. }) = client.send(Request::People)
+        && !people.iter().any(|person| person.ready)
+    {
+        let base = change.link.split("/changes/").next().unwrap_or_default();
+        out.push_str(&format!(
+            "\nNobody can sign in yet. The owner makes their own sign-in first, at {base}/people."
+        ));
+    }
+    out
+}
+fn puts_in(change: &Change) -> impl Iterator<Item = Manifest> {
+    let actions = match &change.action {
+        Action::Plan { actions } => actions.as_slice(),
+        action => std::slice::from_ref(action),
+    };
+    actions.iter().filter_map(|action| match action {
+        Action::Apply { file } => Manifest::parse(file).ok(),
+        _ => None,
+    })
+}
+/// How the app is after a change to it, and what the owner needs to know about a new one.
+fn now(client: &Client, change: &Change) -> String {
     let app = change
         .app
         .clone()
         .map(|app| client.send(Request::App { app }));
-    if let Some(Ok(Reply::App(detail))) = app {
-        let a = &detail.app;
-        out.push_str(&format!(" {} is {}", a.name, show::health(a.health)));
-        if let (Health::Healthy, Some(url)) = (a.health, &a.url) {
-            out.push_str(&format!(" at {url}"));
-        }
-        out.push('.');
-        if let Some(problem) = &a.page_problem {
-            out.push_str(&format!(" {}", show::clean(problem)));
-        }
-        let installed = matches!(change.action, Action::Apply { .. }) && change.before.is_none();
-        let generated = detail
-            .manifest
-            .secrets
-            .values()
-            .any(|s| s.generate.is_some());
-        if let (true, Some(text)) = (installed, &detail.manifest.first_use) {
-            out.push_str(&format!("\nTell the owner: {}", show::clean(text)));
-            if client.is_agent && generated {
-                if let Some((base, _)) = change.link.rsplit_once("/changes/") {
-                    out.push_str(&format!(
-                        "\nPrivate access for the owner: {base}/apps/{} under Secrets.",
-                        a.name
-                    ));
-                }
-                out.push_str("\nSecrets are available only to the owner in Trine.");
+    let Some(Ok(Reply::App(detail))) = app else {
+        return String::new();
+    };
+    let a = &detail.app;
+    let mut out = format!(" {} is {}", a.name, show::health(a.health));
+    if let (Health::Healthy, Some(url)) = (a.health, &a.url) {
+        out.push_str(&format!(" at {url}"));
+    }
+    out.push('.');
+    if let Some(problem) = &a.page_problem {
+        out.push_str(&format!(" {}", show::clean(problem)));
+    }
+    let installed = matches!(change.action, Action::Apply { .. }) && change.before.is_none();
+    let mut secrets = detail.manifest.secrets.values();
+    let generated = secrets.any(|s| s.generate.is_some());
+    if let (true, Some(text)) = (installed, &detail.manifest.first_use) {
+        out.push_str(&format!("\nTell the owner: {}", show::clean(text)));
+        if client.is_agent && generated {
+            if let Some((base, _)) = change.link.rsplit_once("/changes/") {
+                out.push_str(&format!(
+                    "\nPrivate access for the owner: {base}/apps/{} under Secrets.",
+                    a.name
+                ));
             }
+            out.push_str("\nSecrets are available only to the owner in Trine.");
         }
     }
     out

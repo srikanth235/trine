@@ -296,7 +296,7 @@ impl Cache {
     ) -> Option<Key> {
         let path = request.uri().path();
         if !policy.running
-            || !policy.identity.users.is_empty()
+            || policy.gate.is_some()
             || !(1..=MAX_SECONDS).contains(&policy.cache.seconds)
             || !matches!(scheme, "http" | "https")
             || request.method() != Method::GET
@@ -502,7 +502,7 @@ mod tests {
         *post.method_mut() = Method::POST;
         assert!(bypass(post));
         let mut private = rules.clone();
-        private.identity.users.push("alex".into());
+        private.gate = Some(trine_core::gateway::Gate::default());
         assert!(cache.key(APP, "https", &private, &request(PATH)).is_none());
         let mut stopped = rules.clone();
         stopped.running = false;

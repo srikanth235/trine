@@ -30,6 +30,15 @@ export function when(at: number) {
 export const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 export const count = (n: number, one: string, many = one + "s") =>
   (n === 1 ? "one" : n < 10 ? ["no", "", "two", "three", "four", "five", "six", "seven", "eight", "nine"][n] : String(n)) + " " + (n === 1 ? one : many);
+/** A name as Trine writes them: `Sam Lee` is `sam-lee`. */
+export const nameFrom = (text: string) =>
+  text
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^[-0-9]+|-+$/g, "")
+    .slice(0, 32);
 export const list = (names: string[]) => (names.length < 2 ? names.join("") : names.slice(0, -1).join(", ") + " and " + names.at(-1));
 
 /** Shows characters that hide or reorder text, so that a file or a reason reads as it is. */

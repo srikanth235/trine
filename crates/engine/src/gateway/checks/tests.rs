@@ -27,14 +27,12 @@ fn freshness_installation_and_version_are_all_needed() {
 #[test]
 fn only_active_controls_raise_problems() {
     let mut policy = Gateway::default();
-    let runtime = json!({"apps":{"notes":{"born":0,"versions":{},"filter":{"active_lockouts":1},
-        "identity":{"missing_enrollments":1}}}});
+    let runtime = json!({"apps":{"notes":{"born":0,"versions":{},"filter":{"active_lockouts":1}}}});
     assert!(
         check("notes", &policy, Some(now()), &runtime)
             .issues
             .is_empty()
     );
-    policy.identity.users.push("alex".into());
     policy.filter.login = Some(trine_core::filter::Login {
         path: "/login".into(),
         failures: 5,
@@ -43,6 +41,5 @@ fn only_active_controls_raise_problems() {
     });
     let report = check("notes", &policy, Some(now()), &runtime);
     assert_eq!(report.state, "attention");
-    assert_eq!(report.issues.len(), 2);
-    assert!(!json!(report).to_string().contains("alex"));
+    assert_eq!(report.issues.len(), 1);
 }

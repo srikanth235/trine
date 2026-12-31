@@ -3,8 +3,8 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta http-equiv="refresh" content="10" />
-    <title>{app} isn’t running · Trine</title>
+    {again}
+    <title>{title} · Trine</title>
     <style>
       @font-face { font-family: "Instrument Sans"; src: url("{dashboard}/sans.woff2") format("woff2"); font-weight: 400 700; font-display: swap; }
       :root { color-scheme: light dark; --bg: #fff; --ink: #111413; --mute: #666e72; --btn: #111413; --btnink: #fff; }
@@ -24,9 +24,9 @@
         <path d="M20 4L37 34H3Z" fill="#0B6B49" stroke="#0B6B49" stroke-width="4" stroke-linejoin="round" />
         <circle cx="20" cy="24" r="5" fill="#fff" />
       </svg>
-      <h1>{app} isn’t running</h1>
-      <p>It may be starting, stopped or not installed. If it’s starting, this page opens it by itself.</p>
-      <a href="{dashboard}/apps/{app}">See it in Trine</a>
+      <h1>{title}</h1>
+      <p>{text}</p>
+      <a href="{link}">{label}</a>
     </main>
   </body>
 </html>

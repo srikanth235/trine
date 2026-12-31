@@ -1,6 +1,7 @@
 //! The API's answers as short text, for a person or a model. No text here says what to do next:
 //! the command and the MCP server put that differently.
 use std::{
+    collections::BTreeMap,
     fmt::Write,
     io::IsTerminal,
     sync::LazyLock,
@@ -8,9 +9,10 @@ use std::{
 };
 use trine_core::{
     api::{
-        Actor, AppDetail, BackupState, CatalogEntry, Change, Health, Kept, LogLine, Place,
+        Actor, AppDetail, BackupState, CatalogEntry, Change, Health, Kept, LogLine, Person, Place,
         PlaceKind, Preview, Reply, State, Status, Step, Usage,
     },
+    manifest::Role,
     paths::Paths,
 };
 
@@ -193,6 +195,11 @@ pub fn reply(reply: &Reply) -> Option<String> {
         Reply::Preview(p) => preview(p),
         Reply::Catalog { apps } => catalog(apps),
         Reply::Agents { places } => self::places(places),
+        Reply::People {
+            people,
+            there,
+            opens,
+        } => self::people(people, *there, opens),
         Reply::Token { .. }
         | Reply::Joined(_)
         | Reply::Door(_)
@@ -601,6 +608,38 @@ fn places(places: &[Place]) -> String {
     };
     let rows: Vec<_> = places.iter().map(row).collect();
     table(&rows, "", |_| "")
+}
+
+fn people(people: &[Person], there: bool, opens: &BTreeMap<String, Vec<Role>>) -> String {
+    let mut out = match (people, there) {
+        (_, false) => {
+            return "Nobody has a sign-in for the apps yet. The first app that needs one brings Pocket ID along, which keeps them.\n".into();
+        }
+        ([], true) => "Nobody has a sign-in for the apps yet. The owner makes theirs first: trine invite NAME\n".into(),
+        (people, true) => {
+            let row = |person: &Person| {
+                let ready = if person.ready { "" } else { "has no passkey yet" };
+                vec![
+                    person.name.clone(),
+                    clean(&person.title),
+                    person.role.word().into(),
+                    ready.into(),
+                ]
+            };
+            let rows: Vec<_> = people.iter().map(row).collect();
+            table(&rows, "", |_| "")
+        }
+    };
+    if !opens.is_empty() {
+        let row = |(app, who): (&String, &Vec<Role>)| {
+            let who: Vec<_> = who.iter().map(|role| role.group()).collect();
+            vec![app.clone(), format!("opens for {}", who.join(", "))]
+        };
+        let rows: Vec<_> = opens.iter().map(row).collect();
+        out += "\n";
+        out += &table(&rows, "", |_| "");
+    }
+    out
 }
 
 #[cfg(test)]

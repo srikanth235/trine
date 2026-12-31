@@ -14,7 +14,7 @@ The app has no outbound network access.
 
 Its web vault refuses every `http://` address, also `http://vaultwarden.localhost:7474`, with “All URLs must use HTTPS”. Read `page_problem` in `catalog` or `app`. If it is there, tell the owner before installing and set up HTTPS first with the `gateway` guide.
 
-The owner opens `/admin` privately with the token from Secrets and invites their own address, then chooses Create account. Keep registration closed. Verify a secure browser context before entrusting real credentials.
+Each person chooses Single sign-on, signs in with Pocket ID and sets a master password for their own vault. Pocket ID gets them in, the master password opens the vault. Nobody can recover it, so they keep it somewhere safe. `/admin` takes the token from Secrets, which only the owner uses. Verify a secure browser context before entrusting real credentials.
 
 ## Prove the workflow
 

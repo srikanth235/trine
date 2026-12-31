@@ -44,7 +44,7 @@ If you also supplied `--run-dir`, pass the same directory as `TRINE_RUN_DIR` on 
 The default is `DATA/run`. Use `DATA/config.toml` for settings. Keep secrets outside that
 readable file. The web service and pairing door keep their private state in sibling directories
 `DATA-web` and `DATA-door`. When upgrading a custom directory from an earlier development
-build, preserve any existing HTTPS and MFA files under the old sibling `trine-web` and move
+build, preserve any existing HTTPS files under the old sibling `trine-web` and move
 them to the new web directory while the server is stopped. Check ownership before starting.
 
 ## Ask an agent to verify the server

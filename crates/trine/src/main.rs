@@ -131,7 +131,6 @@ fn run(command: &'static Command, rest: &[String]) -> ExitCode {
                         "Use recover-owner or recover-owner drill.".into(),
                     )),
                 },
-                "enroll" | "unenroll" => owner::identity(&args.words, command.name == "enroll"),
                 "set-up" => owner::set_up(json),
                 "setup-code" => owner::setup_code(),
                 "test-wake" => owner::test_wake(json),

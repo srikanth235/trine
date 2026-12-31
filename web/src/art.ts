@@ -72,11 +72,21 @@ const pot: Look = {
 };
 const note: Look = { tile: "#E8C24A", a: box(24, 21, 52, 58, 7), aFill: "#FFFFFF", b: "M35 38H65M35 50H65M35 62H53", bFill: "#8A6A0A", stroke: 5 };
 
+const key: Look = {
+  tile: "#22525C",
+  a: "M46 44H82V56H76V67H65V56H46Z",
+  aFill: "#FFFFFF",
+  b: dot(34, 50, 12),
+  bFill: "#FFFFFF",
+  stroke: 9,
+};
+
 const looks: [RegExp, Look][] = [
+  [/opencode|shell|terminal/, terminal],
+  [/pocket-id/, key],
   [/git|gitea|forgejo|code/, git],
   [/mail|stalwart|smtp/, mail],
   [/flux|rss|feed/, feed],
-  [/opencode|shell|terminal/, terminal],
   [/immich|photo|pixel|gallery/, photos],
   [/vault|warden|pass/, vault],
   [/link|bookmark|wallabag|karakeep|shiori/, bookmark],

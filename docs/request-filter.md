@@ -100,7 +100,7 @@ Trine checks each request before serving a cached file. To enable caching, previ
 1 to 3,600 seconds. Only select directories that are public to every visitor.
 
 Trine considers anonymous GET requests for JavaScript, CSS, PNG, JPEG, GIF, WebP, AVIF,
-ICO, WOFF and WOFF2 files. It skips identity-gated apps, query strings, credentials, cookies,
+ICO, WOFF and WOFF2 files. It skips apps where [Trine asks who comes](people.md), query strings, credentials, cookies,
 custom headers, conditional requests, ranges, upgrades and requests carrying a body.
 The app must return HTTP 200 with the correct media type, an exact positive Content-Length
 up to 1 MiB and `Cache-Control: public, max-age=N` with a positive lifetime. Trine excludes

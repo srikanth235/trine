@@ -13,7 +13,7 @@ The app may reach `https`.
 
 ## First use
 
-Sign in as `admin` from Secrets. The database must be ready before the web service and its schema migrations.
+People sign in with Pocket ID. Read the `people` guide to let someone in. Each person gets an account of their own at their first sign-in, and admins manage it. The database must be ready before the web service and its schema migrations. Only if Pocket ID can't be repaired, the comment in its file says how to turn the app's own login on.
 
 ## Prove the workflow
 

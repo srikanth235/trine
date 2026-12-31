@@ -1,14 +1,15 @@
 //! The unprivileged web gateway enforces the engine's rules before forwarding HTTP.
-//! It owns TLS keys and checks web credentials separately from dashboard authentication.
+//! It owns TLS keys, and asks who someone is before an app that doesn't ask by itself.
 //!
 //! The dashboard is at the box's own name. Each app is one name below it, so a browser gives every
 //! app an origin of its own and keeps the dashboard's token away from it. Any other name is
 //! refused, because a stranger's site could make its own name lead here.
 mod api;
 mod cache;
+mod cookies;
 mod filter;
+mod gate;
 mod https;
-pub mod identity;
 mod pages;
 mod proxy;
 mod site;
@@ -60,7 +61,7 @@ struct Server {
     filter: filter::Filter,
     sources: sources::Datasets,
     cache: cache::Cache,
-    identity: identity::Identity,
+    gates: gate::Gates,
     https: https::Https,
     slots: Arc<Semaphore>,
     exchange: tokio::sync::Mutex<()>,
@@ -73,7 +74,7 @@ fn server(paths: &Paths, config: &Config, pages: &Path) -> Arc<Server> {
         filter: filter::Filter::default(),
         sources: sources::Datasets::new(paths),
         cache: cache::Cache::default(),
-        identity: identity::Identity::new(paths),
+        gates: gate::Gates::default(),
         https: https::Https::new(paths, config),
         slots: Arc::new(Semaphore::new(CONNECTIONS)),
         exchange: tokio::sync::Mutex::new(()),
@@ -192,7 +193,6 @@ async fn answer(
             );
         }
     }
-    let secure = sni.is_some() || peer.ip().is_loopback();
     let name = match &place {
         Some(Place::App { app, .. }) => Some(app.to_string()),
         _ => None,
@@ -223,17 +223,7 @@ async fn answer(
         }
         Some(Place::Dashboard { origin }) => {
             let path = request.uri().path();
-            if path == "/_trine/auth" || path.starts_with("/_trine/auth/") {
-                server
-                    .identity
-                    .dashboard(
-                        request.map(BodyExt::boxed),
-                        secure,
-                        peer.ip().to_canonical(),
-                        &origin,
-                    )
-                    .await
-            } else if path == "/api" {
+            if path == "/api" {
                 server.api.answer(request, &origin).await
             } else if path.starts_with("/api/") {
                 pages::text(StatusCode::NOT_FOUND, "Send requests to /api.\n")
@@ -257,22 +247,19 @@ async fn answer(
                 .cache
                 .key(&key, scheme, &policy, &request)
                 .filter(|_| {
-                    policy.running
-                        && policy.identity.users.is_empty()
-                        && server.proxy.installed(&app)
+                    policy.running && policy.gate.is_none() && server.proxy.installed(&app)
                 });
+            let visit = gate::Visit {
+                app: &app,
+                key: &key,
+                dashboard: &dashboard,
+                proxy: &server.proxy,
+            };
             if let Some(reply) = server.sources.check(&policy, ip) {
                 reply
             } else if let Some(reply) = server
-                .identity
-                .check(
-                    &app,
-                    ip,
-                    &policy.identity,
-                    &mut request,
-                    secure && scheme == "https",
-                    &dashboard,
-                )
+                .gates
+                .check(&visit, policy.gate.as_ref(), &mut request)
                 .await
             {
                 reply
@@ -298,7 +285,7 @@ async fn answer(
                 if let Some(cache_key) = cache_key {
                     response = server.cache.store(cache_key, response).await;
                 }
-                server.identity.strip_response(&mut response);
+                cookies::keep_ours(&mut response);
                 response
             }
         }

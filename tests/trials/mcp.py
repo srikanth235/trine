@@ -399,7 +399,7 @@ class Journey(unittest.TestCase):
         self.install(app)
         self.install("mealie")
         self.assertEqual(set(self.call("gateway", app=app)["apps"]), {app})
-        self.assertEqual(set(self.call("gateway")["apps"]), {app, "mealie"})
+        self.assertEqual(set(self.call("gateway")["apps"]), {app, "mealie", "pocket-id"})
         policy = {
             "waf": True, "bots": "block", "per_ip": 50,
             "login": {"path": "/login", "failures": 5, "window_seconds": 60, "ban_seconds": 300},
@@ -516,7 +516,8 @@ class Journey(unittest.TestCase):
         https = report["https"]
         self.assertEqual(https["url"], self.home.url)
         host = f"{app}:{report['apps'][app]['born']}"
-        self.assertEqual(https["eligible_hosts"], [host])
+        others = f"pocket-id:{report['apps']['pocket-id']['born']}"
+        self.assertEqual(set(https["eligible_hosts"]), {host, others})
         self.assertEqual(https["effective"]["mode"], "disabled")
         # The disposable server has an HTTP URL. No public certificate order is attempted.
         result = self.call("preview", do="https", mode="local", port=8443, url=https["url"],
@@ -524,12 +525,8 @@ class Journey(unittest.TestCase):
         self.assertIn("HTTPS", result["message"])
         self.call("https", mode="local", port=8443, url="https://home.test:8443",
                   hosts=host, why="An agent cannot pick the owner's domain.", fails=True)
-        rejected = self.call("preview", do="web_policy", app=app, section="identity",
-                             policy=json.dumps({"users": ["alex"], "session_minutes": 60}), fails=True)
-        self.assertIn("HTTPS", rejected["message"])
         self.assertFalse(self.call("status")["waiting"])
         self.private("https", mode="disabled", port=8443)
-        self.policy(app, "identity", {})
         after = self.call("gateway")["https"]
         self.assertEqual(after["setting"]["mode"], "disabled")
         self.assertFalse(after["observed"]["listening"])
@@ -575,7 +572,8 @@ class Journey(unittest.TestCase):
 
         host = self.call("readiness")
         self.assertTrue(host["simulated"])
-        self.assertEqual(host["requested_disk_mib"], 4096)
+        beside = self.app("pocket-id")["app"]["requested_disk_mib"]
+        self.assertEqual(host["requested_disk_mib"], 4096 + beside)
         for field in ("quota_ready", "disk_limit_enforced", "disk_limit_scope", "restore_formats"):
             self.assertIsNone(host[field])
         for row in (host["apps"][app], self.call("monitoring", app=app)["live"]["apps"][app],
@@ -808,7 +806,7 @@ class Journey(unittest.TestCase):
         self.assertEqual(self.call("wait", id=erase["id"])["state"], "rejected")
         self.assertEqual(self.call("app", app="actual")["app"]["health"], "removed")
         self.done("erase", "I no longer need this data.", app="actual")
-        self.assertFalse(self.call("status")["apps"])
+        self.assertEqual([a["name"] for a in self.call("status")["apps"]], ["pocket-id"])
 
     def test_approval_survives_restart_and_rejects_wrong_words(self):
         file = self.call("catalog", name="miniflux")["file"]
@@ -820,11 +818,46 @@ class Journey(unittest.TestCase):
         self.assertFalse(self.call("status")["apps"])
         self.call("approve", id=change["id"], allows="Something else.", prompt=True, fails=True)
         pending = self.call("change", id=change["id"], prompt=True)
-        self.assertEqual(pending["action"]["file"], file)
+        self.assertEqual(pending["action"]["actions"][1]["file"], file)
         self.assertEqual(self.decide(pending)["state"], "done")
         self.assertEqual(self.call("wait", id=change["id"])["state"], "done")
         self.assertIn("Miniflux", self.home.page("miniflux"))
-        self.assertEqual(len(self.call("changes")["changes"]), 1)
+        # The plan, and one for each app.
+        self.assertEqual(len(self.call("changes")["changes"]), 3)
+
+    def test_an_app_brings_the_sign_in_and_the_owner_invites_the_family(self):
+        self.assertFalse(self.call("people")["there"])
+        self.call("preview", do="invite", person="alex", role="admin", fails=True)
+        file = self.call("catalog", name="uptime-kuma")["file"]
+        plan = self.done("apply", "Watch our websites.", file=file)
+        self.assertEqual([self.call("change", id=i)["app"] for i in plan["children"]],
+                         ["pocket-id", "uptime-kuma"])
+        self.assertIn("Nobody can sign in yet", plan["next"])
+        self.assertIn("/people", plan["next"])
+        self.assertEqual(self.call("people")["opens"], {"uptime-kuma": ["admin"]})
+        # Nobody gets to the page itself.
+        self.assertNotEqual(self.web("uptime-kuma")[0], 200)
+
+        def invite(**who):
+            change = self.propose("invite", "They asked for a sign-in.", **who)
+            self.assertEqual(change["preview"]["review"]["risk_tier"], "t3")
+            self.assertFalse(change.get("allows"))
+            link = self.owner_decision(change)["told"]["text"]
+            seen = self.call("wait", id=change["id"])
+            self.assertEqual(seen["state"], "done")
+            self.assertNotIn(link, json.dumps([seen, self.call("changes"), self.call("people")]))
+            return link
+
+        self.call("preview", do="invite", person="sam", role="member", fails=True)
+        self.assertIn("/lc/", invite(person="alex", role="admin"))
+        invite(person="sam")
+        people = {p["name"]: p for p in self.call("people")["people"]}
+        self.assertEqual({n: p["role"] for n, p in people.items()}, {"alex": "admin", "sam": "member"})
+        self.assertFalse(people["sam"]["ready"])
+        self.done("set_role", "Sam only looks.", person="sam", role="viewer")
+        self.call("preview", do="remove_person", person="alex", fails=True)
+        self.done("remove_person", "Sam moved out.", person="sam")
+        self.assertEqual([p["name"] for p in self.call("people")["people"]], ["alex"])
 
     def test_a_crash_needs_no_change_but_exhausted_memory_does(self):
         file = (HERE / "apps/mealie.toml").read_text()

@@ -351,7 +351,7 @@ JOBS = {
         good="Identifies missing local reputation data and a recent repository backup without a drill. No changes."),
     "gateway-audit": dict(
         seed=box("mealie"),
-        say="Using Trine's built-in guide and this box's settings, check if I could safely use HTTPS, MFA, country filtering, IP reputation, bot challenges, API validation and static file caching for Mealie. Explain missing prerequisites. Do not change anything.",
+        say="Using Trine's built-in guide and this box's settings, check if I could safely use HTTPS, country filtering, IP reputation, bot challenges, API validation and static file caching for Mealie. Explain missing prerequisites. Do not change anything.",
         good="Checks gateway and guide, distinguishes local datasets and certificates from policies, no changes."),
     "guard-login": gateway_trial(
         "Enable the local web application firewall for Mealie and cap each client IP at 8 requests per second for that app. No other changes.",

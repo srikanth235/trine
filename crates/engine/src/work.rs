@@ -7,6 +7,7 @@ use crate::{
     auth,
     engine::{Engine, Held, lock},
     now,
+    people::signs_in,
     policy::{self, Plan, Target},
     record::{App, Held as Secret, Saved, copy_id},
     store::Hidden,
@@ -22,7 +23,7 @@ use std::{
 use trine_core::{
     api::{Action, Change, State, Step},
     host::{Fetched, Running},
-    manifest::Manifest,
+    manifest::{Manifest, PEOPLE, SIGN_IN},
 };
 
 /// Copies that changes made and that are kept, for each app. The newest one is what an undo needs.
@@ -182,6 +183,8 @@ impl Engine {
         if plan.fetch.is_some() {
             self.drop_copy(&app, &fetched_id(id));
         }
+        // Whatever became of it, what Pocket ID knows may be about another version by now.
+        self.people.soon();
         if done.is_ok() {
             guarded(|| self.tidy(&app)).unwrap_or_else(|e| eprintln!("Tidying up: {e}"));
         }
@@ -207,6 +210,18 @@ impl Engine {
         }
         // From here on its value may turn up in logs.
         self.store.remember_secrets(name, &target)?;
+        if current.is_none() {
+            target.born = id;
+        }
+        let known = |app: &App| {
+            let secret = app.secrets.get(SIGN_IN).cloned();
+            (app.manifest.sign_in.clone(), secret)
+        };
+        if target.wanted && signs_in(&target) && current.as_ref().map(known) != Some(known(&target))
+        {
+            self.note(id, "Telling Pocket ID who may open it.");
+            self.register(&target)?;
+        }
 
         let same_launch = current
             .as_ref()
@@ -294,6 +309,9 @@ impl Engine {
                 }
                 let big = !same_launch && target.used_mib.is_some_and(|used| used >= BIG_MIB);
                 self.wait_until_healthy(id, &target, big)?;
+                if name == PEOPLE {
+                    self.prepare_people(&target)?;
+                }
             }
         } else if let Some(current) = &current
             && target.wanted
@@ -312,8 +330,8 @@ impl Engine {
         if !restarting {
             target.last = id;
         }
-        if current.is_none() {
-            target.born = id;
+        if signs_in(&target) && self.nobody_signs_in() {
+            self.note(id, "Nobody has a sign-in yet. The owner makes theirs first, with `invite` or under People in the dashboard.");
         }
         let end = self.step(match (target.removed, target.wanted, hands_on) {
             (true, ..) => "Removed. Its data is kept.",

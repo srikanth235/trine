@@ -252,6 +252,7 @@ main .needs-you { gap: 8px; }
 .secret > span { flex: 1 1 150px; }
 .secret .btn { padding: 0 13px; }
 .line .shown { margin-top: 4px; color: var(--ink); user-select: all; }
+.person > .actions { flex: none; }
 .agent-icon { flex: none !important; display: grid; place-content: center; width: 44px; height: 44px; border-radius: 50%; background: var(--quotebg); color: var(--quote); }
 .qr { width: 260px; max-width: 100%; border-radius: 12px; }
 .connect { max-width: 760px; padding: 26px 28px; border: 1px solid var(--field); border-radius: 18px; }
@@ -315,6 +316,8 @@ legend { margin-bottom: 10px; padding: 0; font-weight: 600; }
   .hero .controls .primary { order: -1; min-width: 120px; }
   .hero .controls .icon { background: var(--soft); }
   .secret > span { flex-basis: 100%; }
+  .person { flex-wrap: wrap; }
+  .person > .actions { flex-basis: 100%; }
   .file > div { padding: 0 14px; }
   .tabs { gap: 24px; margin: 0 -20px -16px; padding: 0 20px; }
   .tabs a { padding: 12px 0; font-size: 15px; }

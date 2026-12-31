@@ -1,11 +1,13 @@
 //! A local browser interaction check. The cookie is a short-lived convenience,
 //! never a login credential. Store random values in memory with the app and IP.
-use crate::{Body, full, pages};
+use crate::{
+    Body,
+    cookies::{HOST, VISIT},
+    full, pages,
+};
 use hyper::{
     Method, Request, Response, StatusCode,
-    header::{
-        CACHE_CONTROL, CONTENT_SECURITY_POLICY, CONTENT_TYPE, COOKIE, HeaderValue, SET_COOKIE,
-    },
+    header::{CACHE_CONTROL, CONTENT_SECURITY_POLICY, CONTENT_TYPE, HeaderValue, SET_COOKIE},
 };
 use std::{
     collections::HashMap,
@@ -13,7 +15,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub(super) const COOKIE_NAME: &str = "__Host-trine-visit";
 pub(super) const CHECK: &str = "x-trine-browser-check";
 const MAX: usize = 1024;
 
@@ -21,44 +22,6 @@ const MAX: usize = 1024;
 pub(super) struct Browser {
     pending: HashMap<String, (IpAddr, Instant)>,
     passed: HashMap<String, (IpAddr, Instant)>,
-}
-
-// This token belongs to Trine. Keep the application's own cookies, including
-// multiple Cookie header lines, without ever forwarding the reserved value.
-pub(super) fn take_cookie(request: &mut Request<Body>) -> Option<String> {
-    let headers = request.headers_mut();
-    let has_visit = headers
-        .get_all(COOKIE)
-        .iter()
-        .any(|line| !line.to_str().is_ok_and(|s| !super::reserved_cookie(s)));
-    if !has_visit {
-        return None;
-    }
-    let saved = headers.get_all(COOKIE).iter().cloned().collect::<Vec<_>>();
-    headers.remove(COOKIE);
-    let mut found = None;
-    let mut repeated = false;
-    for line in saved {
-        let Ok(line) = line.to_str() else { continue };
-        let mut other = Vec::new();
-        for pair in line.split(';').map(str::trim) {
-            if super::reserved_cookie(pair) {
-                if let Some((COOKIE_NAME, value)) = pair.split_once('=')
-                    && found.replace(value.to_owned()).is_some()
-                {
-                    repeated = true;
-                }
-            } else if !pair.is_empty() {
-                other.push(pair);
-            }
-        }
-        if !other.is_empty()
-            && let Ok(value) = HeaderValue::from_str(&other.join("; "))
-        {
-            headers.append(COOKIE, value);
-        }
-    }
-    if repeated { None } else { found }
 }
 
 fn token() -> Option<String> {
@@ -104,7 +67,7 @@ impl Browser {
                 return Some(busy());
             };
             let value = format!(
-                "{COOKIE_NAME}={pass}; HttpOnly; SameSite=Lax; Secure; Path=/; Max-Age=600"
+                "{HOST}{VISIT}={pass}; HttpOnly; SameSite=Lax; Secure; Path=/; Max-Age=600"
             );
             self.passed
                 .insert(pass, (client, now + Duration::from_secs(600)));
@@ -180,7 +143,8 @@ button.addEventListener("click", async () => {{
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hyper::header::HeaderValue;
+    use crate::cookies::take;
+    use hyper::header::COOKIE;
     #[test]
     fn a_check_is_single_use_and_the_cookie_stays_out_of_the_app() {
         let mut browser = Browser::default();
@@ -215,7 +179,7 @@ mod tests {
         request
             .headers_mut()
             .append(COOKIE, HeaderValue::from_static("theme=light"));
-        let pass = take_cookie(&mut request).unwrap();
+        let pass = take(request.headers_mut(), HOST, VISIT).unwrap();
         assert_eq!(
             request.headers().get_all(COOKIE).iter().collect::<Vec<_>>(),
             ["other=ok", "theme=light"]
@@ -226,7 +190,7 @@ mod tests {
             COOKIE,
             HeaderValue::from_str(&format!("{cookie}; {cookie}")).unwrap(),
         );
-        assert!(take_cookie(&mut request).is_none());
+        assert!(take(request.headers_mut(), HOST, VISIT).is_none());
         assert!(!request.headers().contains_key(COOKIE));
         assert!(
             browser

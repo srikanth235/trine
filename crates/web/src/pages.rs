@@ -117,14 +117,41 @@ pub fn text(status: StatusCode, message: &str) -> Response<Body> {
     headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
     response
 }
-/// Stands in for an app that can't answer. It is at the app's origin, so it carries nothing of the
-/// dashboard but its looks. It tries again by itself.
+/// Stands in for an app that can't answer. It tries again by itself.
 pub fn absent(app: &str, dashboard: &str) -> Response<Body> {
-    let page = include_str!("absent.html")
-        .replace("{app}", app)
+    notice(
+        StatusCode::BAD_GATEWAY,
+        dashboard,
+        &Notice {
+            title: &format!("{app} isn’t running"),
+            text: "It may be starting, stopped or not installed. If it’s starting, this page opens it by itself.",
+            link: &format!("{dashboard}/apps/{app}"),
+            label: "See it in Trine",
+            again: true,
+        },
+    )
+}
+pub struct Notice<'a> {
+    pub title: &'a str,
+    pub text: &'a str,
+    pub link: &'a str,
+    pub label: &'a str,
+    /// Whether to try again after a moment.
+    pub again: bool,
+}
+/// A page at an app's origin, in place of the app. So it carries nothing of the dashboard but its
+/// looks. Nothing in it is a stranger's: the names in it were checked.
+pub fn notice(status: StatusCode, dashboard: &str, notice: &Notice) -> Response<Body> {
+    let again = r#"<meta http-equiv="refresh" content="10" />"#;
+    let page = include_str!("notice.html")
+        .replace("{again}", if notice.again { again } else { "" })
+        .replace("{title}", notice.title)
+        .replace("{text}", notice.text)
+        .replace("{link}", notice.link)
+        .replace("{label}", notice.label)
         .replace("{dashboard}", dashboard);
     let mut response = Response::new(full(page));
-    *response.status_mut() = StatusCode::BAD_GATEWAY;
+    *response.status_mut() = status;
     let headers = response.headers_mut();
     headers.insert(
         CONTENT_TYPE,

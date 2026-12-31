@@ -24,6 +24,9 @@ pub struct Manifest {
     /// The web page people open, if the app has one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub web: Option<Web>,
+    /// Who opens its page. Without it, whoever reaches the page does, or the app asks by itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sign_in: Option<SignIn>,
     #[serde(default)]
     pub network: Network,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -48,6 +51,64 @@ pub enum NeedsHttps {
     Always,
     /// The page uses what browsers keep for secure pages. They count `*.localhost` as secure.
     ExceptLocalhost,
+}
+/// People open the app with the one sign-in they have for this server, which Pocket ID keeps.
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct SignIn {
+    /// For an app that knows OpenID Connect: where on its page people come back to, such as
+    /// `/oauth2/callback`. An address of its phone app works too. Its client id is the app's name,
+    /// `{{secret.sign_in}}` its client secret and `{{sign_in.url}}` the issuer.
+    /// Without any, Trine asks people to sign in before they get to the page.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub callbacks: Vec<String>,
+    #[serde(default = "household")]
+    pub who: Vec<Role>,
+    /// The app makes the first person who signs in its administrator. Until an admin has, nobody
+    /// else can.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub first_is_admin: bool,
+}
+/// What a person is to this server.
+#[derive(
+    Serialize, Deserialize, JsonSchema, Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum Role {
+    /// Runs things, and is an administrator in the apps that can be told so.
+    Admin,
+    /// Uses the apps.
+    Member,
+    /// Only opens the apps that say so.
+    Viewer,
+}
+impl Role {
+    pub const ALL: [Self; 3] = [Self::Admin, Self::Member, Self::Viewer];
+    /// The group that apps are told.
+    pub fn group(self) -> &'static str {
+        match self {
+            Self::Admin => "admins",
+            Self::Member => "members",
+            Self::Viewer => "viewers",
+        }
+    }
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Admin => "admin",
+            Self::Member => "member",
+            Self::Viewer => "viewer",
+        }
+    }
+    pub fn with_article(self) -> &'static str {
+        match self {
+            Self::Admin => "an admin",
+            Self::Member => "a member",
+            Self::Viewer => "a viewer",
+        }
+    }
+}
+fn household() -> Vec<Role> {
+    vec![Role::Admin, Role::Member]
 }
 #[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq, Default)]
 #[serde(deny_unknown_fields)]
@@ -81,7 +142,7 @@ pub struct Service {
     /// Replaces the image's command, keeping its entrypoint.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub command: Vec<String>,
-    /// `{{secret.name}}` and `{{url}}` are filled in at each start.
+    /// `{{secret.name}}`, `{{url}}` and `{{sign_in.url}}` are filled in at each start.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub env: BTreeMap<String, String>,
     /// Files written before the service starts, by absolute path. Filled in like `env`.
@@ -190,6 +251,11 @@ const RESERVED: [&str; 5] = ["trine", "api", "www", "localhost", "internal"];
 /// The guest listens here for names it answers itself.
 const DNS_PORT: u16 = 53;
 
+/// The app that knows the people of this server, and what it provides.
+pub const PEOPLE: &str = "pocket-id";
+/// The secret that an app shows Pocket ID.
+pub const SIGN_IN: &str = "sign_in";
+
 impl Network {
     /// Everything the app may reach on the internet. `uses` is resolved by the engine, which knows
     /// the other apps.
@@ -219,7 +285,70 @@ impl Network {
             .collect()
     }
 }
+impl SignIn {
+    /// The app talks to Pocket ID itself. Otherwise Trine does, in front of it.
+    pub fn is_its_own(&self) -> bool {
+        !self.callbacks.is_empty()
+    }
+    fn check(&self, app: &Manifest) -> Result<(), String> {
+        let ensure = |ok: bool, message: &str| if ok { Ok(()) } else { Err(message.into()) };
+        ensure(
+            app.name != PEOPLE,
+            "Pocket ID is what the others sign in with, so it has no `sign_in` itself.",
+        )?;
+        ensure(
+            app.name.len() > 1,
+            "Pocket ID needs a longer app name: use at least 2 letters.",
+        )?;
+        ensure(
+            app.web.is_some(),
+            "`sign_in` is for an app with a web page: add `[web]`.",
+        )?;
+        ensure(
+            self.callbacks.len() <= 8 && self.callbacks.iter().all(|at| is_callback(at)),
+            "`sign_in.callbacks` must list paths such as /oauth2/callback, or addresses of the app's own phone app such as app.example:///callback.",
+        )?;
+        let who = |i: usize| self.who[i + 1..].contains(&self.who[i]);
+        ensure(
+            !self.who.is_empty() && !(0..self.who.len()).any(who),
+            "`sign_in.who` must name \"admin\", \"member\" or \"viewer\", each once.",
+        )?;
+        ensure(
+            !self.first_is_admin || self.who.contains(&Role::Admin),
+            "`sign_in.first_is_admin` needs \"admin\" in `sign_in.who`.",
+        )?;
+        let secret = app.secrets.get(SIGN_IN);
+        ensure(
+            !self.is_its_own() || secret.is_some_and(|s| s.generate.is_some_and(|n| n >= 32)),
+            "An app with `sign_in.callbacks` needs the secret `sign_in = { generate = 32 }`.",
+        )
+    }
+}
+fn is_callback(at: &str) -> bool {
+    let custom = |(scheme, _): (&str, &str)| {
+        scheme.contains('.')
+            && scheme.starts_with(|c: char| c.is_ascii_lowercase())
+            && scheme
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b".-".contains(&b))
+    };
+    at.len() < 200
+        && at
+            .bytes()
+            .all(|b| b.is_ascii_graphic() && !b"*\\?#".contains(&b))
+        && (at.starts_with('/') && !at.starts_with("//")
+            || at.split_once("://").is_some_and(custom))
+}
 impl Manifest {
+    /// Everything it uses of other apps.
+    pub fn uses(&self) -> impl Iterator<Item = &str> {
+        let own = &self.network.uses;
+        let implied = self.sign_in.as_ref().is_some_and(SignIn::is_its_own)
+            && !own.iter().any(|name| name == PEOPLE);
+        own.iter()
+            .map(String::as_str)
+            .chain(implied.then_some(PEOPLE))
+    }
     pub fn parse(text: &str) -> Result<Self, String> {
         if text.len() > 65536 {
             return Err("An app file may be at most 64 KiB.".into());
@@ -290,6 +419,9 @@ impl Manifest {
                 "`web.health` must be a path such as /health.".into(),
             )?;
         }
+        if let Some(sign_in) = &self.sign_in {
+            sign_in.check(self)?;
+        }
         self.network.hosts()?;
         for name in self.network.provides.keys().chain(&self.network.uses) {
             ensure(
@@ -297,6 +429,10 @@ impl Manifest {
                 format!("\"{name}\" can't be the name of a shared port."),
             )?;
         }
+        ensure(
+            self.name == PEOPLE || !self.network.provides.contains_key(PEOPLE),
+            format!("Only the app `{PEOPLE}` can provide `{PEOPLE}`."),
+        )?;
         ensure(
             self.network
                 .uses
@@ -416,12 +552,16 @@ impl Service {
         for text in self.env.values().chain(self.files.values()) {
             for word in words(text) {
                 let known = word == "url"
+                    || word == "sign_in.url"
+                        && app.sign_in.as_ref().is_some_and(SignIn::is_its_own)
                     || word
                         .strip_prefix("secret.")
                         .is_some_and(|s| app.secrets.contains_key(s));
                 ensure(
                     known,
-                    &format!("{{{{{word}}}}} is not `url` or a secret this file declares."),
+                    &format!(
+                        "{{{{{word}}}}} is not `url`, a secret this file declares, or `sign_in.url` with `sign_in.callbacks`."
+                    ),
                 )?;
             }
         }
@@ -570,6 +710,7 @@ ready = 5432
                 "secret.other",
                 "a secret this file declares",
             ),
+            ("{{url}}", "{{sign_in.url}}", "sign_in.callbacks"),
             ("docker.io/library/postgres:17", "postgres", "`image` must"),
             ("/var/lib/postgresql/data", "/var/../etc", "absolute"),
             ("ready = 5432", "port = 5432", "unknown field"),
@@ -578,6 +719,56 @@ ready = 5432
             let error = Manifest::parse(&MINIFLUX.replacen(from, to, 1)).unwrap_err();
             assert!(error.contains(says), "{to}: {error}");
         }
+    }
+    /// Miniflux, signing people in with Pocket ID.
+    fn signing_in(sign_in: &str) -> String {
+        MINIFLUX
+            .replace("[network]", &format!("[sign_in]\n{sign_in}\n[network]"))
+            .replace("[secrets]", "[secrets]\nsign_in = { generate = 32 }")
+            .replace("\nBASE_URL", "\nOIDC = \"{{sign_in.url}}\"\nBASE_URL")
+    }
+    #[test]
+    fn an_app_that_signs_people_in_uses_pocket_id_without_saying_so() {
+        let app = Manifest::parse(&signing_in("callbacks = [\"/oauth2/callback\"]")).unwrap();
+        assert_eq!(app.uses().collect::<Vec<_>>(), [PEOPLE]);
+        let sign_in = app.sign_in.as_ref().unwrap();
+        assert_eq!(sign_in.who, [Role::Admin, Role::Member]);
+        assert_eq!(Manifest::parse(&app.to_toml()).unwrap(), app);
+        // Trine signs people in for this one, so the app itself reaches nothing.
+        let gated = MINIFLUX.replace("[network]", "[sign_in]\nwho = [\"admin\"]\n[network]");
+        assert_eq!(Manifest::parse(&gated).unwrap().uses().count(), 0);
+    }
+    #[test]
+    fn mistakes_in_signing_in_are_explained() {
+        let ok = "callbacks = [\"/a\", \"app.immich:///oauth-callback\"]";
+        assert!(Manifest::parse(&signing_in(ok)).is_ok());
+        for (sign_in, says) in [
+            ("callbacks = [\"a\"]", "paths such as"),
+            ("callbacks = [\"//evil.example/a\"]", "paths such as"),
+            ("callbacks = [\"https://evil.example/a\"]", "paths such as"),
+            ("callbacks = [\"/*\"]", "paths such as"),
+            ("callbacks = [\"/a\"]\nwho = []", "must name"),
+            (
+                "callbacks = [\"/a\"]\nwho = [\"admin\", \"admin\"]",
+                "each once",
+            ),
+            ("callbacks = [\"/a\"]\nwho = [\"guest\"]", "unknown variant"),
+            (
+                "callbacks = [\"/a\"]\nwho = [\"member\"]\nfirst_is_admin = true",
+                "needs \"admin\"",
+            ),
+            // The gate gives the app no address to use.
+            ("who = [\"admin\"]", "sign_in.url"),
+        ] {
+            let error = Manifest::parse(&signing_in(sign_in)).unwrap_err();
+            assert!(error.contains(says), "{sign_in}: {error}");
+        }
+        let bare = signing_in(ok).replace("sign_in = { generate = 32 }", "");
+        assert!(
+            Manifest::parse(&bare)
+                .unwrap_err()
+                .contains("needs the secret")
+        );
     }
     #[test]
     fn templates_fill_once() {

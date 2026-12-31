@@ -54,9 +54,6 @@ pub(crate) fn check(name: &str, g: &Gateway, at: Option<i64>, runtime: &Value) -
                 .push("Required country data is missing or invalid. Requests will be refused.");
         }
     }
-    if !g.identity.users.is_empty() && seen["identity"]["missing_enrollments"] != 0 {
-        result.issues.push("At least one gateway enrollment is missing or could not be verified. Check credentials privately on the server.");
-    }
     if g.filter.login.is_some()
         && seen["filter"]["active_lockouts"]
             .as_u64()

@@ -39,7 +39,7 @@ Shared proxies and tunnels can group people under a single address or country.
 | Owner's request | MCP operation | What to verify |
 | --- | --- | --- |
 | Limit sign-in attempts, filter bots, protect the API or limit particular routes | `web_policy` with [filter](request-filter.md) | Test the real routes and legitimate clients. Check refusals and login lockouts. |
-| Require a named user and two factors | `web_policy` with [identity](identity.md) | Enroll privately first. Review missing enrollments and test sign-in and sign-out. |
+| Let only people I know in | `[sign_in]` in the app's file, and [people](people.md) | Read `people` for who opens it. Check `ready` for each person and have one of them sign in. |
 | Serve a site over HTTPS | [https](https.md) | Approve exact hostnames, verify certificate status and test the public or private route. |
 | Block an address temporarily | `block_ip` | Review the peer, app and expiry. Check `apps[name].blocks`. |
 | Use an IP denylist, reputation feed or geographic restrictions | `web_policy` with `sources` | Check `datasets` and test allowed and refused peers. |
@@ -108,8 +108,8 @@ wakes a read-only agent is independent of this response.
 includes the check next to the observed counters. `stale` means there has been no recent
 sample, `pending` means installation or policy versions have yet to match, `attention`
 lists problems with requested controls and `observed` confirms matching web policy evidence.
-`status` and `notifications` report missing datasets, active login lockouts, enrollment
-problems and unconfirmed HTTPS. Inspect `gateway.https` separately for certificate readiness.
+`status` and `notifications` report missing datasets, active login lockouts, a sign-in that
+may not work and unconfirmed HTTPS. Inspect `gateway.https` separately for certificate readiness.
 A matching policy alone cannot prove public reachability or successful application login.
 
 `recovery_check` shows the latest repository backup, whether it meets an explicit age target

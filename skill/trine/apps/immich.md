@@ -15,7 +15,7 @@ The app may reach `huggingface.co:443`, `us.aws.cdn.hf.co:443`.
 
 ## First use
 
-Sign in privately as `admin@immich.localhost`. Check available storage for originals, derivatives and database growth. First searches may wait for model downloads to the allowed Hugging Face hosts.
+People sign in with Pocket ID. Read the `people` guide to let someone in. Each member gets a library of their own at their first sign-in, and admins manage the server. Viewers aren't let in, because Immich has no read-only role. The phone app signs in the same way once its server address is set. Check available storage for originals, derivatives and database growth. First searches may wait for model downloads to the allowed Hugging Face hosts. Only if Pocket ID can't be repaired, the comment in its file says how to turn the app's own login on.
 
 ## Prove the workflow
 

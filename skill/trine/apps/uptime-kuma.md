@@ -12,7 +12,7 @@ The app may reach `https`.
 
 ## First use
 
-Sign in as `admin` via Secrets. Use an approved public HTTPS target. Ping and private home network targets are unavailable.
+Trine asks people to sign in before they get to the page, and only admins get in. Kuma's own login is off, so everyone there shares its one account. Its push address and public status pages don't answer from outside. Use an approved public HTTPS target. Ping and private home network targets are unavailable.
 
 ## Prove the workflow
 

@@ -211,10 +211,7 @@ pub fn pull(runtime: Runtime, image: &str, digest: &str, progress: &dyn Fn(&str)
 
 pub fn plan(launch: &Launch, volumes: &Volumes, runtime: Runtime) -> Result<Plan> {
     let app = &launch.manifest;
-    let value = |word: &str| match word.strip_prefix("secret.") {
-        Some(name) => launch.secrets.get(name).cloned(),
-        None => (word == "url").then(|| launch.url.clone()),
-    };
+    let value = |word: &str| launch.value(word);
     let mut services = vec![];
     let mut files = vec![];
     for name in app.order()? {

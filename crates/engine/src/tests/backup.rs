@@ -654,6 +654,9 @@ impl Picky {
     }
 }
 impl Host for Picky {
+    fn web_socket(&self, app: &str) -> std::path::PathBuf {
+        self.machine.web_socket(app)
+    }
     fn copy(&self, app: &str, id: &str) -> Result {
         if app == "notes" && self.broken.load(Ordering::SeqCst) {
             return Err("Its disk can't be read.".into());

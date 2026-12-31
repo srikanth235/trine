@@ -7,10 +7,7 @@ use crate::{
 };
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
-use trine_core::{
-    api::{Action, Code, Failure, Problem},
-    manifest::is_name,
-};
+use trine_core::api::{Action, Code, Failure, Problem};
 type Result<T> = std::result::Result<T, Failure>;
 
 fn list(value: Option<&str>) -> Vec<&str> {
@@ -36,7 +33,6 @@ impl Engine {
         let Action::Objective {
             app,
             access,
-            users,
             backup_hours,
             drill_days,
             repairs,
@@ -57,12 +53,7 @@ impl Engine {
             );
         }
         if access == "clear" {
-            if previous == 0
-                || users.is_some()
-                || repairs.is_some()
-                || *backup_hours != 0
-                || *drill_days != 0
-            {
+            if previous == 0 || repairs.is_some() || *backup_hours != 0 || *drill_days != 0 {
                 return fail(
                     Code::Invalid,
                     "Clear an existing objective with only its app and version.",
@@ -80,11 +71,10 @@ impl Engine {
                 .any(|n| !matches!(*n, "restart" | "update" | "drill"))
             || *backup_hours > 8760
             || *drill_days > 365
-            || (access != "mfa" && users.is_some())
         {
             return fail(
                 Code::Invalid,
-                "Use backup_hours 0–8760, drill_days 0–365 and a distinct comma-separated subset of restart,update,drill. Only mfa takes users.",
+                "Use backup_hours 0–8760, drill_days 0–365 and a distinct comma-separated subset of restart,update,drill.",
             );
         }
         let route = match access.as_str() {
@@ -92,29 +82,13 @@ impl Engine {
             "closed" if current.manifest.web.is_some() => {
                 "Deny new web requests until this objective changes.".into()
             }
-            "mfa" if current.manifest.web.is_some() => {
-                let allowed = list(users.as_deref());
-                let policy = self.gateway(&current)?.identity;
-                if allowed.is_empty()
-                    || !distinct(&allowed)
-                    || !allowed.iter().all(|s| is_name(s))
-                    || allowed.len() != policy.users.len()
-                    || policy.users.iter().any(|s| !allowed.contains(&s.as_str()))
-                {
-                    return fail(
-                        Code::Invalid,
-                        "Enroll and configure gateway identity first, then give its exact users as a comma-separated list.",
-                    );
-                }
-                format!(
-                    "Require the extra password and authenticator login for {}. Close access if the named gateway policy changes.",
-                    allowed.join(", ")
-                )
+            "sign_in" if current.manifest.sign_in.is_some() => {
+                "Everyone signs in with Pocket ID. Close access if the app's file stops asking for that.".into()
             }
             _ => {
                 return fail(
                     Code::Invalid,
-                    "Choose configured, closed or mfa for a web app. Other apps require configured.",
+                    "Choose configured or closed for a web app, or sign_in when its file has `[sign_in]`. Other apps require configured.",
                 );
             }
         };
@@ -155,56 +129,17 @@ impl Engine {
         Ok(())
     }
 
-    /// Fail closed if the configured login disappears or the allowed group changes.
+    /// Fail closed if the app's file no longer asks people to sign in.
     pub(crate) fn objective_closed(&self, born: u64) -> Result<bool> {
-        let Some((_, Action::Objective { access, users, .. })) = self.objective(born)? else {
+        let Some((_, Action::Objective { access, .. })) = self.objective(born)? else {
             return Ok(false);
         };
-        if access != "mfa" {
+        if access != "sign_in" {
             return Ok(access == "closed");
         }
-        let allowed = list(users.as_deref());
-        let Some(raw) = self
-            .store
-            .get(&format!("gateway:{born}:identity"))
-            .map_err(internal)?
-        else {
-            return Ok(true);
-        };
-        let parsed = serde_json::from_str::<(u64, String)>(&raw)
-            .ok()
-            .and_then(|(_, raw)| {
-                serde_json::from_str::<trine_core::gateway::IdentityPolicy>(&raw).ok()
-            });
-        Ok(parsed.is_none_or(|p| {
-            p.users.is_empty()
-                || p.users.len() != allowed.len()
-                || p.users.iter().any(|u| !allowed.contains(&u.as_str()))
-        }))
-    }
-
-    fn login_listener_ready(&self, name: &str) -> Result<bool> {
-        let (policy, hosts) = self.listener(&self.store.apps().map_err(internal)?)?;
-        if !hosts.iter().any(|host| host == name) {
-            return Ok(false);
-        }
-        let Ok(domains) = policy.domains(&self.config, &hosts) else {
-            return Ok(false);
-        };
-        let (at, runtime) = crate::engine::lock(&self.traffic).runtime();
-        let https = &runtime["https"];
-        Ok(at.is_some_and(|at| (0..=6).contains(&(now() - at)))
-            && https["listening"] == true
-            && https["mode"] == policy.mode
-            && https["port"] == policy.port
-            && https["domains"] == json!(domains)
-            && https["certificate"]
-                == if policy.mode == "local" {
-                    "local"
-                } else {
-                    "deployed"
-                }
-            && https["error"].is_null())
+        let apps = self.store.apps().map_err(internal)?;
+        let app = apps.values().find(|app| app.born == born);
+        Ok(app.is_none_or(|app| app.manifest.sign_in.is_none()))
     }
 
     fn evidence(&self, app: &App) -> Result<(Value, Vec<String>)> {
@@ -259,11 +194,11 @@ impl Engine {
             if observed["state"] != "observed" {
                 problems.push("Current gateway enforcement is unconfirmed or needs attention. Inspect gateway.".to_owned());
             }
-            if access == "mfa" && !self.login_listener_ready(name)? {
-                problems.push("A current HTTPS listener and certificate for this app have not been confirmed. Inspect gateway.".into());
-            }
-            if access == "mfa" && self.objective_closed(app.born)? {
-                problems.push("The allowed login group changed. Access is closed until the named policy is restored.".into());
+            if access == "sign_in" && app.manifest.sign_in.is_none() {
+                problems.push(
+                    "Its file no longer asks people to sign in. Access is closed until it does."
+                        .into(),
+                );
             }
         }
         let state = if problems.is_empty() {

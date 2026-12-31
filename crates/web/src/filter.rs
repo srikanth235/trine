@@ -3,7 +3,11 @@
 mod browser;
 mod content;
 
-use crate::{Body, pages};
+use crate::{
+    Body,
+    cookies::{self, HOST, VISIT},
+    pages,
+};
 use hyper::{
     Request, Response, StatusCode,
     header::{RETRY_AFTER, USER_AGENT},
@@ -23,14 +27,6 @@ use trine_core::filter::{Bots, FilterPolicy, Login};
 const MAX_CLIENTS: usize = 2048;
 const MAX_APPS: usize = 128;
 const SECOND: Duration = Duration::from_secs(1);
-
-/// A real app may set its own cookies, but can't plant a browser pass.
-pub(crate) fn reserved_cookie(value: &str) -> bool {
-    value
-        .as_bytes()
-        .windows(browser::COOKIE_NAME.len())
-        .any(|w| w.eq_ignore_ascii_case(browser::COOKIE_NAME.as_bytes()))
-}
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
@@ -285,7 +281,7 @@ impl Filter {
         request: &mut Request<Body>,
     ) -> Option<Response<Body>> {
         let client = client.to_canonical();
-        let cookie = browser::take_cookie(request);
+        let cookie = cookies::take(request.headers_mut(), HOST, VISIT);
         if policy.bots != Bots::Challenge {
             request.headers_mut().remove(browser::CHECK);
         }

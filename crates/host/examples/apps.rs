@@ -112,6 +112,7 @@ impl Box {
                 .map(|k| (k.clone(), format!("secret-of-{k}")))
                 .collect(),
             url: format!("http://{}.localhost:7474", manifest.name),
+            sign_in: "http://pocket-id.localhost:7474".into(),
             uses: uses
                 .iter()
                 .map(|(service, app, port)| {

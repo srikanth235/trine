@@ -27,6 +27,7 @@ workflow, `app_files` for authoring and `fixing` for a repair.
 | “Which disk is full?” | Read `status`, `readiness.storage` and `readiness.apps`. Compare the app filesystem, scratch limits, image cache, captured logs, local copies and backup destination. | Explain the [affected limit](containers.md#shared-storage). Check `recovery` for skips and retain the last good copy. Verify both free space and app health after a repair. |
 | “Could I recover after losing this disk?” | Inspect `status.backup`, skipped apps and each app's copies. Run `backup` if needed. Only record `kept_backup_password` on the owner's word. | Check the last good copy for each app. Use `restore_drill` to test reading a copy in isolation. Use `restore_box` for the complete recovery rehearsal on a fresh server. |
 | “Let my laptop in. I lost the old one.” | Check `agents`, propose `pair` and have the owner run `trine join CODE` privately on the new computer. Propose `shut_out` for the lost device. | Check the resulting list and the new client's identity. A revoked device must lose access on its next request. |
+| “Give Sam a sign-in.” | Read `people`. Preview `invite` with their short name and role, and say what they could open. Give the owner the page to decide on. Only they see the link. `set_role` and `remove_person` work the same way. | Read `people` again. `ready` is true once Sam has made a passkey. Say that an app of its own may keep someone in after `remove_person`. |
 | “Take this app down.” | Distinguish `stop`, `remove` with retained data and permanent `erase`. Ask which copies to keep when the intent is unclear. | Verify the retained or removed state and what remains in the backup. Never infer permission to erase backups from removal. |
 
 Preview takes the action name as `do` and its usual fields without `why`. Passing just `file`
@@ -78,7 +79,7 @@ the installed file before using the advice.
 | “Install an app and keep it private.” | `deployment` | Storage, network access, the private address, first sign-in and a way back. |
 | “The page loads. Will my phone actually sync?” | `verification` | Separate server health, device reachability, login and a real round trip of a disposable item. |
 | “Move my photos here.” | `migration` | Source versions, a supported export, a small rehearsal, counts and an agreed point to switch or go back. |
-| “Share recipes with my family.” | `networking` | The access path and app-level invitations. Keep family accounts separate from server administration. |
+| “Share recipes with my family.” | `people` | Who has a sign-in, what each role opens, and an address that works on their phones. A role gives nobody the dashboard. |
 | “I lost a device or password.” | `secrets` | Revoke lost access, use private recovery and rotate credentials at both ends of each integration. |
 | “Back it up and tell me if we miss a night.” | `backups` | A fresh repository copy per app, an age target, skipped apps and private custody of the recovery password. |
 | “I deleted something. Can I get it back?” | `recovery` | The right point in time, later writes at risk and whether to undo, restore an app or rebuild a server. |
@@ -192,14 +193,14 @@ private owner approval. Recheck the recorded change and the effective rule after
 
 ### Web gateway
 
-For a request such as “Put my family photos behind a second login and limit sign-in attempts,”
+For a request such as “Limit sign-in attempts on my family photos,”
 read `guide` with topic [gateway](../skill/trine/references/gateway.md), then `gateway`.
 Use `web_policy` to propose one section, `block_ip` for temporary source blocks and `https`
 for the additional listener. Check the owner's route and client needs before proposing any
 restriction. The owner approves each change privately. Check both `gateway` and `protection`
 afterwards. [Gateway operations](gateway.md) covers evidence, prerequisites, automatic
-limits and diagnostics. The [request filter](request-filter.md), [HTTPS](https.md) and
-[identity](identity.md) guides explain the controls in detail.
+limits and diagnostics. The [request filter](request-filter.md) and [HTTPS](https.md) guides
+explain the controls in detail. Who gets into an app is in its file. See [people](people.md).
 
 A healthy guest can still be inaccessible. If an owner reports HTTP 503, compare the
 gateway's observed versions and required files with the approved policy. Report missing

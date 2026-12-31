@@ -448,7 +448,7 @@ impl Host for Machines {
             return false;
         }
         let ask = || -> Option<String> {
-            let mut web = UnixStream::connect(self.sockets(app).join(WEB_SOCKET)).ok()?;
+            let mut web = UnixStream::connect(self.web_socket(app)).ok()?;
             web.set_write_timeout(Some(PATIENCE)).ok()?;
             write!(
                 web,
@@ -459,6 +459,9 @@ impl Host for Machines {
         };
         let status = ask().and_then(|l| l.strip_prefix("HTTP/1.")?.split(' ').nth(1)?.parse().ok());
         status.is_some_and(|s: u16| (200..400).contains(&s))
+    }
+    fn web_socket(&self, app: &str) -> PathBuf {
+        self.sockets(app).join(WEB_SOCKET)
     }
     fn logs(&self, app: &str, lines: u32) -> Result<Vec<LogLine>> {
         named(app)?;

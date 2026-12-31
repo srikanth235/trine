@@ -63,6 +63,9 @@ impl Mortal {
     }
 }
 impl Host for Mortal {
+    fn web_socket(&self, app: &str) -> std::path::PathBuf {
+        self.machine.web_socket(app)
+    }
     fn facts(&self) -> Result<Facts> {
         self.die_if_dead();
         self.machine.facts()

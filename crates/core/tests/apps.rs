@@ -82,6 +82,7 @@ fn a_page_that_refuses_http_says_so_in_first_use() {
         [
             ("actual".into(), NeedsHttps::ExceptLocalhost),
             ("opencode".into(), NeedsHttps::ExceptLocalhost),
+            ("pocket-id".into(), NeedsHttps::ExceptLocalhost),
             ("vaultwarden".into(), NeedsHttps::Always),
         ]
     );
@@ -95,7 +96,7 @@ fn every_file_says_why_it_reaches_what_it_does() {
         } else {
             lines
                 .windows(2)
-                .any(|two| two[0].starts_with('#') && two[1] == "[network]")
+                .any(|two| two[0].starts_with('#') && two[1].starts_with("[network"))
         };
         assert!(explained, "{name} needs a comment on its network");
     }

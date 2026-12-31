@@ -6,6 +6,7 @@ import { capital, count, titleOf, when } from "../words";
 import { link } from "../route";
 import { ChangeList } from "./Activity";
 import { Backup, KeepPassword } from "./Backup";
+import { FirstSignIn } from "./People";
 import { Runs } from "../runs";
 
 export function Home() {
@@ -27,6 +28,7 @@ export function Home() {
         </div>
       </section>
       <KeepPassword />
+      <FirstSignIn />
       {waiting.length > 0 && (
         <section>
           <h2>Waiting for you</h2>

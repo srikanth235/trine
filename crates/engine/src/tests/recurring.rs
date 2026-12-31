@@ -276,7 +276,6 @@ fn an_objective_can_stop_approved_repairs_and_prevent_new_plans() {
     let rule = h.owner_does(Action::Objective {
         app: "notes".into(),
         access: "configured".into(),
-        users: None,
         backup_hours: 0,
         drill_days: 0,
         repairs: None,

@@ -18,6 +18,8 @@ port = 8080                       # the port inside the container
 health = "/healthcheck"           # answers below 400 without signing in; "/" if not given
 # needs_https = "always"          # only when its page doesn't work at an http:// address, see below
 
+# [sign_in]                       # one sign-in for the household, see "One sign-in for everyone"
+
 [network]                         # leave out if it needs nothing outside
 outbound = ["https"]              # any public site on port 443, or "smtp.example.com:587" for one place
 
@@ -92,6 +94,41 @@ Unknown fields are errors. `trine check FILE` finds mistakes without asking the 
   file will disable editing them in the app. A healthy app alone doesn't confirm mail delivery.
 - Memory: take the project's figure. Without one, 256M for a small Go or Rust app, 512M with Postgres, 1G or more for
   Java, Ruby or machine learning.
+
+## One sign-in for everyone
+
+Everyone here has one sign-in, which `pocket-id` keeps. An app says with `[sign_in]` how it uses that. Without it
+the app has only its own accounts, and Trine lets anyone who reaches its address see its page.
+
+**The app knows OpenID Connect (OIDC).** Look in its docs for that. It then talks to Pocket ID itself.
+
+```toml
+[sign_in]
+callbacks = ["/oauth2/oidc/callback"]     # its redirect paths, exactly as its docs give them
+who = ["admin", "member"]                 # this is the default. Add "viewer" only if the app has a read-only role
+
+[secrets]
+sign_in = { generate = 32, about = "What the app shows Pocket ID" }
+
+[services.app.env]
+OIDC_ISSUER = "{{sign_in.url}}"           # some apps want this with /.well-known/openid-configuration after it
+OIDC_CLIENT_ID = "miniflux"               # always the app's own name in Trine
+OIDC_CLIENT_SECRET = "{{secret.sign_in}}"
+```
+
+- The groups are `admins`, `members` and `viewers`, in the claim `groups` with the scope `groups`. The claim `role` is
+  `admin` or `user`, with the scope `profile`. Map `admins` to the app's administrator if it can.
+- Have it make an account at the first sign-in, turn off its own login and registration, and start with Pocket ID right away.
+- `first_is_admin = true` is for an app that makes whoever comes first its administrator. Until an admin has signed in,
+  Trine turns everyone else away.
+- A callback of its phone app works too, such as `"app.immich:///oauth-callback"`.
+- Trine sets up Pocket ID for the app, and needs no `uses`.
+
+**It doesn't.** Leave out `callbacks`. Trine then asks people to sign in before they get to the page, and passes on
+nothing until they have. Turn the app's own login off if it can be, or people sign in twice. Give it `who = ["admin"]` if everyone in it
+shares one account. Its phone apps, API clients, webhooks and public pages stop working from outside: say so before installing.
+
+Everyone uses the app by the name in `people`. An app with accounts from before needs its docs' way of linking them.
 
 ## Check that the tag exists
 

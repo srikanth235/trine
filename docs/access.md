@@ -255,8 +255,7 @@ still administer the server if the public address fails.
 
 For automatic certificates, you need public DNS and a route from TCP 443 to Trine's HTTPS
 port. Both staging and production can make the dashboard and selected apps reachable from
-the internet. First check each app's sign-in and consider requiring [two-factor
-authentication](identity.md). For local testing, you can supply your own certificate and
+the internet. First check that each app [asks who comes](people.md). For local testing, you can supply your own certificate and
 keep both listeners on loopback. Follow the [HTTPS guide](https.md) for setup and shutdown.
 
 ## Reverse proxy with your own domain and HTTPS

@@ -312,16 +312,16 @@ fn an_agent_supplied_digest_cannot_inherit_trust_from_a_catalog_tag() {
     let apps = dir.join("catalog");
     let home = catalog_home(dir, apps.clone());
     fs::create_dir_all(&apps).unwrap();
-    let tagged = without_digests(&shipped("vaultwarden"));
-    fs::write(apps.join("vaultwarden.toml"), &tagged).unwrap();
+    let tagged = without_digests(&shipped("pocket-id"));
+    fs::write(apps.join("pocket-id.toml"), &tagged).unwrap();
     let pinned = with_digest(&tagged, &"b".repeat(64));
     assert_eq!(tier(&home, apply(&tagged)), RiskTier::T3);
     assert_eq!(tier(&home, apply(&pinned)), RiskTier::T3);
 
-    fs::write(apps.join("vaultwarden.toml"), &pinned).unwrap();
+    fs::write(apps.join("pocket-id.toml"), &pinned).unwrap();
     assert_eq!(tier(&home, apply(&pinned)), RiskTier::T1);
     home.owner_does(apply(&pinned));
-    fs::write(apps.join("vaultwarden.toml"), &tagged).unwrap();
+    fs::write(apps.join("pocket-id.toml"), &tagged).unwrap();
     let changed = with_digest(&tagged, &"c".repeat(64));
     assert_eq!(tier(&home, apply(&changed)), RiskTier::T3);
 }

@@ -4,12 +4,18 @@ use crate::{api::WebRule, filter::FilterPolicy, https::HttpsPolicy};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+/// Where people come back to after signing in to an app that Trine asks for.
+pub const GATE_BACK: &str = "/_trine/in";
+/// Trine asks people to sign in before they get to the app. Pocket ID knows the app by its name.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
-#[serde(default, deny_unknown_fields)]
-pub struct IdentityPolicy {
-    pub users: Vec<String>,
-    pub session_minutes: u32,
-    pub revision: u64,
+pub struct Gate {
+    /// Pocket ID's address, as a browser opens it.
+    pub issuer: String,
+    /// Where it sends them back to, at the app's own address.
+    pub back: String,
+    /// Who may be in there, by their ids at Pocket ID. Nothing while it hasn't said since Trine
+    /// started.
+    pub people: Option<Vec<String>>,
 }
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 #[serde(default, deny_unknown_fields)]
@@ -41,7 +47,7 @@ pub struct Gateway {
     pub versions: BTreeMap<String, u64>,
     pub blocks: BTreeMap<String, i64>,
     pub filter: FilterPolicy,
-    pub identity: IdentityPolicy,
+    pub gate: Option<Gate>,
     pub cache: CachePolicy,
     pub sources: Sources,
     pub mitigation: Mitigation,

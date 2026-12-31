@@ -129,6 +129,7 @@ impl Box {
             images,
             secrets: secrets.collect(),
             url: format!("http://{}.localhost:7474", manifest.name),
+            sign_in: "http://pocket-id.localhost:7474".into(),
             uses: BTreeMap::new(),
             manifest,
         })

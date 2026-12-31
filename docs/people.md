@@ -1,0 +1,65 @@
+# One sign-in for everyone at home
+
+Each person has one sign-in for all the apps: a passkey on their phone or computer. It is kept by
+[Pocket ID](https://pocket-id.org), an app on your server like the others. Trine installs it along with
+the first app that asks who comes, and it is the only one that changes anything in it.
+
+## Give everyone their sign-in
+
+1. Install an app such as `miniflux`. If Pocket ID isn't there, Trine proposes both together.
+2. Make your own sign-in first, on the dashboard under **People**. The first person is the owner, so they
+   are an admin. Until they have opened their link, nobody can get into any app.
+3. Invite the others there, or ask your agent: “Give Sam a sign-in.” You get a private link for each person. It
+   works once, within 24 hours, and signs them in so that they can make a passkey.
+
+Send each link only to its person. Whoever opens it first is that person on your server from then on. If
+someone loses their phone, use **New link**. Their old passkeys keep working until you remove the person.
+
+Browsers keep passkeys only for `https://` addresses and for `localhost`. As long as your server's `url` ends in
+`localhost`, a link opens only on the server itself or on a computer that runs `trine connect`. Set up
+[HTTPS](https.md) before you invite people who use their own phones.
+
+## Who opens what
+
+| Role | What they can do |
+| --- | --- |
+| Admin | Runs the apps. Gets into every app that asks who comes, as its administrator where it has one. |
+| Member | Uses the apps for the household, with an account of their own in each. |
+| Viewer | Opens only the apps that can show things without letting people change them. |
+
+An app's file says who it is for, under [`[sign_in]`](../skill/trine/references/app-files.md#one-sign-in-for-everyone).
+`trine people` and the People page list everyone and what each role opens. A role is about the apps. It
+gives nobody the dashboard, and says nothing about paired phones or agents.
+
+There are two ways in, and the app's file decides which one holds:
+
+- **The app signs people in itself.** Immich, Forgejo, Miniflux, Mealie, Paperless-ngx, Actual and Vaultwarden
+  send people to Pocket ID and make them an account of their own.
+- **Trine asks at the door.** Uptime Kuma and OpenCode know nothing of single sign-on. Trine's web server sends
+  people to Pocket ID before it passes anything on, and lets that browser in for a day. Only a browser can
+  get through: a program that calls such an app gets 401. Opening `/_trine/out` at any of these apps signs out
+  of all of them.
+
+## When something changes
+
+- **You remove someone, or change their role.** Trine's own door asks them again at once, and ends the connections
+  they have open. An app that signs people in itself goes by the change when they next sign in there. To
+  cut them off at once, also end their sessions in that app. What they have in the apps stays.
+- **Pocket ID is down.** Nobody new gets in, and `status` says why. The dashboard has a password of its own, so you can
+  still put it right. Most apps keep a first account for this case: the comment in their file says how to turn it on.
+- **You change the server's `url`.** Passkeys belong to an address. Everyone needs a new link afterwards.
+- **You restore a backup of Pocket ID.** People and passkeys are as they were then. Trine puts back what the
+  apps need. Check `people` for anyone who should not be there.
+
+There is always an admin: Trine refuses to remove the last one, or to make them something else.
+
+## Ask your agent
+
+Agents use `people`, `invite`, `set_role` and `remove_person`. The last three wait for your private decision, and
+only you see an invitation link. An agent should never ask for it.
+
+> Give Sam a sign-in as a member, and tell me what they can open.
+
+The agent reads `people`, previews `invite` with `person="sam"` and `role="member"`, submits it and gives you the
+page to decide on. Afterwards it reads `people` again: `ready` turns true once Sam has made a passkey. The engine's
+rules are in [people.rs](../crates/engine/src/people.rs) and the door in [gate.rs](../crates/web/src/gate.rs).

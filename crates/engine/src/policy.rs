@@ -5,6 +5,7 @@
 //! an undo or a restore can't do what an `apply` could not, and nothing that an agent writes is
 //! believed: effects come from the comparison.
 use crate::{
+    people::signs_in,
     record::{App, Held, Link, Saved, copy_id},
     text::{clean, is_hidden, quoted, time},
 };
@@ -13,7 +14,7 @@ use trine_core::{
     api::{Action, Actor, Code, Failure, Preview},
     config::Config,
     host::{Fetched, Repository},
-    manifest::{Image, Manifest, Service},
+    manifest::{Image, Manifest, PEOPLE, Service, SignIn},
     vm::Reach,
 };
 
@@ -449,9 +450,7 @@ pub fn type_in(target: &mut App, name: &str, value: &str) -> Result<()> {
 /// Settles where each name in `uses` leads.
 fn links(world: &World, current: Option<&App>, manifest: &Manifest) -> BTreeMap<String, Link> {
     manifest
-        .network
-        .uses
-        .iter()
+        .uses()
         .filter_map(|name| {
             let provider = world
                 .apps
@@ -463,7 +462,7 @@ fn links(world: &World, current: Option<&App>, manifest: &Manifest) -> BTreeMap<
                 });
             // A link to an app that is away stays, for when it comes back.
             let link = provider.or_else(|| current?.links.get(name).cloned())?;
-            Some((name.clone(), link))
+            Some((name.to_owned(), link))
         })
         .collect()
 }
@@ -533,10 +532,13 @@ fn gains(world: &World, current: Option<&App>, target: &App, returning: bool) ->
     }
     for (name, link) in &target.links {
         if reaching.and_then(|app| app.links.get(name)) != Some(link) {
-            needs.push(format!(
-                "It could reach `{name}`, which `{}` provides.",
-                link.app
-            ));
+            // That people sign in is no reason to ask the owner. `effects` says so.
+            if name != PEOPLE || link.app != PEOPLE {
+                needs.push(format!(
+                    "It could reach `{name}`, which `{}` provides.",
+                    link.app
+                ));
+            }
             // An agent could have made it one that passes on what it gets.
             if world.apps.get(&link.app).is_some_and(|app| app.unseen) {
                 needs.push(format!(
@@ -547,6 +549,10 @@ fn gains(world: &World, current: Option<&App>, target: &App, returning: bool) ->
         }
     }
     for (name, port) in &target.manifest.network.provides {
+        // It is what this app is for, and no other can provide it.
+        if name == PEOPLE {
+            continue;
+        }
         if reaching.and_then(|app| app.manifest.network.provides.get(name)) != Some(port) {
             needs.push(format!(
                 "It would offer port {port} to other apps as `{name}`."
@@ -583,6 +589,9 @@ fn gains(world: &World, current: Option<&App>, target: &App, returning: bool) ->
             list(&users)
         ));
     }
+    if !current.removed {
+        needs.extend(opened(&current.manifest, &target.manifest));
+    }
     if returning {
         return needs;
     }
@@ -610,6 +619,29 @@ fn gains(world: &World, current: Option<&App>, target: &App, returning: bool) ->
         }
     }
     needs
+}
+/// Who could get in that couldn't before.
+fn opened(old: &Manifest, new: &Manifest) -> Vec<String> {
+    let Some(before) = &old.sign_in else {
+        return vec![];
+    };
+    let Some(after) = &new.sign_in else {
+        return vec!["People could open it without signing in to this server.".into()];
+    };
+    let mut found: Vec<_> = after
+        .who
+        .iter()
+        .filter(|role| !before.who.contains(role))
+        .map(|role| format!("Every {} could open it.", role.word()))
+        .collect();
+    if after
+        .callbacks
+        .iter()
+        .any(|at| !before.callbacks.contains(at))
+    {
+        found.push("It changes where people come back to after signing in.".into());
+    }
+    found
 }
 fn hosts(manifest: &Manifest) -> Vec<Reach> {
     manifest.network.hosts().unwrap_or_default()
@@ -742,6 +774,12 @@ fn erasing(
             // Otherwise an app that gets the name later could turn up behind their connection.
             let mut users = connected(world, current);
             users.retain(|user| !world.apps[user].removed);
+            if app == PEOPLE {
+                let more = world.apps.iter().filter(|(_, app)| signs_in(app));
+                users.extend(more.map(|(name, _)| name.clone()));
+                users.sort();
+                users.dedup();
+            }
             if !users.is_empty() {
                 return invalid(format!(
                     "{} is still set up to use `{app}`. Take that out of its `uses` first, or remove it.",
@@ -880,6 +918,12 @@ fn effects(world: &World, action: &Action, current: Option<&App>, target: &App) 
         out.push(format!("Grows its disk from {} to {}.", old.disk, new.disk));
     }
     out.extend(reach_changes(world, Some(current), target));
+    if old.sign_in != new.sign_in {
+        out.push(match &new.sign_in {
+            Some(sign_in) => who_opens(sign_in),
+            None => "It no longer has people sign in with Pocket ID.".into(),
+        });
+    }
     for (secret, held) in &current.secrets {
         if !new.secrets.contains_key(secret) {
             out.push(format!("Forgets the secret `{secret}`."));
@@ -959,16 +1003,37 @@ fn installing(world: &World, target: &App) -> Vec<String> {
         manifest.memory, manifest.disk
     ));
     let reach = reach_changes(world, None, target);
-    if manifest.network.outbound.is_empty() && target.links.is_empty() {
-        out.push("It can't reach the internet or other apps.".into());
+    if manifest.network.outbound.is_empty() {
+        let only = |name: &String| name == PEOPLE;
+        if target.links.is_empty() {
+            out.push("It can't reach the internet or other apps.".into());
+        } else if target.links.keys().all(only) {
+            out.push(
+                "It can't reach the internet or other apps, except to ask who signs in.".into(),
+            );
+        }
     }
     out.extend(reach);
+    out.extend(manifest.sign_in.as_ref().map(who_opens));
     for (secret, about) in &manifest.secrets {
         if about.generate.is_none() {
             out.push(format!("You type in the secret `{secret}`."));
         }
     }
     out
+}
+fn who_opens(sign_in: &SignIn) -> String {
+    let who: Vec<_> = sign_in.who.iter().map(|role| role.group()).collect();
+    let who = match who.as_slice() {
+        [first @ .., last] if !first.is_empty() => format!("{} and {last}", first.join(", ")),
+        _ => who.concat(),
+    };
+    let first = if sign_in.first_is_admin {
+        " The app makes the first of them its administrator, so only admins can open it until one has."
+    } else {
+        ""
+    };
+    format!("People open it with their sign-in for this server: {who}.{first}")
 }
 /// Reach that is gained and lost, whoever has to agree to it.
 fn reach_changes(world: &World, current: Option<&App>, target: &App) -> Vec<String> {
@@ -981,14 +1046,16 @@ fn reach_changes(world: &World, current: Option<&App>, target: &App) -> Vec<Stri
     for host in old.iter().filter(|h| !new.contains(h)) {
         out.push(format!("It can no longer reach {}.", place(host)));
     }
-    for name in &target.manifest.network.uses {
+    for name in target.manifest.uses() {
         let before = current.and_then(|app| app.links.get(name));
         match target.links.get(name) {
             Some(link) if before != Some(link) => {
-                out.push(format!(
-                    "It can reach `{name}`, which `{}` provides.",
-                    link.app
-                ));
+                if name != PEOPLE {
+                    out.push(format!(
+                        "It can reach `{name}`, which `{}` provides.",
+                        link.app
+                    ));
+                }
                 out.extend(world.pages.get(&link.app).cloned());
             }
             Some(_) => {}
@@ -1029,7 +1096,7 @@ fn users<'a>(
     provider: &'a str,
 ) -> impl Iterator<Item = (&'a String, &'a App)> {
     world.apps.iter().filter(move |(user, app)| {
-        *user != provider && !app.removed && app.manifest.network.uses.iter().any(|u| u == name)
+        *user != provider && !app.removed && app.manifest.uses().any(|u| u == name)
     })
 }
 fn is_linked(user: &App, name: &str, provider: &App) -> bool {

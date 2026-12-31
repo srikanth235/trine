@@ -4,7 +4,7 @@ Start with `status`, `objectives`, `recovery_kit`, `maintenance`, `notifications
 
 ## Keep the owner's rules
 
-Read `objectives` for the installed `app`. Use `objective` with that `app` and current `version`. An edit replaces all fields. Set `access` to `configured` to leave existing access rules in place, `closed` to deny new web requests, or `mfa` with exact comma-separated `users` matching an enrolled identity policy. For MFA, first review `gateway` and the gateway guide. Check HTTPS and observed enforcement after propagation. The login closes if the group changes. `clear` removes the additional restrictions. Never infer that a configured route or a working health check proves a user can sign in.
+Read `objectives` for the installed `app`. Use `objective` with that `app` and current `version`. An edit replaces all fields. Set `access` to `configured` to leave existing access rules in place, `closed` to deny new web requests, or `sign_in` to close the app if its file ever stops asking people to sign in. For `sign_in`, first check with `people` who opens it. `clear` removes the additional restrictions. Never infer that a configured route or a working health check proves a user can sign in.
 
 Set `backup_hours` (1–8760) and `drill_days` (1–365) to require recent repository evidence. Zero or omission disables that check. `repairs` is a comma-separated subset of `restart,update,drill`. Omission permits no scheduled app work. Listing a task never grants or schedules it. Investigate `attention` and missing evidence before promising safety.
 
