@@ -1,27 +1,25 @@
-// Keeps the page on the phone, so that it opens at once and without its website.
-const now = "trine2-322794e26821", files = ["icon-192.png","icon-512.png","icon.svg","keep.js","manifest.webmanifest","sans.woff2","assets/index-B3U_U33G.js","assets/index-CYtD3fE9.css","assets/jsQR-BKOFGaLM.js","assets/link_bg-Dan152WW.wasm","./"];
-oninstall = (e) => (skipWaiting(), e.waitUntil(caches.open(now).then((c) => c.addAll(files.map((f) => new Request(f, { cache: "reload" }))))));
-onactivate = (e) => e.waitUntil((async () => {
-  const all = await caches.keys();
-  await Promise.all(all.filter((k) => k !== now).map((k) => caches.delete(k)));
-  await clients.claim();
-  // The first test page always opened its own old copy. Whoever looks at that one gets this one.
-  if (all.some((k) => k.startsWith("trine-")))
-    for (const c of await clients.matchAll({ type: "window" })) {
-      const to = new URL(c.url);
-      to.searchParams.set("test", "2");
-      // Not waited for: the new page waits for this worker in its turn.
-      c.navigate(to).catch(() => {});
-    }
-})());
-/** The website's page if it comes soon, else the one kept here. */
-const newest = async (request) => {
-  const late = new Promise((_, no) => setTimeout(no, 2500));
-  const fresh = fetch(request.url, { cache: "no-cache" }).then((r) => (r.ok ? r : Promise.reject()));
+// Keeps the page on the phone, so that it opens at once and also when its website is away. The website's
+// own page goes first, so an old one is never opened when a new one can be had.
+const NOW = "trine-568b003b40c5";
+const FILES = ["assets/index-D-g-z695.css","assets/index-yf9gDjpe.js","assets/jsQR-DEYXuxYl.js","assets/link_bg-B1nCbUo1.wasm","icon-192.png","icon-512.png","icon.svg","./","manifest.webmanifest","sans.woff2"];
+const PATIENCE = 2500;
+
+oninstall = (e) => {
+  skipWaiting();
+  // Straight from the website: the browser's own cache may still have yesterday's.
+  e.waitUntil(caches.open(NOW).then((cache) => cache.addAll(FILES.map((file) => new Request(file, { cache: "reload" })))));
+};
+onactivate = (e) => {
+  const old = (name) => name.startsWith("trine") && name !== NOW;
+  e.waitUntil(caches.keys().then((names) => Promise.all(names.filter(old).map((name) => caches.delete(name)))));
+};
+const newest = async (url) => {
+  const fresh = fetch(url, { cache: "no-cache" }).then((answer) => (answer.ok ? answer : Promise.reject(Error("no page"))));
+  const late = new Promise((_, no) => setTimeout(no, PATIENCE));
   return Promise.race([fresh, late]).catch(async () => (await caches.match("./")) ?? fresh);
 };
 onfetch = (e) => {
-  const at = new URL(e.request.url);
-  if (e.request.method !== "GET" || at.origin !== location.origin) return;
-  e.respondWith(e.request.mode === "navigate" ? newest(e.request) : caches.match(e.request).then((had) => had ?? fetch(e.request)));
+  const { method, mode, url } = e.request;
+  if (method !== "GET" || new URL(url).origin !== location.origin) return;
+  e.respondWith(mode === "navigate" ? newest(url) : caches.match(e.request).then((kept) => kept ?? fetch(e.request)));
 };
