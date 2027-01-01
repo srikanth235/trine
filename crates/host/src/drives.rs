@@ -274,6 +274,7 @@ mod mac {
                 problem,
                 at: Some(entry.path()),
                 same_disk: disk(&said) == disk(&own),
+                ..Drive::default()
             });
         }
         out.retain(|drive| checked(&drive.id).is_ok());
