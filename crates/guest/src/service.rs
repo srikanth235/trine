@@ -154,8 +154,14 @@ pub fn shared(index: usize) -> String {
 }
 fn folders(root: &Root, service: &Service) -> io::Result<()> {
     for (at, folder) in &service.folders {
-        let to = root::path(&root.folder(at)?);
-        mount(shared(folder.folder), to, "", libc::MS_BIND, "")?;
+        let to = root.folder(at)?;
+        mount(
+            shared(folder.folder),
+            root::path(&to),
+            "",
+            libc::MS_BIND,
+            "",
+        )?;
     }
     Ok(())
 }

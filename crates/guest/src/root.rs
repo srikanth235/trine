@@ -4,6 +4,8 @@ use crate::sys::{During, check, text};
 use std::{
     fs::{self, File},
     io::{self, Read, Write},
+    marker::PhantomData,
+    ops::Deref,
     os::{
         fd::{AsRawFd, FromRawFd, OwnedFd},
         unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt, chown, lchown, symlink},
@@ -13,9 +15,24 @@ use std::{
 
 pub struct Root(OwnedFd);
 
-/// Where the kernel shows an open file, for calls that only take a path.
-pub fn path(fd: &OwnedFd) -> PathBuf {
-    format!("/proc/self/fd/{}", fd.as_raw_fd()).into()
+/// Where the kernel shows an open file, for calls that only take a path. It is there only while the
+/// file is open, so this can't outlive it.
+pub struct Shown<'a>(PathBuf, PhantomData<&'a OwnedFd>);
+
+pub fn path(fd: &OwnedFd) -> Shown<'_> {
+    let at = format!("/proc/self/fd/{}", fd.as_raw_fd());
+    Shown(at.into(), PhantomData)
+}
+impl Deref for Shown<'_> {
+    type Target = Path;
+    fn deref(&self) -> &Path {
+        &self.0
+    }
+}
+impl AsRef<Path> for Shown<'_> {
+    fn as_ref(&self) -> &Path {
+        self
+    }
 }
 impl Root {
     pub fn new(at: &str) -> io::Result<Self> {

@@ -217,14 +217,11 @@ disk = "1G"
 port = 8080
 [sign_in]
 ${signIn}
-[secrets]
-sign_in = { generate = 32 }
 [services.app]
 image = "docker.io/example/${name}:1.0"
 data = ["/data"]
 [services.app.env]
 ISSUER = "{{sign_in.url}}"
-SECRET = "{{secret.sign_in}}"
 `;
 
 try {
