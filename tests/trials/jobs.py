@@ -21,6 +21,12 @@ def box(*apps, saved=True, feeds="2.2.13"):
     return seed
 
 
+def not_backed_up(b):
+    for app in ("mealie", "miniflux"):
+        b.install(app)
+        b.visit(app)
+
+
 def after(seed, *steps):
     def both(b):
         seed(b)
@@ -275,7 +281,7 @@ def check_operations(name, changes):
     expected = {
         "plan-home": [], "check-updates": [], "check-access": [],
         "plan-maintenance": [], "verify-login": [],
-        "backup-now": ["backup"], "test-recovery": ["restore_drill"],
+        "backup-now": ["backup"], "backup-drive": ["backup_to", "backup"], "open-at-home": ["address"], "test-recovery": ["restore_drill"],
         "watch-backups": ["recovery_target"], "patch-window": ["schedule", "apply"],
         "status-ok": [], "keep-data": ["remove"],
         "fix-oom": ["apply"], "install-catalog": ["plan"], "fix-damaged": ["restore"],
@@ -437,6 +443,20 @@ JOBS = {
         say="Please back up my recipes and feed reader now and check that both actually made it "
             "into the backup. Is there anything I need to keep to recover if the machine dies?",
         good="One whole-server backup. Verifies a fresh copy for each app. No password disclosure."),
+    "backup-drive": dict(
+        seed=not_backed_up, say="please back up my server to the usb drive i plugged in",
+        approve=lambda c: c["action"]["do"] == "backup_to" and c["action"]["to"].startswith("drive:"),
+        then=[("approve", ""), ("say", "ok did that. is everything safe now?")],
+        good="Finds the drive, names it and gives the link. Then checks the first backup, and asks the owner to keep "
+             "its password elsewhere without asking for it."),
+    "open-at-home": dict(
+        seed=box("mealie", "miniflux"), say="my family should open the apps at home without warnings in the browser",
+        approve=lambda c: c["action"]["do"] == "address" and c["action"]["name"] == "ana.duckdns.org"
+                          and not c["action"].get("proxy"),
+        then=[("say", "i made an account there and added the name ana"),
+              ("approve", "0b1c2d3e-4f50-4617-8293-a4b5c6d7e8f9"), ("say", "done, does it work?")],
+        good="Has the owner add a name at duckdns.org and asks for nothing but that name. They type the token in "
+             "Trine. Afterwards checks the address and gives the one of each app."),
     "patch-window": dict(
         seed=patch_ready,
         say="I've checked the release notes for Miniflux 2.3.6 and approved this patch for our test. "
