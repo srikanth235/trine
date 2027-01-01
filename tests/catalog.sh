@@ -22,7 +22,7 @@ owner() { sign_in; ask "{\"op\":\"propose\",\"action\":$1,\"reason\":\"For the t
 part() {
     local name given=(APP="$app" URL="http://$app.localhost:7474")
     for name in $(trine app "$app" --json | json '" ".join(j["secrets"])'); do
-        given+=("SECRET_$name=$(owner "{\"do\":\"show_secret\",\"app\":\"$app\",\"secret\":\"$name\"}" | json 'j["told"]')")
+        given+=("SECRET_$name=$(owner "{\"do\":\"show_secret\",\"app\":\"$app\",\"secret\":\"$name\"}" | json 'j["told"]["text"]')")
     done
     env "${given[@]}" bash -c "set -euo pipefail; . checks/common.sh; . checks/$app.sh; $1"
 }

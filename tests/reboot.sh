@@ -179,7 +179,7 @@ follow_id=$(ask '{"op":"propose","action":{"do":"backup"},"reason":"Again"}' | j
 follow trine wait "$follow_id" >backup.out || { cat backup.out; false; }
 steps "$follow_id"
 sign_in
-ask '{"op":"propose","action":{"do":"show_backup_password"},"reason":"To check it"}' | json 'j["told"]' >/root/backup-password
+ask '{"op":"propose","action":{"do":"show_backup_password"},"reason":"To check it"}' | json 'j["told"]["text"]' >/root/backup-password
 RESTIC_PASSWORD_FILE=/root/backup-password /usr/lib/trine/restic -r /mnt/backup/trine --no-cache check --read-data
 change_works 320M
 echo "test ended with 0"

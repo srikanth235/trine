@@ -47,7 +47,7 @@ def api(op, **args):
     return result
 
 
-def ask(name, **args):
+def ask(name, /, **args):
     """What an agent gets from a command, with the key of a cloud session."""
     env = {"PATH": os.environ["PATH"], "TRINE_KEY": agent_key}
     refused, answer = command.ask(trine, name, args, env, timeout=360)
@@ -76,8 +76,10 @@ def change(action, *, typed=(), expected="done", owner=False, **args):
         x = api("change", id=x["id"])
     print(action, x["state"], flush=True)
     if x["state"] != expected:
-        for step in x.get("steps", [])[-5:]:
-            print(re.sub(r"[a-zA-Z0-9_-]{20,}", "[omitted]", step["text"][:300]), flush=True)
+        # A plan only names the change that went wrong.
+        for id in [c["id"] for c in reversed(api("changes", limit=2)["changes"])]:
+            for step in api("change", id=id)["steps"][-5:]:
+                print(re.sub(r"[a-zA-Z0-9_-]{20,}", "[omitted]", f"{id}: {step['text'][:300]}"), flush=True)
         raise RuntimeError(f"{action} did not finish successfully")
     return x
 
@@ -279,6 +281,9 @@ def disk_probe(mib, *, neighbor=False):
 
 def install():
     file = ask("catalog", name="miniflux")["apps"][0]["file"].replace('disk = "4G"', 'disk = "512M"')
+    # Nobody is here to sign in with Pocket ID, so Miniflux keeps its own sign-in.
+    people = re.compile(r"\[sign_in\]|callbacks|sign_in|OAUTH2_|DISABLE_LOCAL_AUTH")
+    file = "".join(line for line in file.splitlines(keepends=True) if not people.match(line))
     change("apply", file=file)
     return file
 
@@ -327,7 +332,7 @@ def check_backup_pressure():
         os.posix_fallocate(f.fileno(), 0, info.f_frsize * info.f_bavail - leave)
         low = ask("readiness")["storage"]["backup"]
         assert low["ready"] is False and low["reason"]
-        assert any("Backup storage needs attention" in issue["text"] for issue in ask("status")["problems"])
+        assert any("Backups can't go to" in issue["text"] for issue in ask("status")["problems"])
         result = change("backup", expected="failed")
         assert not any("Stopping" in step["text"] for step in result["steps"])
         assert "Family records" in {c["title"] for c in categories()}
