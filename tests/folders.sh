@@ -52,7 +52,7 @@ disk = "64M"
 made = { size = "64M", write = true }
 [services.maker]
 image = "$nginx"
-command = ["su", "-s", "/bin/sh", "nginx", "-c", "umask 077; mkdir -p /made/day; echo kept >/made/day/note; while :; do date +%s >/made/day/now; echo made \$(df -m /made | awk 'END { print \$2 }'); sleep 1; done"]
+command = ["su", "-s", "/bin/sh", "nginx", "-c", "umask 077; mkdir -p /made/day; echo kept >/made/day/note; while :; do date +%s >/made/day/new; mv /made/day/new /made/day/now; echo made \$(df -m /made | awk 'END { print \$2 }'); sleep 1; done"]
 folders = { "/made" = "made" }
 T
 cat >shower.toml <<T
