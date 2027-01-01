@@ -271,7 +271,7 @@ async fn pass(
                 .await
             {
                 reply
-            } else if proxy::from_another_app(&request, &server.site, &app) {
+            } else if !proxy::may_come(&mut request, &server.site, &app) {
                 proxy::cross_origin()
             } else if let Some(reply) = server
                 .filter

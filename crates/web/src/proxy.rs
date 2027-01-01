@@ -10,7 +10,8 @@ use hyper::{
     Method, Request, Response, StatusCode, Uri, Version,
     client::conn::http1,
     header::{
-        CONNECTION, EXPECT, HeaderMap, HeaderName, HeaderValue, ORIGIN, REFERRER_POLICY, UPGRADE,
+        CONNECTION, COOKIE, EXPECT, HeaderMap, HeaderName, HeaderValue, ORIGIN, REFERRER_POLICY,
+        UPGRADE,
     },
 };
 use hyper_util::rt::TokioIo;
@@ -21,6 +22,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 use tokio::sync::Semaphore;
+use trine_core::manifest::PEOPLE;
 
 /// So that one app can't use up the connections of the others and the dashboard.
 pub const PER_APP: usize = 100;
@@ -125,12 +127,29 @@ pub(crate) fn cross_origin() -> Response<Body> {
     )
 }
 
+/// What an app's own page asks to sign someone in, when the app can keep no secret. Pocket ID tells
+/// anyone these things, for a code or a token and never for a cookie.
+const SIGNS_IN: [&str; 4] = [
+    "/.well-known/openid-configuration",
+    "/.well-known/jwks.json",
+    "/api/oidc/token",
+    "/api/oidc/userinfo",
+];
+/// Whether the app gets this request. Another app's page may only ask it for the above, and then as
+/// a stranger would.
+pub(crate) fn may_come(request: &mut Request<Body>, site: &Site, app: &str) -> bool {
+    if !from_another_app(request, site, app) {
+        return true;
+    }
+    request.headers_mut().remove(COOKIE);
+    app == PEOPLE && !names_upgrade(request.headers()) && SIGNS_IN.contains(&request.uri().path())
+}
 /// Below a real domain, a browser counts all apps as one site and sends an app's cookies along
 /// when another app's page makes a request. Opening a link is fine. Anything else isn't.
 ///
 /// `Sec-Fetch-Site` tells most, but it comes over HTTPS only, and never with a WebSocket. `Origin`
 /// comes with each of those and with everything that writes.
-pub(crate) fn from_another_app(request: &Request<Body>, site: &Site, app: &str) -> bool {
+fn from_another_app(request: &Request<Body>, site: &Site, app: &str) -> bool {
     let headers = request.headers();
     let says = |name: &str, value: &str| headers.get(name).is_some_and(|v| v == value);
     let origin = headers.get(ORIGIN).and_then(|v| v.to_str().ok());

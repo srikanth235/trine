@@ -41,10 +41,10 @@ fn start() -> TestBox {
         ..Config::default()
     };
     each(UnixListener::bind(paths.engine()).unwrap(), engine);
-    each(
-        UnixListener::bind(paths.web().join("notes.sock")).unwrap(),
-        app,
-    );
+    for name in ["notes", "pocket-id"] {
+        let socket = paths.web().join(format!("{name}.sock"));
+        each(UnixListener::bind(socket).unwrap(), app);
+    }
     let pages = dir.join("pages");
     thread::spawn(move || run(&paths, &config, &pages).unwrap());
     while Tcp::connect(("127.0.0.1", port)).is_err() {
@@ -72,7 +72,7 @@ fn engine(stream: UnixStream) {
     };
     let reply = match (&got.request, got.token.as_str()) {
         (Ask::WebSample { .. }, _) => Reply::Report {
-            data: serde_json::json!({"rules":{},"gateways":{"notes":{},"busy":{}}}),
+            data: serde_json::json!({"rules":{},"gateways":{"notes":{},"pocket-id":{},"busy":{}}}),
         },
         (Ask::Status, "") => error(Code::SignIn),
         (Ask::Agents, _) => error(Code::OwnerOnly),
@@ -105,7 +105,9 @@ fn app(stream: UnixStream) {
         )
     };
     match path.as_str() {
-        "/echo-headers" => to.write_all(answer(&asked).as_bytes()).unwrap(),
+        "/echo-headers" | "/api/oidc/token" | "/api/oidc/clients" => {
+            to.write_all(answer(&asked).as_bytes()).unwrap()
+        }
         "/head" => to
             .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 1234\r\n\r\n")
             .unwrap(),
@@ -352,6 +354,31 @@ fn an_app_cant_make_a_browser_use_another_app() {
         from("Sec-Fetch-Mode: navigate\r\nSec-Fetch-Dest: document\r\n")
             .starts_with("HTTP/1.1 200")
     );
+}
+#[test]
+fn a_page_can_sign_someone_in_at_pocket_id_and_not_act_as_them_there() {
+    let b = start();
+    let ask = |app: &str, method: &str, path: &str| {
+        b.ask(&format!(
+            "{method} {path} HTTP/1.1\r\nHost: {app}.localhost:PORT\r\nConnection: close\r\nContent-Length: 0\r\n\
+             Origin: http://files.localhost:PORT\r\nSec-Fetch-Site: same-site\r\nSec-Fetch-Mode: cors\r\n\
+             Sec-Fetch-Dest: empty\r\nCookie: access_token=theirs\r\nAuthorization: Bearer given\r\n\r\n"
+        ))
+    };
+    for method in ["OPTIONS", "POST"] {
+        let answer = ask("pocket-id", method, "/api/oidc/token");
+        assert!(answer.starts_with("HTTP/1.1 200"), "{method}: {answer}");
+        assert!(answer.contains("Bearer given"), "{answer}");
+        assert!(!answer.contains("theirs"), "{answer}");
+    }
+    for (app, path) in [
+        ("pocket-id", "/api/oidc/clients"),
+        ("pocket-id", "/api/oidc/token/../clients"),
+        ("notes", "/api/oidc/token"),
+    ] {
+        let answer = ask(app, "POST", path);
+        assert!(answer.starts_with("HTTP/1.1 403"), "{app} {path}: {answer}");
+    }
 }
 #[test]
 fn an_app_cant_write_to_another_when_the_browser_says_only_where_it_comes_from() {
