@@ -14,7 +14,7 @@ The app may reach `apps.nextcloud.com:443`, `garm3.nextcloud.com:443`, `github.c
 
 ## First use
 
-People sign in with Pocket ID. Read the `people` guide to let someone in. Admins in Trine are admins here. Viewers aren't let in, because Nextcloud has no read-only role. The first start takes a few minutes. It fetches the app `user_oidc` from Nextcloud's app store, which signs people in. If the page asks for a password instead, that app is missing: check the log and the hosts under `outbound`, then restart.
+People sign in with Pocket ID. Read the `people` guide to let someone in. Admins in Trine are admins here. Viewers aren't let in, because Nextcloud has no read-only role. The first start takes a few minutes. It fetches the app `user_oidc` from Nextcloud's app store, which signs people in. If that didn't work, the page says so above its password form, and Nextcloud tries again every 5 minutes. Then check the log and the hosts under `outbound`.
 
 It can also hold the folders that other apps play from, so that people put films in from any computer. Give them to the service `app` at `/shared/Films` and so on, with `write`. The `folders` guide says how. They show up in Files for everyone, under those names. An admin can limit who sees one under Administration settings, External storage. More apps, such as Calendar and Contacts, are under Apps. Phone and computer apps ask for this app's address and sign in through the browser. On an iPhone, use Pocket ID's "Use another device" there. Only if Pocket ID can't be repaired, `admin` signs in at `/login?direct=1`. The password is under Secrets on the app's page.
 
