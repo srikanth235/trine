@@ -18,6 +18,7 @@ import time
 import tomllib
 
 import command
+import home_network
 
 
 trine = os.environ["TRINE"]
@@ -538,6 +539,7 @@ def verify(child, data, with_apps):
         assert set(ready["restore_formats"]) == {"ext4", "volume_tar"}
         if os.environ["TRINE_ISOLATION"] != "auto":
             assert ready["runtime"] == os.environ["TRINE_ISOLATION"]
+        home_network.check(change, port)
         apps()
         if os.environ.get("TRINE_TEST_IMAGE_PRESSURE") == "1":
             return restart_with_active_app(child, data, ready["runtime"], env)
