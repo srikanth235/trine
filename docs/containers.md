@@ -75,6 +75,7 @@ The manifest's `disk` setting caps the sum of an app's kept folders across its s
 Trine creates a sparse ext4 file on the host and mounts it with `nosuid,nodev` before
 starting services. Missing prerequisites prevent startup. Each app has a separate disk.
 Usable space is smaller than the configured limit because ext4 uses some for metadata.
+A [shared folder](design.md#shared-folders) on the server is another such disk, whatever apps have it.
 For capacity planning use `readiness.storage.available_mib`. Trine subtracts room for
 all existing sparse disks to grow to their limits, 40 MiB per app for logs and a
 512 MiB host reserve. A stopped app still needs that room. Preview checks new disk

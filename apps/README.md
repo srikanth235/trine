@@ -8,7 +8,8 @@ examples, in `plugin/skills/trine/references/app-files.md`.
 - Start from the app's own container documentation for the version you name.
 - Pin the official image by exact tag and digest. Use the multi-platform index for Linux
   amd64 and arm64. Verify both platforms before updating the manifest and app guide.
-- Every folder that matters is in `data`. Nothing else is kept.
+- Every folder that matters is in `data`. Nothing else is kept. Files that people bring, such as films,
+  are in `[folders]`, without `write` unless the app has to change them.
 - Nobody but the owner can make the first account. If the app gives it to whoever comes first, make it
   from the file, before the web page is up.
 - Passwords and keys are generated secrets.

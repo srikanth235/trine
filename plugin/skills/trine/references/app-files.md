@@ -23,6 +23,11 @@ health = "/healthcheck"           # answers below 400 without signing in; "/" if
 [network]                         # leave out if it needs nothing outside
 outbound = ["https"]              # any public site on port 443, or "smtp.example.com:587" for one place
 
+# [folders]                       # files that other apps or a drive have: see the guide `folders`
+# films = { from = "drive:1A2B-3C4D/Films" }
+# [home]                          # devices in the home network: see the guide `networking`
+# reach = ["192.168.1.20:443"]
+
 [secrets]                         # names: lowercase, digits, underscores
 database = { generate = 32 }      # Trine makes it
 admin = { generate = 20, about = "Password for the user admin" }
@@ -59,9 +64,10 @@ Unknown fields are errors. `trine check FILE` finds mistakes without asking the 
 |---|---|
 | `image: postgres:17` | `docker.io/library/postgres:17.5`. The registry and an exact tag are needed. `user/name` is `docker.io/user/name` |
 | `volumes:` with data | `data = ["/path/in/container"]`. Skip `/etc/localtime` and the like |
+| `volumes:` with files that other apps or a drive have too | `folders`. See the guide `folders` |
 | `tmpfs:`, or a folder it only writes temporary files to | `scratch = ["/etc/app"]`. `/run`, `/tmp` and `/var/tmp` work without it. Use it when an app stops with "Read-only file system" |
 | `volumes:` with a config file | `files`, with the text itself |
-| `ports: "80:8080"` | `web.port = 8080`, for the web page only. Other ports can't be opened to the home network |
+| `ports: "80:8080"` | `web.port = 8080`, for the web page. A port that devices at home need, such as DNS, goes in `home.answer`. See the guide `networking` |
 | `depends_on` | `after`, and `ready` on the service it names |
 | `environment`, `env_file` | `env`. Passwords and keys become `{{secret.name}}` |
 | public address setting | `"{{url}}"` |
@@ -71,7 +77,7 @@ Unknown fields are errors. `trine check FILE` finds mistakes without asking the 
 | `privileged`, `devices`, `network_mode: host`, the Docker socket | Not possible. Tell the owner that this app doesn't fit |
 
 - Services reach each other by name, as in compose. They share one loopback: two can't listen on the same port.
-- Only folders in `data` are kept. Look through the image's docs for every path it writes to that matters.
+- Only what is in `data`, or in a shared folder, is kept. Look through the image's docs for every path it writes to that matters.
   Postgres: `/var/lib/postgresql/data` up to 17, `/var/lib/postgresql` from 18 on. Check where its image puts `PGDATA`.
 - `web.health` is asked with `Host: localhost` and without signing in. A protected API answers 401; pick another path.
 - `web.needs_https` is for a page that doesn't work at an `http://` address. Use `"always"` when the page itself
@@ -80,7 +86,7 @@ Unknown fields are errors. `trine check FILE` finds mistakes without asking the 
   when only extras such as passkeys or copy buttons need https. It blocks nothing. If the server's address doesn't
   suit the page, Trine says so in the preview, `catalog`, `status` and `app`. Pass that on before installing. The way
   out is `trine address`: see the `networking` guide. A healthy app doesn't prove that its page works in a browser.
-- Everything outside is blocked until `outbound` lists it. An app that works alone needs no network.
+- Everything outside is blocked until `outbound` lists it, and everything at home until `home` does. An app that works alone needs no network.
   List single places when they are known, `https` when the app fetches from anywhere.
 - To use another app's port: that app has `provides = { smtp = 587 }`, this one `uses = ["smtp"]` and connects to
   `smtp.trine.internal:587`. If the provider has a web page, its public URL is reachable too, so a client that

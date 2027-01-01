@@ -9,7 +9,7 @@ import { createHmac } from "node:crypto";
 import { createRequire } from "node:module";
 import { connect } from "node:net";
 import { tmpdir, userInfo } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 const require = createRequire(import.meta.url);
 const { chromium } = require("playwright");
@@ -284,6 +284,36 @@ async function flows() {
     await open("/");
   });
 
+  // Where the made-up server keeps the files of its shared folders.
+  const film = join(dirname(socket), "state/folders/films/data/files/Holidays/2024.mkv");
+  await step("an app gets a shared folder and a device at home", async () => {
+    const file = `name = "frames"
+title = "Frames"
+about = "Plays your films."
+memory = "128M"
+disk = "1G"
+web = { port = 9000 }
+folders = { films = { size = "20G", write = true } }
+home = { reach = ["192.168.1.20:80"], answer = ["7359:7359/udp"] }
+
+[services.frames]
+image = "docker.io/library/nginx:1.29.1"
+folders = { "/films" = "films" }
+`;
+    const { id } = await asAgent({ op: "propose", action: { do: "apply", file }, reason: "You asked for a place for your films." });
+    await open("/changes/" + id);
+    for (const effect of [/change and delete what is in the shared folder films/, /192\.168\.1\.20 at home, on port 80/, /can reach it on port 7359 \(UDP\)/])
+      await page.getByText(effect).first().waitFor();
+    if (pictures) await page.screenshot({ path: join(pictures, "shares.png"), fullPage: true });
+    await button("Approve").click();
+    while ((await asAgent({ op: "change", id })).state !== "done") await page.waitForTimeout(200);
+    await open("/apps/frames");
+    await page.getByText("films, which it may change").waitFor();
+    await page.getByText("192.168.1.20:80 at home").waitFor();
+    await page.getByText("On port 7359 (UDP)").waitFor();
+    mkdirSync(dirname(film), { recursive: true });
+    writeFileSync(film, "a film");
+  });
   await step("backups get another place, which can be undone", async () => {
     const goes = (place) => page.getByRole("strong").filter({ hasText: place }).waitFor({ timeout: 25000 });
     await open("/backups");
@@ -322,6 +352,23 @@ async function flows() {
     // It is backed up there again too, and the next change to the server has to wait for that.
     for (let newest = null; newest?.action.do !== "backup" || newest.state !== "done"; [newest] = (await asAgent({ op: "changes", limit: 1 })).changes)
       await page.waitForTimeout(300);
+  });
+  await step("what went missing in a shared folder comes back", async () => {
+    rmSync(film);
+    await open("/backups");
+    await page.getByText("Frames may change it").waitFor();
+    if (pictures) await page.screenshot({ path: join(pictures, "backups-folders.png"), fullPage: true });
+    assert.equal(await button("Erase films").count(), 0, "an app still has it");
+    await button("Bring back files of films").click();
+    if (pictures) await page.screenshot({ path: join(pictures, "bring-back.png") });
+    await dialog.getByLabel(/^Only one file or folder/).fill("Holidays/");
+    await button("Bring back", dialog).click();
+    await dialog.waitFor({ state: "hidden" });
+    await page
+      .getByRole("status")
+      .getByText(/shared folder films/)
+      .waitFor({ timeout: 25000 });
+    assert.equal(readFileSync(film, "utf8"), "a film");
   });
   await step("everyone at home gets an address after the owner types its token", async () => {
     const token = "0b1c2d3e-4f50-4617-8293-a4b5c6d7e8f9";

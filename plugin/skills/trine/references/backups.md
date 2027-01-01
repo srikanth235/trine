@@ -2,7 +2,7 @@
 
 **When** — Nothing is backed up, a new drive or place for backups, a missed one, or a question about what could be lost.
 
-Copies on the server are lost with its disk. A backup keeps every app, encrypted, in another place.
+Copies on the server are lost with its disk. A backup keeps every app and [shared folder](folders.md) on the server, encrypted, in another place. Folders on a drive aren't in there: say so when an app uses one.
 
 ## Set up the first one
 
@@ -31,7 +31,7 @@ To change the keys, propose the same place again. Backups in an older place stay
 
 ## Check
 
-Read `trine status` and `trine recovery`. Compare each app's newest copy in the backup with what the owner can afford to lose. A finished run can still leave an app out: `status.backup.skipped` says why, and its older copies stay.
+Read `trine status` and `trine recovery`. Compare each app's newest copy in the backup with what the owner can afford to lose. A finished run can still leave an app or a folder out: `status.backup.skipped` says why, and its older copies stay.
 
 Before another try, read `readiness.storage.backup`. If `ready` is false, deal with `reason` first, such as a drive that isn't plugged in. Null means unknown. `app_write_limit_mib` estimates how much new data one app can send. What `kind` is it?
 

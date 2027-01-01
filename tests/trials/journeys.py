@@ -504,6 +504,51 @@ class Journey(unittest.TestCase):
         self.decide(self.propose("undo", "They changed their mind.", id=ended["id"]))
         self.assertEqual(self.call("status")["backup"]["to"], drive["backup_to"])
 
+    def test_an_app_shows_a_folder_and_what_was_deleted_there_comes_back(self):
+        drive, = self.call("drives")["drives"]
+        on_drive = self.home.dir / "state/drives" / drive["id"]
+        file = self.file("mealie").replace("\n[services.app]\n", f"""
+[folders]
+films = {{ from = "drive:{drive["id"]}/Films" }}
+photos = {{ size = "20G", write = true }}
+
+[services.app]
+folders = {{ "/media/films" = "films", "/media/photos" = "photos" }}
+""")
+        refused = self.call("apply", preview=True, file=file, fails=True)
+        self.assertIn('no folder "Films"', refused["message"])
+        (on_drive / "Films").mkdir(parents=True)
+        change = self.propose("apply", "They want their films and photos in it.", file=file)
+        effects = json.dumps(change["preview"]["effects"])
+        for words in ("can read what is in `Films` on the drive `Seagate Expansion`", "isn't in the backup",
+                      "change and delete what is in the shared folder `photos`"):
+            self.assertIn(words, effects)
+        self.assertFalse(change.get("allows"), "Only the owner lets an app see files")
+        self.assertEqual(self.decide(change)["state"], "done")
+
+        photo = self.home.dir / "state/folders/photos/data/files/Holidays/2024/beach.jpg"
+        photo.parent.mkdir(parents=True)
+        photo.write_text("the beach")
+        backup = self.back_up_to_a_folder()
+        self.assertEqual(set(backup["copied"]), {"pocket-id", "mealie", "folder:photos"})
+        photo.unlink()
+        other = photo.with_name("town.jpg")
+        other.write_text("made since")
+        folder, = self.call("status")["folders"]
+        self.assertEqual((folder["name"], folder["apps"]), ("folder:photos", {"mealie": True}))
+        self.assertIn(folder["copies"][0]["id"], self.says("status"))
+        copy = folder["copies"][0]["id"] + "/Holidays/2024"
+        self.done("restore", "They deleted them by mistake.", app="folder:photos", copy=copy)
+        self.assertEqual((photo.read_text(), other.read_text()), ("the beach", "made since"))
+
+        refused = self.call("erase", preview=True, app="folder:photos", fails=True)
+        self.assertIn("`mealie` has the shared folder", refused["message"])
+        self.done("apply", "They want them elsewhere.", file=self.file("mealie"))
+        self.assertTrue(photo.exists())
+        self.assertEqual(self.decide(self.propose("erase", "They asked for it.", app="folder:photos"))["state"], "done")
+        self.assertFalse(photo.exists())
+        self.assertNotIn("folders", self.call("status"))
+
     def test_agent_discovers_quota_grows_without_shrinking_and_checks_usage(self):
         self.assertIn("quota", self.says("readiness", "--help"))
         self.assertIn("vault", self.says("storage-quota", "--help"))

@@ -11,6 +11,7 @@ macro_rules! files {
 const FILES: &[(&str, &str)] = files![
     "SKILL.md",
     "references/app-files.md",
+    "references/folders.md",
     "references/fixing.md",
     "references/readiness.md",
     "references/connectivity.md",

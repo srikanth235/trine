@@ -6,7 +6,7 @@ import { Secret } from "../secret";
 import { useAsk, useTrine } from "../state";
 import { AppIcon, Back, Button, Facts, Field, FileText, Glyph, HealthWord, Input, Meter, OpenApp, PageProblem, Question, Quote, Tell, Website, appLink, Says } from "../ui";
 import { way } from "../way";
-import { capital, list, plainly, when, written } from "../words";
+import { capital, folderName, list, outside, plainly, when, written } from "../words";
 import { ChangeList } from "./Activity";
 import { Steps, Undo } from "./ChangePage";
 
@@ -134,12 +134,7 @@ function Overview({ detail, app }: { detail: AppDetail; app: App }) {
   const { status, show, change } = useTrine();
   const { manifest: m, services, secrets } = detail;
   const problems = status.problems.filter((p) => p.app === app.name);
-  const { outbound = [], uses = [], provides = {} } = m.network;
-  const reaches = [
-    ...(outbound.includes("https") ? ["any website"] : []),
-    ...outbound.filter((o) => o !== "https"),
-    ...uses.map((u) => u + " from another app"),
-  ];
+  const { provides = {} } = m.network;
   return (
     <>
       {problems.length > 0 && (
@@ -212,7 +207,7 @@ function Overview({ detail, app }: { detail: AppDetail; app: App }) {
                   ),
                 ],
                 ["Who gets in", whoGetsIn(m)],
-                ["May reach", reaches.length ? list(reaches) : "Nothing outside itself"],
+                ...outside(m),
                 ...(Object.keys(provides).length ? ([["Offers to apps", list(Object.keys(provides))]] as [string, string][]) : []),
                 ["Limits", written(m.memory) + " of memory, " + written(m.disk) + " of disk"],
                 ...(m.website ? ([["Website", <Website address={m.website} />]] as [string, React.ReactNode][]) : []),
@@ -326,7 +321,7 @@ function Removed({ app, copies }: { app: App; copies: Copy[] }) {
           kind="danger"
           className="outline"
           disabled={app.change !== null}
-          onClick={() => show(<Erase app={app} backedUp={copies.some((c) => c.kept === "backup")} />)}
+          onClick={() => show(<Erase name={app.name} called={app.called} backedUp={copies.some((c) => c.kept === "backup")} />)}
         >
           Erase for good
         </Button>
@@ -334,24 +329,25 @@ function Removed({ app, copies }: { app: App; copies: Copy[] }) {
     </section>
   );
 }
-function Erase({ app, backedUp }: { app: App; backedUp: boolean }) {
+export function Erase({ name, called, backedUp }: { name: string; called: string; backedUp: boolean }) {
   const { change } = useTrine();
   const [typed, setTyped] = useState("");
   const [backup, setBackup] = useState(false);
+  const word = folderName(name) ?? name;
   return (
     <Question
-      title={"Erase " + app.called + " for good?"}
-      icon={<AppIcon name={app.name} size={48} />}
+      title={"Erase " + called + " for good?"}
+      icon={<AppIcon name={name} size={48} />}
       body="Its data and all copies on this server are deleted. This can’t be undone."
       word="Erase"
       danger
-      ready={typed.trim() === app.name}
-      run={() => change({ do: "erase", app: app.name, backup })}
+      ready={typed.trim() === word}
+      run={() => change({ do: "erase", app: name, backup })}
     >
       <Field
         label={
           <span>
-            Type <code>{app.name}</code> to confirm
+            Type <code>{word}</code> to confirm
           </span>
         }
       >

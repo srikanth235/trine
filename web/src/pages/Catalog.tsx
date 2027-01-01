@@ -4,7 +4,7 @@ import { lookOf } from "../art";
 import { link } from "../route";
 import { useAsk, useTrine } from "../state";
 import { AppIcon, Back, Button, Facts, FileText, PageProblem, Problem, Shapes, Tell, Website, appLink, Says } from "../ui";
-import { list, written } from "../words";
+import { list, outside, written } from "../words";
 
 function Banner({ name }: { name: string }) {
   const look = lookOf(name);
@@ -108,7 +108,6 @@ export function CatalogApp({ name }: { name: string }) {
       </p>
     );
   const m = entry.manifest;
-  const { outbound = [], uses = [] } = m.network;
   const typed = Object.values(m.secrets ?? {}).filter((s) => !s.generate).length;
   return (
     <>
@@ -163,12 +162,7 @@ export function CatalogApp({ name }: { name: string }) {
             rows={[
               ["Memory", "Up to " + written(m.memory)],
               ["Disk", "Up to " + written(m.disk)],
-              [
-                "May reach",
-                outbound.length || uses.length
-                  ? list([...outbound.map((o) => (o === "https" ? "any website" : o)), ...uses.map((u) => u + " from another app")])
-                  : "Nothing outside itself",
-              ],
+              ...outside(m),
               ...(typed
                 ? ([
                     [

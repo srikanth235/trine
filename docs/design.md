@@ -134,9 +134,9 @@ reasons in `preview.review` alongside the effects and any additional policy warn
 | Tier | How to decide | Typical changes requested by an agent |
 | --- | --- | --- |
 | T0 | Automatic, recorded in history | Display text, or whether the page needs https. Restart a down or unhealthy app within the retry limit. |
-| T1 | Confirm once | Start, stop or restart an independent app. Install an isolated catalog app with the exact image digests recorded in the catalog. Connect isolated apps over a low-risk internal link. Grow an app disk, change a probe, run a backup or restore drill, or test alerts. |
+| T1 | Confirm once | Start, stop or restart an independent app. Install an isolated catalog app with the exact image digests recorded in the catalog. Connect isolated apps over a low-risk internal link. Grow an app disk, change a probe, run a backup or restore drill, bring back what is missing in a shared folder, or test alerts. |
 | T2 | Type the phrase shown. Capitals and spaces around it don't matter | Remove an app while keeping its data, switch to a different pinned catalog image, change CPU or memory, or set a backup age warning. |
-| T3 | Private owner review | Erase, restore, replace newer data, interrupt a shared service, install unverified software, change executable configuration or credentials, widen outbound access even to one host, or change sensitive links, exposure, gateway protection or containment. |
+| T3 | Private owner review | Erase, restore, replace newer data, interrupt a shared service, install unverified software, change executable configuration or credentials, widen outbound access even to one host, let an app into a shared folder or the home network, or change sensitive links, exposure, gateway protection or containment. |
 | T3 | Private owner review | Give the server an address, choose where backups go, pair or revoke devices, grant authority, schedule work, change policy, objectives, shared storage limits or backup protection, confirm checks, access recovery material or use emergency controls. |
 
 The image registry selects the digest when a reference includes both a tag and a digest.
@@ -425,6 +425,29 @@ What was paired, the address, the history of changes and the owner's password ar
 
 Restic runs with the lowest priority. The password reaches it through a pipe.
 
+## Shared folders
+
+An app's `data` is its own. What several apps should see, or what is on a drive already, goes in
+`[folders]` of each app's file. The [guide](../plugin/skills/trine/references/folders.md) says how.
+
+- **One on this server is a disk of its own**, as an app's data is. So it can't fill the disks of apps, and its
+  room is promised before it is made. The name is all that ties apps to it, so it stays when they go.
+- **One on a drive is a folder at the drive's top.** An app that may write could put a link in the place of a
+  folder further down, and the next app would get whatever that leads to.
+- **Everything in there is open to each app that has it.** Each app runs as another user of the host, so Trine opens
+  what it finds to all of them, and the guest's [kernel](../kernel/folders.patch) does so for new files. What an app
+  may do is up to how it gets the folder: an app without `write` gets it read-only. Trine never follows a link in there.
+- **The owner agrees** to each folder that an app gets, and to an app that may write where it could only read.
+
+In the backup a folder is a list of files, not an image of its disk. It is sent while apps use it, so nothing has
+to stop for a big one. A database in there could be copied halfway, which is why those belong in `data`. A restore
+fetches beside the folder first, then moves in what is missing, one name at a time and never in place of something.
+Nobody can tell which app's version is right, and this way it can't make anything worse. Folders on a drive aren't
+in the backup, because the drive may be bigger than the place for backups, or be that very drive.
+
+The [engine](../crates/engine/src/folders.rs) decides and the [host](../crates/host/src/folders.rs) makes, opens and
+fills them.
+
 ## When restarting doesn't help
 
 Trine restarts apps by itself, without AI. When that isn't enough, it can start the owner's own
@@ -479,7 +502,8 @@ they look anyway: the dashboard, and their agent's answer to "How is my server d
 
 Images are ordinary container images. Their layers are merged, without ever being unpacked on the
 host, into one read-only squashfs. In the VM each service gets its image with a fresh writable
-layer, and only the folders in `data` are kept. Services share one loopback, and find each other by
+layer, and only the folders in `data` are kept. [Shared folders](#shared-folders) are shares of the host (virtiofs)
+in a VM and bind mounts in a container. Services share one loopback, and find each other by
 name.
 
 There is no network card. Names that the app may reach get an address on the guest's loopback, where

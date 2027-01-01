@@ -63,6 +63,7 @@ Read the one for the job before you start, here or with `trine guide NAME`, such
 `trine restore-drill`, and the fields named with it are its options, such as `--copy`.
 
 - [app-files](references/app-files.md) — Write and edit an app's file
+- [folders](references/folders.md) — Share folders between apps, and use what is on a drive
 - [fixing](references/fixing.md) — Find what is wrong and repair it
 - [readiness](references/readiness.md) — Check the host before installing
 - [connectivity](references/connectivity.md) — Connect a chat or a device and prove its identity
@@ -71,7 +72,7 @@ Read the one for the job before you start, here or with `trine guide NAME`, such
 - [projects](references/projects.md) — Install or repair an app from a project link
 - [verification](references/verification.md) — Verify the owner’s actual task
 - [migration](references/migration.md) — Migrate data and switch over safely
-- [networking](references/networking.md) — Open the apps on everyone's phone at home, and diagnose what can't be reached
+- [networking](references/networking.md) — Open apps at home, let them reach devices there, and find out why something can't be reached
 - [secrets](references/secrets.md) — Handle logins and rotate credentials
 - [backups](references/backups.md) — Set up backups to a drive or another place, and check them
 - [recovery](references/recovery.md) — Recover after damage or disk loss

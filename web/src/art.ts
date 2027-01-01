@@ -81,7 +81,16 @@ const key: Look = {
   stroke: 9,
 };
 
+const folder: Look = {
+  tile: "#4A6478",
+  a: "M18 30A6 6 0 0 1 24 24H42L50 32H76A6 6 0 0 1 82 38V43H18Z",
+  aFill: "#C9D8E3",
+  b: box(18, 40, 64, 36, 6),
+  bFill: "#FFFFFF",
+};
+
 const looks: [RegExp, Look][] = [
+  [/^folder:/, folder],
   [/opencode|shell|terminal/, terminal],
   [/pocket-id/, key],
   [/git|gitea|forgejo|code/, git],

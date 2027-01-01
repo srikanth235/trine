@@ -1,11 +1,11 @@
 import { useState } from "react";
-import type { BackupState } from "../api";
+import type { BackupState, SharedFolder } from "../api";
 import { glyphs } from "../art";
 import { Secret } from "../secret";
 import { useAsk, useTrine } from "../state";
 import { AppIcon, Button, Field, Glyph, Input, Problem, Question, Says, appLink } from "../ui";
-import { capital, size, when } from "../words";
-import { Progress } from "./AppPage";
+import { aboutFolder, capital, folderName, size, titleOf, when } from "../words";
+import { Erase, Progress } from "./AppPage";
 
 /** Stays at the top until the owner says that they kept the password. */
 export function KeepPassword() {
@@ -129,12 +129,7 @@ export function Backups() {
                   <AppIcon name={name} size={44} />
                   <span>
                     <strong>{title}</strong>
-                    <small>{backup.copied[name] ? "Copied " + when(backup.copied[name]) : "Not in the backup yet"}</small>
-                    {backup.skipped[name] && (
-                      <small className="warn">
-                        Left out the last time. <Says>{backup.skipped[name]}</Says>
-                      </small>
-                    )}
+                    <Copied name={name} backup={backup} />
                   </span>
                 </a>
               </div>
@@ -143,6 +138,7 @@ export function Backups() {
           <p className="mute">Open an app to put back an older copy of it.</p>
         </section>
       )}
+      <Folders wait={wait} />
       {backup?.password_saved && (
         <section className="narrow">
           <h2>If this server is lost</h2>
@@ -154,6 +150,92 @@ export function Backups() {
         </section>
       )}
     </>
+  );
+}
+const Copied = ({ name, backup: { copied, skipped } }: { name: string; backup: BackupState }) => (
+  <>
+    <small>{copied[name] ? "Copied " + when(copied[name]) : "Not in the backup yet"}</small>
+    {skipped[name] && (
+      <small className="warn">
+        Left out the last time. <Says>{skipped[name]}</Says>
+      </small>
+    )}
+  </>
+);
+
+/** They have no page of their own: what apps do with them is in the apps’ files. */
+function Folders({ wait }: { wait: boolean }) {
+  const { status, show } = useTrine();
+  const { folders = [], backup } = status;
+  if (!folders.length) return null;
+  return (
+    <section className="narrow">
+      <h2>Shared folders</h2>
+      <div>
+        {folders.map((folder) => {
+          const { name, copies, left_out } = folder;
+          const called = folderName(name);
+          return (
+            <div className="line" key={name}>
+              <span className="identity">
+                <AppIcon name={name} size={44} />
+                <span>
+                  <strong>{called}</strong>
+                  <small>{aboutFolder(folder, status)}</small>
+                  {left_out ? <small>An app’s file keeps it out of the backup</small> : backup && <Copied name={name} backup={backup} />}
+                </span>
+              </span>
+              <div className="controls">
+                {copies.length > 0 && (
+                  <Button disabled={wait} aria-label={"Bring back files of " + called} onClick={() => show(<BringBack folder={folder} />)}>
+                    Bring back files
+                  </Button>
+                )}
+                {!Object.keys(folder.apps).length && (
+                  <Button
+                    kind="danger"
+                    className="outline"
+                    disabled={wait}
+                    aria-label={"Erase " + called}
+                    onClick={() => show(<Erase name={name} called={titleOf(name, status)} backedUp={copies.length > 0} />)}
+                  >
+                    Erase
+                  </Button>
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+function BringBack({ folder: { name, copies } }: { folder: SharedFolder }) {
+  const { status, change } = useTrine();
+  const [copy, pick] = useState(copies[0].id);
+  const [part, setPart] = useState("");
+  const inside = part.trim().replace(/^\/+|\/+$/g, "");
+  return (
+    <Question
+      title={"Bring back what " + titleOf(name, status) + " had?"}
+      icon={<AppIcon name={name} size={48} />}
+      body="Only files that are missing now come back. What is in there stays as it is."
+      word="Bring back"
+      run={() => change({ do: "restore", app: name, copy: inside ? copy + "/" + inside : copy })}
+    >
+      <fieldset>
+        <legend>As it was</legend>
+        {copies.map(({ id, at }) => (
+          <label key={id} className="tick">
+            <input type="radio" name="copy" checked={copy === id} onChange={() => pick(id)} />
+            {capital(when(at))}
+          </label>
+        ))}
+      </fieldset>
+      <Field label="Only one file or folder in it" hint="Such as Holidays/2024. Leave it empty for everything.">
+        <Input maxLength={1000} value={part} onChange={(e) => setPart(e.target.value)} />
+      </Field>
+    </Question>
   );
 }
 const OTHER = "other";

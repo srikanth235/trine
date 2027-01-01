@@ -1,4 +1,4 @@
-import type { Actor, Change, Health, Status, Usage } from "./api";
+import type { Actor, Change, Health, Manifest, SharedFolder, Status, Usage } from "./api";
 
 export const healthWord: Record<Health, { word: string; tone: "ok" | "off" | "warn" }> = {
   healthy: { word: "Healthy", tone: "ok" },
@@ -56,8 +56,37 @@ export const plainly = (text: string) =>
 export const yourPhone = (name: string) => (name === "phone" ? "your phone" : "your phone " + name.replace(/^phone-/, ""));
 export const who = (by: Actor) => (by.is === "agent" ? by.name : by.is === "owner" ? "You" : "Trine");
 
+const FOLDER = "folder:";
+/** The name of a shared folder, which can stand where an app's name does. */
+export const folderName = (app: string | null) => (app?.startsWith(FOLDER) ? app.slice(FOLDER.length) : null);
 export function titleOf(app: string | null, status: Status) {
+  const folder = folderName(app);
+  if (folder) return "the shared folder " + folder;
   return status.apps.find((a) => a.name === app)?.called ?? app ?? "the server";
+}
+/** What an app has to do with beside its own data, for the facts about it. */
+export function outside({ network: { outbound = [], uses = [] }, home = {}, folders = {} }: Manifest) {
+  const reach = [
+    ...outbound.map((to) => (to === "https" ? "any website" : to)),
+    ...uses.map((what) => what + " from another app"),
+    ...(home.reach ?? []).map((device) => device + " at home"),
+  ];
+  const shared = Object.entries(folders).map(
+    ([name, { from, write }]) => name + (from ? " on a drive" : "") + (write ? ", which it may change" : ", only to read"),
+  );
+  return [
+    ["May reach", reach.length ? list(reach) : "Nothing outside itself"],
+    ...(home.answer?.length ? [["Answers at home", "On port " + list(home.answer.map((port) => port.replace(/:\d+/, "").replace("/udp", " (UDP)")))]] : []),
+    ...(shared.length ? [["Shared folders", shared.join("; ")]] : []),
+  ] as [string, string][];
+}
+/** Who has a folder, and how full it is. */
+export function aboutFolder({ apps, size_mib, used_mib }: SharedFolder, status: Status) {
+  const may = Object.entries(apps).map(([app, write]) => ({ app: titleOf(app, status), write }));
+  const who = (write: boolean) => list(may.filter((m) => m.write === write).map((m) => m.app));
+  const [change, read] = [who(true), who(false)];
+  const users = [change && change + " may change it", read && read + " may read it"].filter(Boolean).join(", ") || "No app has it";
+  return (used_mib === null ? size(size_mib) : size(used_mib) + " of " + size(size_mib)) + ". " + users + ".";
 }
 export const stateWord: Record<Change["state"], string> = {
   waiting: "Waiting for you",

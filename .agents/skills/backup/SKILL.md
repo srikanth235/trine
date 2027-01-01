@@ -12,6 +12,7 @@ Start with what was lost and which copy still exists.
 | An update fails its health check | The [worker](../../../crates/engine/src/work.rs) restores the previous app and data, then checks them. Distinguish a successful rollback from a failed recovery. |
 | Someone asks to undo or restore | Check [policy](../../../crates/engine/src/policy.rs) against the resulting app. Restoring old access or a typed secret can need consent. Verify what happens to writes made since the copy. |
 | The disk is gone | Local copies are gone too. Check for a [place for backups](../../../docs/design.md#backups), a usable password and the app's last successful copy. |
+| Files in a [shared folder](../../../docs/design.md#shared-folders) are gone | Only what is missing [comes back](../../../crates/engine/src/folders.rs), while apps go on using it. An undo of an app's change brings nothing back there. |
 | Someone removes an app | Removal retains data. Permanent local erasure and erasure from the backup have different consequences. Show which copies survive before approval. |
 
 The place is a [change](../change/SKILL.md) that the owner approves, with its keys typed in that review. It counts only

@@ -6,7 +6,7 @@ import { Told, type ToldText } from "../secret";
 import { refresh, useAsk, useTrine } from "../state";
 import { AppIcon, Back, Button, By, Field, FileText, Glyph, Input, Logo, Problem, Question, Quote, appLink, Says } from "../ui";
 import { way } from "../way";
-import { capital, stateWord, titleOf, when, who } from "../words";
+import { capital, folderName, stateWord, titleOf, when, who } from "../words";
 import { stateGlyph } from "./Activity";
 
 export function ChangePage({ id }: { id: number }) {
@@ -289,7 +289,7 @@ function Record({ change: c }: { change: Change }) {
           <Reason change={c} />
         </div>
       </div>
-      {c.state === "failed" && c.app && (
+      {c.state === "failed" && c.app && !folderName(c.app) && (
         <section className="needs-you">
           <h3>This needs a look</h3>
           <p>

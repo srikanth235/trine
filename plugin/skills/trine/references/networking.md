@@ -1,6 +1,6 @@
-# Open apps at home, and find out why one can't be reached
+# Open apps at home, let them reach devices there, and find out why something can't be reached
 
-**When** — Someone wants an app on a phone or computer at home, an app doesn't open, or a service can't connect.
+**When** — Someone wants an app on a phone or computer at home, an app has to do with a device there, an app doesn't open, or a service can't connect.
 
 ## Open the apps on everyone's phone at home
 
@@ -25,6 +25,23 @@ Offer this when someone wants it. With a `localhost` address in `trine status`, 
 If the owner runs a web proxy, any name works: `trine address home.example.org --proxy --why "…"`. docs/access.md says how to set the proxy up. Who gets in is then up to the proxy.
 
 An app's own phone app takes the same address. Trine neither brings nor sets up those. Away from home, connect the phones with the `connectivity` guide.
+
+## Let an app and a device at home reach each other
+
+An app has nothing to do with the home network until its file says so:
+
+```toml
+[home]
+reach = ["192.168.1.20:80", "192.168.1.21:6668/udp"]   # the app talks to these devices
+answer = ["53:5300/udp"]                               # devices talk to the app
+```
+
+- `reach` takes the address of a device and its port, with `/udp` if it isn't TCP. The owner finds the address in the router's list of devices, and has the router always give out the same one. Names don't work.
+- `answer` opens a port at the server's own address. `53:5300/udp` passes what comes to port 53 on to port 5300 inside the app, and `8883` is the same port on both sides. Inside, 53 isn't free, so have the app listen on another one.
+- Name only what the app's docs ask for. Trine shows the owner each device and port. Whoever is at home can use a port in `answer` without signing in to Trine, so say whether the app asks for a password there.
+- An app can't search the home for devices, and can't use USB or Bluetooth sticks. Add devices in the app by their address.
+
+If a port is taken, by another app, Trine or a program of the server, choose another and set it in the devices as well.
 
 ## When something can't be reached
 
