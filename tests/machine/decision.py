@@ -3,6 +3,8 @@ import json
 import sys
 from pathlib import Path
 
+PEOPLE = Path("/usr/share/trine/apps/pocket-id.toml")
+
 
 def decision(change, args, secrets):
     if change["state"] != "waiting" or change["by"]["is"] != "agent":
@@ -13,7 +15,12 @@ def decision(change, args, secrets):
         if change["undoes"] != int(args[1]):
             raise ValueError("Unexpected undo target")
     elif expected == "apply":
-        if action != {"do": "apply", "file": Path(args[1]).read_text()}:
+        wanted = [{"do": "apply", "file": Path(args[1]).read_text()}]
+        # An app that asks who comes brings Pocket ID along when it isn't there yet.
+        if action["do"] == "plan":
+            wanted.insert(0, {"do": "apply", "file": PEOPLE.read_text()})
+            wanted = [{"do": "plan", "actions": wanted}]
+        if [action] != wanted:
             raise ValueError("Unexpected application file")
     else:
         target = {"do": expected}

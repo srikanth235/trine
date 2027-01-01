@@ -49,17 +49,19 @@ review_fixture() {
     ask "$proof" >/dev/null
 }
 
-# Follows the newest change to its end. Gives the exit code of `trine wait`.
+# Follows the change that a command made to its end. Gives the exit code of `trine wait`. What the
+# change does by itself, like the parts of a plan, is newer.
 follow() {
-    local code=0
+    local code=0 id
     "$@" || code=$?
+    id=$(newest)
     if [ "$code" = 3 ]; then
-        review_fixture "$(newest)" "${@:2}" || return 1
+        review_fixture "$id" "${@:2}" || return 1
         code=5
     fi
     while [ "$code" = 5 ]; do
         code=0
-        trine wait "$(newest)" >/dev/null || code=$?
+        trine wait "$id" >/dev/null || code=$?
     done
     return "$code"
 }
