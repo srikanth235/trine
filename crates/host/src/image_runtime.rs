@@ -597,6 +597,8 @@ impl Daemon {
             .env("HOME", layout.store.join("home"))
             .env("TMPDIR", layout.store.join("tmp"))
             .env("DOCKER_TMPDIR", layout.store.join("tmp"))
+            // It fetches the images itself.
+            .envs(trine_core::address::way_out())
             .arg(flag)
             .arg(config)
             .stdin(Stdio::null())

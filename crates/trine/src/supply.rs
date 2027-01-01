@@ -64,16 +64,12 @@ fn run(binary: &str, args: &[&str]) -> Result<Vec<u8>> {
         .args(args)
         .current_dir(temp.path())
         .env_clear()
+        .envs(trine_core::address::way_out())
         .env("HOME", temp.path())
         .env("TMPDIR", temp.path())
         .stdin(Stdio::null())
         .stdout(output)
         .stderr(Stdio::null());
-    for name in trine_door::WAY_OUT {
-        if let Some(value) = env::var_os(name) {
-            command.env(name, value);
-        }
-    }
     if binary == "trivy" {
         let cache = env::var_os("XDG_CACHE_HOME")
             .map(PathBuf::from)

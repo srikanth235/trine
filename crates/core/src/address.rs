@@ -3,7 +3,10 @@
 use crate::manifest::is_name;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use std::net::{IpAddr, Ipv4Addr, UdpSocket};
+use std::{
+    ffi::OsString,
+    net::{IpAddr, Ipv4Addr, UdpSocket},
+};
 
 /// Names below this one are free. Who has the token says where each of them leads.
 pub const FREE: &str = ".duckdns.org";
@@ -120,6 +123,23 @@ pub fn here() -> Option<Ipv4Addr> {
         IpAddr::V4(ip) if ip.is_private() => Some(ip),
         _ => None,
     }
+}
+/// What this program was told about getting out of a network with a proxy, and whom to trust there. For
+/// programs that it starts without the rest of its environment.
+pub fn way_out() -> impl Iterator<Item = (&'static str, OsString)> {
+    let names = [
+        "HTTPS_PROXY",
+        "https_proxy",
+        "HTTP_PROXY",
+        "http_proxy",
+        "NO_PROXY",
+        "no_proxy",
+        "SSL_CERT_FILE",
+        "SSL_CERT_DIR",
+    ];
+    names
+        .into_iter()
+        .filter_map(|name| Some((name, std::env::var_os(name)?)))
 }
 /// All names that it answers to, for apps that look for each other there.
 pub fn names<'a>(address: &str, apps: impl Iterator<Item = &'a String>) -> Vec<String> {

@@ -37,17 +37,6 @@ enum Hello {
     /// A new chat, with the code from the owner and what its app calls itself.
     Chat { code: String, app: String },
 }
-/// What says how to get out of a network with a proxy, and whom to trust there.
-pub const WAY_OUT: [&str; 8] = [
-    "HTTPS_PROXY",
-    "https_proxy",
-    "HTTP_PROXY",
-    "http_proxy",
-    "NO_PROXY",
-    "no_proxy",
-    "SSL_CERT_FILE",
-    "SSL_CERT_DIR",
-];
 /// Why the door ends a connection to a device that the owner shut out.
 const SHUT_OUT: u32 = 1;
 fn shut_out() -> Failure {

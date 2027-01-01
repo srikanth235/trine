@@ -387,11 +387,7 @@ fn spawn(
             .env_clear()
             .env("PATH", "/usr/local/bin:/usr/bin:/bin");
         if part == "door" {
-            command.envs(
-                trine_door::WAY_OUT
-                    .iter()
-                    .filter_map(|name| Some((name, std::env::var_os(name)?))),
-            );
+            command.envs(trine_core::address::way_out());
         }
     } else if part == "engine" {
         // restic is bundled alongside Trine's helpers. Never put a caller's
