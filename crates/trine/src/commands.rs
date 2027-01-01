@@ -326,7 +326,7 @@ fn now(client: &Client, change: &Change) -> String {
         out.push_str(&format!(" {}", show::clean(problem)));
     }
     if let Some(at) = &a.at_home {
-        out.push_str(&format!(" Devices at home use it at {at}."));
+        out.push_str(&format!(" Devices at home use it {at}."));
     }
     let installed = matches!(change.action, Action::Apply { .. }) && change.before.is_none();
     let mut secrets = detail.manifest.secrets.values();

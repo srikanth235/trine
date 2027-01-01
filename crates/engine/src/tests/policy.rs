@@ -732,8 +732,8 @@ fn an_app_says_where_devices_at_home_find_it() {
     assert_eq!(
         found("answer = [\"53:5300\", \"53:5300/udp\", \"123/udp\", \"1883\"]"),
         [
-            "192.168.1.10, port 53 (TCP and UDP) and port 123 (UDP) and port 1883",
-            "port 53 (TCP and UDP) and port 123 (UDP) and port 1883, once this server is in a home network"
+            "at 192.168.1.10, port 53 (TCP and UDP) and port 123 (UDP) and port 1883",
+            "on port 53 (TCP and UDP) and port 123 (UDP) and port 1883, once this server is in a home network"
         ]
     );
 }

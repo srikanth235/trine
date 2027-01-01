@@ -339,7 +339,7 @@ fn page_problems<'a>(
 }
 fn at_home(out: &mut String, app: &api::App) {
     if let Some(at) = &app.at_home {
-        let _ = writeln!(out, "Devices at home use {} at {at}.", app.name);
+        let _ = writeln!(out, "Devices at home use {} {at}.", app.name);
     }
 }
 fn address(out: &mut String, at: &AddressState) {

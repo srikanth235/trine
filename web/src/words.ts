@@ -77,7 +77,7 @@ export function outside({ network: { outbound = [], uses = [] }, home = {}, fold
   const answers = home.answer?.map((port) => port.replace(/:\d+/, "").replace("/udp", " (UDP)")) ?? [];
   return [
     ["May reach", reach.length ? list(reach) : "Nothing outside itself"],
-    ...(answers.length ? [["Answers at home", atHome ? "At " + atHome : "On port " + list(answers)]] : []),
+    ...(answers.length ? [["Answers at home", capital(atHome ?? "on port " + list(answers))]] : []),
     ...(shared.length ? [["Shared folders", shared.join("; ")]] : []),
   ] as [string, string][];
 }

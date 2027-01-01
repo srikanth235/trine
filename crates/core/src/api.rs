@@ -1072,8 +1072,7 @@ pub struct App {
     /// Why its page can't be used at `url`, in a sentence. The app itself may be healthy.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub page_problem: Option<String>,
-    /// What to enter in the router or a device that uses it directly: this server's address at home,
-    /// and the app's ports there.
+    /// Where the router or a device finds it, such as "at 192.168.1.10, port 53 (UDP)".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub at_home: Option<String>,
     /// The main image's tag.

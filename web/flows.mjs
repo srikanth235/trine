@@ -310,7 +310,7 @@ folders = { "/films" = "films" }
     await open("/apps/frames");
     await page.getByText("films, which it may change").waitFor();
     await page.getByText("192.168.1.20:80 at home").waitFor();
-    await page.getByText("On port 7359 (UDP)").waitFor();
+    await page.getByText(/^(At [\d.]+,|On) port 7359 \(UDP\)/).waitFor();
     mkdirSync(dirname(film));
     writeFileSync(film, "a film");
   });

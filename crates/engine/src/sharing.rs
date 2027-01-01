@@ -54,8 +54,8 @@ pub fn at_home(manifest: &Manifest, here: Option<Ipv4Addr>) -> Option<String> {
     });
     let ports = ports.collect::<Vec<_>>().join(" and ");
     (!ports.is_empty()).then(|| match here {
-        Some(here) => format!("{here}, {ports}"),
-        None => format!("{ports}, once this server is in a home network"),
+        Some(here) => format!("at {here}, {ports}"),
+        None => format!("on {ports}, once this server is in a home network"),
     })
 }
 /// Its folders apart from their room.
