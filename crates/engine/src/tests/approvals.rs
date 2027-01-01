@@ -10,8 +10,9 @@ use trine_core::{
 };
 
 fn tier(home: &Home, action: Action) -> RiskTier {
-    let Reply::Preview(preview) = home.agent(Request::Preview { action }) else {
-        panic!("expected a preview");
+    let preview = match home.agent(Request::Preview { action }) {
+        Reply::Preview(preview) => preview,
+        other => panic!("expected a preview: {other:?}"),
     };
     let review = preview.review.unwrap();
     assert!(!review.reasons.is_empty());
@@ -285,6 +286,12 @@ fn catalog_trust_keeps_untrusted_and_exposed_installs_private() {
         tier(&home, apply(&with_digest(&vaultwarden, &"a".repeat(64)))),
         RiskTier::T3
     );
+    // Less room for it is still the same software. A folder or a device isn't the app's alone.
+    let small = vaultwarden.replace("disk = \"2G\"", "disk = \"1G\"");
+    assert_ne!(small, vaultwarden);
+    assert_eq!(tier(&home, apply(&small)), RiskTier::T1);
+    let device = format!("{vaultwarden}\n[home]\nreach = [\"192.168.1.20:8123\"]\n");
+    assert_eq!(tier(&home, apply(&device)), RiskTier::T3);
     let outbound = format!("{vaultwarden}\n[network]\noutbound = [\"https\"]\n");
     let reviewed = review(&home, apply(&outbound));
     assert_eq!(reviewed.risk_tier, RiskTier::T3);

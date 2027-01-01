@@ -35,6 +35,18 @@ fn pinned(m: &Manifest) -> bool {
         .all(|s| Image::parse(&s.image).is_some_and(|i| i.digest.is_some()))
 }
 
+/// How much room an app gets, and which folders and devices are in its file, is up to the owner.
+fn is_same_software(listed: &Manifest, wanted: &Manifest) -> bool {
+    let listed = Manifest {
+        memory: wanted.memory,
+        cpus: wanted.cpus,
+        disk: wanted.disk,
+        folders: wanted.folders.clone(),
+        home: wanted.home.clone(),
+        ..listed.clone()
+    };
+    listed == *wanted
+}
 fn sensitive(name: &str) -> bool {
     let name = name.to_ascii_lowercase();
     [
@@ -57,13 +69,13 @@ fn application(
         if !trusted || !pinned(m) {
             return (
                 T3,
-                "New software outside a digest-pinned catalog installation.",
+                "New software that Trine's own list doesn't have like this.",
             );
         }
         // What everyone signs in with is part of Trine, though it runs as an app.
         let offers = n.provides.keys().any(|name| name != PEOPLE);
         if !n.outbound.is_empty() || !n.uses.is_empty() || offers {
-            return (T3, "New software receives network access.");
+            return (T3, "New software that reaches the internet or other apps.");
         }
         if sharing::is_connected(m) {
             return (
@@ -71,18 +83,21 @@ fn application(
                 "New software can reach shared folders or devices at home.",
             );
         }
-        return (T1, "Install a pinned catalog app in isolation.");
+        return (
+            T1,
+            "Install an app from Trine's own list. It reaches nothing else.",
+        );
     };
     let old = &app.manifest;
     if app.removed || app.born == 0 {
-        return (T3, "Reactivate an installation with existing data.");
+        return (T3, "Bring back an app with its old data.");
     }
     if old.secrets != m.secrets || app.secrets != target.secrets {
-        return (T3, "Change credentials available to the app.");
+        return (T3, "Change which passwords or keys the app gets.");
     }
     let prior = &old.network;
     if n.outbound.iter().any(|host| !prior.outbound.contains(host)) {
-        return (T3, "Allow a new internet destination.");
+        return (T3, "Let the app reach something new on the internet.");
     }
     if old.home != m.home {
         return (T3, "Change what the app has to do with devices at home.");
@@ -94,13 +109,13 @@ fn application(
         return (T3, "Change who can open the app.");
     }
     if old.web.as_ref().map(|w| w.port) != m.web.as_ref().map(|w| w.port) {
-        return (T3, "Change the web endpoint or its reachability.");
+        return (T3, "Change where the app's page is, or whether it has one.");
     }
     if old.services != m.services || !app.same_images(target) {
         let mut compare = m.clone();
         for (name, service) in &mut compare.services {
             let Some(before) = old.services.get(name) else {
-                return (T3, "Introduce a new executable service.");
+                return (T3, "Add another program to the app.");
             };
             if service.data != before.data {
                 return (T3, "Change which folders survive a restart.");
@@ -108,20 +123,17 @@ fn application(
             service.image.clone_from(&before.image);
         }
         if compare.services != old.services {
-            return (
-                T3,
-                "Change commands, files, environment or service startup.",
-            );
+            return (T3, "Change how the app's programs run.");
         }
         if !trusted || !pinned(m) || n != prior || app.links != target.links {
             return (
                 T3,
-                "Run unverified or mutable software, or change its access.",
+                "Run a version that Trine's own list doesn't have, or change what it reaches.",
             );
         }
         return (
             T2,
-            "Run a different pinned catalog image. The app may migrate data.",
+            "Run another version from Trine's own list. It may change how its data is kept.",
         );
     }
     if prior != n || app.links != target.links {
@@ -150,15 +162,18 @@ fn application(
         {
             return (
                 T3,
-                "Change a sensitive link, a shared service or an indirect network path.",
+                "Change a connection that is private, or that other apps need.",
             );
         }
     }
     if m.memory != old.memory || m.cpus != old.cpus {
-        return (T2, "Change resource allocation and restart the app.");
+        return (
+            T2,
+            "Change how much memory or processor the app gets. It restarts.",
+        );
     }
     if prior != n || app.links != target.links {
-        return (T1, "Change local connections between isolated apps.");
+        return (T1, "Change which other apps it talks to.");
     }
     if m.disk != old.disk {
         return (T1, "Grow this app's data disk. Trine cannot shrink it.");
@@ -169,7 +184,10 @@ fn application(
     // The port was compared above. `needs_https` only informs, in Trine's own words.
     let health = |m: &Manifest| m.web.as_ref().map(|w| w.health.clone());
     if health(old) != health(m) || old.first_use != m.first_use || old.website != m.website {
-        return (T1, "Change the health probe or setup instructions.");
+        return (
+            T1,
+            "Change how Trine checks the app, or what its first steps say.",
+        );
     }
     (T0, "Only the app's display text changes.")
 }
@@ -219,7 +237,7 @@ impl Engine {
                 let trusted = needs_trust
                     && catalog::read(&self.paths.apps)
                         .iter()
-                        .any(|(m, _)| m == &target.manifest);
+                        .any(|(listed, _)| is_same_software(listed, &target.manifest));
                 application(old, target, apps, trusted)
             }
             Action::Restart { .. }
@@ -228,7 +246,7 @@ impl Engine {
             | Action::Remove { .. }
                 if dependent =>
             {
-                (T3, "Interrupt a service that other applications depend on.")
+                (T3, "Other apps need this one.")
             }
             Action::Restart { app }
                 if lock(&self.seen)
@@ -236,30 +254,21 @@ impl Engine {
                     .is_some_and(|s| matches!(s.health, Health::Down | Health::Unwell))
                     && self.recent(app)? < 3 =>
             {
-                (
-                    T0,
-                    "Recover an unhealthy application within the hourly retry limit.",
-                )
+                (T0, "Restart an app that isn't well.")
             }
-            Action::Restart { .. } => (T1, "Briefly interrupt a running application."),
-            Action::Start { .. } => (
-                T1,
-                "Resume the application's configured services and connections.",
-            ),
-            Action::Stop { .. } => (
-                T1,
-                "Take the application offline until it is started again.",
-            ),
-            Action::Remove { .. } => (T2, "Remove the application and retain its data."),
-            Action::Backup => (T1, "Briefly stop each application for a backup."),
-            Action::RestoreDrill { .. } => (T1, "Fetch an isolated copy into temporary storage."),
+            Action::Restart { .. } => (T1, "The app is away for a moment."),
+            Action::Start { .. } => (T1, "Start the app as it was."),
+            Action::Stop { .. } => (T1, "Nobody can use the app until it is started again."),
+            Action::Remove { .. } => (T2, "Remove the app and keep its data."),
+            Action::Backup => (T1, "Each app stops for a moment."),
+            Action::RestoreDrill { .. } => (T1, "Fetch a copy to look at. The app stays as it is."),
             Action::Alerts { mode, .. } if mode == "test" => {
-                (T1, "Send a test to the configured receiver.")
+                (T1, "Send a test message to the receiver you set.")
             }
             Action::RecoveryTarget { hours, .. } if *hours > 0 => {
-                (T2, "Change the backup-age warning.")
+                (T2, "Change when Trine warns about an old backup.")
             }
-            Action::Erase { .. } => (T3, "Permanently delete data and the selected copies."),
+            Action::Erase { .. } => (T3, "Delete data for good."),
             Action::Restore { app, .. } if is_shared(app).is_some() => (
                 T1,
                 "Bring deleted files back into a folder that apps share.",
@@ -267,12 +276,12 @@ impl Engine {
             Action::Restore { .. }
             | Action::RestoreBox { .. }
             | Action::RestoreIsolated { .. }
-            | Action::Undo { .. } => (T3, "Replace application state with an earlier copy."),
+            | Action::Undo { .. } => (T3, "Put older data in place of what is there now."),
             Action::ShowSecret { .. }
             | Action::SetSecret { .. }
             | Action::ShowBackupPassword
             | Action::ExportKit
-            | Action::KeptBackupPassword => (T3, "Private credentials or recovery material."),
+            | Action::KeptBackupPassword => (T3, "Show, change or keep something secret."),
             Action::Pair { .. }
             | Action::ShutOut { .. }
             | Action::Invite { .. }
@@ -290,7 +299,9 @@ impl Engine {
             | Action::Quarantine { .. }
             | Action::TrafficWatch { .. }
             | Action::RateLimit { .. }
-            | Action::Reconnect { .. } => (T3, "Change exposure, protection or availability."),
+            | Action::Reconnect { .. } => {
+                (T3, "Change who reaches an app, or how it is protected.")
+            }
             Action::Schedule { .. }
             | Action::Recurring { .. }
             | Action::Objective { .. }
@@ -299,9 +310,10 @@ impl Engine {
             | Action::Alerts { .. }
             | Action::StorageQuota { .. }
             | Action::ImagePolicy { .. }
-            | Action::LockBackups { .. } => {
-                (T3, "Change owner policy, confirmation or future authority.")
-            }
+            | Action::LockBackups { .. } => (
+                T3,
+                "Change a rule, or what may happen later without asking.",
+            ),
             Action::Plan { .. } => return Err(internal("Expected a combined plan review.".into())),
         };
         let mut reasons = vec![why.to_owned()];
@@ -309,7 +321,7 @@ impl Engine {
         let policy = self.image_policy()?;
         if plan.data.is_some() {
             tier = T3;
-            reasons.push("Newer writes will be replaced.".into());
+            reasons.push("What was saved since then goes.".into());
         }
         if !plan.preview.asks.is_empty()
             || plan.action.tells()
