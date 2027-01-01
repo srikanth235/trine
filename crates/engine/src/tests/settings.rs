@@ -557,50 +557,57 @@ fn the_apps_proxy_hears_where_the_web_server_answers_whenever_that_changes() {
 /// Kills the engine at every moment of a change to a setting, or has that step fail.
 fn hit_a_setting(action: fn() -> Action, secrets: &[(&str, &str)]) {
     for moment in 0.. {
-        for how in [How::KilledBefore, How::KilledAfter, How::Fails] {
-            let at = format!("{how:?} at step {moment}");
-            let (mut home, first) = Home::on_mortal(how);
-            install(&home, &linked());
-            first.dead.store(true, Ordering::SeqCst);
-            let mortal = Mortal::new(&home.dir, moment + 1, how);
-            home.restart(mortal.clone());
-            let was = (*home.engine.config()).clone();
-            let id = change(home.owner(typing(action(), secrets))).id;
-            let ended = || {
-                let settled = home.change(id).state.is_final() && !home.engine.is_busy("notes");
-                settled || mortal.dead.load(Ordering::SeqCst)
-            };
-            while !ended() {
-                std::thread::sleep(Duration::from_millis(1));
-            }
-            let happened = mortal.happened();
-            mortal.dead.store(true, Ordering::SeqCst);
-
-            let last = Mortal::new(&home.dir, i64::MAX, how);
-            home.restart(last.clone());
-            let change = home.follow(home.owner(Request::Change { id }));
-            let now = (*home.engine.config()).clone();
-            let moved = (&now.address, &now.backup) != (&was.address, &was.backup);
-            match change.state {
-                State::Done => assert!(moved, "{at}: {change:#?}"),
-                State::Failed => assert!(!moved, "{at}: {change:#?}"),
-                state => panic!("{at}: {state:?} {change:#?}"),
-            }
-            home.wait_for("notes", Health::Healthy);
-            let apps = home.engine.store.apps().unwrap();
-            let told = home.engine.launch(&apps["notes"]).unwrap().url;
-            assert_eq!(told, now.app_url("notes"), "{at}");
-            // And life goes on.
-            if moved {
-                home.gives(Action::Undo { id });
-            }
-            home.gives(action_again(&action()));
-            last.dead.store(true, Ordering::SeqCst);
-            if !happened {
-                return;
-            }
+        let ways = [How::KilledBefore, How::KilledAfter, How::Fails];
+        let happened = std::thread::scope(|scope| {
+            let hits = ways.map(|how| scope.spawn(move || hit_once(action, secrets, moment, how)));
+            hits.map(|hit| hit.join().unwrap())
+        });
+        if happened.contains(&false) {
+            return;
         }
     }
+}
+/// Whether the change got as far as that moment.
+fn hit_once(action: fn() -> Action, secrets: &[(&str, &str)], moment: i64, how: How) -> bool {
+    let at = format!("{how:?} at step {moment}");
+    let (mut home, first) = Home::on_mortal(how);
+    install(&home, &linked());
+    first.dead.store(true, Ordering::SeqCst);
+    let mortal = Mortal::new(&home.dir, moment + 1, how);
+    home.restart(mortal.clone());
+    let was = (*home.engine.config()).clone();
+    let id = change(home.owner(typing(action(), secrets))).id;
+    let ended = || {
+        let settled = home.change(id).state.is_final() && !home.engine.is_busy("notes");
+        settled || mortal.dead.load(Ordering::SeqCst)
+    };
+    while !ended() {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let happened = mortal.happened();
+    mortal.dead.store(true, Ordering::SeqCst);
+
+    let last = Mortal::new(&home.dir, i64::MAX, how);
+    home.restart(last.clone());
+    let change = home.follow(home.owner(Request::Change { id }));
+    let now = (*home.engine.config()).clone();
+    let moved = (&now.address, &now.backup) != (&was.address, &was.backup);
+    match change.state {
+        State::Done => assert!(moved, "{at}: {change:#?}"),
+        State::Failed => assert!(!moved, "{at}: {change:#?}"),
+        state => panic!("{at}: {state:?} {change:#?}"),
+    }
+    home.wait_for("notes", Health::Healthy);
+    let apps = home.engine.store.apps().unwrap();
+    let told = home.engine.launch(&apps["notes"]).unwrap().url;
+    assert_eq!(told, now.app_url("notes"), "{at}");
+    // And life goes on.
+    if moved {
+        home.gives(Action::Undo { id });
+    }
+    home.gives(action_again(&action()));
+    last.dead.store(true, Ordering::SeqCst);
+    happened
 }
 /// The same without anything to type.
 fn action_again(action: &Action) -> Action {

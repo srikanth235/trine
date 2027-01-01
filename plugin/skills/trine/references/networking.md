@@ -4,7 +4,7 @@
 
 ## Open the apps on everyone's phone at home
 
-Offer this when someone wants it. With a `localhost` address in `trine status`, only the server itself opens apps, and a computer that runs `trine connect`. A free address opens them in any browser at home, with nothing to install. Nobody away from home gets in.
+Offer this when someone wants it. With a `localhost` address in `trine status`, only the server itself opens apps, and a computer that runs `trine connect`. A free address opens them in any browser at home, without a warning and with nothing to install. Nobody away from home gets in.
 
 1. At [duckdns.org](https://www.duckdns.org) the owner signs in, adds a name of their own such as `ana`, and leaves the page open for the token at its top. They tell you only the name.
 2. Once you have the name, propose it. They decide in Trine, so don't ask here first: `trine address ana.duckdns.org --why "Open the apps on everyone's phone at home"`.
