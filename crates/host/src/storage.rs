@@ -314,7 +314,7 @@ fn too_much(manifest: &Manifest, need: u64, left: u64) -> String {
         "Give it a smaller `disk` or a smaller `size` for its folders, which can grow later, or take the files from a drive."
     };
     format!(
-        "Not enough disk: `{}` may take up {need} MiB more, and {left} MiB can still be given out. {smaller}",
+        "Not enough disk: `{}` may take up {need} MiB more. After what other apps may still take and a reserve, {left} MiB are left. {smaller}",
         manifest.name
     )
 }
@@ -744,7 +744,7 @@ mod tests {
         };
         let why = refused("", "");
         assert!(why.ends_with("Give it a smaller `disk`, which can grow later."));
-        assert!(why.contains("90 MiB more, and 20 MiB"));
+        assert!(why.contains("90 MiB more") && why.contains("20 MiB are left"));
         let folders = "[folders]\nall = { size = \"20G\" }\n";
         let why = refused(folders, "folders = { \"/films\" = \"all\" }\n");
         assert!(why.contains("a smaller `size` for its folders"), "{why}");
