@@ -233,18 +233,20 @@ fn protect_database(path: &Path, create: bool) -> io::Result<()> {
     file.set_permissions(Permissions::from_mode(0o600))
 }
 
+/// Who may get through to the state folder. On a Mac an app's VM has to, for its shared folders. A
+/// systemd install keeps it private.
+pub(crate) const STATE: u32 = if cfg!(target_os = "macos") {
+    0o711
+} else {
+    0o700
+};
 impl Store {
     pub fn open(paths: &Paths) -> Result<Self> {
         let state = &paths.state;
         let at = |e| format!("{}: {e}", state.display());
         // When sockets or the config live in this folder, other users must walk it.
-        // On a Mac an app's VM has to get to the shared folders. The database itself stays 0600. A
-        // systemd install keeps the folder private.
-        let mode = match paths.walkable() {
-            true => 0o755,
-            false if cfg!(target_os = "macos") => 0o711,
-            false => 0o700,
-        };
+        // The database itself stays 0600.
+        let mode = if paths.walkable() { 0o755 } else { STATE };
         DirBuilder::new()
             .recursive(true)
             .mode(0o700)
@@ -1379,7 +1381,7 @@ mod tests {
         assert!(Store::open(&paths).is_err());
         fs::set_permissions(&paths.state, Permissions::from_mode(0o755)).unwrap();
         Store::open(&paths).unwrap();
-        assert_eq!(mode(&paths.state), 0o700);
+        assert_eq!(mode(&paths.state), STATE);
         fs::remove_dir_all(dir).unwrap();
     }
 }

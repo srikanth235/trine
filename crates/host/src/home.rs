@@ -630,9 +630,10 @@ pub(crate) mod tests {
         let (device, socket) = (device(), device());
         socket.connect(address(&device)).unwrap();
         socket.set_nonblocking(true).unwrap();
-        let carried = thread::spawn(move || carry(proxy, &socket, Duration::from_millis(200)));
+        let carried = thread::spawn(move || carry(proxy, &socket, Duration::from_secs(2)));
+        // Longer than that in all, with time to spare each time on a busy computer.
         for _ in 0..5 {
-            thread::sleep(Duration::from_millis(80));
+            thread::sleep(Duration::from_millis(500));
             packets::send(&mut app, None, b"ask").unwrap();
             let (_, from) = device.recv_from(&mut [0; 3]).unwrap();
             device.send_to(b"answer", from).unwrap();

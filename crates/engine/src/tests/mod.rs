@@ -407,7 +407,7 @@ fn a_day_with_an_agent_through_the_socket() {
 
     let mode = |path: PathBuf| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode(paths.engine()), 0o666);
-    assert_eq!(mode(paths.state.clone()), 0o700);
+    assert_eq!(mode(paths.state.clone()), crate::store::STATE);
     assert_eq!(mode(paths.state.join("trine.db")), 0o600);
 
     let mut stream = BufReader::new(UnixStream::connect(paths.engine()).unwrap());
