@@ -56,7 +56,8 @@ pub(crate) struct Client {
     pub logout_callbacks: Vec<String>,
     #[serde(rename = "launchURL")]
     pub launch: String,
-    /// It has no secret. That is so when Trine asks for it: what proves the request is `pkce`.
+    /// It has no secret. That is so when Trine asks for it, or the app's page does from the browser. What
+    /// proves the request then is `pkce`.
     pub is_public: bool,
     #[serde(rename = "pkceEnabled")]
     pub pkce: bool,

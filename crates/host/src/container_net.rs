@@ -343,6 +343,9 @@ fn bring_loopback() -> Result {
         crate::run::run("ip", &["link", "set", "lo", "up"])?;
         check().map_err(|e| format!("The app's loopback is unavailable: {e}"))?;
     }
+    // As in the microVMs, see `loopback` in the guest.
+    crate::run::run("ip", &["link", "set", "lo", "multicast", "on"])?;
+    crate::run::run("ip", &["route", "replace", "224.0.0.0/4", "dev", "lo"])?;
     Ok(())
 }
 

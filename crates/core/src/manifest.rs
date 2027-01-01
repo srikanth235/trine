@@ -65,8 +65,9 @@ pub enum NeedsHttps {
 #[serde(deny_unknown_fields)]
 pub struct SignIn {
     /// For an app that knows OpenID Connect: where on its page people come back to, such as
-    /// `/oauth2/callback`. An address of its phone app works too. Its client id is the app's name,
-    /// `{{secret.sign_in}}` its client secret and `{{sign_in.url}}` the issuer.
+    /// `/oauth2/callback`. An address of its phone or computer app works too. Its client id is the app's
+    /// name, `{{sign_in.url}}` the issuer and `{{secret.sign_in}}` its client secret. An app without that
+    /// secret has to use PKCE, which one that signs in from the browser does.
     /// Without any, Trine asks people to sign in before they get to the page.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub callbacks: Vec<String>,
@@ -321,7 +322,7 @@ impl SignIn {
         )?;
         ensure(
             self.callbacks.len() <= 8 && self.callbacks.iter().all(|at| is_callback(at)),
-            "`sign_in.callbacks` must list paths such as /oauth2/callback, or addresses of the app's own phone app such as app.example:///callback.",
+            "`sign_in.callbacks` must list paths such as /oauth2/callback, or addresses of the app's own phone or computer app such as app.example:///callback or http://127.0.0.1.",
         )?;
         let who = |i: usize| self.who[i + 1..].contains(&self.who[i]);
         ensure(
@@ -334,14 +335,22 @@ impl SignIn {
         )?;
         let secret = app.secrets.get(SIGN_IN);
         ensure(
-            !self.is_its_own() || secret.is_some_and(|s| s.generate.is_some_and(|n| n >= 32)),
-            "An app with `sign_in.callbacks` needs the secret `sign_in = { generate = 32 }`.",
+            secret.is_none_or(|s| s.generate.is_some_and(|n| n >= 32)),
+            "The secret `sign_in` is what the app shows Pocket ID: use `sign_in = { generate = 32 }`.",
         )
     }
 }
 fn is_callback(at: &str) -> bool {
-    let custom = |(scheme, _): (&str, &str)| {
-        scheme.contains('.')
+    let theirs = |(scheme, rest): (&str, &str)| {
+        // On the computer where the browser is. Programs there take any port.
+        let here = ["127.0.0.1", "localhost"];
+        if scheme == "http" {
+            return here.contains(&rest.split('/').next().unwrap_or_default());
+        }
+        // One of the two carries a name that its makers own, which no web page has.
+        let host = rest.split('/').next().unwrap_or_default();
+        (scheme.contains('.') || host.contains('.'))
+            && !["https", "javascript", "data", "file", "blob"].contains(&scheme)
             && scheme.starts_with(|c: char| c.is_ascii_lowercase())
             && scheme
                 .bytes()
@@ -352,7 +361,7 @@ fn is_callback(at: &str) -> bool {
             .bytes()
             .all(|b| b.is_ascii_graphic() && !b"*\\?#".contains(&b))
         && (at.starts_with('/') && !at.starts_with("//")
-            || at.split_once("://").is_some_and(custom))
+            || at.split_once("://").is_some_and(theirs))
 }
 impl Manifest {
     /// Everything it uses of other apps.
@@ -800,12 +809,22 @@ ready = 5432
     }
     #[test]
     fn mistakes_in_signing_in_are_explained() {
-        let ok = "callbacks = [\"/a\", \"app.immich:///oauth-callback\"]";
+        let ok = "callbacks = [\"/a\", \"app.immich:///oauth-callback\", \"oc://ios.opencloud.eu\", \"http://127.0.0.1\", \"http://localhost/back\"]";
         assert!(Manifest::parse(&signing_in(ok)).is_ok());
         for (sign_in, says) in [
             ("callbacks = [\"a\"]", "paths such as"),
             ("callbacks = [\"//evil.example/a\"]", "paths such as"),
             ("callbacks = [\"https://evil.example/a\"]", "paths such as"),
+            ("callbacks = [\"http://evil.example/a\"]", "paths such as"),
+            (
+                "callbacks = [\"http://127.0.0.1.evil.example\"]",
+                "paths such as",
+            ),
+            (
+                "callbacks = [\"javascript://evil.example\"]",
+                "paths such as",
+            ),
+            ("callbacks = [\"oc://evil\"]", "paths such as"),
             ("callbacks = [\"/*\"]", "paths such as"),
             ("callbacks = [\"/a\"]\nwho = []", "must name"),
             (
@@ -823,12 +842,11 @@ ready = 5432
             let error = Manifest::parse(&signing_in(sign_in)).unwrap_err();
             assert!(error.contains(says), "{sign_in}: {error}");
         }
+        // One that signs in from the browser has no secret, and says nothing of it.
         let bare = signing_in(ok).replace("sign_in = { generate = 32 }", "");
-        assert!(
-            Manifest::parse(&bare)
-                .unwrap_err()
-                .contains("needs the secret")
-        );
+        assert!(Manifest::parse(&bare).is_ok());
+        let typed = signing_in(ok).replace("{ generate = 32 }", "{ about = \"Typed in\" }");
+        assert!(Manifest::parse(&typed).unwrap_err().contains("generate"));
     }
     #[test]
     fn templates_fill_once() {

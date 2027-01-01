@@ -146,7 +146,8 @@ pub fn serve(port: u32, answer: impl Fn(UnixStream) + Clone + Send + 'static) ->
     Ok(())
 }
 
-/// Brings up loopback, with `extra` as a second range of addresses on it.
+/// Brings up loopback, with `extra` as a second range of addresses on it. Programs that look around
+/// with multicast find no network to do that in, and some then give up. So they get to ask each other.
 pub fn loopback(extra: [u8; 4], mask: [u8; 4]) -> io::Result<()> {
     let socket = socket(libc::AF_INET, libc::SOCK_DGRAM)?;
     let set = |name: &str, call: libc::c_ulong, fill: &dyn Fn(&mut libc::ifreq)| {
@@ -164,7 +165,7 @@ pub fn loopback(extra: [u8; 4], mask: [u8; 4]) -> io::Result<()> {
         unsafe { std::mem::transmute::<libc::sockaddr_in, libc::sockaddr>(addr) }
     };
     set("lo", libc::SIOCSIFFLAGS as _, &|r| {
-        r.ifr_ifru.ifru_flags = libc::IFF_UP as _
+        r.ifr_ifru.ifru_flags = (libc::IFF_UP | libc::IFF_MULTICAST) as _
     })?;
     set("lo:1", libc::SIOCSIFADDR as _, &|r| {
         r.ifr_ifru.ifru_addr = inet(extra)
@@ -172,7 +173,14 @@ pub fn loopback(extra: [u8; 4], mask: [u8; 4]) -> io::Result<()> {
     set("lo:1", libc::SIOCSIFNETMASK as _, &|r| {
         r.ifr_ifru.ifru_netmask = inet(mask)
     })?;
-    Ok(())
+    let mut route: libc::rtentry = unsafe { std::mem::zeroed() };
+    route.rt_dst = inet([224, 0, 0, 0]);
+    route.rt_genmask = inet([240, 0, 0, 0]);
+    route.rt_flags = libc::RTF_UP as _;
+    route.rt_dev = c"lo".as_ptr().cast_mut();
+    check(unsafe { libc::ioctl(socket.as_raw_fd(), libc::SIOCADDRT as _, &route) })
+        .during("loopback")
+        .map(drop)
 }
 /// Sets the clock when it is off by more than a question takes to get here.
 pub fn set_clock(now: i64) {

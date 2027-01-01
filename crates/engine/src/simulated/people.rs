@@ -377,6 +377,16 @@ impl Household {
     fn token(&mut self, asked: &BTreeMap<String, String>) -> Said {
         let given = |name: &str| asked.get(name).map_or("", String::as_str);
         let no = || refuse("400 Bad Request", "Invalid code");
+        let app = given("client_id");
+        let public = |client: &Value| client["isPublic"] == true;
+        let held = self.secrets.get(app).into_iter().flatten();
+        if !self.clients.get(app).is_some_and(public)
+            && !held
+                .into_iter()
+                .any(|(_, secret)| secret == given("client_secret"))
+        {
+            return refuse("401 Unauthorized", "Invalid client secret");
+        }
         let Some(code) = self.codes.remove(given("code")) else {
             return no();
         };

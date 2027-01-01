@@ -270,6 +270,27 @@ fn an_app_that_makes_the_first_visitor_its_owner_waits_for_an_admin() {
     assert!(gets_into(&home, "budget", &alex));
 }
 #[test]
+fn an_app_that_signs_people_in_from_the_browser_has_no_secret() {
+    let home = Home::new();
+    install(&home, BUDGET);
+    // What Pocket ID says to an app that shows no secret: a wrong code, or that it has to show one.
+    let asks = |home: &Home| {
+        let answer = ask_pocket_id(
+            home,
+            "POST /api/oidc/token",
+            "",
+            "client_id=budget&code=none",
+        );
+        answer.contains("secret")
+    };
+    assert!(asks(&home));
+    let bare = swap(BUDGET, "sign_in = { generate = 32 }", "");
+    install(&home, &swap(&bare, "SECRET = \"{{secret.sign_in}}\"", ""));
+    assert!(!asks(&home));
+    install(&home, BUDGET);
+    assert!(asks(&home));
+}
+#[test]
 fn what_someone_changes_in_pocket_id_by_hand_is_put_right() {
     let home = Home::new();
     install(&home, BUDGET);

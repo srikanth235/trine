@@ -161,6 +161,7 @@ impl Engine {
             false => path.to_owned(),
         };
         let own = sign_in.is_its_own();
+        let secret = app.secrets.get(SIGN_IN).filter(|_| own);
         let client = Client {
             name: app.manifest.title.clone(),
             callbacks: match own {
@@ -169,20 +170,22 @@ impl Engine {
             },
             logout_callbacks: vec![],
             launch: url.clone(),
-            is_public: !own,
+            is_public: secret.is_none(),
             pkce: true,
             is_group_restricted: true,
             skip_consent: true,
         };
         directory.register(name, &client, who)?;
-        if own {
-            let held = app.secrets.get(SIGN_IN);
-            let secret = &held.ok_or("It has no secret `sign_in`.")?.value;
-            let print = auth::hash(secret);
-            let there = mine.secret.as_ref().filter(|(_, had)| *had == print);
-            let id = directory.give_secret(name, secret, there.map(|(id, _)| id.as_str()))?;
-            mine.secret = Some((id, print));
-        }
+        mine.secret = match secret {
+            Some(secret) => {
+                let print = auth::hash(&secret.value);
+                let there = mine.secret.as_ref().filter(|(_, had)| *had == print);
+                let held = there.map(|(id, _)| id.as_str());
+                let id = directory.give_secret(name, &secret.value, held)?;
+                Some((id, print))
+            }
+            None => None,
+        };
         all.insert(name.into(), mine);
         self.save_registered(&all)?;
         Ok(waits)
