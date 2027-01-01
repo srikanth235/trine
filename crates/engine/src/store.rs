@@ -238,8 +238,13 @@ impl Store {
         let state = &paths.state;
         let at = |e| format!("{}: {e}", state.display());
         // When sockets or the config live in this folder, other users must walk it.
-        // The database itself stays 0600. A systemd install keeps the folder private.
-        let mode = if paths.walkable() { 0o755 } else { 0o700 };
+        // On a Mac an app's VM has to get to the shared folders. The database itself stays 0600. A
+        // systemd install keeps the folder private.
+        let mode = match paths.walkable() {
+            true => 0o755,
+            false if cfg!(target_os = "macos") => 0o711,
+            false => 0o700,
+        };
         DirBuilder::new()
             .recursive(true)
             .mode(0o700)

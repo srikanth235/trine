@@ -99,7 +99,7 @@ export const stateWord: Record<Change["state"], string> = {
 export function outcome(c: Change) {
   const text = c.title;
   if (c.state === "rolled_back") return text + ". It didn’t work, so everything is as it was before.";
-  if (c.state === "failed" && !c.app) return text + ". It didn’t work. Its steps say why.";
+  if (c.state === "failed" && (!c.app || folderName(c.app))) return text + ". It didn’t work. Its steps say why.";
   if (c.state === "failed") return text + ". It didn’t work, and putting things back didn’t either.";
   return text + ".";
 }

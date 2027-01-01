@@ -39,6 +39,8 @@ use trine_core::{
 /// The first of the numbers that apps' users have. They have no names, and nothing else has numbers
 /// as large.
 const USERS: u32 = 0x7472_0000;
+/// The group of those whose app has a shared folder on this Mac. Nobody else gets to any.
+const SHARING: u32 = USERS - 1;
 /// What the keepers themselves have to say, which should be nothing.
 const LOG: &str = "/var/log/trine/apps.log";
 
@@ -149,10 +151,32 @@ fn folder(path: &Path, mode: u32, user: u32, group: u32) -> Result {
     DirBuilder::new()
         .mode(0o700)
         .create(path)
-        .and_then(|_| chown(path, Some(user), Some(group)))
+        .map_err(failed(path))?;
+    give(path, mode, user, group)
+}
+fn give(path: &Path, mode: u32, user: u32, group: u32) -> Result {
+    chown(path, Some(user), Some(group))
         // Last, because changing the owner can take bits away.
         .and_then(|_| fs::set_permissions(path, fs::Permissions::from_mode(mode)))
         .map_err(failed(path))
+}
+/// Lets the group as far as the files of this app's folders that are on this Mac, if it has any.
+fn let_in(all: &Path, folders: &[Shared]) -> Result<bool> {
+    let mut any = false;
+    for folder in folders {
+        // `NAME/data/files`
+        if let Ok(files) = Path::new(&folder.path).strip_prefix(all) {
+            let between = files.ancestors().skip(1);
+            for part in between.filter(|part| !part.as_os_str().is_empty()) {
+                give(&all.join(part), 0o711, 0, 0)?;
+            }
+            any = true;
+        }
+    }
+    if any {
+        give(all, 0o710, 0, SHARING)?;
+    }
+    Ok(any)
 }
 /// The VM's program, ready to start: with folders for its sockets, and with its files open.
 fn vm(paths: &Paths, app: &str, sockets: &Path, number: u32) -> Result<Command> {
@@ -203,21 +227,21 @@ fn vm(paths: &Paths, app: &str, sockets: &Path, number: u32) -> Result<Command> 
     };
     let hidden = hidden().map_err(failed(&given))?;
 
+    let shared = paths.state.join("folders");
+    let sharing = let_in(&shared, &machine.folders)?;
     let runner = paths.programs.join("trine-runner");
     let mut command = Command::new("/usr/bin/sandbox-exec");
     command
         .args([
             "-p",
-            &sandbox(&runner, sockets, &out, &disk, &machine.folders)?,
+            &sandbox(&runner, sockets, &out, &disk, &shared, &machine.folders)?,
         ])
         .arg(&runner)
         .arg("/dev/stdin")
         .stdin(hidden)
         .env_clear()
         .env("RUNTIME_DIRECTORY", sockets)
-        .current_dir("/")
-        .uid(number)
-        .gid(number);
+        .current_dir("/");
     unsafe {
         command.pre_exec(move || {
             // This process waits for this signal, but the VM's shouldn't.
@@ -229,6 +253,15 @@ fn vm(paths: &Paths, app: &str, sockets: &Path, number: u32) -> Result<Command> 
                 if libc::fcntl(file.as_raw_fd(), libc::F_SETFD, 0) < 0 {
                     return Err(io::Error::last_os_error());
                 }
+            }
+            // From here on it isn't root. The first group is the process's own.
+            let groups = [number, SHARING];
+            let count = if sharing { 2 } else { 1 };
+            if libc::setgid(number) != 0
+                || libc::setgroups(count, groups.as_ptr()) != 0
+                || libc::setuid(number) != 0
+            {
+                return Err(io::Error::last_os_error());
             }
             Ok(())
         })
@@ -242,6 +275,7 @@ fn sandbox(
     sockets: &Path,
     out: &Path,
     disk: &Path,
+    all: &Path,
     folders: &[Shared],
 ) -> Result<String> {
     let real = |path: &Path| fs::canonicalize(path).map_err(failed(path));
@@ -250,7 +284,11 @@ fn sandbox(
     let out = real(out).unwrap_or_else(|_| own.join("none"));
     let (runner, disk) = (runner.display(), disk.display());
     let (own, out) = (own.display(), out.display());
-    let mut shared = String::new();
+    // Those of other apps are closed to it. A rule that comes later counts more.
+    let mut shared = match real(all) {
+        Ok(all) => format!("(deny file-read-data (subpath \"{}\"))\n", all.display()),
+        Err(_) => String::new(),
+    };
     for folder in folders {
         let at = real(Path::new(&folder.path))?;
         let at = at

@@ -285,7 +285,7 @@ async function flows() {
   });
 
   // Where the made-up server keeps the files of its shared folders.
-  const film = join(dirname(socket), "state/folders/films/data/files/Holidays/2024.mkv");
+  const film = join(dirname(socket), "../state/folders/films/data/files/Holidays/2024.mkv");
   await step("an app gets a shared folder and a device at home", async () => {
     const file = `name = "frames"
 title = "Frames"
@@ -311,7 +311,7 @@ folders = { "/films" = "films" }
     await page.getByText("films, which it may change").waitFor();
     await page.getByText("192.168.1.20:80 at home").waitFor();
     await page.getByText("On port 7359 (UDP)").waitFor();
-    mkdirSync(dirname(film), { recursive: true });
+    mkdirSync(dirname(film));
     writeFileSync(film, "a film");
   });
   await step("backups get another place, which can be undone", async () => {
