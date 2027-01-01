@@ -43,7 +43,9 @@ OC_OIDC_ISSUER = "{{sign_in.url}}"
 OC_OIDC_CLIENT_ID = "opencloud"
 # With offline_access nobody has to sign in again every hour.
 OC_OIDC_CLIENT_SCOPES = "openid profile email groups offline_access"
-PROXY_CSP_CONFIG_FILE_LOCATION = "/etc/opencloud/csp.yaml"
+# Its usual folder, /etc/opencloud, is a volume of the image, and a file can't be put in there.
+OC_CONFIG_DIR = "/trine"
+PROXY_CSP_CONFIG_FILE_LOCATION = "/trine/csp.yaml"
 PROXY_OIDC_ACCESS_TOKEN_VERIFY_METHOD = "none"
 # Accounts make themselves at the first sign-in. The group from Trine decides who is an admin, each time.
 PROXY_AUTOPROVISION_ACCOUNTS = "true"
@@ -75,7 +77,7 @@ STORAGE_USERS_MOUNT_ID = "1582c1ea-b0a1-42c3-aff9-86b32d37eb3a"
 GATEWAY_STORAGE_USERS_MOUNT_ID = "1582c1ea-b0a1-42c3-aff9-86b32d37eb3a"
 
 [services.app.files]
-"/etc/opencloud/proxy.yaml" = """
+"/trine/proxy.yaml" = """
 role_assignment:
   driver: oidc
   oidc_role_mapper:
@@ -87,7 +89,7 @@ role_assignment:
         claim_value: members
 """
 # The page asks Trine's sign-in itself, so it must be allowed to.
-"/etc/opencloud/csp.yaml" = """
+"/trine/csp.yaml" = """
 directives:
   connect-src:
     - "{{sign_in.url}}"
