@@ -3,12 +3,18 @@
 //! A guest has no network card. Everything goes through numbered vsock ports, each of which is a
 //! Unix socket on the host.
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, net::Ipv4Addr};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    io::{self, BufRead, BufReader, Read, Write},
+    net::Ipv4Addr,
+    os::unix::net::UnixStream,
+    time::Duration,
+};
 
 /// Guest to host. The guest connects once at start and reads a JSON [`Guest`] until the end.
 pub const CONFIG_PORT: u32 = 1;
 /// Guest to host. The guest sends one [`Dial`] line of JSON and reads one [`Dialled`] line.
-/// After `ok`, the connection is the stream itself.
+/// After `ok`, the connection is the stream itself. For UDP it carries [datagrams](crate::packets).
 pub const DIAL_PORT: u32 = 2;
 /// Host to guest. One [`Ask`] line of JSON in, one JSON line out.
 pub const CONTROL_PORT: u32 = 3;
@@ -16,8 +22,9 @@ pub const CONTROL_PORT: u32 = 3;
 pub const WEB_PORT: u32 = 4;
 /// Host to guest. Port `STREAM_BASE + n` reaches TCP port `n` on the guest's loopback.
 pub const STREAM_BASE: u32 = 0x1_0000;
-/// Host to guest, for devices at home. Port `HOME_BASE + n` reaches TCP port `n`, and
-/// `HOME_UDP_BASE + n` UDP port `n`.
+/// Host to guest, for devices at home. Port `HOME_BASE + n` reaches TCP port `n`, after the
+/// [device](crate::packets::device) that calls. `HOME_UDP_BASE + n` carries the
+/// [datagrams](crate::packets) of all devices to and from UDP port `n`.
 pub const HOME_BASE: u32 = 0x2_0000;
 pub const HOME_UDP_BASE: u32 = 0x3_0000;
 
@@ -166,6 +173,12 @@ pub struct Answer {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub udp: bool,
 }
+impl Answer {
+    /// The app's own ports, and whether each is a UDP one. Several at home can lead to the same.
+    pub fn insides(answers: &[Self]) -> BTreeSet<(u16, bool)> {
+        answers.iter().map(|a| (a.inside, a.udp)).collect()
+    }
+}
 
 impl Reach {
     /// The shared port an approved `uses` link opens, with the provider's web alias if it has one.
@@ -181,6 +194,29 @@ impl Reach {
 pub struct Dial {
     pub host: String,
     pub port: u16,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub udp: bool,
+}
+impl Dial {
+    /// Asks the proxy for this. Afterwards the stream is the connection.
+    pub fn through(&self, mut proxy: UnixStream) -> io::Result<UnixStream> {
+        // The proxy may have to look for a name, and try several addresses.
+        proxy.set_read_timeout(Some(Duration::from_secs(45)))?;
+        proxy.set_write_timeout(Some(Duration::from_secs(10)))?;
+        writeln!(proxy, "{}", serde_json::to_string(self)?)?;
+        let mut line = String::new();
+        // Not a byte further than the line, since the connection itself comes next.
+        BufReader::with_capacity(1, (&proxy).take(4096)).read_line(&mut line)?;
+        let answer: Dialled = serde_json::from_str(&line)?;
+        if answer.ok {
+            return Ok(proxy);
+        }
+        let why = answer.error.unwrap_or_default();
+        Err(io::Error::other(format!(
+            "{}:{}: {why}",
+            self.host, self.port
+        )))
+    }
 }
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct Dialled {

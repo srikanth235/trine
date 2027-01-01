@@ -4425,6 +4425,7 @@ dependencies = [
 name = "trine-core"
 version = "0.3.0"
 dependencies = [
+ "libc",
  "schemars",
  "serde",
  "serde_json",

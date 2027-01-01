@@ -18,8 +18,8 @@ use std::{
     time::Duration,
 };
 use trine_core::vm::{
-    Ask, CONFIG_PORT, CONTROL_PORT, CONTROL_SOCKET, DIAL_PORT, Machine, STREAM_BASE, WEB_PORT,
-    WEB_SOCKET, shared_socket,
+    Answer, Ask, CONFIG_PORT, CONTROL_PORT, CONTROL_SOCKET, DIAL_PORT, HOME_BASE, HOME_UDP_BASE,
+    Machine, STREAM_BASE, WEB_PORT, WEB_SOCKET, home_socket, shared_socket,
 };
 
 /// How this kind of computer starts Linux: the file `kernel/build.sh` makes, how it is told of the
@@ -118,12 +118,17 @@ fn main() -> Result {
     for port in &machine.guest.publish {
         listen.push((STREAM_BASE + u32::from(*port), shared_socket(*port)));
     }
+    for (port, udp) in Answer::insides(&machine.guest.answers) {
+        let base = if udp { HOME_UDP_BASE } else { HOME_BASE };
+        listen.push((base + u32::from(port), home_socket(port, udp)));
+    }
     for (port, name) in listen {
         let path = dir.join(name);
         fresh(&path)?;
         vsock.add_unix_port(port, &path, true);
     }
-    vsock.set_proxy_limit(256);
+    // The app may have as many connections to others as devices at home have to it.
+    vsock.set_proxy_limit(512);
     devices.add(vsock);
 
     // Shows the kernel's own messages from its first line.

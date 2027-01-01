@@ -62,8 +62,10 @@ device revocation work the same way on both kinds of server.
 
 - Services share a private network namespace within one app. Trine checks the app's
   outbound rules and forwards its web port through Unix sockets. No host port is published
-  by the runtime. An app listening on all addresses can occupy a port needed by an
-  outbound destination. Name lookup then fails for that destination.
+  by the runtime. Trine's proxy opens the ports for [devices at home](design.md#an-apps-vm).
+  An app listening on all addresses can occupy a port needed by an outbound destination.
+  Name lookup then fails for that destination. The port of a device that the app may reach
+  is taken from the start, so the app can't listen there itself.
 - Podman limits memory across a pod. Docker applies the manifest memory limit to each
   service, so a multi-service app can use more than the listed amount. Watch host memory.
 - Initial writable mounts support numeric image UIDs. Images using a named nonroot user
@@ -193,7 +195,8 @@ until recovery has been verified.
 
 On a disposable Linux test VM with a built binary and dashboard, run
 `sudo env TRINE_ISOLATION=docker tests/standalone.sh --apps` or select Podman. This creates
-service users and tests Miniflux with PostgreSQL as a paired agent. To also
+service users and tests Miniflux with PostgreSQL as a paired agent. On a host with a private
+address it also tests an app with two devices at home, which are network namespaces. To also
 exercise backups, supply `TRINE_TEST_BACKUP` with a new repository path on a separate test
 disk and install the project's restic version. `TRINE_TEST_RELAY` selects a specific iroh
 relay. The test uses a fresh temporary server, never the installed database.

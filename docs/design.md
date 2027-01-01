@@ -26,7 +26,7 @@ Trine has no chat and no agent of its own.
 |---|---|---|
 | `crates/core` | The contracts: app file, API, `Host`, VM protocol | |
 | `crates/engine` | Changes, rules, history, supervision. The only thing that decides | root |
-| `crates/host` | The real `Host`: images, disks, starting apps, the outbound proxy | root, proxy unprivileged |
+| `crates/host` | The real `Host`: images, disks, starting apps, the proxy between them and the outside | root, proxy unprivileged |
 | `crates/door` | Lets paired devices in from anywhere, over iroh, and is their way to the box | unprivileged |
 | `crates/phone` | The same way to the box for the page on a phone | the phone's browser |
 | `crates/web` | Serves the dashboard and app requests, looks after [the address at home](#an-address-at-home), enforces gateway policies and passes `/api` to the engine | unprivileged, with private web state |
@@ -45,7 +45,7 @@ owner's phone ┄┄┄┄┄┄┄┄┄┄┄┘       │
                         │        ├─ engine.sock ─ engine ─ Host ─ trine-app@<app>.service ─ microVM
 owner ── browser ── trine web ───┘                                      │
                         └────────── web/<app>.sock ─────────────────────┤
-                                       internet ── outbound proxy ──────┘
+                            internet and devices at home ── proxy ──────┘
 ```
 
 A person or an agent with root on the box can do anything; Trine's limits are for agents without it.
@@ -486,6 +486,22 @@ There is no network card. Names that the app may reach get an address on the gue
 the guest forwards each connection over vsock to the proxy on the host. The proxy checks the name
 against the app's list, resolves it itself, and refuses private addresses. An approved `uses` link
 also answers the provider's public web name, and sends that traffic to the same shared socket.
+
+**Devices at home.** An app file lists the devices that the app may reach, each with a port, and the
+ports where devices find the app at the server's own address. Both take TCP and UDP, and go through
+the same proxy.
+
+- *To a device.* Its address is one of loopback inside the app, so the app uses it as it is. Any other
+  address fails at once. The proxy checks the list again, and refuses public addresses and the server's own.
+- *From a device.* The proxy listens at the server's address at home, and hangs up on callers from
+  anywhere else. The app sees the address of each device. When the server gets another address, the
+  proxy moves there within ten seconds.
+- *A port that is taken.* An app doesn't start while another program has one of its ports at home, and
+  Trine says which. If it happens later, the proxy says so in its log and keeps trying.
+- *What doesn't get through.* Broadcasts, multicast such as mDNS, and IPv6. On a Mac, ports below 1024.
+
+The server's own firewall has to let these ports in. [`inside.rs`](../crates/core/src/inside.rs) is the
+part in the app, in a VM and in a container, and [`home.rs`](../crates/host/src/home.rs) the one in the proxy.
 
 On packaged Linux hosts the VM console goes to the separate `trine` journal namespace.
 Its 64 MiB shared retention target applies to archived files. Active files can take

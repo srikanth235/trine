@@ -18,8 +18,12 @@ use std::{
 };
 use sys::{During, mount};
 use trine_core::{
+    inside::Home,
     relay,
-    vm::{Ask, CONFIG_PORT, CONTROL_PORT, Guest, STREAM_BASE, Vitals, WEB_PORT},
+    vm::{
+        Answer, Ask, CONFIG_PORT, CONTROL_PORT, DIAL_PORT, Guest, HOME_BASE, HOME_UDP_BASE,
+        STREAM_BASE, Vitals, WEB_PORT,
+    },
 };
 
 /// Only this program can see it. Services have a root of their own.
@@ -78,7 +82,24 @@ fn boot() -> io::Result<Guest> {
     fs::write("/proc/sys/vm/max_map_count", "262144")?;
     let services = guest.services.iter().map(|s| s.name.clone()).collect();
     names::start(services, guest.reach.clone())?;
+    home(&guest)?;
     Ok(guest)
+}
+/// Devices at home that the app reaches, and those that call it.
+fn home(guest: &Guest) -> io::Result<()> {
+    let home = Home::new(|| sys::host(DIAL_PORT), names::complaints());
+    home.reach(&guest.reach)?;
+    for (port, udp) in Answer::insides(&guest.answers) {
+        let home = home.clone();
+        let base = if udp { HOME_UDP_BASE } else { HOME_BASE };
+        sys::serve(base + u32::from(port), move |stream| {
+            let _ = match udp {
+                true => home.told(stream, port),
+                false => home.called(stream, port),
+            };
+        })?;
+    }
+    Ok(())
 }
 fn publish(port: u32, to: u16) -> io::Result<()> {
     sys::serve(port, move |stream| {

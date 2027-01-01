@@ -13,10 +13,13 @@ pub mod gateway;
 pub mod home;
 #[cfg(feature = "manifest")]
 pub mod host;
+#[cfg(target_os = "linux")]
+pub mod inside;
 #[cfg(feature = "manifest")]
 pub mod launchd;
 #[cfg(feature = "manifest")]
 pub mod manifest;
+pub mod packets;
 #[cfg(feature = "manifest")]
 pub mod paths;
 pub mod relay;

@@ -410,7 +410,7 @@ fn spawn(
         unsafe {
             command.pre_exec(move || {
                 if let Some(account) = account {
-                    become_user(account, part == "web")?;
+                    become_user(account, matches!(part, "web" | "proxy"))?;
                 }
                 if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM, 0, 0, 0) != 0 {
                     return Err(io::Error::last_os_error());
@@ -441,8 +441,9 @@ fn spawn(
         .map_err(|e| format!("Couldn't start the {part}: {e}"))
 }
 
-/// Drops all of root's rights but the one to answer at port 443, which the web server keeps. Without
-/// that one it says that it can't, and the owner chooses another port.
+/// Drops all of root's rights but the one to answer at low ports. The web server keeps it for 443, and
+/// the proxy for what devices at home find there, such as 53. Without it they say that they can't, and
+/// the owner chooses another port.
 ///
 /// # Safety
 /// Only between fork and exec.

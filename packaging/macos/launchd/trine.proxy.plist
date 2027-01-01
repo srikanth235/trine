@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<!-- The way out for apps. It checks each connection against the app's own list. The engine makes the folder it needs. -->
+<!-- The way out for apps, and in for devices at home. It checks each connection against the app's own list. The engine makes the folder it needs. -->
 <plist version="1.0"><dict>
 <key>Label</key><string>trine.proxy</string>
 <key>ProgramArguments</key><array><string>/usr/local/bin/trine</string><string>proxy</string></array>

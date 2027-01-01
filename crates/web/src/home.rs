@@ -12,7 +12,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
     io::{self, Write},
-    net::{IpAddr, Ipv4Addr, ToSocketAddrs, UdpSocket},
+    net::{IpAddr, Ipv4Addr, ToSocketAddrs},
     os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, Weak},
@@ -36,7 +36,7 @@ use tokio_rustls::{
     server::TlsStream,
 };
 use trine_core::{
-    address::{Address, FREE, Served, is_at_home},
+    address::{Address, FREE, Served, here, is_at_home},
     paths::Paths,
 };
 
@@ -405,16 +405,6 @@ impl Keeper {
 fn leads_to(name: &str, here: Ipv4Addr) -> bool {
     let found = (name, 0).to_socket_addrs();
     found.is_ok_and(|mut all| all.any(|one| one.ip() == IpAddr::V4(here)))
-}
-/// This server's address on the network that leads out. Nothing is sent to ask for it.
-fn here() -> Option<Ipv4Addr> {
-    let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).ok()?;
-    // RFC 5737 keeps this address for documents.
-    socket.connect((Ipv4Addr::new(192, 0, 2, 1), 9)).ok()?;
-    match socket.local_addr().ok()?.ip() {
-        IpAddr::V4(ip) if ip.is_private() => Some(ip),
-        _ => None,
-    }
 }
 
 // A port.

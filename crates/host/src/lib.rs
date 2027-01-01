@@ -8,6 +8,7 @@ mod container_net;
 mod containers;
 mod disks;
 mod drives;
+mod home;
 #[cfg(target_os = "linux")]
 pub mod image_runtime;
 #[cfg(target_os = "linux")]
