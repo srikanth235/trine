@@ -62,6 +62,15 @@ place() {
     *) back_up_to "$1" ;;
     esac
 }
+# A place that Trine turns down for this reason. Backups go on where they went.
+refused() {
+    local before
+    before=$(goes_to)
+    no place "$1" >refused.out
+    grep "$2" refused.out
+    test "$(goes_to)" = "$before"
+}
+goes_to() { trine status --json | json 'j["backup"]["to"]'; }
 ended() {
     local state
     for _ in $(seq 600); do
@@ -83,7 +92,7 @@ backup() {
 }
 secret() {
     sign_in
-    owner "{\"do\":\"show_secret\",\"app\":\"$1\",\"secret\":\"$2\"}" | json 'j["told"]'
+    owner "{\"do\":\"show_secret\",\"app\":\"$1\",\"secret\":\"$2\"}" | json 'j["told"]["text"]'
 }
 R
 
@@ -101,7 +110,7 @@ counted web ticks >/dev/null
 step "to a drive"
 place "$disk_to"
 mountpoint "$drive"
-backup done
+steps "$(newest)"
 step "a drive that was pulled out and plugged in again"
 umount -l "$drive"
 backup done
@@ -110,31 +119,41 @@ mountpoint "$drive"
 step "a password that doesn't open what is there"
 echo "another password" >/root/other
 /usr/lib/trine/restic -r "$drive/foreign" --password-file /root/other --no-cache -q init
-no place "$drive/foreign"
-grep -q "password doesn't open" place.out || steps "$(newest)" | grep "password doesn't open"
-trine status --json | json 'j["backup"]["to"]' | grep -qx "$disk_to"
+refused "$drive/foreign" "password doesn't open"
 all_healthy
 
-step "a full disk"
+step "a disk that is too small"
 mkdir -p /mnt/full
 mount -t tmpfs -o size=30M tmpfs /mnt/full
-place /mnt/full/trine
-backup failed || { cat backup.out; grep -q "Left out" backup.out; }
-trine status
-all_healthy
-ls -l /var/lib/trine/copies/*/
+refused /mnt/full/trine "has 30 MiB free"
 umount /mnt/full
 
+step "a drive that filled up"
+fallocate -l "$(($(df --output=avail -B1M "$drive" | tail -1) - 300))M" "$drive/films"
+backup failed
+# No app is stopped for a backup that has no room.
+no grep "Stopping\|Copying" backup.out
+trine status | grep "Backups can't go to the drive"
+all_healthy
+ls -l /var/lib/trine/copies/*/
+rm "$drive/films"
+backup done
+
 step "a server that goes away halfway"
-place "$rest_to"
-sign_in
-id=$(owner '{"do":"backup"}' | json 'j["id"]')
+# The very first one there, which begins by itself and has everything to send.
+fixture_secrets=$keys follow trine backup-to "$rest_to" --why "For the test"
+for _ in $(seq 60); do
+    id=$(trine changes --limit 1 --json | json '"".join(str(c["id"]) for c in j["changes"] if c["action"]["do"] == "backup")')
+    [ -z "$id" ] || break
+    sleep 1
+done
 for _ in $(seq 600); do
     steps "$id" | grep -q "Sending web to the backup" && break
     sleep 0.3
 done
 echo "KILL REST"
-ended "$id"
+ended "$id" | tee cut.out
+grep -q "change $id: failed" cut.out
 all_healthy
 trine status
 echo "START REST"
@@ -144,19 +163,17 @@ backup done
 
 step "over sftp"
 place "$sftp_to"
-backup done
 
 step "what the backups hold"
 mark_rows=$(count ledger rows) mark_ticks=$(count web ticks)
 for to in "$disk_to" "$rest_to" "$sftp_to"; do
     place "$to"
-    backup done >/dev/null
-    grep -q "Backed up all 2 apps" backup.out
+    steps "$(newest)" | grep -qx "Backed up all 2 apps."
     echo "all 2 apps are in $to"
 done
 sign_in
 echo "FACTS ROWS=$mark_rows TICKS=$mark_ticks DB=$(secret ledger database) NOTE=$(secret web note | tr ' ' _)"
-echo "FACTS BACKUP=$(owner '{"do":"show_backup_password"}' | json 'j["told"]')"
+echo "FACTS BACKUP=$(owner '{"do":"show_backup_password"}' | json 'j["told"]["text"]')"
 echo "test ended with 0"
 R
 
@@ -191,7 +208,7 @@ test "$(secret ledger database)" = "$DB"
 test "$(secret web note | tr ' ' _)" = "$NOTE"
 curl -fsS -H "Host: web.localhost:7474" http://127.0.0.1:7474/note.txt | grep -qx "typed by the owner"
 step "the next backup from the new box"
-trine status --json | json 'j["backup"]["to"]' | grep -qx "$to"
+test "$(goes_to)" = "$to"
 backup done
 echo "test ended with 0"
 R
@@ -201,7 +218,7 @@ cp "$dir/first.sh" "$dir/share/run"
 chmod +x "$dir/share/run"
 echo "--- first box"
 : >"$dir/logs/first.log"
-tests/host.sh run "$dir/share" 1500 >"$dir/logs/first.log" 2>&1 &
+tests/host.sh run "$dir/share" 2400 >"$dir/logs/first.log" 2>&1 &
 run=$! away=0
 while kill -0 "$run" 2>/dev/null; do
     if [ "$away" = 0 ] && grep -q '^KILL REST' "$dir/logs/first.log"; then
