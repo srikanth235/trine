@@ -627,6 +627,10 @@ impl Engine {
                 true => None,
                 false => self.config().page_problem(manifest),
             },
+            at_home: match app.removed {
+                true => None,
+                false => sharing::at_home(manifest, trine_core::address::here()),
+            },
             version: app.version(),
             memory: vitals.as_ref().map(|v| api::Usage {
                 total_mib: v.memory_total_kib / 1024,

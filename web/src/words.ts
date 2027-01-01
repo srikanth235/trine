@@ -64,8 +64,8 @@ export function titleOf(app: string | null, status: Status) {
   if (folder) return "the shared folder " + folder;
   return status.apps.find((a) => a.name === app)?.called ?? app ?? "the server";
 }
-/** What an app has to do with beside its own data, for the facts about it. */
-export function outside({ network: { outbound = [], uses = [] }, home = {}, folders = {} }: Manifest) {
+/** What an app has to do with beside its own data, for the facts about it. `atHome` is where devices find it, once it is here. */
+export function outside({ network: { outbound = [], uses = [] }, home = {}, folders = {} }: Manifest, atHome?: string | null) {
   const reach = [
     ...outbound.map((to) => (to === "https" ? "any website" : to)),
     ...uses.map((what) => what + " from another app"),
@@ -74,9 +74,10 @@ export function outside({ network: { outbound = [], uses = [] }, home = {}, fold
   const shared = Object.entries(folders).map(
     ([name, { from, write }]) => name + (from ? " on a drive" : "") + (write ? ", which it may change" : ", only to read"),
   );
+  const answers = home.answer?.map((port) => port.replace(/:\d+/, "").replace("/udp", " (UDP)")) ?? [];
   return [
     ["May reach", reach.length ? list(reach) : "Nothing outside itself"],
-    ...(home.answer?.length ? [["Answers at home", "On port " + list(home.answer.map((port) => port.replace(/:\d+/, "").replace("/udp", " (UDP)")))]] : []),
+    ...(answers.length ? [["Answers at home", atHome ? "At " + atHome : "On port " + list(answers)]] : []),
     ...(shared.length ? [["Shared folders", shared.join("; ")]] : []),
   ] as [string, string][];
 }

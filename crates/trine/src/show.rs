@@ -9,9 +9,9 @@ use std::{
 };
 use trine_core::{
     api::{
-        Actor, AddressState, AppDetail, BackupState, CatalogEntry, Change, Health, Kept, LogLine,
-        Person, Place, PlaceKind, Preview, Reply, SharedFolder, State, Status, Step, Usage,
-        their_phone,
+        self, Actor, AddressState, AppDetail, BackupState, CatalogEntry, Change, Health, Kept,
+        LogLine, Person, Place, PlaceKind, Preview, Reply, SharedFolder, State, Status, Step,
+        Usage, their_phone,
     },
     host::Drive,
     manifest::Role,
@@ -286,6 +286,9 @@ pub fn status(s: &Status) -> String {
         }));
         let pages = s.apps.iter().map(|a| (&a.name, &a.page_problem));
         page_problems(&mut out, pages);
+        for app in &s.apps {
+            at_home(&mut out, app);
+        }
     }
     shared_folders(&mut out, &s.folders);
     if s.problems.is_empty() {
@@ -332,6 +335,11 @@ fn page_problems<'a>(
         if let Some(problem) = problem {
             let _ = writeln!(out, "\n{name}: {}", clean(problem));
         }
+    }
+}
+fn at_home(out: &mut String, app: &api::App) {
+    if let Some(at) = &app.at_home {
+        let _ = writeln!(out, "Devices at home use {} at {at}.", app.name);
     }
 }
 fn address(out: &mut String, at: &AddressState) {
@@ -386,6 +394,7 @@ pub fn app(d: &AppDetail) -> String {
     if let Some(problem) = &a.page_problem {
         let _ = writeln!(out, "{}", clean(problem));
     }
+    at_home(&mut out, a);
     if let Some(id) = a.change {
         let _ = writeln!(out, "Change {id} is being made to it now.");
     }

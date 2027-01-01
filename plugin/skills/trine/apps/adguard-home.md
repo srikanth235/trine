@@ -13,7 +13,7 @@ The app may reach `dns.quad9.net:443`, `adguardteam.github.io:443`. Devices at h
 
 ## First use
 
-An admin opens it. Trine signs them in to AdGuard Home's only account, so nobody needs its password. It does nothing until devices ask it for names. Either the owner enters this server's home address as DNS server in the router, for everyone, or on one device to try it. The address under its Setup guide, `127.0.0.1:5300`, only works inside the app. Its DHCP server can't work here.
+An admin opens it. Trine signs them in to AdGuard Home's only account, so nobody needs its password. It does nothing until devices ask it for names. Either the owner enters this server's home address, which `status` shows, as DNS server in the router, for everyone, or on one device to try it. The address under its Setup guide, `127.0.0.1:5300`, only works inside the app. Its DHCP server can't work here.
 
 If port 53 is taken on the server, `status` says so. Often that is `systemd-resolved` or another name server, which the owner has to move. The server's own firewall has to let port 53 in.
 

@@ -325,6 +325,9 @@ fn now(client: &Client, change: &Change) -> String {
     if let Some(problem) = &a.page_problem {
         out.push_str(&format!(" {}", show::clean(problem)));
     }
+    if let Some(at) = &a.at_home {
+        out.push_str(&format!(" Devices at home use it at {at}."));
+    }
     let installed = matches!(change.action, Action::Apply { .. }) && change.before.is_none();
     let mut secrets = detail.manifest.secrets.values();
     let generated = secrets.any(|s| s.generate.is_some());

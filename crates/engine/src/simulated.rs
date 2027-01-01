@@ -280,7 +280,14 @@ impl Host for Simulated {
                 && !self.open_drive(&id)?.join(&folder).is_dir()
                 && !shared.write
             {
-                return Err(format!("There is no folder \"{folder}\" on that drive."));
+                let top = fs::read_dir(self.open_drive(&id)?).map_err(|e| e.to_string())?;
+                let names = top.flatten().filter(|entry| entry.path().is_dir());
+                let names = names.map(|entry| entry.file_name().to_string_lossy().into_owned());
+                let names: Vec<_> = names.filter(|name| !name.starts_with('.')).collect();
+                return Err(format!(
+                    "There is no folder \"{folder}\" on that drive. At its top it has: {}.",
+                    names.join(", ")
+                ));
             }
         }
         Ok(())

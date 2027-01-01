@@ -5,7 +5,10 @@ use crate::{
     record::App,
     text::{clean, quoted},
 };
-use std::collections::BTreeMap;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    net::Ipv4Addr,
+};
 use trine_core::{
     home::{Folder, Place, shared},
     manifest::Manifest,
@@ -35,6 +38,25 @@ fn called(world: &World, place: &Place) -> String {
 fn at(answer: &Answer) -> String {
     let udp = if answer.udp { " (UDP)" } else { "" };
     format!("port {}{udp}", answer.port)
+}
+/// What to enter in a device that uses it, or in the router. `here` is this server at home.
+pub fn at_home(manifest: &Manifest, here: Option<Ipv4Addr>) -> Option<String> {
+    let all = answers(manifest);
+    let has = |port, udp| all.iter().any(|a| (a.port, a.udp) == (port, udp));
+    let ports: BTreeSet<u16> = all.iter().map(|answer| answer.port).collect();
+    let ports = ports.into_iter().map(|port| {
+        let how = match (has(port, false), has(port, true)) {
+            (true, true) => " (TCP and UDP)",
+            (false, _) => " (UDP)",
+            _ => "",
+        };
+        format!("port {port}{how}")
+    });
+    let ports = ports.collect::<Vec<_>>().join(" and ");
+    (!ports.is_empty()).then(|| match here {
+        Some(here) => format!("{here}, {ports}"),
+        None => format!("{ports}, once this server is in a home network"),
+    })
 }
 /// Its folders apart from their room.
 pub fn without_sizes(manifest: &Manifest) -> BTreeMap<String, Folder> {

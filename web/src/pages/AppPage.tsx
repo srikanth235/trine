@@ -207,7 +207,7 @@ function Overview({ detail, app }: { detail: AppDetail; app: App }) {
                   ),
                 ],
                 ["Who gets in", whoGetsIn(m)],
-                ...outside(m),
+                ...outside(m, app.at_home),
                 ...(Object.keys(provides).length ? ([["Offers to apps", list(Object.keys(provides))]] as [string, string][]) : []),
                 ["Limits", written(m.memory) + " of memory, " + written(m.disk) + " of disk"],
                 ...(m.website ? ([["Website", <Website address={m.website} />]] as [string, React.ReactNode][]) : []),

@@ -37,7 +37,7 @@ answer = ["53:5300/udp"]                               # devices talk to the app
 ```
 
 - `reach` takes the address of a device and its port, with `/udp` if it isn't TCP. The owner finds the address in the router's list of devices, and has the router always give out the same one. Names don't work.
-- `answer` opens a port at the server's own address. `53:5300/udp` passes what comes to port 53 on to port 5300 inside the app, and `8883` is the same port on both sides. Inside, 53 isn't free, so have the app listen on another one.
+- `answer` opens a port at the server's own address. `53:5300/udp` passes what comes to port 53 on to port 5300 inside the app, and `8883` is the same port on both sides. Inside, 53 isn't free, so have the app listen on another one. `status` shows what to enter in a device or the router.
 - Name only what the app's docs ask for. Trine shows the owner each device and port. Whoever is at home can use a port in `answer` without signing in to Trine, so say whether the app asks for a password there.
 - An app can't search the home for devices, and can't use USB or Bluetooth sticks. Add devices in the app by their address.
 

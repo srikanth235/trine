@@ -721,6 +721,23 @@ fn shared_folders_and_devices_at_home_are_the_owners_to_open() {
     );
 }
 #[test]
+fn an_app_says_where_devices_at_home_find_it() {
+    let found = |ports: &str| {
+        let file = swap(PLAYER, "reach = [\"192.168.1.20:443\"]", ports);
+        let manifest = trine_core::manifest::Manifest::parse(&file).unwrap();
+        let here = Some([192, 168, 1, 10].into());
+        [here, None].map(|here| crate::sharing::at_home(&manifest, here).unwrap_or_default())
+    };
+    assert_eq!(found(""), ["", ""]);
+    assert_eq!(
+        found("answer = [\"53:5300\", \"53:5300/udp\", \"123/udp\", \"1883\"]"),
+        [
+            "192.168.1.10, port 53 (TCP and UDP) and port 123 (UDP) and port 1883",
+            "port 53 (TCP and UDP) and port 123 (UDP) and port 1883, once this server is in a home network"
+        ]
+    );
+}
+#[test]
 fn an_undo_says_that_files_in_a_shared_folder_stay_as_they_are() {
     let mut home = Box::default();
     home.owner_does(&apply(PLAYER));
