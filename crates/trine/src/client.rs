@@ -125,7 +125,7 @@ pub(crate) fn private_text(path: &Path) -> io::Result<String> {
             "Expected a private file owned by this user.",
         ));
     }
-    if meta.mode() & 0o077 != 0 {
+    if open_to_others(path, meta.uid(), meta.mode()) {
         return Err(io::Error::other(format!(
             "Others can read this key. Run: chmod 600 {}",
             path.display()
@@ -136,6 +136,12 @@ pub(crate) fn private_text(path: &Path) -> io::Result<String> {
         return Err(io::Error::other("This key file is too large."));
     }
     Ok(text)
+}
+/// systemd lets the user of a service read its credentials with an ACL. That shows as a group which
+/// may read. Nobody else gets into the folder.
+fn open_to_others(path: &Path, owner: u32, mode: u32) -> bool {
+    let credential = owner == 0 && path.starts_with("/run/credentials");
+    mode & if credential { 0o037 } else { 0o077 } != 0
 }
 /// This computer's own key, once it is paired.
 pub fn key_file() -> Option<PathBuf> {
@@ -445,6 +451,16 @@ mod tests {
         assert!(private_text(&alias).is_err());
         fs::hard_link(&file, dir.path().join("copy")).unwrap();
         assert!(private_text(&file).is_err());
+    }
+
+    #[test]
+    fn a_credential_from_systemd_is_private() {
+        let token = Path::new("/run/credentials/trine-wake.service/trine-token");
+        assert!(!open_to_others(token, 0, 0o100_440));
+        assert!(!open_to_others(token, 1000, 0o100_400));
+        assert!(open_to_others(token, 0, 0o100_444));
+        assert!(open_to_others(token, 1000, 0o100_440));
+        assert!(open_to_others(Path::new("/etc/key"), 0, 0o100_440));
     }
 
     #[test]
