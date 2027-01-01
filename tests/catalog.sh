@@ -18,6 +18,8 @@ cat >"$dir/share/one" <<'R'
 . /share/box.sh
 app=$1
 owner() { sign_in; ask "{\"op\":\"propose\",\"action\":$1,\"reason\":\"For the test\"}"; }
+# The app, and Pocket ID where the app brought it along.
+everything_healthy() { all_healthy 300 "$(health | wc -w)"; }
 # Runs a part of apps/checks/APP.sh with the secrets that Trine made.
 part() {
     local name given=(APP="$app" URL="http://$app.localhost:7474")
@@ -27,11 +29,13 @@ part() {
     env "${given[@]}" bash -c "set -euo pipefail; . checks/common.sh; . checks/$app.sh; $1"
 }
 trine catalog "$app" >"$app.toml"
+# Nobody signs in at Pocket ID here. This turns on the app's own sign-in, as its file says to when Pocket ID is down.
+if [ -f "checks/$app.sed" ]; then sed -i -f "checks/$app.sed" "$app.toml"; fi
 chmod 644 "$app.toml"
 began=$SECONDS
 install_app "$app.toml"
 echo "installed after $((SECONDS - began)) s"
-all_healthy 300 1
+everything_healthy
 part "seed; verify"
 echo "in use after $((SECONDS - began)) s"
 # What needs the internet: a feed that is read, and the model that Immich searches with.
@@ -56,7 +60,7 @@ immich)
 esac
 began=$SECONDS
 follow trine restart "$app" --why "For the test" >restart.out || { cat restart.out; exit 1; }
-all_healthy 300 1
+everything_healthy
 part verify
 echo "restarted, with its data, after $((SECONDS - began)) s"
 R
