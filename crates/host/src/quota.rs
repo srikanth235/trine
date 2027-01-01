@@ -555,26 +555,42 @@ pub(crate) mod shared {
     /// Mounts it, or gives a mounted one the room that its file has by now.
     pub(crate) fn open(base: &Path) -> Result {
         let disk = disk(base)?;
-        let wanted = length(&image_file(&disk.image)?, &disk.image)?;
-        let small = filesystem_size(&disk.image).map_err(failed(&disk.image))? < wanted;
+        let file = image_file(&disk.image)?;
+        let wanted = length(&file, &disk.image)?;
+        let small = |on: &Path| Ok::<_, String>(filesystem_size(on).map_err(failed(on))? < wanted);
         if disk.active()? {
-            if small {
-                let image = text(&disk.image)?;
-                let found = ["--associated", image, "--noheadings", "--output", "NAME"];
-                let device = run("losetup", &found)?;
-                run("losetup", &["--set-capacity", device.trim()])?;
-                run("resize2fs", &[device.trim()])?;
-            }
-            return Ok(());
+            let image = text(&disk.image)?;
+            let found = ["--associated", image, "--noheadings", "--output", "NAME"];
+            let device = run("losetup", &found)?;
+            // What is in the file may be older while it is mounted.
+            let device = Path::new(device.trim());
+            return match small(device)? {
+                true => grow(device).map_err(|e| {
+                    let kept = shorten(&file, &disk.image, device);
+                    let kept = kept.map_or_else(|e| format!(" {e}"), |()| String::new());
+                    format!("It couldn't get more room, so it stays as it was. {e}{kept}")
+                }),
+                false => Ok(()),
+            };
         }
         ready()?;
-        if small {
+        if small(&disk.image)? {
             repair(&disk.image)?;
             run("resize2fs", &[text(&disk.image)?])?;
         } else {
             check(&disk.image)?;
         }
         disk.attach()
+    }
+    fn grow(device: &Path) -> Result {
+        run("losetup", &["--set-capacity", text(device)?])?;
+        run("resize2fs", &[text(device)?]).map(drop)
+    }
+    /// Takes back what [`make`] added, or nothing could open it again until the server restarts.
+    fn shorten(file: &File, path: &Path, device: &Path) -> Result {
+        let size = filesystem_size(device).map_err(failed(device))?;
+        file.set_len(size).map_err(failed(path))?;
+        run("losetup", &["--set-capacity", text(device)?]).map(drop)
     }
     /// Only looks closer after a sudden end, because this one can be as big as all the others.
     fn check(disk: &Path) -> Result {

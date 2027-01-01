@@ -4,7 +4,7 @@ about = "Files, photos and sharing for everyone at home, with apps for phone and
 website = "https://nextcloud.com"
 first_use = "Sign in with Pocket ID. Your files are under Files. An admin in Trine is an admin here too. Add calendar, contacts and more under Apps. In the phone or computer app, type this page's address and sign in there. The first start takes a few minutes."
 memory = "3G"
-disk = "100G"
+disk = "50G"
 cpus = 2
 
 [web]
@@ -18,7 +18,7 @@ who = ["admin", "member"]
 # Folders that other apps have too, such as Jellyfin's films. Each shows up in Files for everyone.
 # With these lines, and `folders = { "/shared/Films" = "films" }` below:
 # [folders]
-# films = { size = "200G", write = true }
+# films = { size = "50G", write = true }
 
 # Nextcloud's app store. All its apps lie on GitHub, and so does the one that signs people in, which the
 # image doesn't have. Nextcloud checks who signed them.

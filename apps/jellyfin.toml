@@ -20,9 +20,9 @@ health = "/web/"
 # An app that takes files, such as Nextcloud, puts them in with the same folders and `write`. Or they come
 # from a drive: films = { from = "drive:ID/Films" }.
 [folders]
-films = { size = "200G" }
-series = { size = "200G" }
-music = { size = "100G" }
+films = { size = "50G" }
+series = { size = "50G" }
+music = { size = "20G" }
 
 # Descriptions and posters. The titles of films and series are sent there.
 [network]

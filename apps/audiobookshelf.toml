@@ -17,7 +17,7 @@ who = ["admin", "member", "viewer"]
 # An app that takes files, such as Nextcloud, puts them in with the same folder and `write`. Or they come
 # from a drive: { from = "drive:ID/Audiobooks" }.
 [folders]
-audiobooks = { size = "50G" }
+audiobooks = { size = "20G" }
 
 # It looks up books at several book sites and fetches podcasts from wherever they are.
 [network]

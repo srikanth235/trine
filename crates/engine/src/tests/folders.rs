@@ -95,6 +95,23 @@ fn a_shared_folder_outlives_its_apps_and_goes_when_none_has_it() {
 }
 
 #[test]
+fn a_shared_folder_that_is_almost_full_is_a_problem_until_it_grows() {
+    let home = Home::new();
+    let sized = |size: &str| apply(&swap(PLAYER, "20G", size));
+    home.owner_does(sized("64M"));
+    let said = |home: &Home| {
+        let problems = home.status().problems;
+        problems
+            .iter()
+            .any(|p| p.text.contains("`music` is almost full"))
+    };
+    assert!(!said(&home));
+    fs::write(home.file("long song"), vec![1; 62 << 20]).unwrap();
+    assert!(said(&home));
+    home.owner_does(sized("128M"));
+    assert!(!said(&home));
+}
+#[test]
 fn deleted_files_come_back_from_the_backup_and_nothing_else_changes() {
     let home = home();
     fs::create_dir(home.file("album")).unwrap();

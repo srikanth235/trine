@@ -209,6 +209,16 @@ impl Engine {
                 since: now(),
             });
         }
+        for (name, room) in self.host.folders().unwrap_or_default() {
+            let free = room.size_mib.saturating_sub(room.used_mib.unwrap_or(0));
+            if free < room.size_mib / 20 {
+                out.push(Problem {
+                    app: None,
+                    text: format!("The shared folder `{name}` is almost full: {free} MiB are free. Give it a bigger `size` in the file of an app that has it."),
+                    since: now(),
+                });
+            }
+        }
         let seen = lock(&self.seen);
         for (name, app) in apps.iter().filter(|(_, app)| app.wanted && !app.removed) {
             let Some(seen) = seen.get(name) else { continue };

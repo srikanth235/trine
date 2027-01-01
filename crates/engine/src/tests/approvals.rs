@@ -259,7 +259,7 @@ fn what_a_file_says_about_https_changes_neither_the_review_nor_the_running_app()
         .filter(|entry| entry.page_problem.is_some())
         .map(|entry| entry.manifest.name.as_str())
         .collect();
-    assert_eq!(said, ["vaultwarden"]);
+    assert_eq!(said, ["opencloud", "vaultwarden"]);
 }
 
 #[test]
