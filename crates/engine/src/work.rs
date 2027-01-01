@@ -22,7 +22,7 @@ use std::{
     time::Instant,
 };
 use trine_core::{
-    api::{Action, Change, State, Step},
+    api::{Action, Change, LogLine, State, Step},
     home::is_shared,
     host::{Fetched, Running},
     manifest::{Manifest, PEOPLE, SIGN_IN},
@@ -286,14 +286,12 @@ impl Engine {
                 older = Some(here);
             }
             if !self.simulated && (save.is_some() || older.is_some()) {
-                let previous = current
-                    .as_ref()
-                    .map_or(0, |app| u64::from(app.manifest.disk.mib));
                 trine_host::storage::before_switch(
                     &self.paths.state,
                     &target.manifest,
-                    save.as_ref().map(|_| target.used_mib.unwrap_or(previous)),
-                    previous,
+                    save.is_some(),
+                    target.used_mib,
+                    older.as_deref(),
                 )?;
             }
             // Fetch and space checks leave the running app alone. Mark it
@@ -548,10 +546,11 @@ impl Engine {
         }
     }
     fn last_words(&self, id: u64, app: &str) {
-        let lines = self.logs_since(id, app, 3).unwrap_or_default();
-        if !lines.is_empty() {
-            let lines: Vec<_> = lines.into_iter().map(|line| self.cut(&line.text)).collect();
-            self.note(id, &format!("The last it wrote: {}", lines.join(" / ")));
+        let lines = self.logs_since(id, app, 200).unwrap_or_default();
+        let said = last_words(&lines);
+        if !said.is_empty() {
+            let said: Vec<_> = said.iter().map(|text| self.cut(text)).collect();
+            self.note(id, &format!("The last it wrote: {}", said.join(" / ")));
         }
     }
 
@@ -888,4 +887,25 @@ fn finish(change: &mut Change, hidden: &mut Hidden, state: State, step: Step) {
         hidden.before = None;
         hidden.was = None;
     }
+}
+
+/// What a log says about why an app ended. Nobody can read more of it once a new app is gone again.
+pub(crate) fn last_words(lines: &[LogLine]) -> Vec<&str> {
+    // What runs the app writes there too, when it ends. What the app wrote says more.
+    let own = lines.iter().filter(|line| line.service.is_some());
+    let mut said: Vec<_> = own.map(|line| line.text.as_str()).collect();
+    if said.is_empty() {
+        said = lines.iter().map(|line| line.text.as_str()).collect();
+    }
+    let last = said.split_off(said.len().saturating_sub(3));
+    // The reason may have a long trail of calls after it.
+    let reason = said.into_iter().rev().find(|text| {
+        let small = text.to_ascii_lowercase();
+        let bad = ["error", "exception", "fatal", "fail", "denied", "panic"];
+        let trail = small.starts_with(char::is_whitespace)
+            || small.starts_with("at ")
+            || small.starts_with("---");
+        !trail && bad.iter().any(|word| small.contains(word))
+    });
+    reason.into_iter().chain(last).collect()
 }

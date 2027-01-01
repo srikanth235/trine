@@ -221,52 +221,81 @@ pub(crate) fn budget_at(state: &Path, path: &Path) -> Result<Budget> {
     Charges::read(state)?.at(path)
 }
 
-/// VM copies can use the whole logical disk, even if most blocks are holes
-/// right now. Container archives only store kept files. Their size is an
-/// estimate here and the archive writer enforces the remaining budget.
-pub(crate) fn copy_mib(state: &Path, app: &str, used_mib: u64) -> Result<u64> {
+/// The disk of an app, in either of its two forms.
+fn disk(state: &Path, app: &str) -> Result<Option<fs::Metadata>> {
     crate::named(app)?;
-    let disk = file(&state.join("apps").join(app).join("disk"))?;
-    Ok(disk.map_or(used_mib, |m| m.len().div_ceil(MIB)))
+    let base = state.join("apps").join(app);
+    Ok(match file(&base.join("disk"))? {
+        Some(vm) => Some(vm),
+        None => file(&base.join("volume.ext4"))?,
+    })
 }
-
-/// Once downloads are complete, leave enough room to save the current
-/// installation and stage its replacement or put it back on failure.
-pub fn before_switch(
-    state: &Path,
-    manifest: &Manifest,
-    saving: Option<u64>,
-    previous_mib: u64,
-) -> Result {
-    let copy = match saving {
-        Some(used) => copy_mib(state, &manifest.name, used)?,
-        None => 0,
-    };
-    let stage = u64::from(manifest.disk.mib).max(previous_mib);
-    let logs = if previous_mib == 0 {
-        LOG_ALLOWANCE_MIB
-    } else {
-        0
-    };
-    let shared = crate::folders::growth_mib(state, manifest)?;
-    budget(state)?.require(
-        copy.saturating_add(stage)
-            .saturating_add(logs)
-            .saturating_add(shared),
-        "the copy and staged app disk",
-    )
+/// What a file takes by now. One that is copied keeps its holes.
+pub(crate) fn filled_mib(path: &Path) -> Result<u64> {
+    Ok(file(path)?.map_or(0, |m| allocated(&m).div_ceil(MIB)))
 }
-
-pub(crate) fn admit(state: &Path, manifest: &Manifest, container: bool) -> Result {
-    crate::named(&manifest.name)?;
-    let base = state.join("apps").join(&manifest.name);
-    let current = file(&base.join(if container { "volume.ext4" } else { "disk" }))?;
+/// What a copy of its data takes. In containers that is an archive of the files, so it is what the
+/// app has `used`. The archive writer keeps to the remaining budget, as this is an estimate.
+pub(crate) fn copy_mib(state: &Path, app: &str, used: Option<u64>) -> Result<u64> {
+    crate::named(app)?;
+    let base = state.join("apps").join(app);
+    match (file(&base.join("disk"))?, used) {
+        (None, Some(used)) => Ok(used),
+        (None, None) => filled_mib(&base.join("volume.ext4")),
+        (Some(vm), _) => Ok(allocated(&vm).div_ceil(MIB)),
+    }
+}
+/// What a disk of that size with the data of a copy takes, before it replaces the present one.
+fn staged_mib(copy: &Path, size: u64) -> Result<u64> {
+    // For a container the disk is made new, and an empty one has a journal.
+    Ok(filled_mib(copy)?.saturating_add((size / 32 + 16).min(1040)))
+}
+/// What starting this app promises beyond what is promised already. The part of its own disk that an
+/// app hasn't used counts as gone for everyone, also for its own next version.
+fn growth_mib(state: &Path, manifest: &Manifest) -> Result<u64> {
     let size = u64::from(manifest.disk.mib);
-    let need = match current {
+    let own = match disk(state, &manifest.name)? {
         Some(old) => size.saturating_sub(old.len() / MIB),
         None => size + LOG_ALLOWANCE_MIB,
     };
-    let need = need.saturating_add(crate::folders::growth_mib(state, manifest)?);
+    Ok(own.saturating_add(crate::folders::growth_mib(state, manifest)?))
+}
+
+/// Once downloads are complete, leave room to save the present data and to put that back, or the
+/// `older` copy in its place. For a moment both disks are there then.
+pub fn before_switch(
+    state: &Path,
+    manifest: &Manifest,
+    saves: bool,
+    used: Option<u64>,
+    older: Option<&str>,
+) -> Result {
+    let app = &manifest.name;
+    let (mut copy, mut stage) = (0, 0);
+    if saves {
+        copy = copy_mib(state, app, used)?;
+        stage = disk(state, app)?.map_or(0, |m| allocated(&m).div_ceil(MIB));
+    }
+    if let Some(id) = older {
+        let from = state.join("copies").join(app).join(id);
+        stage = stage.max(staged_mib(&from, manifest.disk.mib.into())?);
+    }
+    budget(state)?.require(
+        copy.saturating_add(stage)
+            .saturating_add(growth_mib(state, manifest)?),
+        "the copy and staged app disk",
+    )
+}
+/// The same for putting the copy `from` in place alone.
+pub(crate) fn before_restore(state: &Path, manifest: &Manifest, from: &Path) -> Result {
+    let size = u64::from(manifest.disk.mib);
+    let has = disk(state, &manifest.name)?.map_or(0, |m| m.len() / MIB);
+    let need = staged_mib(from, size)?.max(size.saturating_sub(has));
+    budget(state)?.require(need, "a staged restore")
+}
+
+pub(crate) fn admit(state: &Path, manifest: &Manifest) -> Result {
+    let need = growth_mib(state, manifest)?;
     // Existing apps must still restart when the host is under pressure.
     if need == 0 {
         return Ok(());
@@ -658,17 +687,49 @@ mod tests {
         assert_eq!(image_quota(root.path())["enforced"], false);
     }
     #[test]
-    fn a_vm_copy_needs_its_whole_disk_before_shutdown() {
-        let dir = tempfile::tempdir().unwrap();
-        let app = dir.path().join("apps/one");
-        fs::create_dir_all(&app).unwrap();
-        assert_eq!(copy_mib(dir.path(), "one", 20).unwrap(), 20);
-        fs::File::create(app.join("disk"))
-            .unwrap()
-            .set_len(512 * MIB)
-            .unwrap();
-        assert_eq!(copy_mib(dir.path(), "one", 20).unwrap(), 512);
-        assert_eq!(copy_mib(dir.path(), "one", 0).unwrap(), 512);
+    fn a_change_needs_room_for_what_an_app_has_and_not_for_all_it_may_have() {
+        let root = tempfile::tempdir().unwrap();
+        let state = root.path();
+        let app = |size: &str| {
+            let text = format!(
+                "name = \"files\"\ntitle = \"Files\"\nabout = \"Keeps.\"\nmemory = \"64M\"\ndisk = \"{size}\"\n[services.app]\nimage = \"docker.io/library/files:1\"\n"
+            );
+            Manifest::parse(&text).unwrap()
+        };
+        let free = budget(state).unwrap().available_mib;
+        // Nearly all that is free is promised to this app, which has used 4 MiB of it.
+        let size = free - LOG_ALLOWANCE_MIB - 256;
+        let all = app(&format!("{size}M"));
+        admit(state, &all).unwrap();
+        for (name, used) in [("volume.ext4", Some(3)), ("disk", None)] {
+            let base = state.join("apps/files");
+            fs::create_dir_all(&base).unwrap();
+            let mut disk = fs::File::create(base.join(name)).unwrap();
+            disk.write_all(&vec![1; 4 * MIB as usize]).unwrap();
+            disk.set_len(size * MIB).unwrap();
+            disk.sync_all().unwrap();
+            let copy = copy_mib(state, "files", used).unwrap();
+            assert!((3..=5).contains(&copy), "{copy}");
+            before_switch(state, &all, true, used, None).unwrap();
+            // More than there is, or an older copy that is too big, is refused before the app stops.
+            let more = app(&format!("{}M", size + 300));
+            let why = before_switch(state, &more, true, used, None).unwrap_err();
+            assert!(why.contains("Not enough disk"), "{why}");
+            fs::remove_dir_all(&base).unwrap();
+        }
+    }
+    #[test]
+    fn an_older_copy_needs_room_beside_the_present_data() {
+        let root = tempfile::tempdir().unwrap();
+        let state = root.path();
+        let copies = state.join("copies/files");
+        fs::create_dir_all(&copies).unwrap();
+        let mut copy = fs::File::create(copies.join("c1")).unwrap();
+        copy.write_all(&vec![1; 4 * MIB as usize]).unwrap();
+        copy.sync_all().unwrap();
+        let need = staged_mib(&copies.join("c1"), 64).unwrap();
+        assert!((22..=24).contains(&need), "{need}");
+        assert!(staged_mib(&copies.join("c2"), 1 << 20).unwrap() <= 1040);
     }
     #[test]
     fn archives_cannot_cross_their_allocated_limit() {

@@ -130,7 +130,7 @@ pub fn before_copy(to: &str, data: &Path, app: &str, used_mib: Option<u64>) -> R
     if let Some(free) = repository_free(to)? {
         allowance(free, true)?;
     }
-    let size = storage::copy_mib(data, app, used_mib.unwrap_or_default())?;
+    let size = storage::copy_mib(data, app, used_mib)?;
     storage::budget(data)?.require(size.saturating_add(WORK_MIB), "a backup copy")
 }
 

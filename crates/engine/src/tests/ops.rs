@@ -1,7 +1,7 @@
 //! A device may reconnect under a different client name and run older, delayed work.
 use super::{Home, NOTES, apply, approve, change, error, online, propose};
-use crate::{now, store::Known};
-use trine_core::api::{Action, Code, Reply, Request, State};
+use crate::{now, store::Known, work::last_words};
+use trine_core::api::{Action, Code, LogLine, Reply, Request, State};
 
 fn restart() -> Action {
     Action::Restart {
@@ -498,4 +498,29 @@ fn readiness_reuses_only_configuration_and_sees_replacements_and_erasure() {
     assert_eq!(read()["requested_disk_mib"], 2048);
     store.forget_app("notes").unwrap();
     assert_eq!(read()["requested_disk_mib"], 0);
+}
+#[test]
+fn a_failed_change_says_what_the_app_itself_said_last_and_why_it_ended() {
+    let line = |service: Option<&str>, text: &str| LogLine {
+        at: 1,
+        service: service.map(String::from),
+        text: text.into(),
+    };
+    let app = |text| line(Some("app"), text);
+    let mut log = vec![
+        app("An error from before."),
+        app("Unhandled exception. The path `/config` has too little room."),
+        app("   at Startup.Error()"),
+        app("--- End of exception trail ---"),
+        app("one"),
+        app("two"),
+        app("three"),
+        line(None, "Service app stopped (exited, exit 1)."),
+        line(None, "It ended too often, so it isn't started again."),
+    ];
+    let reason = "Unhandled exception. The path `/config` has too little room.";
+    assert_eq!(last_words(&log), [reason, "one", "two", "three"]);
+    log.drain(..7);
+    assert_eq!(last_words(&log)[1], log[1].text);
+    assert!(last_words(&[]).is_empty());
 }

@@ -367,11 +367,7 @@ impl Host for Machines {
 
     fn admit(&self, manifest: &Manifest) -> Result {
         folders::check(&self.paths.state, manifest)?;
-        storage::admit(
-            &self.paths.state,
-            manifest,
-            matches!(self.isolation, Isolation::Container(_)),
-        )
+        storage::admit(&self.paths.state, manifest)
     }
     fn start(&self, launch: &Launch) -> Result {
         let app = launch.manifest.name.as_str();
@@ -498,10 +494,8 @@ impl Host for Machines {
         let _permit = storage::writer();
         match self.isolation {
             Isolation::Kvm => {
-                let disk = self.disks.disk(app);
-                let size = disk.metadata().map_err(failed(&disk))?.len();
-                storage::budget(&self.paths.state)?
-                    .require(size.div_ceil(storage::MIB), "a VM copy")?;
+                let size = storage::filled_mib(&self.disks.disk(app))?;
+                storage::budget(&self.paths.state)?.require(size, "a VM copy")?;
                 self.disks.copy(app, id)
             }
             Isolation::Container(_) => self.volumes.copy(app, id),
@@ -513,8 +507,9 @@ impl Host for Machines {
         self.stopped(app)?;
         self.compatible(app)?;
         let _permit = storage::writer();
-        storage::budget(&self.paths.state)?
-            .require(manifest.disk.mib.into(), "a staged restore")?;
+        // Both kinds of copies have the same place.
+        let from = self.disks.copy_of(app, id);
+        storage::before_restore(&self.paths.state, manifest, &from)?;
         match self.isolation {
             Isolation::Kvm => self.disks.restore(app, id),
             Isolation::Container(_) => self.volumes.restore(app, id, manifest.disk),
