@@ -24,6 +24,7 @@ fn agent() -> Actor {
 impl Box {
     fn world(&self) -> World<'_> {
         static NONE: BTreeMap<String, String> = BTreeMap::new();
+        static ROOM: BTreeMap<String, u64> = BTreeMap::new();
         static CONFIG: LazyLock<Config> = LazyLock::new(Config::default);
         World {
             config: &CONFIG,
@@ -33,6 +34,8 @@ impl Box {
             in_backup: false,
             recent: 0,
             pages: &NONE,
+            folders: &ROOM,
+            drives: &NONE,
         }
     }
     fn plan(&self, action: &Action, by: &Actor) -> Result<Plan, Failure> {
@@ -625,4 +628,164 @@ fn a_path_cant_speak_for_trine() {
         let own: String = effect.split('`').step_by(2).collect();
         assert!(!own.contains("Nothing else"), "{effect}");
     }
+}
+
+const PLAYER: &str = r#"
+name = "player"
+title = "Player"
+about = "Plays music."
+memory = "256M"
+disk = "1G"
+[folders]
+music = { size = "20G" }
+[home]
+reach = ["192.168.1.20:443"]
+[services.app]
+image = "docker.io/example/player:1.0"
+folders = { "/music" = "music" }
+"#;
+fn player(music: &str, home: &str) -> Action {
+    let file = swap(
+        PLAYER,
+        "music = { size = \"20G\" }",
+        &format!("music = {music}"),
+    );
+    apply(&swap(&file, "reach = [\"192.168.1.20:443\"]", home))
+}
+#[test]
+fn shared_folders_and_devices_at_home_are_the_owners_to_open() {
+    let mut home = Box::default();
+    let plan = home.agent(&apply(PLAYER));
+    asks_the_owner(&plan, "It could read what is in the shared folder `music`.");
+    asks_the_owner(&plan, "the device 192.168.1.20 at home, on port 443");
+    says(
+        &plan,
+        "Makes the shared folder `music` on this server, with room for 20G.",
+    );
+    says(&plan, "It can read what is in the shared folder `music`.");
+    home.carry_out(plan, agent());
+
+    // More of what it has needs nobody. More than that does.
+    is_free(&home.agent(&player(
+        "{ size = \"40G\" }",
+        "reach = [\"192.168.1.20:443\"]",
+    )));
+    for (music, network, why) in [
+        (
+            "{ size = \"20G\", write = true }",
+            "",
+            "read, change and delete what is in the shared folder",
+        ),
+        (
+            "{ size = \"20G\", backup = false }",
+            "",
+            "The backup would leave out the shared folder `music`",
+        ),
+        (
+            "{ from = \"drive:1A2B-3C4D/Music\" }",
+            "",
+            "`Music` on the drive `Anas drive`",
+        ),
+        (
+            "{ size = \"20G\" }",
+            "reach = [\"192.168.1.21:443\"]",
+            "the device 192.168.1.21 at home",
+        ),
+        (
+            "{ size = \"20G\" }",
+            "reach = [\"192.168.1.20:443/udp\"]",
+            "on port 443 (UDP)",
+        ),
+        (
+            "{ size = \"20G\" }",
+            "answer = [\"53:5300/udp\"]",
+            "Every device at home could reach it on port 53 (UDP)",
+        ),
+    ] {
+        let drives = BTreeMap::from([("1A2B-3C4D".into(), "Anas drive".into())]);
+        let world = World {
+            drives: &drives,
+            ..home.world()
+        };
+        let plan = crate::policy::plan(&world, &player(music, network), &agent(), &BTreeMap::new());
+        asks_the_owner(&plan.unwrap(), why);
+    }
+    let without = home.agent(&player("{ size = \"20G\" }", ""));
+    is_free(&without);
+    says(&without, "It can no longer reach the device 192.168.1.20");
+    // What runs there could send the files on.
+    let other = swap(PLAYER, "folders = {", "command = [\"curl\"]\nfolders = {");
+    asks_the_owner(
+        &home.agent(&apply(&other)),
+        "can reach shared folders or devices at home",
+    );
+}
+#[test]
+fn an_undo_says_that_files_in_a_shared_folder_stay_as_they_are() {
+    let mut home = Box::default();
+    home.owner_does(&apply(PLAYER));
+    let write = player(
+        "{ size = \"20G\", write = true }",
+        "reach = [\"192.168.1.20:443\"]",
+    );
+    let plan = home.plan(&write, &Actor::OWNER).unwrap();
+    says(&plan, "An undo doesn't bring back files");
+    let past = home.carry_out(plan, Actor::OWNER);
+    let undo = plan_undo(&home.world(), &past, &Actor::OWNER).unwrap();
+    says(
+        &undo,
+        "It can only read what is in the shared folder `music` now.",
+    );
+    // The way back to writing is a new decision.
+    let back = home.carry_out(undo, agent());
+    asks_the_owner(&home.agent_undoes(&back), "change and delete");
+}
+#[test]
+fn a_port_at_home_and_the_folder_of_the_backup_are_taken() {
+    let mut home = Box::default();
+    home.owner_does(&player("{ size = \"20G\" }", "answer = [\"53:5300/udp\"]"));
+    let refuse = |file: &str, why: &str| {
+        let world = home.world();
+        let error = plan(&world, &apply(file), &Actor::OWNER, &BTreeMap::new()).unwrap_err();
+        assert!(error.message.contains(why), "{}", error.message);
+    };
+    let notes = |answer: &str| {
+        swap(
+            NOTES,
+            "[web]",
+            &format!("[home]\nanswer = [{answer}]\n[web]"),
+        )
+    };
+    refuse(
+        &notes("\"53:5353/udp\""),
+        "`player` already answers on port 53 (UDP)",
+    );
+    // The other protocol is free.
+    home.plan(&apply(&notes("\"53:5353\"")), &Actor::OWNER)
+        .unwrap();
+    for folder in ["trine-backup", "Trine-Backup/data"] {
+        let from = format!("{{ from = \"drive:1A2B-3C4D/{folder}\" }}");
+        let file = swap(PLAYER, "{ size = \"20G\" }", &from);
+        refuse(&file, "where Trine keeps backups");
+    }
+    let config = Config {
+        address: trine_core::address::Address::read("ana.duckdns.org", false, None).unwrap(),
+        ..Config::default()
+    };
+    let world = World {
+        config: &config,
+        ..home.world()
+    };
+    let error = plan(
+        &world,
+        &apply(&notes("\"443\"")),
+        &Actor::OWNER,
+        &BTreeMap::new(),
+    );
+    assert!(
+        error
+            .unwrap_err()
+            .message
+            .contains("Trine answers on port 443 itself")
+    );
 }

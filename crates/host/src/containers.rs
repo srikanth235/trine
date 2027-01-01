@@ -25,7 +25,7 @@ use trine_core::{
     host::{Launch, Result},
     manifest::fill,
     paths::Paths,
-    vm::{Reach, Vital, Vitals},
+    vm::{Answer, Reach, Shared, Vital, Vitals},
 };
 
 const PATIENCE: Duration = Duration::from_secs(60);
@@ -46,6 +46,9 @@ pub struct Plan {
     pub publish: Vec<u16>,
     pub services: Vec<Service>,
     pub reach: Vec<Reach>,
+    /// Where devices at home find it.
+    #[serde(default)]
+    pub answers: Vec<Answer>,
     pub files: Vec<Written>,
     pub dial: Option<String>,
     pub runtime: String,
@@ -61,6 +64,9 @@ pub struct Service {
     pub data: Vec<String>,
     #[serde(default)]
     pub scratch: Vec<String>,
+    /// Shared folders, by the path where it finds them.
+    #[serde(default)]
+    pub folders: BTreeMap<String, Shared>,
     /// Empty and unknown are different. An old plan without the image
     /// metadata must be refreshed before the runtime can create containers.
     #[serde(default)]
@@ -211,7 +217,13 @@ pub fn pull(runtime: Runtime, image: &str, digest: &str, progress: &dyn Fn(&str)
     run(bin(runtime), &["pull", "--quiet", &reference]).map(drop)
 }
 
-pub fn plan(launch: &Launch, volumes: &Volumes, runtime: Runtime) -> Result<Plan> {
+/// `folders` says where each shared folder is.
+pub fn plan(
+    launch: &Launch,
+    folders: &BTreeMap<String, Shared>,
+    volumes: &Volumes,
+    runtime: Runtime,
+) -> Result<Plan> {
     let app = &launch.manifest;
     let value = |word: &str| launch.value(word);
     let mut services = vec![];
@@ -243,6 +255,11 @@ pub fn plan(launch: &Launch, volumes: &Volumes, runtime: Runtime) -> Result<Plan
             user: image.user.clone(),
             data: service.data.clone(),
             scratch: service.scratch.clone(),
+            folders: service
+                .folders
+                .iter()
+                .filter_map(|(path, name)| Some((path.clone(), folders.get(name)?.clone())))
+                .collect(),
             image_volumes: Some(image.volumes.clone()),
             ready: service.ready,
             stop_signal: 15,
@@ -254,6 +271,7 @@ pub fn plan(launch: &Launch, volumes: &Volumes, runtime: Runtime) -> Result<Plan
         }));
     }
     let mut reach = app.network.hosts()?;
+    reach.extend(app.home.devices()?);
     for (service, provided) in &launch.uses {
         reach.push(Reach::app(
             service.clone(),
@@ -273,6 +291,7 @@ pub fn plan(launch: &Launch, volumes: &Volumes, runtime: Runtime) -> Result<Plan
         publish,
         services,
         reach,
+        answers: app.home.answers()?,
         files,
         dial: None,
         runtime: runtime.program().into(),
@@ -301,13 +320,18 @@ fn validate_mounts(plan: &Plan) -> Result {
     for service in &plan.services {
         crate::named(&service.name)?;
         scratch(plan, service)?;
+        let sources = service.folders.values().map(|folder| &folder.path);
         if !service
             .data
             .iter()
+            .chain(service.folders.keys())
             .all(|path| valid(path) && !path.contains(','))
+            || sources
+                .into_iter()
+                .any(|path| path.contains(',') || path.chars().any(char::is_control))
         {
             return Err(format!(
-                "Invalid container data mount for {}.",
+                "Invalid container data or folder mount for {}.",
                 service.name
             ));
         }
@@ -1127,6 +1151,7 @@ mod tests {
             user: "1001:1001".into(),
             data: vec![],
             scratch: vec![],
+            folders: BTreeMap::new(),
             image_volumes: Some(vec![]),
             ready: None,
             stop_signal: 15,
@@ -1139,6 +1164,7 @@ mod tests {
             web: None,
             publish: vec![],
             reach: vec![],
+            answers: vec![],
             dial: None,
             runtime: runtime.program().into(),
             files: vec![Written {

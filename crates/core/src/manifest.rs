@@ -1,5 +1,8 @@
 //! `app.toml`: everything Trine knows about an app.
-use crate::vm::Reach;
+use crate::{
+    home::{Folder, Home},
+    vm::Reach,
+};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -29,6 +32,11 @@ pub struct Manifest {
     pub sign_in: Option<SignIn>,
     #[serde(default)]
     pub network: Network,
+    #[serde(default, skip_serializing_if = "Home::is_empty")]
+    pub home: Home,
+    /// Folders that it can share with other apps, by name.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub folders: BTreeMap<String, Folder>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub secrets: BTreeMap<String, Secret>,
     pub services: BTreeMap<String, Service>,
@@ -155,6 +163,9 @@ pub struct Service {
     /// `/tmp`. They are small and start fresh each time.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub scratch: Vec<String>,
+    /// Where it finds the shared folders, by absolute path: `"/music" = "music"`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub folders: BTreeMap<String, String>,
     /// Services that must be ready first. Each is reachable by its name.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub after: Vec<String>,
@@ -228,7 +239,7 @@ fn is_key(name: &str) -> bool {
             .bytes()
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
 }
-fn is_path(path: &str) -> bool {
+pub(crate) fn is_path(path: &str) -> bool {
     path.starts_with('/')
         && path.len() > 1
         && path.len() < 256
@@ -253,7 +264,7 @@ fn is_host(host: &str) -> bool {
 /// Addresses the dashboard and Trine itself use.
 const RESERVED: [&str; 5] = ["trine", "api", "www", "localhost", "internal"];
 /// The guest listens here for names it answers itself.
-const DNS_PORT: u16 = 53;
+pub(crate) const DNS_PORT: u16 = 53;
 
 /// The app that knows the people of this server, and what it provides.
 pub const PEOPLE: &str = "pocket-id";
@@ -469,6 +480,7 @@ impl Manifest {
             )?;
             service.check(name, self)?;
         }
+        self.check_home()?;
         self.order().map(|_| ())
     }
     /// Service names, each after the ones it waits for.
@@ -528,17 +540,23 @@ impl Service {
             self.data
                 .iter()
                 .chain(&self.scratch)
+                .chain(self.folders.keys())
                 .all(|path| is_path(path)),
-            "`data` and `scratch` must list absolute folders.",
+            "`data`, `scratch` and `folders` must name absolute folders.",
         )?;
-        let folders: Vec<_> = self.data.iter().chain(&self.scratch).collect();
+        let folders: Vec<_> = self
+            .data
+            .iter()
+            .chain(&self.scratch)
+            .chain(self.folders.keys())
+            .collect();
         ensure(
             !folders.iter().enumerate().any(|(i, a)| {
                 folders.iter().skip(i + 1).any(|b| {
                     a == b || a.starts_with(&format!("{b}/")) || b.starts_with(&format!("{a}/"))
                 })
             }),
-            "`data` and `scratch` folders can't be inside each other.",
+            "The folders in `data`, `scratch` and `folders` can't be inside each other.",
         )?;
         ensure(
             self.files.keys().all(|path| is_path(path)),
@@ -546,11 +564,10 @@ impl Service {
         )?;
         ensure(
             !self.files.keys().any(|path| {
-                self.scratch
-                    .iter()
-                    .any(|folder| path.starts_with(&format!("{folder}/")))
+                let mut hides = self.scratch.iter().chain(self.folders.keys());
+                hides.any(|folder| path.starts_with(&format!("{folder}/")))
             }),
-            "`scratch` hides a file from `files`. Use another folder for one of them.",
+            "`scratch` or `folders` hides a file from `files`. Use another folder for one of them.",
         )?;
         ensure(
             self.env.keys().all(|key| {

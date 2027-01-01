@@ -55,6 +55,7 @@ mod recurring;
 mod reports;
 mod server;
 mod settings;
+mod sharing;
 pub mod simulated;
 mod store;
 #[cfg(test)]

@@ -417,6 +417,7 @@ pub(crate) fn read_plan(paths: &Paths, app: &str) -> Result<Plan> {
         || plan.publish.contains(&0)
         || plan.reach.iter().any(|r| match r {
             Reach::Host { host, port } => *port == 0 || (host == "*" && *port != 443),
+            Reach::Home { address, port, .. } => *port == 0 || !address.is_private(),
             Reach::App {
                 service,
                 port,

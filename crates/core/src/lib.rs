@@ -10,6 +10,8 @@ pub mod filter;
 #[cfg(feature = "manifest")]
 pub mod gateway;
 #[cfg(feature = "manifest")]
+pub mod home;
+#[cfg(feature = "manifest")]
 pub mod host;
 #[cfg(feature = "manifest")]
 pub mod launchd;

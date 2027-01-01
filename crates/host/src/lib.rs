@@ -52,6 +52,7 @@ use disks::{Disks, failed, private};
 pub use images::Images as VmImages;
 use isolation::Isolation;
 use std::{
+    collections::BTreeMap,
     ffi::CString,
     fs,
     io::{BufRead, BufReader, Read, Write},
@@ -386,8 +387,10 @@ impl Host for Machines {
             return Ok(());
         }
         let dial = outbound::socket(&self.paths, app);
+        let folders = BTreeMap::new();
         let (mut machine, list) = machine::plan(
             launch,
+            &folders,
             &self.images,
             &self.disks.disk(app),
             &self.paths.programs,
@@ -397,7 +400,7 @@ impl Host for Machines {
             self.admit(&launch.manifest)?;
             self.disks.ensure(app, launch.manifest.disk)?;
         }
-        if list.reach.is_empty() {
+        if list.is_empty() {
             outbound::close(&self.paths, app)?;
         } else {
             outbound::open(&self.paths, app, &list, user(system::PROXY)?)?;
@@ -620,12 +623,14 @@ impl Machines {
             self.admit(&launch.manifest)?;
             self.volumes.ensure(app, launch.manifest.disk)?;
         }
-        let mut plan = containers::plan(launch, &self.volumes, runtime)?;
-        if plan.reach.is_empty() {
+        let folders = BTreeMap::new();
+        let mut plan = containers::plan(launch, &folders, &self.volumes, runtime)?;
+        if plan.reach.is_empty() && plan.answers.is_empty() {
             outbound::close(&self.paths, app)?;
         } else {
             let list = outbound::List {
                 reach: plan.reach.clone(),
+                answers: plan.answers.clone(),
                 uses: launch
                     .uses
                     .iter()

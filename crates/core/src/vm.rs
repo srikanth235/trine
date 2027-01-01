@@ -3,7 +3,7 @@
 //! A guest has no network card. Everything goes through numbered vsock ports, each of which is a
 //! Unix socket on the host.
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, net::Ipv4Addr};
 
 /// Guest to host. The guest connects once at start and reads a JSON [`Guest`] until the end.
 pub const CONFIG_PORT: u32 = 1;
@@ -16,6 +16,10 @@ pub const CONTROL_PORT: u32 = 3;
 pub const WEB_PORT: u32 = 4;
 /// Host to guest. Port `STREAM_BASE + n` reaches TCP port `n` on the guest's loopback.
 pub const STREAM_BASE: u32 = 0x1_0000;
+/// Host to guest, for devices at home. Port `HOME_BASE + n` reaches TCP port `n`, and
+/// `HOME_UDP_BASE + n` UDP port `n`.
+pub const HOME_BASE: u32 = 0x2_0000;
+pub const HOME_UDP_BASE: u32 = 0x3_0000;
 
 // The sockets in an app's runtime folder. Each of the two folders belongs to the only group that may
 // connect to what is in it.
@@ -26,6 +30,11 @@ pub const CONTROL_SOCKET: &str = "control.sock";
 /// A published port, for the outbound proxy.
 pub fn shared_socket(port: u16) -> String {
     format!("shared/port-{port}.sock")
+}
+/// Where the outbound proxy passes on what devices at home send to one of the app's own ports.
+pub fn home_socket(inside: u16, udp: bool) -> String {
+    let udp = if udp { "-udp" } else { "" };
+    format!("shared/home-{inside}{udp}.sock")
 }
 
 /// Written by the engine and read by the runner, as JSON. It holds secrets, so what hands it on is
@@ -44,7 +53,21 @@ pub struct Machine {
     pub disk: String,
     /// The outbound proxy's socket on the host. Absent when the app may not reach anything.
     pub dial: Option<String>,
+    /// Folders on the host, in the order of their tags: see [`tag`].
+    #[serde(default)]
+    pub folders: Vec<Shared>,
     pub guest: Guest,
+}
+/// A folder on the host that the app can open.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Shared {
+    pub path: String,
+    pub write: bool,
+}
+/// What the guest calls the shared folder at this index.
+pub fn tag(index: usize) -> String {
+    format!("folder-{index}")
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -59,6 +82,9 @@ pub struct Guest {
     pub services: Vec<Service>,
     /// What the app may reach. The guest uses this to answer names; the host enforces it.
     pub reach: Vec<Reach>,
+    /// Where devices at home find it.
+    #[serde(default)]
+    pub answers: Vec<Answer>,
     /// The files written into each service before it starts, by service name.
     #[serde(default)]
     pub files: Vec<File>,
@@ -76,10 +102,20 @@ pub struct Service {
     pub user: String,
     /// Absolute paths kept on the disk. Everything else a service writes is gone at the next start.
     pub data: Vec<String>,
+    /// Shared folders, by the absolute path where it finds them.
+    #[serde(default)]
+    pub folders: BTreeMap<String, Mount>,
     /// The next service waits until this TCP port accepts a connection.
     pub ready: Option<u16>,
     /// The signal that asks it to end.
     pub stop_signal: i32,
+}
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Mount {
+    /// Index into [`Machine::folders`].
+    pub folder: usize,
+    pub write: bool,
 }
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -113,6 +149,22 @@ pub enum Reach {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         alias: Option<Alias>,
     },
+    /// A device in the home network.
+    Home {
+        address: Ipv4Addr,
+        port: u16,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        udp: bool,
+    },
+}
+/// A port where devices at home find the app, at the server's own address.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Answer {
+    pub port: u16,
+    /// The app's own port for it.
+    pub inside: u16,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub udp: bool,
 }
 
 impl Reach {

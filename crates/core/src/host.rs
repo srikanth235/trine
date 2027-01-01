@@ -76,6 +76,15 @@ pub trait Host: Send + Sync + 'static {
         Err(format!("There is no drive {id}."))
     }
 
+    /// The shared folders on this server, and how full they are.
+    fn folders(&self) -> Result<BTreeMap<String, Usage>> {
+        Ok(BTreeMap::new())
+    }
+    /// Deletes a shared folder. The caller knows that no app has it.
+    fn erase_folder(&self, name: &str) -> Result {
+        Err(format!("There is no shared folder {name}."))
+    }
+
     // The backup, kept elsewhere. Only one of these runs at a time.
 
     /// Gets the repository ready: makes it if there is none and removes stale locks. A folder that

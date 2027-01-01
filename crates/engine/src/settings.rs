@@ -28,7 +28,7 @@ use trine_core::{
 };
 
 /// Trine's own folder on a drive.
-const FOLDER: &str = "trine-backup";
+pub(crate) const FOLDER: &str = "trine-backup";
 const DRIVES_EVERY: Duration = Duration::from_secs(60);
 
 /// What one of these changes leaves behind, with what the owner typed for it.

@@ -23,10 +23,12 @@ fn isolated(app: &Manifest) -> bool {
     app.network.outbound.is_empty()
         && app.uses().next().is_none()
         && app.network.provides.is_empty()
+        && app.home.is_empty()
 }
 fn permits(mode: &str, old: &App, target: &App) -> bool {
     let previous = &old.manifest.network;
     let next = &target.manifest.network;
+    let (had, has) = (&old.manifest.home, &target.manifest.home);
     match mode {
         "manifest" => true,
         "offline" => isolated(&target.manifest),
@@ -41,6 +43,8 @@ fn permits(mode: &str, old: &App, target: &App) -> bool {
                     .provides
                     .iter()
                     .all(|(name, port)| previous.provides.get(name) == Some(port))
+                && has.reach.iter().all(|device| had.reach.contains(device))
+                && has.answer.iter().all(|port| had.answer.contains(port))
         }
         "quarantine" => !target.wanted && !target.removed && old.manifest == target.manifest,
         _ => false,

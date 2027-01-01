@@ -27,7 +27,7 @@ use trine_core::{
     manifest::is_name,
     paths::Paths,
     relay,
-    vm::{Dial, Dialled, Reach, shared_socket},
+    vm::{Answer, Dial, Dialled, Reach, shared_socket},
 };
 
 // One fixed-size record per listener. No guest-supplied names, URLs, payloads
@@ -114,6 +114,14 @@ pub struct List {
     pub reach: Vec<Reach>,
     /// Where the shared ports in `reach` are.
     pub uses: BTreeMap<String, Place>,
+    /// Where devices at home find it.
+    #[serde(default)]
+    pub answers: Vec<Answer>,
+}
+impl List {
+    pub fn is_empty(&self) -> bool {
+        self.reach.is_empty() && self.answers.is_empty()
+    }
 }
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Place {
@@ -623,6 +631,7 @@ pub(crate) mod tests {
         };
         List {
             reach: vec![Reach::app("oidc", 1411, Some(alias))],
+            answers: vec![],
             uses: [("oidc".into(), place)].into(),
         }
     }
@@ -914,6 +923,7 @@ pub(crate) mod tests {
             };
             let list = List {
                 reach,
+                answers: vec![],
                 uses: [("smtp".into(), place)].into(),
             };
             fs::create_dir(folder(&paths).join(app)).unwrap();
@@ -1009,7 +1019,11 @@ pub(crate) mod tests {
                 BTreeMap::new(),
             ),
         ] {
-            let list = List { reach, uses };
+            let list = List {
+                reach,
+                uses,
+                answers: vec![],
+            };
             fs::create_dir(folder(&paths).join(app)).unwrap();
             fs::write(
                 folder(&paths).join(app).join(LIST),

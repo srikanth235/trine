@@ -8,6 +8,7 @@ use crate::{
     people::signs_in,
     record::{App, Held, Link, Saved, copy_id},
     settings::Setting,
+    sharing,
     text::{clean, is_hidden, quoted, time},
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -38,6 +39,10 @@ pub struct World<'a> {
     pub recent: u32,
     /// What an app that is linked to this one can expect of its HTTPS address.
     pub pages: &'a BTreeMap<String, String>,
+    /// The shared folders on this server, with their room in MiB.
+    pub folders: &'a BTreeMap<String, u64>,
+    /// What the plugged-in drives are called, by id.
+    pub drives: &'a BTreeMap<String, String>,
 }
 /// A change that is done, for undoing it.
 pub struct Past {
@@ -319,7 +324,11 @@ fn read(file: &str) -> Result<Manifest> {
     let paths = manifest
         .services
         .values()
-        .flat_map(|s| s.files.keys().chain(&s.data).chain(&s.scratch));
+        .flat_map(|s| {
+            let own = s.files.keys().chain(&s.data).chain(&s.scratch);
+            own.chain(s.folders.keys())
+        })
+        .chain(manifest.folders.values().filter_map(|f| f.from.as_ref()));
     if manifest
         .network
         .provides
@@ -345,6 +354,9 @@ fn read(file: &str) -> Result<Manifest> {
         ("provides", network.provides.len()),
         ("uses", network.uses.len()),
         ("secrets", manifest.secrets.len()),
+        ("folders", manifest.folders.len()),
+        ("home.reach", manifest.home.reach.len()),
+        ("home.answer", manifest.home.answer.len()),
     ] {
         if count > 24 {
             return invalid(format!("`{what}` may have at most 24 entries."));
@@ -490,7 +502,7 @@ fn names_are_free(world: &World, name: &str, target: &App) -> Result<()> {
             ));
         }
     }
-    Ok(())
+    sharing::refused(world, target).map_or(Ok(()), invalid)
 }
 
 // What the owner decides.
@@ -533,6 +545,8 @@ fn gains(world: &World, current: Option<&App>, target: &App, returning: bool) ->
             needs.push(format!("It could reach {}.", place(&host)));
         }
     }
+    let had = reaching.map(|app| &app.manifest);
+    needs.extend(sharing::gains(world, had, &target.manifest));
     for (name, link) in &target.links {
         if reaching.and_then(|app| app.links.get(name)) != Some(link) {
             // That people sign in is no reason to ask the owner. `effects` says so.
@@ -617,6 +631,12 @@ fn gains(world: &World, current: Option<&App>, target: &App, returning: bool) ->
         if networked(current) || networked(target) {
             needs.push("It changes how the app runs, and the app has network access.".into());
         }
+        if [current, target]
+            .iter()
+            .any(|app| sharing::is_connected(&app.manifest))
+        {
+            needs.push("It changes how the app runs, and the app can reach shared folders or devices at home.".into());
+        }
         if typed(current) || typed(target) || !asks(target).is_empty() {
             needs.push("It changes how the app runs, and the app has a secret you typed.".into());
         }
@@ -647,7 +667,9 @@ fn opened(old: &Manifest, new: &Manifest) -> Vec<String> {
     found
 }
 fn hosts(manifest: &Manifest) -> Vec<Reach> {
-    manifest.network.hosts().unwrap_or_default()
+    let mut all = manifest.network.hosts().unwrap_or_default();
+    all.extend(manifest.home.devices().unwrap_or_default());
+    all
 }
 fn covers(old: &Reach, new: &Reach) -> bool {
     old == new
@@ -659,6 +681,10 @@ fn place(reach: &Reach) -> String {
         Reach::Host { host, .. } if host == "*" => "any public website".into(),
         Reach::Host { host, port } => format!("{host} on port {port}"),
         Reach::App { service, .. } => format!("`{service}`"),
+        Reach::Home { address, port, udp } => {
+            let udp = if *udp { " (UDP)" } else { "" };
+            format!("the device {address} at home, on port {port}{udp}")
+        }
     }
 }
 fn images(manifest: &Manifest) -> impl Iterator<Item = (&String, Image)> {
@@ -690,6 +716,7 @@ fn rewired(old: &Manifest, new: &Manifest) -> Vec<String> {
             files,
             data,
             scratch,
+            folders,
             after,
             ready,
         } = service;
@@ -733,6 +760,16 @@ fn rewired(old: &Manifest, new: &Manifest) -> Vec<String> {
                     list(scratch)
                 }
             ));
+        }
+        if *folders != before.folders {
+            let places: Vec<_> = folders.keys().cloned().collect();
+            found.push(match places.is_empty() {
+                true => format!("`{name}` no longer sees any shared folder."),
+                false => format!(
+                    "Changes where `{name}` sees shared folders: {}.",
+                    list(&places)
+                ),
+            });
         }
         if *after != before.after || *ready != before.ready {
             found.push(format!("Changes when `{name}` starts and counts as ready."));
@@ -932,6 +969,7 @@ fn effects(world: &World, action: &Action, current: Option<&App>, target: &App) 
         out.push(format!("Grows its disk from {} to {}.", old.disk, new.disk));
     }
     out.extend(reach_changes(world, Some(current), target));
+    out.extend(sharing::changes(world, Some(current), target));
     if old.sign_in != new.sign_in {
         out.push(match &new.sign_in {
             Some(sign_in) => who_opens(sign_in),
@@ -1028,6 +1066,7 @@ fn installing(world: &World, target: &App) -> Vec<String> {
         }
     }
     out.extend(reach);
+    out.extend(sharing::changes(world, None, target));
     out.extend(manifest.sign_in.as_ref().map(who_opens));
     for (secret, about) in &manifest.secrets {
         if about.generate.is_none() {

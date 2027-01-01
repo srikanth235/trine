@@ -3,16 +3,18 @@ use crate::{
     images::Images,
     outbound::{List, Place},
 };
-use std::path::Path;
+use std::{collections::BTreeMap, path::Path};
 use trine_core::{
     host::{Launch, Result},
     manifest::fill,
-    vm::{File, Guest, Machine, Reach, Service},
+    vm::{File, Guest, Machine, Mount, Reach, Service, Shared},
 };
 
-/// The list is what the proxy enforces. The guest only gets the names in it.
+/// The list is what the proxy enforces. The guest only gets the names in it. `folders` says where
+/// each shared folder is.
 pub fn plan(
     launch: &Launch,
+    folders: &BTreeMap<String, Shared>,
     images: &Images,
     disk: &Path,
     programs: &Path,
@@ -46,6 +48,11 @@ pub fn plan(
         };
         let mut env = image.env.clone();
         env.extend(service.env.iter().map(|(k, v)| (k.clone(), fill(v, value))));
+        let mount = |(path, name): (&String, &String)| {
+            let folder = folders.keys().position(|other| other == name)?;
+            let write = folders[name].write;
+            Some((path.clone(), Mount { folder, write }))
+        };
         services.push(Service {
             name: name.into(),
             image: index,
@@ -54,6 +61,7 @@ pub fn plan(
             cwd: image.cwd.clone(),
             user: image.user.clone(),
             data: service.data.clone(),
+            folders: service.folders.iter().filter_map(mount).collect(),
             ready: service.ready,
             stop_signal: stored.stop_signal,
         });
@@ -66,8 +74,10 @@ pub fn plan(
 
     let mut list = List {
         reach: app.network.hosts()?,
+        answers: app.home.answers()?,
         ..Default::default()
     };
+    list.reach.extend(app.home.devices()?);
     for (service, provided) in &launch.uses {
         list.reach.push(Reach::app(
             service.clone(),
@@ -96,12 +106,14 @@ pub fn plan(
             .collect::<Result<_>>()?,
         disk: path(disk),
         dial: None,
+        folders: folders.values().cloned().collect(),
         guest: Guest {
             hostname: app.name.clone(),
             web: app.web.as_ref().map(|w| w.port),
             publish,
             services,
             reach: list.reach.clone(),
+            answers: list.answers.clone(),
             files,
         },
     };

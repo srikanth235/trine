@@ -52,7 +52,7 @@ impl Names {
             Reach::App {
                 alias: Some(alias), ..
             } => alias.host == name,
-            Reach::App { .. } => false,
+            Reach::App { .. } | Reach::Home { .. } => false,
         })
     }
     fn address(&self, name: &str) -> Option<Ipv4Addr> {

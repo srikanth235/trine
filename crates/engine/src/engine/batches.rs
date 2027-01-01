@@ -51,6 +51,11 @@ impl Engine {
                             _ => action.app().unwrap_or_default().into(),
                         })?,
                         pages: &self.https_pages(&inventory),
+                        folders: &self.folders()?,
+                        drives: &self.called_drives([
+                            action_file(action),
+                            file_of(&inventory, action.app().unwrap_or_default()),
+                        ]),
                     };
                     policy::plan(&world, action, by, &Typed::new())?
                 }

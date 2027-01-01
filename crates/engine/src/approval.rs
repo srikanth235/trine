@@ -6,6 +6,7 @@ use crate::{
     people::signs_in,
     policy::{Plan, Target},
     record::App,
+    sharing,
 };
 use std::collections::BTreeMap;
 use trine_core::{
@@ -63,6 +64,12 @@ fn application(
         if !n.outbound.is_empty() || !n.uses.is_empty() || offers {
             return (T3, "New software receives network access.");
         }
+        if sharing::is_connected(m) {
+            return (
+                T3,
+                "New software can reach shared folders or devices at home.",
+            );
+        }
         return (T1, "Install a pinned catalog app in isolation.");
     };
     let old = &app.manifest;
@@ -75,6 +82,12 @@ fn application(
     let prior = &old.network;
     if n.outbound.iter().any(|host| !prior.outbound.contains(host)) {
         return (T3, "Allow a new internet destination.");
+    }
+    if old.home != m.home {
+        return (T3, "Change what the app has to do with devices at home.");
+    }
+    if sharing::without_sizes(old) != sharing::without_sizes(m) {
+        return (T3, "Change which shared folders the app can open, or how.");
     }
     if old.sign_in != m.sign_in {
         return (T3, "Change who can open the app.");
@@ -148,6 +161,9 @@ fn application(
     }
     if m.disk != old.disk {
         return (T1, "Grow this app's data disk. Trine cannot shrink it.");
+    }
+    if m.folders != old.folders {
+        return (T1, "Grow a shared folder. Trine cannot shrink it.");
     }
     // The port was compared above. `needs_https` only informs, in Trine's own words.
     let health = |m: &Manifest| m.web.as_ref().map(|w| w.health.clone());

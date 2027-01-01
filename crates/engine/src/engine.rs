@@ -12,6 +12,7 @@ use crate::{
     quotas::{Reading, VaultCache},
     record::{App, Saved, copy_id},
     settings::{self, Kind, Settings},
+    sharing,
     store::{Hidden, Origin, Store, place_of},
     text::{Redactor, clean},
     wake::Memory,
@@ -27,7 +28,7 @@ use trine_core::{
         self, Action, Actor, AppDetail, CatalogEntry, Change, Code, Envelope, Failure, Health,
         LogLine, Reply, Request, Signed, State, Status, Step,
     },
-    config::Config,
+    config::{Config, DRIVE},
     host::{Host, Launch, Provided},
     manifest::PEOPLE,
     paths::Paths,
@@ -909,6 +910,8 @@ impl Engine {
                 && !self.store.remote(&name).map_err(internal)?.is_empty(),
             recent: self.recent(&name)?,
             pages: &self.https_pages(&apps),
+            folders: &self.folders()?,
+            drives: &self.called_drives([action_file(action), file_of(&apps, &name)]),
         };
         if let Action::Reconnect { app, revision } = action {
             return self.plan_reconnect(&world, app, *revision, by, given);
@@ -1057,6 +1060,11 @@ impl Engine {
             in_backup: false,
             recent: self.recent(&name)?,
             pages: &self.https_pages(&apps),
+            folders: &self.folders()?,
+            drives: &self.called_drives([
+                past.before.as_ref().map_or("", |app| &app.file),
+                file_of(&apps, &past.app),
+            ]),
         };
         policy::plan_undo(&world, &past, by)
     }
@@ -1086,6 +1094,23 @@ impl Engine {
             "Only an app's newest change can be undone, which is change {}. {instead}",
             app.last
         ))
+    }
+    /// The shared folders on this server, with their room in MiB.
+    pub(crate) fn folders(&self) -> Result<BTreeMap<String, u64>, Failure> {
+        let folders = self.host.folders().map_err(internal)?;
+        let room = folders.into_iter().map(|(name, has)| (name, has.total_mib));
+        Ok(room.collect())
+    }
+    /// What people call the drives, when one of these app files has to do with any.
+    pub(crate) fn called_drives<const N: usize>(
+        &self,
+        files: [&str; N],
+    ) -> BTreeMap<String, String> {
+        if !files.iter().any(|file| file.contains(DRIVE)) {
+            return BTreeMap::new();
+        }
+        let drives = self.host.drives().unwrap_or_default().into_iter();
+        drives.map(|drive| (drive.id, drive.name)).collect()
     }
     pub(crate) fn recent(&self, app: &str) -> Result<u32, Failure> {
         self.store
@@ -1419,7 +1444,8 @@ impl Engine {
     fn ready(self: &Arc<Self>, busy: &mut BTreeMap<String, Work>, id: u64, plan: Plan) -> Ready {
         let provides = match &plan.target {
             Target::App(app) if !app.removed => {
-                app.manifest.network.provides.keys().cloned().collect()
+                let provides = app.manifest.network.provides.keys().cloned();
+                provides.chain(sharing::ports(&app.manifest)).collect()
             }
             _ => vec![],
         };
@@ -1793,6 +1819,16 @@ fn free(busy: &BTreeMap<String, Work>, app: &str) -> Result<(), Failure> {
             format!("Trine is starting `{app}` again. Try again in a moment."),
         ),
     }
+}
+/// The file it applies, if it does.
+pub(crate) fn action_file(action: &Action) -> &str {
+    match action {
+        Action::Apply { file } => file,
+        _ => "",
+    }
+}
+pub(crate) fn file_of<'a>(apps: &'a BTreeMap<String, App>, name: &str) -> &'a str {
+    apps.get(name).map_or("", |app| &app.file)
 }
 fn coming(busy: &BTreeMap<String, Work>) -> BTreeMap<String, String> {
     busy.iter()
