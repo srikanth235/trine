@@ -18,10 +18,10 @@ health = "/web/"
 # Trine can't ask at the door either: TVs and phone apps would not get past. So it has its own accounts.
 
 # An app that takes files, such as Nextcloud, puts them in with the same folders and `write`. Or they come
-# from a drive: films = { from = "drive:ID/Films" }.
+# from a drive: films = { from = "drive:ID/Films" }. A folder can grow while it is in use, but not shrink.
 [folders]
-films = { size = "50G" }
-series = { size = "50G" }
+films = { size = "20G" }
+series = { size = "20G" }
 music = { size = "20G" }
 
 # Descriptions and posters. The titles of films and series are sent there.

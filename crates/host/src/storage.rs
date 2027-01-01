@@ -300,7 +300,23 @@ pub(crate) fn admit(state: &Path, manifest: &Manifest) -> Result {
     if need == 0 {
         return Ok(());
     }
-    budget(state)?.require(need, &format!("{}'s disk, folders and logs", manifest.name))
+    let left = budget(state)?.available_mib;
+    if need > left {
+        return Err(too_much(manifest, need, left));
+    }
+    Ok(())
+}
+fn too_much(manifest: &Manifest, need: u64, left: u64) -> String {
+    // Neither can shrink, so a small one to begin with is never wrong.
+    let smaller = if manifest.folders.is_empty() {
+        "Give it a smaller `disk`, which can grow later."
+    } else {
+        "Give it a smaller `disk` or a smaller `size` for its folders, which can grow later, or take the files from a drive."
+    };
+    format!(
+        "Not enough disk: `{}` may take up {need} MiB more, and {left} MiB can still be given out. {smaller}",
+        manifest.name
+    )
 }
 
 /// Keep an unexpectedly large archive from using the host reserve. In
@@ -717,6 +733,21 @@ mod tests {
             assert!(why.contains("Not enough disk"), "{why}");
             fs::remove_dir_all(&base).unwrap();
         }
+    }
+    #[test]
+    fn an_app_that_asks_for_too_much_is_told_what_to_lower() {
+        let refused = |folders: &str, has: &str| {
+            let text = format!(
+                "name = \"films\"\ntitle = \"Films\"\nabout = \"Plays.\"\nmemory = \"64M\"\ndisk = \"1G\"\n{folders}[services.app]\nimage = \"docker.io/library/films:1\"\n{has}"
+            );
+            too_much(&Manifest::parse(&text).unwrap(), 90, 20)
+        };
+        let why = refused("", "");
+        assert!(why.ends_with("Give it a smaller `disk`, which can grow later."));
+        assert!(why.contains("90 MiB more, and 20 MiB"));
+        let folders = "[folders]\nall = { size = \"20G\" }\n";
+        let why = refused(folders, "folders = { \"/films\" = \"all\" }\n");
+        assert!(why.contains("a smaller `size` for its folders"), "{why}");
     }
     #[test]
     fn an_older_copy_needs_room_beside_the_present_data() {
