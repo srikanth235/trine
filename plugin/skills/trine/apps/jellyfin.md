@@ -23,6 +23,6 @@ Play a short film in the browser and on one TV or phone. Stop halfway and go on 
 
 ## Update and recovery
 
-Keep `/config`. It has the accounts and what everyone watched. `/cache` can be rebuilt. Films are in the shared folders and not in this app's backup. If a folder is missing, its films stay listed and come back with it. The page answers 503 until Jellyfin is ready. `/health` inside says so too early.
+Keep `/config`. It has the accounts and what everyone watched. `/cache` can be rebuilt. Films are in the shared folders and not in this app's backup. If a folder is missing, its films stay listed and come back with it. The page answers 503 until Jellyfin is ready. `/health` inside says so too early. It doesn't start with less than 2 GiB free on its own disk, and says so in its log: raise `disk`, or clear `/cache`.
 
 Review `update-plan` and `recovery` first. Use `verify-app` after changes and distinguish the owner's test from the server probe. Clean up only the agreed test items.

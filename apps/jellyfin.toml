@@ -33,7 +33,7 @@ admin = { generate = 24, about = "Password for the user owner" }
 
 [services.app]
 image = "docker.io/jellyfin/jellyfin:12.4@sha256:fea863d0cd9ec445985d9c75fc6ed64e38a1d2766cf0c250a33d553f4fc1b771"
-# Films that are converted while they play need room in /cache.
+# Films that are converted while they play need room in /cache. With less than 2 GiB free it doesn't start.
 data = ["/config", "/cache"]
 folders = { "/films" = "films", "/series" = "series", "/music" = "music" }
 ready = 8096
