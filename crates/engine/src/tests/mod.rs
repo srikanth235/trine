@@ -5,6 +5,7 @@ mod backup;
 mod chat;
 mod crash;
 mod emergency;
+mod folders;
 mod gateway;
 mod objectives;
 mod ops;

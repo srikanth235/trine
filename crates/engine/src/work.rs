@@ -23,6 +23,7 @@ use std::{
 };
 use trine_core::{
     api::{Action, Change, State, Step},
+    home::is_shared,
     host::{Fetched, Running},
     manifest::{Manifest, PEOPLE, SIGN_IN},
 };
@@ -162,6 +163,22 @@ impl Engine {
         match &plan.target {
             Target::Backup => return self.run_backup(id),
             Target::Setting(new) => return self.run_setting(held, id, new),
+            Target::Folder(size) => {
+                let (Some(folder), Some(snapshot), Action::Restore { copy, .. }) =
+                    (is_shared(&app), &plan.fetch, &plan.action)
+                else {
+                    unreachable!("only a restore of a folder has this target")
+                };
+                // The repository is for one at a time.
+                return match self.try_hold("", Some(id)) {
+                    Some(_backup) => self.run_restore_folder(id, folder, snapshot, *size, copy),
+                    None => self.end(
+                        id,
+                        State::Failed,
+                        "A backup is in progress. Try again later.",
+                    ),
+                };
+            }
             Target::RestoreBox(from) => {
                 let _images = self.images.read().unwrap_or_else(|e| e.into_inner());
                 return self.run_restore_box(id, &from.0, &from.1);
@@ -173,7 +190,7 @@ impl Engine {
             let done = guarded(|| match plan.target.clone() {
                 Target::App(target) => self.attempt(id, &plan, *target),
                 Target::Erased => self.erase(id, &app, &plan.action),
-                Target::Backup | Target::RestoreBox(_) | Target::Setting(_) => {
+                Target::Backup | Target::RestoreBox(_) | Target::Setting(_) | Target::Folder(_) => {
                     unreachable!("they ran above")
                 }
                 Target::Batch(..) | Target::Nothing => unreachable!("it is done at once"),
@@ -680,10 +697,15 @@ impl Engine {
         }
         self.store
             .edit_change(id, |_, hidden| hidden.touched = true)?;
-        self.note(id, "Deleting its data and copies.");
-        self.host.stop(app)?;
-        self.host.erase(app)?;
-        self.store.forget_app(app)?;
+        if let Some(folder) = is_shared(app) {
+            self.note(id, "Deleting its files.");
+            self.host.erase_folder(folder)?;
+        } else {
+            self.note(id, "Deleting its data and copies.");
+            self.host.stop(app)?;
+            self.host.erase(app)?;
+            self.store.forget_app(app)?;
+        }
         lock(&self.seen).remove(app);
         let end = self.step("Erased.");
         self.store.finish(id, None, |change, hidden| {
@@ -785,6 +807,11 @@ impl Engine {
                 id,
                 State::Failed,
                 "Isolated recovery was interrupted. Inspect recovery_kit and retry restore_isolated for missing apps.",
+            ),
+            Action::Restore { .. } if is_shared(app).is_some() => self.end(
+                id,
+                State::Failed,
+                "Not every file may be back. Ask for it again.",
             ),
             Action::RestoreBox { .. } => self.end(
                 id,

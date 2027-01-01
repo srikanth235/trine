@@ -4,6 +4,7 @@
 use super::{Home, NOTES, apply, new_dir, propose, swap, undo};
 use crate::{record::App, simulated::Simulated};
 use std::{
+    collections::BTreeMap,
     path::Path,
     sync::{
         Arc, Mutex,
@@ -13,7 +14,7 @@ use std::{
 };
 use trine_core::{
     api::{Action, Fault, Health, LogLine, Request, State},
-    host::{Drive, Facts, Fetched, Host, Launch, Repository, Result, Running, Snapshot},
+    host::{Drive, Facts, Fetched, Host, Launch, Repository, Result, Room, Running, Snapshot},
     manifest::Image,
     paths::Paths,
 };
@@ -120,6 +121,13 @@ impl Host for Mortal {
     }
     fn open_drive(&self, id: &str) -> Result<std::path::PathBuf> {
         self.act(|| self.machine.open_drive(id))
+    }
+    fn folders(&self) -> Result<BTreeMap<String, Room>> {
+        self.die_if_dead();
+        self.machine.folders()
+    }
+    fn erase_folder(&self, name: &str) -> Result {
+        self.act(|| self.machine.erase_folder(name))
     }
     fn open_backup(&self, to: &Repository) -> Result {
         self.act(|| self.machine.open_backup(to))

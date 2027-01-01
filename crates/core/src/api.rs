@@ -3,6 +3,7 @@
 use crate::{
     address::Served,
     config::{NOWHERE, shown},
+    home::is_shared,
     host::Drive,
     manifest::{Manifest, Role},
     vm::Vital,
@@ -515,11 +516,12 @@ pub enum Action {
         /// The secret's name, as in `app`
         secret: String,
     },
-    /// Puts an app's data and file, with its sizes and versions, back to a saved copy from `app`. What it saved since goes. The present data is copied first, so this can be undone.
+    /// Puts an app's data and file, with its sizes and versions, back to a saved copy from `app`. What it saved since goes. The present data is copied first, so this can be undone. A shared folder from `status` only gets back the files that are missing.
     #[schemars(extend("destructive" = true))]
     Restore {
+        /// Or a shared folder, such as `folder:photos`
         app: String,
-        /// The copy's id
+        /// The copy's id. For a part of a shared folder, add where it is: `b1a2b3c4d5/Holidays/2024`
         copy: String,
     },
     /// Takes an app back to before its newest change. Its data goes back too when the change altered what runs: what was saved since is then gone from the app.
@@ -531,9 +533,10 @@ pub enum Action {
     /// Takes an app away and keeps its data, so it can be undone.
     #[schemars(extend("destructive" = true))]
     Remove { app: String },
-    /// Permanently deletes a removed app's data and local copies. Keeps repository backups unless backup is true.
+    /// Permanently deletes a removed app's data and local copies, or a shared folder that no app has any more. Keeps repository backups unless backup is true.
     #[schemars(extend("destructive" = true))]
     Erase {
+        /// Or a shared folder, such as `folder:photos`
         app: String,
         /// Also what the backup has of it. This works for an app that was erased before, too
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -722,7 +725,10 @@ impl Action {
     /// `app` is what to call the app it names.
     fn words(&self, app: &str) -> ([&'static str; 3], String) {
         let every = || "every app".into();
-        let app = || app.to_owned();
+        let app = || match is_shared(app) {
+            Some(folder) => format!("the shared folder {folder}"),
+            None => app.to_owned(),
+        };
         match self {
             Self::Objective { .. } => (
                 ["Set", "Setting", "Set"],
@@ -966,9 +972,32 @@ pub struct Status {
     pub problems: Vec<Problem>,
     pub address: AddressState,
     pub backup: Option<BackupState>,
+    /// What apps share on this server.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub folders: Vec<SharedFolder>,
     /// Times Trine woke an agent, newest first.
     #[serde(default)]
     pub runs: Vec<Run>,
+}
+/// A folder on this server, which outlives the apps that have it.
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+pub struct SharedFolder {
+    /// As `restore` and `erase` take it.
+    pub name: String,
+    pub size_mib: u64,
+    /// Only known while an app uses it.
+    pub used_mib: Option<u64>,
+    /// Who has it, and whether that app may change what is in there.
+    pub apps: BTreeMap<String, bool>,
+    /// An app's file says that the backup leaves it out.
+    pub left_out: bool,
+    /// What the backup has of it, newest first.
+    pub copies: Vec<FolderCopy>,
+}
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+pub struct FolderCopy {
+    pub id: String,
+    pub at: i64,
 }
 /// Once that Trine woke an agent.
 #[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq)]
@@ -1011,9 +1040,9 @@ pub struct BackupState {
     pub called: String,
     pub last_good: Option<i64>,
     pub next: Option<i64>,
-    /// When the newest copy of each app there was made. One that isn't named has none.
+    /// When the newest copy of each app and shared folder there was made. One that isn't named has none.
     pub copied: BTreeMap<String, i64>,
-    /// Apps the last run left out, and why.
+    /// Apps and shared folders that the last run couldn't back up, and why.
     pub skipped: BTreeMap<String, String>,
     /// Why the last run didn't work at all.
     pub failed: Option<String>,

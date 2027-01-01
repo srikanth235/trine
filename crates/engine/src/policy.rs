@@ -16,7 +16,7 @@ use trine_core::{
     api::{Action, Actor, Code, Failure, Preview},
     config::{Backup, Config},
     host::Fetched,
-    manifest::{Image, Manifest, PEOPLE, Service, SignIn},
+    manifest::{Image, Manifest, PEOPLE, Service, SignIn, Size},
     vm::Reach,
 };
 
@@ -74,6 +74,8 @@ pub enum Target {
     App(Box<App>),
     Batch(Vec<Preview>, BTreeMap<String, (u64, u64)>),
     Erased,
+    /// A shared folder gets back what is missing. This big, if there is none.
+    Folder(Size),
     Backup,
     /// Where that backup is, and its password.
     RestoreBox(Box<(Backup, String)>),

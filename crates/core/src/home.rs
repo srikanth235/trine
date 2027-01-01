@@ -33,6 +33,21 @@ fn yes() -> bool {
 fn is_yes(backup: &bool) -> bool {
     *backup
 }
+/// A folder on this server goes by this and its name wherever an app's name could stand, such as in
+/// the backup. No app has a colon in its name.
+const SHARED: &str = "folder:";
+
+pub fn shared(folder: &str) -> String {
+    format!("{SHARED}{folder}")
+}
+/// The folder that it stands for, if it isn't an app.
+pub fn is_shared(name: &str) -> Option<&str> {
+    name.strip_prefix(SHARED).filter(|name| is_name(name))
+}
+/// Smaller ones have no room for anything beside their files.
+pub fn is_size(size: Size) -> bool {
+    (64..=16_777_216).contains(&size.mib)
+}
 /// Where a folder's files are.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Place {
@@ -148,10 +163,8 @@ impl Manifest {
                 ),
             )?;
             ensure(
-                folder
-                    .size
-                    .is_none_or(|s| (16..=16_777_216).contains(&s.mib)),
-                format!("The folder `{name}` must have between 16M and 16384G."),
+                folder.size.is_none_or(is_size),
+                format!("The folder `{name}` must have between 64M and 16384G."),
             )?;
             ensure(
                 folder
@@ -281,7 +294,7 @@ folders = { "/music" = "music", "/films" = "films" }
                 "either `size`",
             ),
             ("{ size = \"20G\" }", "{}", "either `size`"),
-            ("{ size = \"20G\" }", "{ size = \"1M\" }", "between 16M"),
+            ("{ size = \"20G\" }", "{ size = \"1M\" }", "between 64M"),
             (
                 "music = { size",
                 "Music = { size",

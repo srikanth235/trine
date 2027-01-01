@@ -19,7 +19,10 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use trine_core::host::{Repository, Result, Snapshot};
+use trine_core::{
+    home::is_shared,
+    host::{Repository, Result, Snapshot},
+};
 
 /// The name restic writes down as the machine, so that a new box carries on where the old one was.
 const HOST: &str = "trine";
@@ -28,6 +31,9 @@ const HOST: &str = "trine";
 /// someone waits to hear whether it is there, and while much is being sent or fetched.
 const SOON: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 20 });
 const PATIENT: Duration = Duration::from_secs(300);
+
+/// Where a backup is put together.
+const STAGE: &str = "stage";
 
 // Two pairs of 16 MiB restic packs for temporary data and index changes.
 // Keep the same margin on both filesystems, in addition to their reserves.
@@ -128,6 +134,14 @@ pub fn before_copy(to: &str, data: &Path, app: &str, used_mib: Option<u64>) -> R
     storage::budget(data)?.require(size.saturating_add(WORK_MIB), "a backup copy")
 }
 
+/// What is kept with a record.
+#[derive(Clone, Copy)]
+pub enum Kept<'a> {
+    /// An app's disk, as a file.
+    Disk(&'a Path),
+    /// A shared folder as it is, and about how many MiB are in it.
+    Folder(&'a Path, u64),
+}
 /// `work` is a folder of Trine's own on the disk that holds the apps.
 pub struct Restic<'a> {
     pub to: &'a Repository,
@@ -154,7 +168,7 @@ impl Restic<'_> {
         }
         // Backups and restores are serialized. An interrupted backup can
         // leave a hard link holding the entire previous copy on the host.
-        for dir in ["stage", "tmp"] {
+        for dir in [STAGE, "tmp"] {
             clear(&self.work.join(dir))?;
         }
         match self.run(&["unlock"], SOON, &|_| {}) {
@@ -168,22 +182,22 @@ impl Restic<'_> {
         }
     }
 
-    /// Stores `record`, and with it the disk in the file `disk`. `name` says whose it is. The disk
-    /// file is only read. Gives the backup's id.
+    /// Stores `record`, and the `kept` files with it, which are only read. `name` says whose it is.
+    /// Gives the backup's id.
     pub fn save(
         &self,
         name: Option<&str>,
         at: i64,
-        disk: Option<&Path>,
+        kept: Option<Kept>,
         record: &str,
         progress: &dyn Fn(&str),
     ) -> Result<String> {
         // The same folder each time, so that restic reads only what changed.
-        if let Some(app) = name {
-            crate::named(app)?;
+        if let Some(name) = name {
+            crate::named(is_shared(name).unwrap_or(name))?;
         }
         let app = name.is_some();
-        let stage = self.folder("stage")?.join(name.unwrap_or(".server"));
+        let stage = self.folder(STAGE)?.join(name.unwrap_or(".server"));
         clear(&stage)?;
         let made = (|| {
             let record_bytes = record.len() as u64;
@@ -192,7 +206,12 @@ impl Restic<'_> {
             private(&stage)?;
             write_private(&stage.join("record.json"), record.as_bytes())?;
             let mut bytes = record_bytes;
-            if let Some(disk) = disk {
+            let mut folder = None;
+            if let Some(Kept::Folder(files, used_mib)) = kept {
+                bytes = bytes.saturating_add(used_mib * MIB);
+                folder = Some(files.to_str().ok_or("Trine's folder has an odd name.")?);
+            }
+            if let Some(Kept::Disk(disk)) = kept {
                 let here = stage.join("disk");
                 let meta = fs::symlink_metadata(disk).map_err(|e| e.to_string())?;
                 // On a separate filesystem a second copy may expand holes.
@@ -213,10 +232,14 @@ impl Restic<'_> {
             };
             let stage = stage.to_str().ok_or("Trine's folder has an odd name.")?;
             let at = format!("at={at}");
-            let args = [
+            let mut args = vec![
                 "backup", "--json", "--host", HOST, "--tag", "trine", "--tag", &name, "--tag", &at,
                 stage,
             ];
+            if let Some(files) = folder {
+                // An app could put a link in the place of a folder while it is read.
+                args.extend([files, "--one-file-system"]);
+            }
             if crate::vault::enabled(self.to) {
                 let cap = crate::vault::inspect(self.to)?.allowance(app)?;
                 self.admit_limit(&args, bytes, cap, app)?;
@@ -224,18 +247,26 @@ impl Restic<'_> {
                 self.admit_save(&args, bytes, free, app)?;
             }
             let mut id = None;
-            let said = self.run(&args, PATIENT, &|heard| match heard {
-                Heard::Line(line) => {
-                    let line: serde_json::Value = serde_json::from_str(line).unwrap_or_default();
-                    if let Some(done) = line["percent_done"].as_f64() {
-                        progress(&format!("{:.0}%", done * 100.0));
+            let send = || {
+                self.run(&args, PATIENT, &|heard| match heard {
+                    Heard::Line(line) => {
+                        let line: serde_json::Value =
+                            serde_json::from_str(line).unwrap_or_default();
+                        if let Some(done) = line["percent_done"].as_f64() {
+                            progress(&format!("{:.0}%", done * 100.0));
+                        }
                     }
-                }
-                Heard::Trouble(why) => {
-                    let why = hide(self.to, why);
-                    progress(&format!("it doesn't get through ({why}), trying again"));
-                }
-            });
+                    Heard::Trouble(why) => {
+                        let why = hide(self.to, why);
+                        progress(&format!("it doesn't get through ({why}), trying again"));
+                    }
+                })
+            };
+            let mut said = send();
+            // An app may delete a file just before it is read. The second time there is little to send.
+            if folder.is_some() && said.as_ref().is_err_and(|e| e.partly) {
+                said = send();
+            }
             for line in said.map_err(|e| e.say(self))?.lines() {
                 let line: serde_json::Value = serde_json::from_str(line).unwrap_or_default();
                 if line["message_type"] == "summary" {
@@ -312,27 +343,31 @@ impl Restic<'_> {
             .collect())
     }
 
-    /// The folder the backup `id` was made from.
-    fn made_from(&self, id: &str) -> Result<String> {
+    /// The folder the backup `id` was made from, which is in Trine's working folder, or the `shared` one
+    /// that is in there too. restic sorts them.
+    fn made_from(&self, id: &str, shared: bool) -> Result<String> {
         let text = self
             .run(&["snapshots", "--json", id], SOON, &|_| {})
             .map_err(|e| e.say(self))?;
         let all: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
-        all[0]["paths"][0]
-            .as_str()
+        let paths = all[0]["paths"].as_array().into_iter().flatten();
+        let own = |path: &&str| Path::new(path).parent().is_some_and(|p| p.ends_with(STAGE));
+        paths
+            .filter_map(|path| path.as_str())
+            .find(|path| own(path) != shared)
             .map(String::from)
             .ok_or_else(|| "That backup isn't there any more.".into())
     }
 
     pub fn record(&self, id: &str) -> Result<String> {
-        let path = format!("{}/record.json", self.made_from(id)?);
+        let path = format!("{}/record.json", self.made_from(id, false)?);
         self.run(&["dump", id, &path], SOON, &|_| {})
             .map_err(|e| e.say(self))
     }
 
     /// Writes the disk of the backup `id` to the file `to`. It is there whole, or not at all.
     pub fn fetch(&self, id: &str, to: &Path, disk_mib: u32) -> Result {
-        let from = format!("{id}:{}", self.made_from(id)?);
+        let from = format!("{id}:{}", self.made_from(id, false)?);
         // Inspect the one file we need before restic writes a byte. A backup
         // can contain arbitrary other entries, including files and links.
         let ceiling = storage::archive_mib(u64::from(disk_mib)) * MIB;
@@ -388,6 +423,31 @@ impl Restic<'_> {
         });
         let _ = fs::remove_dir_all(&part);
         done
+    }
+
+    /// Puts the files that a backup has of a shared folder into the empty folder `to`, or those of a
+    /// `part` of it.
+    pub fn fetch_folder(&self, id: &str, part: &str, to: &Path) -> Result {
+        let from = format!("{id}:{}", self.made_from(id, true)?);
+        let to = to.to_str().ok_or("Trine's folder has an odd name.")?;
+        let mut args = vec!["restore", &from, "--target", to];
+        let only = format!("/{}", exactly(part.trim_matches('/')));
+        if only.len() > 1 {
+            args.extend(["--include", &only]);
+        }
+        self.run(&args, PATIENT, &|_| {}).map_err(|e| {
+            match free_mib(Path::new(to)).is_ok_and(|free| free < 2 * WORK_MIB) {
+                true => "The folder is too full. What comes back needs room beside what is there. Give the folder a bigger `size` first, or bring back a part of it.".into(),
+                false => e.say(self),
+            }
+        })?;
+        let mut found = fs::read_dir(to).map_err(|e| e.to_string())?;
+        match only.len() > 1 && found.next().is_none() {
+            true => Err(format!(
+                "That backup has nothing called \"{part}\" in the folder."
+            )),
+            false => Ok(()),
+        }
     }
 
     fn repack_limit(&self) -> Result<String> {
@@ -465,7 +525,12 @@ impl Restic<'_> {
             };
             protect(&self.work.join("tmp"))?;
             if let Some(target) = args.windows(2).find(|w| w[0] == "--target") {
-                protect(Path::new(target[1]))?;
+                let target = Path::new(target[1]);
+                // A shared folder is a disk of its own. Its apps go on writing to it.
+                match target.starts_with(self.work.with_file_name("folders")) {
+                    true => disks.push((target.to_owned(), (free_mib(target)? / 20).min(WORK_MIB))),
+                    false => protect(target)?,
+                }
             }
         }
         if matches!(args[0], "backup" | "init" | "forget")
@@ -620,6 +685,7 @@ impl Restic<'_> {
             said: errors,
             local: false,
             trouble: trouble.map(|(_, why)| why),
+            partly: status.code() == Some(3),
         })
     }
 }
@@ -669,6 +735,8 @@ struct Failed {
     local: bool,
     /// Why nothing got through to the place, when that is what it was.
     trouble: Option<String>,
+    /// It is stored, apart from files that couldn't be read.
+    partly: bool,
 }
 impl Failed {
     fn new(said: String) -> Self {
@@ -676,6 +744,7 @@ impl Failed {
             said,
             local: true,
             trouble: None,
+            partly: false,
         }
     }
     fn wrong_password(&self) -> bool {
@@ -687,7 +756,11 @@ impl Failed {
             return hide(restic.to, &self.said);
         }
         let text = self.trouble.as_ref().unwrap_or(&self.said);
-        if self.wrong_password() {
+        if self.partly {
+            let first = text.lines().next().unwrap_or_default();
+            let first = hide(restic.to, first.trim());
+            format!("Everything was sent but what couldn't be read. restic says: {first}")
+        } else if self.wrong_password() {
             "The password doesn't open this backup.".into()
         } else if is_full(text) {
             "The place for backups is full. Make room there.".into()
@@ -728,6 +801,17 @@ fn hide(to: &Repository, text: &str) -> String {
         })
 }
 
+/// A name that stands for nothing else where a pattern is expected.
+fn exactly(path: &str) -> String {
+    let mut out = String::new();
+    for c in path.chars() {
+        if matches!(c, '*' | '?' | '[' | ']' | '\\') {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
+}
 fn snapshot(found: &serde_json::Value) -> Option<Snapshot> {
     let tags: Vec<_> = found["tags"]
         .as_array()?

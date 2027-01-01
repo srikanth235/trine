@@ -43,7 +43,8 @@ impl Folder {
     }
 }
 fn save(restic: &Restic, app: Option<&str>, disk: Option<&Path>, record: &str) -> String {
-    restic.save(app, 1000, disk, record, &|_| {}).unwrap()
+    let kept = disk.map(Kept::Disk);
+    restic.save(app, 1000, kept, record, &|_| {}).unwrap()
 }
 fn packs(repo: &str) -> Vec<PathBuf> {
     let mut all = vec![];
@@ -95,6 +96,72 @@ fn a_disk_and_its_record_come_back_as_they_were() {
         takes(&back)
     );
     restic.check().unwrap();
+}
+
+#[test]
+fn only_what_is_missing_in_a_shared_folder_comes_back() {
+    use std::os::unix::fs::symlink;
+    let folder = Folder::new();
+    let to = folder.repository();
+    let restic = Restic {
+        to: &to,
+        work: &folder.0.join("work"),
+        gentle: true,
+    };
+    restic.open(None).unwrap();
+    let files = folder.0.join("folders/photos/data/files");
+    let write = |path: &str, text: &str| {
+        let path = files.join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    };
+    for path in ["2024/a*b.jpg", "2024/aXb.jpg", "2025/sea/c.jpg", "d.jpg"] {
+        write(path, path);
+    }
+    fs::set_permissions(
+        files.join("2025/sea/c.jpg"),
+        fs::Permissions::from_mode(0o600),
+    )
+    .unwrap();
+    let kept = Some(Kept::Folder(&files, 1));
+    let name = Some("folder:photos");
+    let id = restic.save(name, 1000, kept, "{}", &|_| {}).unwrap();
+    assert_eq!(restic.list().unwrap()[0].app.as_deref(), name);
+    assert_eq!(restic.record(&id).unwrap(), "{}");
+    let back = |part: &str| crate::fill_folder(&files, |to| restic.fetch_folder(&id, part, to));
+    let read = |path: &str| fs::read_to_string(files.join(path)).unwrap_or_default();
+
+    assert!(!back("").unwrap(), "nothing is missing");
+    // One folder is gone, another lost a file, and one file was changed since.
+    fs::remove_dir_all(files.join("2024")).unwrap();
+    fs::remove_file(files.join("2025/sea/c.jpg")).unwrap();
+    write("2025/sea/new.jpg", "new");
+    write("d.jpg", "changed");
+    assert!(back("2024/a*b.jpg").unwrap());
+    assert_eq!(read("2024/a*b.jpg"), "2024/a*b.jpg");
+    assert_eq!(read("2024/aXb.jpg"), "");
+    assert!(back("/2025/").unwrap());
+    assert_eq!(read("2025/sea/c.jpg"), "2025/sea/c.jpg");
+    let mode = files.join("2025/sea/c.jpg").metadata().unwrap().mode();
+    assert_eq!(mode & 0o777, 0o666);
+    assert!(back("").unwrap());
+    assert_eq!(read("2024/aXb.jpg"), "2024/aXb.jpg");
+    assert_eq!(
+        (read("d.jpg"), read("2025/sea/new.jpg")),
+        ("changed".into(), "new".into())
+    );
+    let why = back("2023").unwrap_err();
+    assert!(why.contains("nothing called \"2023\""), "{why}");
+
+    // An app put a link to somewhere else in the place of a folder.
+    fs::remove_dir_all(files.join("2024")).unwrap();
+    let elsewhere = folder.0.join("elsewhere");
+    fs::create_dir(&elsewhere).unwrap();
+    symlink(&elsewhere, files.join("2024")).unwrap();
+    assert!(!back("").unwrap());
+    assert_eq!(fs::read_dir(&elsewhere).unwrap().count(), 0);
+    let beside = fs::read_dir(files.parent().unwrap()).unwrap();
+    assert_eq!(beside.count(), 1, "what was fetched is cleared away");
 }
 
 #[test]

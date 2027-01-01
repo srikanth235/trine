@@ -7,7 +7,7 @@ use crate::{
 };
 use std::collections::BTreeMap;
 use trine_core::{
-    home::{Folder, Place},
+    home::{Folder, Place, shared},
     manifest::Manifest,
     vm::Answer,
 };
@@ -142,7 +142,9 @@ pub fn changes(world: &World, current: Option<&App>, target: &App) -> Vec<String
             (Some(true) | None, false) => {
                 out.push(format!("The backup leaves out the shared folder `{name}`."));
             }
-            (Some(false), true) if folder.size.is_some() => {
+            (Some(false), true)
+                if folder.size.is_some() && !left_out_by_others(world, name, new) =>
+            {
                 out.push(format!("The backup has the shared folder `{name}` again."));
             }
             _ => {}
@@ -168,6 +170,18 @@ fn also(world: &World, folder: &str, app: &str) -> String {
         [first @ .., last] => format!(", which {} and {last} use too", first.join(", ")),
     }
 }
+/// Whether the backup leaves it out. One app that says so is enough, because the owner agreed.
+pub fn left_out(apps: &BTreeMap<String, App>, folder: &str) -> bool {
+    users(apps, folder).any(|user| {
+        let app = &apps[user];
+        !app.removed && !app.manifest.folders[folder].backup
+    })
+}
+fn left_out_by_others(world: &World, folder: &str, app: &Manifest) -> bool {
+    let mut others = world.apps.clone();
+    others.remove(&app.name);
+    left_out(&others, folder)
+}
 /// The apps whose files name this folder, with those that were removed and can come back.
 pub fn users<'a>(
     apps: &'a BTreeMap<String, App>,
@@ -184,9 +198,21 @@ pub fn users<'a>(
         .map(|(name, _)| name.as_str())
 }
 
-/// The ports it answers on, by names that no app can provide.
-pub fn ports(manifest: &Manifest) -> impl Iterator<Item = String> {
-    answers(manifest).into_iter().map(|answer| at(&answer))
+/// The ports it answers on and its folders on this server, by names that no app can provide.
+pub fn has(manifest: &Manifest) -> impl Iterator<Item = String> {
+    let ports = answers(manifest).into_iter().map(|answer| at(&answer));
+    let here = |folder: &(&String, &Folder)| folder.1.size.is_some();
+    let folders = manifest.folders.iter().filter(here);
+    ports.chain(folders.map(|(name, _)| shared(name)))
+}
+/// Which app answers at home on a port that Trine wants for itself.
+pub fn answering(apps: &BTreeMap<String, App>, port: u16) -> Option<&str> {
+    let on = |app: &App| {
+        let all = answers(&app.manifest);
+        !app.removed && all.iter().any(|a| a.port == port && !a.udp)
+    };
+    let mut all = apps.iter();
+    all.find(|(_, app)| on(app)).map(|(name, _)| name.as_str())
 }
 /// What can't be, whoever asks.
 pub fn refused(world: &World, target: &App) -> Option<String> {
@@ -200,6 +226,16 @@ pub fn refused(world: &World, target: &App) -> Option<String> {
                 crate::settings::FOLDER
             ));
         }
+    }
+    // While it is erased or brought back, it is said to be needed by itself.
+    let held = app.folders.keys().find(|name| {
+        let key = shared(name);
+        target.wanted && world.coming.get(&key) == Some(&key)
+    });
+    if let Some(name) = held {
+        return Some(format!(
+            "The shared folder `{name}` is being erased or brought back. Wait until that is finished."
+        ));
     }
     let own = world.config.address.as_ref().filter(|a| !a.proxy);
     for answer in answers(app) {

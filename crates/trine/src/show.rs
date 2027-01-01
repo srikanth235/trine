@@ -10,7 +10,8 @@ use std::{
 use trine_core::{
     api::{
         Actor, AddressState, AppDetail, BackupState, CatalogEntry, Change, Health, Kept, LogLine,
-        Person, Place, PlaceKind, Preview, Reply, State, Status, Step, Usage, their_phone,
+        Person, Place, PlaceKind, Preview, Reply, SharedFolder, State, Status, Step, Usage,
+        their_phone,
     },
     host::Drive,
     manifest::Role,
@@ -213,6 +214,38 @@ pub fn reply(reply: &Reply) -> Option<String> {
         | Reply::Error(_) => return None,
     })
 }
+/// With the ids that `trine restore` takes, because nothing else shows them.
+fn shared_folders(out: &mut String, folders: &[SharedFolder]) {
+    if folders.is_empty() {
+        return;
+    }
+    out.push_str("\nShared folders\n");
+    for folder in folders {
+        let used = folder.used_mib.map(size);
+        let room = match used {
+            Some(used) => format!("{used} of {}", size(folder.size_mib)),
+            None => size(folder.size_mib),
+        };
+        let apps = folder.apps.iter().map(|(app, write)| match write {
+            true => format!("{app} may change it"),
+            false => format!("{app} may read it"),
+        });
+        let mut apps = apps.collect::<Vec<_>>().join(", ");
+        if apps.is_empty() {
+            apps = "no app has it".into();
+        }
+        let copies = folder.copies.iter();
+        let copies: Vec<_> = copies
+            .map(|c| format!("{} ({})", c.id, ago(c.at)))
+            .collect();
+        let backup = match (folder.left_out, copies.is_empty()) {
+            (true, _) => "left out of the backup".into(),
+            (false, true) => "not in a backup yet".into(),
+            (false, false) => format!("in the backup: {}", copies.join(", ")),
+        };
+        let _ = writeln!(out, "  {}, {room}. {apps}. {backup}.", folder.name);
+    }
+}
 pub fn status(s: &Status) -> String {
     let mut out = format!(
         "{}{}, Trine {}. You are {}.\nMemory {}, disk {}\n",
@@ -254,6 +287,7 @@ pub fn status(s: &Status) -> String {
         let pages = s.apps.iter().map(|a| (&a.name, &a.page_problem));
         page_problems(&mut out, pages);
     }
+    shared_folders(&mut out, &s.folders);
     if s.problems.is_empty() {
         // Said, so that nobody has to go through every app's logs to be sure.
         out.push_str("\nNo problems.\n");
@@ -756,6 +790,7 @@ mod tests {
                 served: None,
             },
             backup: None,
+            folders: vec![],
             apps: vec![],
             problems: vec![],
             runs: vec![],

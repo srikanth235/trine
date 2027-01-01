@@ -38,6 +38,7 @@ mod chat;
 mod emergency;
 mod engine;
 mod factor;
+mod folders;
 mod gateway;
 mod news;
 mod objectives;

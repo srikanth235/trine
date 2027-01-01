@@ -11,7 +11,7 @@ use std::{
     fs,
     io::{BufRead, BufReader, Read, Write},
     os::unix::net::{UnixListener, UnixStream},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         Arc, Mutex, MutexGuard,
         atomic::{AtomicBool, Ordering},
@@ -21,12 +21,13 @@ use std::{
 };
 use trine_core::{
     api::{Fault, LogLine, Usage},
-    host::{Drive, Facts, Fetched, Host, Launch, Repository, Result, Running, Snapshot},
-    manifest::{Image, Manifest, PEOPLE},
+    home::{Place, shared},
+    host::{Drive, Facts, Fetched, Host, Launch, Repository, Result, Room, Running, Snapshot},
+    manifest::{Image, Manifest, PEOPLE, Size},
     paths::Paths,
     vm::{Vital, Vitals},
 };
-use trine_host::backup::Restic;
+use trine_host::backup::{Kept, Restic};
 
 const LOG_LINES: usize = 400;
 /// The drive that is plugged into it.
@@ -44,6 +45,7 @@ struct Inner {
     work: PathBuf,
     /// Where the one drive that is plugged in gets opened.
     drives: PathBuf,
+    folders: PathBuf,
     /// 1 is believable, 0 is as fast as possible.
     pace: Mutex<f64>,
     world: Mutex<World>,
@@ -53,6 +55,9 @@ struct Inner {
 struct World {
     images: BTreeSet<String>,
     apps: BTreeMap<String, Machine>,
+    /// The shared folders, with their room in MiB. Their files are real.
+    #[serde(default)]
+    folders: BTreeMap<String, u64>,
 }
 #[derive(Serialize, Deserialize, Default)]
 struct Machine {
@@ -103,6 +108,16 @@ fn millis() -> i64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_millis() as i64)
 }
+/// In bytes, with everything in it.
+fn size_of(folder: &Path) -> u64 {
+    let entries = fs::read_dir(folder).into_iter().flatten().flatten();
+    let size = |entry: fs::DirEntry| match entry.metadata() {
+        Ok(meta) if meta.is_dir() => size_of(&entry.path()),
+        Ok(meta) => meta.len(),
+        Err(_) => 0,
+    };
+    entries.map(size).sum()
+}
 fn guard<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|e| e.into_inner())
 }
@@ -120,6 +135,7 @@ impl Simulated {
             web: paths.web(),
             work: paths.state.join("backup-work"),
             drives: paths.state.join("drives"),
+            folders: paths.state.join("folders"),
             pace: Mutex::new(pace),
             world: Mutex::new(world),
             pages: Mutex::default(),
@@ -148,6 +164,17 @@ impl Simulated {
             work: &self.inner.work,
             gentle: false,
         }
+    }
+    /// Where the files of a shared folder are.
+    fn files(&self, folder: &str) -> PathBuf {
+        self.inner.folders.join(folder).join("data/files")
+    }
+    /// Makes a folder on this server, or gives it more room.
+    fn make(&self, world: &mut World, folder: &str, size: Size) -> Result {
+        fs::create_dir_all(self.files(folder)).map_err(|e| e.to_string())?;
+        let room = world.folders.entry(folder.into()).or_default();
+        *room = (*room).max(size.mib.into());
+        Ok(())
     }
     /// The file that stands for a disk on its way to or from the backup.
     fn disk_file(&self) -> Result<PathBuf> {
@@ -247,6 +274,17 @@ impl Host for Simulated {
         self.inner.save(&world)
     }
 
+    fn admit(&self, manifest: &Manifest) -> Result {
+        for (name, shared) in &manifest.folders {
+            if let Place::Drive { id, folder } = shared.place(name)
+                && !self.open_drive(&id)?.join(&folder).is_dir()
+                && !shared.write
+            {
+                return Err(format!("There is no folder \"{folder}\" on that drive."));
+            }
+        }
+        Ok(())
+    }
     fn start(&self, launch: &Launch) -> Result {
         let name = launch.manifest.name.clone();
         self.wait(400);
@@ -257,10 +295,21 @@ impl Host for Simulated {
                 return Err(format!("The image of `{service}` isn't on this box."));
             }
         }
-        let app = world.apps.entry(name.clone()).or_default();
-        if app.up {
+        if world.apps.get(&name).is_some_and(|app| app.up) {
             return Err(format!("`{name}` runs already."));
         }
+        for (folder, shared) in &launch.manifest.folders {
+            match (shared.place(folder), shared.size) {
+                (Place::Drive { id, folder }, _) => {
+                    let at = self.open_drive(&id)?.join(folder);
+                    fs::create_dir_all(at).map_err(|e| e.to_string())?;
+                }
+                (Place::Here(folder), size) => {
+                    self.make(&mut world, &folder, size.unwrap_or(Size { mib: 0 }))?;
+                }
+            }
+        }
+        let app = world.apps.entry(name.clone()).or_default();
         if app.data.created == 0 {
             app.data.created = now();
         }
@@ -405,6 +454,23 @@ impl Host for Simulated {
         Ok(at)
     }
 
+    fn folders(&self) -> Result<BTreeMap<String, Room>> {
+        let world = guard(&self.inner.world);
+        let room = |(name, size): (&String, &u64)| {
+            let used_mib = Some(size_of(&self.files(name)).div_ceil(1 << 20));
+            let size_mib = *size;
+            (name.clone(), Room { size_mib, used_mib })
+        };
+        Ok(world.folders.iter().map(room).collect())
+    }
+    fn erase_folder(&self, name: &str) -> Result {
+        let mut world = guard(&self.inner.world);
+        if world.folders.remove(name).is_some() {
+            fs::remove_dir_all(self.inner.folders.join(name)).map_err(|e| e.to_string())?;
+        }
+        self.inner.save(&world)
+    }
+
     // The disks are pretended. The backup is a real restic repository.
 
     fn open_backup(&self, to: &Repository) -> Result {
@@ -433,7 +499,7 @@ impl Host for Simulated {
         let saved = self.restic(to).save(
             disk.map(|(app, _)| app),
             now(),
-            file.as_deref(),
+            file.as_deref().map(Kept::Disk),
             record,
             progress,
         );
@@ -467,6 +533,36 @@ impl Host for Simulated {
         machine.copies.insert(copy.into(), data?);
         self.inner.save(&world)?;
         Ok(false)
+    }
+    fn back_up_folder(
+        &self,
+        to: &Repository,
+        name: &str,
+        record: &str,
+        progress: &dyn Fn(&str),
+    ) -> Result<String> {
+        let files = self.files(name);
+        let kept = Some(Kept::Folder(&files, size_of(&files).div_ceil(1 << 20)));
+        let what = shared(name);
+        self.restic(to)
+            .save(Some(&what), now(), kept, record, progress)
+    }
+    fn fetch_folder(
+        &self,
+        to: &Repository,
+        id: &str,
+        name: &str,
+        size: Size,
+        part: &str,
+    ) -> Result<bool> {
+        {
+            let mut world = guard(&self.inner.world);
+            self.make(&mut world, name, size)?;
+            self.inner.save(&world)?;
+        }
+        trine_host::fill_folder(&self.files(name), |coming| {
+            self.restic(to).fetch_folder(id, part, coming)
+        })
     }
     fn prune_backups(&self, to: &Repository, apps: &[Option<String>]) -> Result {
         self.restic(to).prune(apps)

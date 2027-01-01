@@ -12,6 +12,7 @@ use std::collections::BTreeMap;
 use trine_core::{
     api::{Action, Actor, Failure, Health, Review, RiskTier, RiskTier::*},
     config::Approve,
+    home::is_shared,
     manifest::{Image, Manifest, PEOPLE},
 };
 
@@ -259,6 +260,10 @@ impl Engine {
                 (T2, "Change the backup-age warning.")
             }
             Action::Erase { .. } => (T3, "Permanently delete data and the selected copies."),
+            Action::Restore { app, .. } if is_shared(app).is_some() => (
+                T1,
+                "Bring deleted files back into a folder that apps share.",
+            ),
             Action::Restore { .. }
             | Action::RestoreBox { .. }
             | Action::RestoreIsolated { .. }

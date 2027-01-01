@@ -4,7 +4,7 @@
 //! Calls block. An error is a sentence that an agent or a person can act on.
 use crate::{
     api::{Fault, LogLine, Usage},
-    manifest::{Image, Manifest},
+    manifest::{Image, Manifest, Size},
     vm::{Alias, Vitals},
 };
 use schemars::JsonSchema;
@@ -98,6 +98,16 @@ pub trait Host: Send + Sync + 'static {
         record: &str,
         progress: &dyn Fn(&str),
     ) -> Result<String>;
+    /// The same for a shared folder, as it is while apps use it.
+    fn back_up_folder(
+        &self,
+        _to: &Repository,
+        name: &str,
+        _record: &str,
+        _progress: &dyn Fn(&str),
+    ) -> Result<String> {
+        Err(format!("There is no shared folder {name}."))
+    }
     fn backups(&self, to: &Repository) -> Result<Vec<Snapshot>>;
     /// The record that was stored with a backup.
     fn backup_record(&self, to: &Repository, id: &str) -> Result<String>;
@@ -110,10 +120,22 @@ pub trait Host: Send + Sync + 'static {
         manifest: &Manifest,
         copy: &str,
     ) -> Result<bool>;
-    /// Keeps 7 daily, 4 weekly and 6 monthly backups of each of these apps, and `None` the box's own
-    /// record. Those of other apps stay as they are.
+    /// Brings back what is missing in a shared folder, or in the `part` of it, and makes the folder if
+    /// there is none. What is there stays as it is. Says whether anything was missing.
+    fn fetch_folder(
+        &self,
+        _to: &Repository,
+        _id: &str,
+        name: &str,
+        _size: Size,
+        _part: &str,
+    ) -> Result<bool> {
+        Err(format!("There is no shared folder {name}."))
+    }
+    /// Keeps 7 daily, 4 weekly and 6 monthly backups of each of these apps and folders, and `None` the
+    /// box's own record. Those of others stay as they are.
     fn prune_backups(&self, to: &Repository, apps: &[Option<String>]) -> Result;
-    /// Deletes every backup of an app of that name. That there is none is fine.
+    /// Deletes every backup of an app or folder of that name. That there is none is fine.
     fn forget_backups(&self, to: &Repository, app: &str) -> Result;
     /// Reads part of the backup back, to know that it is sound.
     fn check_backup(&self, to: &Repository) -> Result;
@@ -189,7 +211,7 @@ impl std::fmt::Debug for Repository {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Snapshot {
     pub id: String,
-    /// `None` for the box's own record.
+    /// An app, or a [shared folder](crate::home::shared). `None` for the box's own record.
     pub app: Option<String>,
     pub at: i64,
 }

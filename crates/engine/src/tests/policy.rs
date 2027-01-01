@@ -763,7 +763,7 @@ fn a_port_at_home_and_the_folder_of_the_backup_are_taken() {
     // The other protocol is free.
     home.plan(&apply(&notes("\"53:5353\"")), &Actor::OWNER)
         .unwrap();
-    for folder in ["trine-backup", "Trine-Backup/data"] {
+    for folder in ["trine-backup", "Trine-Backup"] {
         let from = format!("{{ from = \"drive:1A2B-3C4D/{folder}\" }}");
         let file = swap(PLAYER, "{ size = \"20G\" }", &from);
         refuse(&file, "where Trine keeps backups");

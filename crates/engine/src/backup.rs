@@ -5,9 +5,11 @@
 use crate::{
     auth,
     engine::{Engine, Held},
+    folders::{self, size_in},
     now,
     record::App,
     settings::Setting,
+    sharing,
     work::{SPARE_MIB, guarded},
 };
 use serde::{Deserialize, Serialize};
@@ -20,6 +22,7 @@ use std::{
 use trine_core::{
     api::{Actor, BackupState, Problem, State},
     config::{Backup, Config},
+    home::{is_shared, shared},
     host::{Repository, Snapshot},
 };
 
@@ -53,8 +56,8 @@ pub struct Ledger {
     pub checked: i64,
     /// Why that didn't work, and when.
     pub damaged: Option<(String, i64)>,
-    /// Apps that a `restore-box` still has to bring back, by the change that installed each. They
-    /// stay on the backup's list until then.
+    /// What a `restore-box` still has to bring back, as in [`Box_`]. It stays on the backup's list
+    /// until then.
     pub owed: BTreeMap<String, u64>,
 }
 #[derive(Serialize, Deserialize, Clone)]
@@ -66,7 +69,7 @@ pub struct Skipped {
 /// What is stored for the box as a whole.
 #[derive(Serialize, Deserialize)]
 struct Box_ {
-    /// Each app, by the change that installed it.
+    /// Each app, by the change that installed it. Shared folders have none.
     apps: BTreeMap<String, u64>,
     /// How this server treats the place. One that takes over must not delete what this one keeps.
     append_only: bool,
@@ -103,6 +106,10 @@ fn new_password() -> Result<String> {
     Ok(groups.join("-"))
 }
 
+/// Such as `1 app` and `3 apps`.
+pub(crate) fn count(n: usize, what: &str) -> String {
+    format!("{n} {what}{}", if n == 1 { "" } else { "s" })
+}
 /// An app's record from the backup, if it is one that Trine could have written for that app. Who has
 /// the password can write anything there.
 fn record_of(name: &str, text: &str) -> Result<App> {
@@ -192,9 +199,13 @@ impl Engine {
         let ledger = self.ledger()?;
         // Another app may have had that name before, and its copies don't help this one.
         let mut copied = BTreeMap::new();
-        let apps = self.store.apps()?;
+        let (apps, folders) = (self.store.apps()?, self.host.folders()?);
         for (name, born, at) in self.store.newest_remotes()? {
-            if apps.get(&name).is_some_and(|app| app.born == born) {
+            let here = match is_shared(&name) {
+                Some(folder) => folders.contains_key(folder),
+                None => apps.get(&name).is_some_and(|app| app.born == born),
+            };
+            if here {
                 copied.insert(name, at);
             }
         }
@@ -271,12 +282,17 @@ impl Engine {
                 since: good,
             });
         } else {
-            for (app, skipped) in &ledger.skipped {
-                if apps.contains_key(app) && now() - skipped.since > OVERDUE {
+            for (name, skipped) in &ledger.skipped {
+                let what = match is_shared(name) {
+                    Some(folder) => format!("The shared folder {folder}"),
+                    None if apps.contains_key(name) => "It".into(),
+                    None => continue,
+                };
+                if now() - skipped.since > OVERDUE {
                     out.push(Problem {
-                        app: Some(app.clone()),
+                        app: Some(name.clone()).filter(|name| apps.contains_key(name)),
                         text: format!(
-                            "It wasn't backed up for {} days. {}",
+                            "{what} wasn't backed up for {} days. {}",
                             days(skipped.since),
                             skipped.why
                         ),
@@ -389,8 +405,11 @@ impl Engine {
         if !first {
             self.check_if_due(id, &to, &mut ledger)?;
         }
+        let mut folders = self.host.folders()?;
+        folders.retain(|name, _| !sharing::left_out(&apps, name));
         let mut listed = ledger.owed.clone();
         listed.extend(apps.iter().map(|(name, app)| (name.clone(), app.born)));
+        listed.extend(folders.keys().map(|name| (shared(name), 0)));
         // An empty box would hide the apps of an earlier one from `restore-box`.
         if !listed.is_empty() {
             let record = serde_json::to_string(&Box_ {
@@ -403,21 +422,33 @@ impl Engine {
             self.host.back_up(&to, None, &record, &|_| {})?;
         }
 
-        ledger.skipped.retain(|name, _| apps.contains_key(name));
         // Give small backups a chance even if a large one could consume
-        // nearly everything. Retry previous skips after the other apps.
-        let mut order: Vec<_> = apps.keys().collect();
-        order.sort_by_key(|name| {
-            let app = &apps[*name];
-            (
-                ledger.skipped.contains_key(*name),
-                app.used_mib.unwrap_or(app.manifest.disk.mib.into()),
-            )
+        // nearly everything. Retry previous skips after the other apps. What apps share
+        // comes last, because it has the big files.
+        let of_apps = apps.iter().map(|(name, app)| {
+            let size = app.used_mib.unwrap_or(app.manifest.disk.mib.into());
+            (false, size, name.clone())
         });
+        let of_folders = folders.iter().map(|(name, room)| {
+            let size = room.used_mib.unwrap_or(room.size_mib);
+            (true, size, shared(name))
+        });
+        let mut order: Vec<_> = of_apps.chain(of_folders).collect();
+        ledger
+            .skipped
+            .retain(|name, _| order.iter().any(|(.., one)| one == name));
+        order.sort_by_key(|(folder, size, name)| {
+            (ledger.skipped.contains_key(name), *folder, *size)
+        });
+        let all = order.len();
         // Whose older backups may go. Not those of an app that may have damaged data.
         let mut prune = vec![None];
-        for name in order {
-            match guarded(|| self.back_up_app(id, &to, name)) {
+        for (.., name) in &order {
+            let done = guarded(|| match is_shared(name) {
+                Some(folder) => self.back_up_folder(id, &to, folder).map(|()| true),
+                None => self.back_up_app(id, &to, name),
+            });
+            match done {
                 Ok(sound) => {
                     ledger.skipped.remove(name);
                     if sound {
@@ -436,9 +467,9 @@ impl Engine {
             }
         }
         self.save_ledger(&ledger)?;
-        if !apps.is_empty() && ledger.skipped.len() == apps.len() {
+        if all > 0 && ledger.skipped.len() == all {
             let why = ledger.skipped.values().next().map_or("", |s| &s.why);
-            return Err(format!("No app could be backed up. {why}"));
+            return Err(format!("Nothing could be backed up. {why}"));
         }
 
         if first {
@@ -454,16 +485,25 @@ impl Engine {
         }
         self.list_backups(&to)?;
 
-        let left_out: Vec<_> = ledger.skipped.keys().cloned().collect();
-        Ok(match (apps.len() - left_out.len(), left_out.is_empty()) {
-            (0, true) => "There is no app to back up yet. The place for backups works.".into(),
-            (1, true) => "Backed up the app.".into(),
-            (n, true) => format!("Backed up all {n} apps."),
-            (n, false) => format!(
-                "Backed up {n} of the apps. Left out: {}.",
-                left_out.join(", ")
-            ),
-        })
+        let (folders, apps): (Vec<_>, Vec<_>) = order
+            .iter()
+            .map(|(.., name)| name)
+            .filter(|name| !ledger.skipped.contains_key(*name))
+            .partition(|name| is_shared(name).is_some());
+        let what = match (apps.len(), folders.len()) {
+            (0, 0) => {
+                return Ok("There is no app to back up yet. The place for backups works.".into());
+            }
+            (n, 0) => count(n, "app"),
+            (0, n) => count(n, "shared folder"),
+            (n, m) => format!("{} and {}", count(n, "app"), count(m, "shared folder")),
+        };
+        let mut text = format!("Backed up {what}.");
+        if !ledger.skipped.is_empty() {
+            let names: Vec<_> = ledger.skipped.keys().map(String::as_str).collect();
+            text.push_str(&format!(" Left out: {}.", names.join(", ")));
+        }
+        Ok(text)
     }
 
     /// Says whether its older backups may be removed.
@@ -558,8 +598,12 @@ impl Engine {
         for snapshot in found.iter().filter(|s| !known.contains(&s.id)) {
             if let Some(app) = &snapshot.app {
                 let record = self.host.backup_record(to, &snapshot.id)?;
+                let right = match is_shared(app) {
+                    Some(folder) => size_in(folder, &record).is_ok(),
+                    None => record_of(app, &record).is_ok(),
+                };
                 // One that isn't right is not offered to restore from.
-                if record_of(app, &record).is_ok() {
+                if right {
                     self.store
                         .put_remote(&snapshot.id, app, snapshot.at, &record)?;
                 }
@@ -612,24 +656,53 @@ impl Engine {
             self.start_ledger(&found)?;
         }
         let present = self.store.apps()?;
+        let mut ledger = self.ledger()?;
+        // A folder can be here in part, so only this tells whether it still has to come.
+        let again = std::mem::take(&mut ledger.owed);
         let missing: BTreeMap<_, _> = listed
             .apps
             .into_iter()
-            .filter(|(name, born)| present.get(name).is_none_or(|app| app.born != *born))
+            .filter(|(name, born)| match is_shared(name) {
+                Some(_) => again.is_empty() || again.contains_key(name),
+                None => present.get(name).is_none_or(|app| app.born != *born),
+            })
             .collect();
-        let mut ledger = self.ledger()?;
         ledger.owed = missing.clone();
         self.save_ledger(&ledger)?;
 
         let mut back = vec![];
         let mut lost = vec![];
+        let (folders, missing): (BTreeMap<_, _>, BTreeMap<_, _>) = missing
+            .into_iter()
+            .partition(|(name, _)| is_shared(name).is_some());
+        // First, or an app would forget what it knows of files that aren't there.
+        for name in folders.keys() {
+            let folder = is_shared(name).unwrap_or_default();
+            match guarded(|| self.fetch_newest_folder(id, to, &found, folder)) {
+                Ok(()) => {
+                    ledger.owed.remove(name);
+                    self.save_ledger(&ledger)?;
+                }
+                Err(why) => lost.push(format!("the shared folder {folder}: {}", self.cut(&why))),
+            }
+        }
         for (name, born) in &missing {
             if present.contains_key(name) {
                 lost.push(format!("{name}: there is another app with that name here"));
                 continue;
             }
+            let waits = |app: &App| {
+                let mut all = folders::here(app);
+                all.find(|folder| ledger.owed.contains_key(&shared(folder)))
+                    .cloned()
+            };
             match self.newest_of(to, &found, name, *born) {
-                Ok((snapshot, app)) => back.push((name.clone(), snapshot, app)),
+                Ok((snapshot, app)) => match waits(&app) {
+                    Some(folder) => {
+                        lost.push(format!("{name}: it needs the shared folder {folder}"))
+                    }
+                    None => back.push((name.clone(), snapshot, app)),
+                },
                 Err(why) => lost.push(format!("{name}: {why}")),
             }
         }
@@ -671,6 +744,16 @@ impl Engine {
         self.list_backups(to)?;
 
         let mut text = format!("Brought back {brought} of {} apps.", missing.len());
+        if !folders.is_empty() {
+            let owed = folders
+                .keys()
+                .filter(|name| ledger.owed.contains_key(*name));
+            let here = folders.len() - owed.count();
+            text.push_str(&format!(
+                " And {here} of {}.",
+                count(folders.len(), "shared folder")
+            ));
+        }
         if !unwell.is_empty() {
             text.push_str(&format!(" Not healthy yet: {}.", unwell.join("; ")));
         }

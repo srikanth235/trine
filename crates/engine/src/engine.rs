@@ -29,6 +29,7 @@ use trine_core::{
         LogLine, Reply, Request, Signed, State, Status, Step,
     },
     config::{Config, DRIVE},
+    home::is_shared,
     host::{Host, Launch, Provided},
     manifest::PEOPLE,
     paths::Paths,
@@ -593,6 +594,7 @@ impl Engine {
             apps: apps.values().map(|app| self.summary(app)).collect(),
             address: self.address_state(),
             backup: self.backup_state()?,
+            folders: self.shared_folders(&apps)?,
         }))
     }
     pub(crate) fn summary(&self, app: &App) -> api::App {
@@ -879,12 +881,14 @@ impl Engine {
             }
             Action::Undo { id } => return self.plan_undo(busy, *id, by),
             _ if action.at_once() => return self.plan_at_once(action, by),
-            _ if Kind::of(action).is_some() => {
-                free(busy, "")?;
-                return self.plan_setting(action, by, given);
-            }
+            _ if Kind::of(action).is_some() => return self.plan_setting(action, by, given),
             _ => action.app().unwrap_or_default().to_owned(),
         };
+        if let Some(folder) = is_shared(&name) {
+            // A running backup may just be reading it.
+            free(busy, "")?;
+            return self.plan_folder(action, folder, &coming(busy), by);
+        }
         let apps = self.store.apps().map_err(internal)?;
         let copy = match action {
             Action::Restore { copy, .. } => {
@@ -1013,7 +1017,6 @@ impl Engine {
         let apps = self.store.apps().map_err(internal)?;
         let name = change.app.clone().unwrap_or_default();
         if let (Some(kind), State::Done) = (Kind::of(&change.action), change.state) {
-            free(busy, "")?;
             let newest = self.setting_made_by(kind);
             let Some(was) = hidden.was.filter(|_| newest == id) else {
                 return fail(
@@ -1310,7 +1313,9 @@ impl Engine {
         origin: Origin,
         expected_revision: Option<u64>,
     ) -> Result<(u64, Option<Ready>), Failure> {
-        if !plan.action.at_once() {
+        let waits = !plan.preview.needs_approval.is_empty() || !plan.preview.asks.is_empty();
+        // The owner can be asked about the server while a first backup runs, which takes hours.
+        if !plan.action.at_once() && !(waits && plan.app.is_empty()) {
             free(busy, &plan.app)?;
         }
         let reason = self.cut(reason);
@@ -1330,7 +1335,6 @@ impl Engine {
         }
         let current = self.store.app(&plan.app).map_err(internal)?;
         let app = Some(plan.app.clone()).filter(|app| !app.is_empty());
-        let waits = !plan.preview.needs_approval.is_empty() || !plan.preview.asks.is_empty();
         let mut change = Change {
             id: 0,
             app,
@@ -1445,8 +1449,9 @@ impl Engine {
         let provides = match &plan.target {
             Target::App(app) if !app.removed => {
                 let provides = app.manifest.network.provides.keys().cloned();
-                provides.chain(sharing::ports(&app.manifest)).collect()
+                provides.chain(sharing::has(&app.manifest)).collect()
             }
+            _ if is_shared(&plan.app).is_some() => vec![plan.app.clone()],
             _ => vec![],
         };
         let app = !plan.action.at_once();

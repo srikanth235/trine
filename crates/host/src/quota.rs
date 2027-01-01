@@ -574,17 +574,7 @@ pub(crate) mod shared {
         } else {
             check(&disk.image)?;
         }
-        disk.attach()?;
-        // It would be the one thing in a new folder.
-        match fs::remove_dir(disk.root.join("lost+found")) {
-            Err(e) if e.kind() != io::ErrorKind::NotFound && !is_full(&e) => {
-                Err(failed(&disk.root)(e))
-            }
-            _ => Ok(()),
-        }
-    }
-    fn is_full(e: &io::Error) -> bool {
-        e.kind() == io::ErrorKind::DirectoryNotEmpty
+        disk.attach()
     }
     /// Only looks closer after a sudden end, because this one can be as big as all the others.
     fn check(disk: &Path) -> Result {

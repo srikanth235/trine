@@ -9,6 +9,7 @@ mod containers;
 mod disks;
 mod drives;
 mod folders;
+pub use folders::fill as fill_folder;
 #[cfg(target_os = "linux")]
 pub use folders::prepare as prepare_folder;
 #[cfg(target_os = "linux")]
@@ -68,8 +69,9 @@ use std::{
 };
 use trine_core::{
     api::{LogLine, Usage},
+    home::shared,
     host::{Drive, Facts, Fetched, Host, Launch, Repository, Result, Room, Running, Snapshot},
-    manifest::{Image, Manifest, is_name},
+    manifest::{Image, Manifest, Size, is_name},
     paths::Paths,
     relay,
     vm::{Ask, CONTROL_SOCKET, Machine, Vitals, WEB_SOCKET},
@@ -576,8 +578,25 @@ impl Host for Machines {
             None => None,
         };
         let app = disk.map(|(app, _)| app);
+        self.restic(to).save(
+            app,
+            now(),
+            copy.as_deref().map(backup::Kept::Disk),
+            record,
+            progress,
+        )
+    }
+    fn back_up_folder(
+        &self,
+        to: &Repository,
+        name: &str,
+        record: &str,
+        progress: &dyn Fn(&str),
+    ) -> Result<String> {
+        let (files, used_mib) = folders::for_backup(&self.paths.state, name)?;
+        let kept = Some(backup::Kept::Folder(&files, used_mib));
         self.restic(to)
-            .save(app, now(), copy.as_deref(), record, progress)
+            .save(Some(&shared(name)), now(), kept, record, progress)
     }
     fn backups(&self, to: &Repository) -> Result<Vec<Snapshot>> {
         self.restic(to).list()
@@ -615,6 +634,18 @@ impl Host for Machines {
             let _ = fs::remove_file(dest);
         }
         result
+    }
+    fn fetch_folder(
+        &self,
+        to: &Repository,
+        id: &str,
+        name: &str,
+        size: Size,
+        part: &str,
+    ) -> Result<bool> {
+        folders::bring_back(&self.paths.state, name, size, |coming| {
+            self.restic(to).fetch_folder(id, part, coming)
+        })
     }
     fn prune_backups(&self, to: &Repository, apps: &[Option<String>]) -> Result {
         self.restic(to).prune(apps)

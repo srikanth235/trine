@@ -134,6 +134,14 @@ pub struct Hidden {
 type Window = (Change, Option<String>, Option<u64>);
 type Result<T = ()> = std::result::Result<T, String>;
 
+/// Something in the backup.
+pub struct Remote {
+    /// What people and agents call it.
+    pub id: String,
+    pub at: i64,
+    pub snapshot: String,
+    pub record: String,
+}
 fn fail(e: impl std::fmt::Display) -> String {
     format!("Trine's database: {e}")
 }
@@ -713,27 +721,39 @@ impl Store {
 
     /// Newest first. What is in the backup of the app with that name.
     pub fn remote(&self, app: &str) -> Result<Vec<Saved>> {
-        self.all(
-            "select id, at, record from remote where app = ?1 order by at desc",
-            [app],
-            |r| Ok((r.get::<_, String>(0)?, r.get(1)?, r.get::<_, String>(2)?)),
-        )?
-        .into_iter()
-        .map(|(id, at, record)| {
+        let all = self.remotes(app)?.into_iter();
+        all.map(|copy| {
             Ok(Saved {
-                id: format!("b{}", &id[..id.len().min(10)]),
-                at,
+                id: copy.id,
+                at: copy.at,
                 change: None,
-                app: parse(&record)?,
-                from: Some(id),
+                app: parse(&copy.record)?,
+                from: Some(copy.snapshot),
             })
         })
         .collect()
     }
-    /// Each app in the backup by its name and the change that installed it, and its newest copy.
+    /// The same for anything, as it is there.
+    pub fn remotes(&self, name: &str) -> Result<Vec<Remote>> {
+        self.all(
+            "select id, at, record from remote where app = ?1 order by at desc",
+            [name],
+            |r| {
+                let snapshot: String = r.get(0)?;
+                Ok(Remote {
+                    id: format!("b{}", &snapshot[..snapshot.len().min(10)]),
+                    at: r.get(1)?,
+                    record: r.get(2)?,
+                    snapshot,
+                })
+            },
+        )
+    }
+    /// Each app in the backup by its name and the change that installed it, and its newest copy. A
+    /// shared folder has no such change.
     pub fn newest_remotes(&self) -> Result<Vec<(String, u64, i64)>> {
         self.all(
-            "select app, json_extract(record, '$.born'), max(at) from remote group by 1, 2",
+            "select app, coalesce(json_extract(record, '$.born'), 0), max(at) from remote group by 1, 2",
             [],
             |r| Ok((r.get(0)?, r.get::<_, i64>(1)?.cast_unsigned(), r.get(2)?)),
         )

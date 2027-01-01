@@ -8,6 +8,7 @@ use crate::{
     people::signs_in,
     policy::{self, Plan, Target},
     record::App,
+    sharing,
     store::Store,
     text::{is_hidden, quoted},
     work::guarded,
@@ -361,6 +362,15 @@ impl Engine {
             if !new.proxy && new.port == config.listen.port() {
                 return invalid(format!(
                     "Trine uses port {} for itself already. Leave `port` out, or choose another.",
+                    new.port
+                ));
+            }
+            let apps = self.store.apps().map_err(internal)?;
+            if !new.proxy
+                && let Some(app) = sharing::answering(&apps, new.port)
+            {
+                return invalid(format!(
+                    "`{app}` answers on port {} in the home network. Choose another `port`, or change that app first.",
                     new.port
                 ));
             }

@@ -617,3 +617,22 @@ fn during_a_change_of_address() {
 fn during_a_change_of_where_backups_go() {
     hit_a_setting(drive, &[]);
 }
+
+#[test]
+fn the_owner_can_be_asked_while_a_long_backup_runs() {
+    let home = Home::new();
+    let backup = home.engine.try_hold("", None).unwrap();
+    let asked = change(home.agent(propose(free())));
+    assert_eq!(asked.state, State::Waiting);
+    let (code, _) = error(home.owner(approve(&asked, &[("token", TOKEN)])));
+    assert_eq!(code, Code::Busy);
+    assert_eq!(home.change(asked.id).state, State::Waiting);
+    drop(backup);
+}
+#[test]
+fn trine_leaves_an_apps_port_at_home_alone() {
+    let home = Home::new();
+    home.owner_does(apply(&format!("{NOTES}[home]\nanswer = [\"443\"]\n")));
+    let why = home.refuses(&free());
+    assert!(why.contains("`notes` answers on port 443"), "{why}");
+}

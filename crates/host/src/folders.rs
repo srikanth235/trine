@@ -3,7 +3,10 @@
 //!
 //! Each app runs as another user, so what is in a shared folder is open to all of them. What one of
 //! them may do there depends on how it gets the folder.
-use crate::{disks::failed, drives, named, storage};
+use crate::{
+    disks::{failed, private},
+    drives, named, storage,
+};
 use std::{
     collections::BTreeMap,
     ffi::{CStr, CString},
@@ -28,6 +31,11 @@ use crate::quota::shared as disk;
 #[cfg(not(target_os = "linux"))]
 use counted as disk;
 
+/// Apps see this folder on the disk, and nothing else of it.
+const FILES: &str = "files";
+/// Beside it: what comes from the backup, until all of it is here.
+const COMING: &str = "coming";
+
 fn base(state: &Path, name: &str) -> PathBuf {
     state.join("folders").join(name)
 }
@@ -39,11 +47,15 @@ fn here(app: &Manifest) -> impl Iterator<Item = (&String, Size)> {
 
 /// What starting this app would add to what is promised already.
 pub(crate) fn growth_mib(state: &Path, app: &Manifest) -> Result<u64> {
-    here(app).try_fold(0, |sum, (name, size)| {
-        named(name)?;
-        let has = disk::size(&base(state, name))?.unwrap_or(0);
-        Ok(sum + u64::from(size.mib).saturating_sub(has))
-    })
+    here(app).try_fold(
+        0,
+        |sum, (name, size)| Ok(sum + more_mib(state, name, size)?),
+    )
+}
+fn more_mib(state: &Path, name: &str, size: Size) -> Result<u64> {
+    named(name)?;
+    let has = disk::size(&base(state, name))?.unwrap_or(0);
+    Ok(u64::from(size.mib).saturating_sub(has))
 }
 /// Whether the folders that it has on drives are there, or can be made.
 pub(crate) fn check(state: &Path, app: &Manifest) -> Result {
@@ -101,7 +113,88 @@ fn open_here(state: &Path, name: &str) -> Result<PathBuf> {
     if cfg!(target_os = "linux") && device(&data)? == device(&base)? {
         return Err("Its disk was opened, but can't be seen from here.".into());
     }
-    Ok(data)
+    let files = data.join(FILES);
+    private(&files)?;
+    Ok(files)
+}
+/// Opens the one of that name for a backup, and says where its files are and about how many MiB.
+pub(crate) fn for_backup(state: &Path, name: &str) -> Result<(PathBuf, u64)> {
+    named(name)?;
+    let size = disk::size(&base(state, name))?;
+    let size = size.ok_or_else(|| format!("There is no shared folder `{name}`."))?;
+    let _permit = storage::writer();
+    let files = open_here(state, name)?;
+    let used = crate::room(&files).map_or(size, |usage| usage.used_mib);
+    Ok((files, used.min(size)))
+}
+/// Brings back what is missing in it, and makes it if there is none. `get` puts the files of a backup into an empty folder that no app can see.
+pub(crate) fn bring_back(
+    state: &Path,
+    name: &str,
+    size: Size,
+    get: impl FnOnce(&Path) -> Result,
+) -> Result<bool> {
+    let files = {
+        let _permit = storage::writer();
+        let more = more_mib(state, name, size)?;
+        storage::budget(state)?.require(more, &format!("the shared folder `{name}`"))?;
+        disk::make(&base(state, name), size)?;
+        open_here(state, name)?
+    };
+    fill(&files, get)
+}
+/// The same for any folder. What `get` fetches is beside it, on the same disk, for a moment.
+pub fn fill(files: &Path, get: impl FnOnce(&Path) -> Result) -> Result<bool> {
+    let coming = files.with_file_name(COMING);
+    let clear = || match fs::remove_dir_all(&coming) {
+        Err(e) if e.kind() != ErrorKind::NotFound => Err(failed(&coming)(e)),
+        _ => Ok(()),
+    };
+    clear()?;
+    private(&coming)?;
+    let done = get(&coming).and_then(|()| {
+        let (from, to) = (top(&coming), top(files));
+        let moved = from.and_then(|(from, device)| {
+            inside(&from, device, true, DEPTH)?;
+            add(&from, &to?.0, DEPTH)
+        });
+        moved.map_err(failed(files))
+    });
+    clear()?;
+    done
+}
+/// Moves what isn't there yet, in one step each, so that nothing is ever there in part. An app may
+/// move things around at the same time, so nothing goes by a path.
+fn add(from: &OwnedFd, to: &OwnedFd, depth: u32) -> io::Result<bool> {
+    let mut any = false;
+    for name in entries(from)? {
+        match move_new(from, to, &name) {
+            Ok(()) => any = true,
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => {
+                // A folder is there twice. Anything else that is there stays as it is.
+                if let (Ok(from), Ok(to)) = (folder_in(from, &name), folder_in(to, &name))
+                    && depth > 0
+                {
+                    any |= add(&from, &to, depth - 1)?;
+                }
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(any)
+}
+/// Never in place of something.
+fn move_new(from: &OwnedFd, to: &OwnedFd, name: &CStr) -> io::Result<()> {
+    let (from, to, name) = (from.as_raw_fd(), to.as_raw_fd(), name.as_ptr());
+    // SAFETY: the name ends with a zero, and both folders are open.
+    #[cfg(target_os = "linux")]
+    let moved = unsafe { libc::renameat2(from, name, to, name, libc::RENAME_NOREPLACE) };
+    #[cfg(not(target_os = "linux"))]
+    let moved = unsafe { libc::renameatx_np(from, name, to, name, libc::RENAME_EXCL) };
+    match moved {
+        0 => Ok(()),
+        _ => Err(io::Error::last_os_error()),
+    }
 }
 fn device(path: &Path) -> Result<u64> {
     Ok(fs::metadata(path).map_err(failed(path))?.dev())
@@ -182,12 +275,12 @@ fn names(state: &Path) -> Result<Vec<String>> {
     let names = names.filter_map(|name| name.into_string().ok());
     Ok(names.filter(|name| named(name).is_ok()).collect())
 }
-/// The caller knows that no app has it.
+/// The caller knows that no app has it. Fine when there is none.
 pub(crate) fn erase(state: &Path, name: &str) -> Result {
     named(name)?;
     let base = base(state, name);
     if !base.try_exists().map_err(failed(&base))? {
-        return Err(format!("There is no shared folder `{name}`."));
+        return Ok(());
     }
     let _permit = storage::writer();
     if cfg!(target_os = "linux") && trine_core::paths::systemd() {
@@ -233,16 +326,31 @@ fn for_all(folder: &Path, write: bool) -> io::Result<()> {
 /// How far down it looks. Each level holds a file open.
 const DEPTH: u32 = 100;
 
-fn open_up(folder: &Path, write: bool) -> io::Result<()> {
+/// With the disk that it is on.
+fn top(folder: &Path) -> io::Result<(OwnedFd, u64)> {
     let top = fs::File::options()
         .read(true)
         .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
         .open(folder)?;
-    let meta = top.metadata()?;
-    let dir = OwnedFd::from(top);
-    inside(&dir, meta.dev(), write, DEPTH)?;
-    let mode = opened(meta.mode(), true, write);
-    if mode != meta.mode() & 0o7777 {
+    let device = top.metadata()?.dev();
+    Ok((OwnedFd::from(top), device))
+}
+fn folder_in(dir: &OwnedFd, name: &CStr) -> io::Result<OwnedFd> {
+    let flags = libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC;
+    // SAFETY: the name ends with a zero. What was just opened belongs to nothing else.
+    unsafe {
+        match libc::openat(dir.as_raw_fd(), name.as_ptr(), flags) {
+            -1 => Err(io::Error::last_os_error()),
+            opened => Ok(OwnedFd::from_raw_fd(opened)),
+        }
+    }
+}
+fn open_up(folder: &Path, write: bool) -> io::Result<()> {
+    let (dir, device) = top(folder)?;
+    let before = fs::metadata(folder)?.mode();
+    inside(&dir, device, write, DEPTH)?;
+    let mode = opened(before, true, write);
+    if mode != before & 0o7777 {
         // A drive that can't keep permissions refuses. It is open or closed as a whole.
         let _ = fs::File::from(dir).set_permissions(fs::Permissions::from_mode(mode));
     }
@@ -276,14 +384,11 @@ fn inside(dir: &OwnedFd, device: u64, write: bool, depth: u32) -> io::Result<()>
             let no_link = libc::AT_SYMLINK_NOFOLLOW;
             unsafe { libc::fchmodat(at.0, at.1, new as libc::mode_t, no_link) };
         }
-        if folder && depth > 0 {
-            let flags = libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC;
-            let opened = unsafe { libc::openat(at.0, at.1, flags) };
-            if opened >= 0 {
-                // SAFETY: it was just opened, and nothing else has it.
-                let next = unsafe { OwnedFd::from_raw_fd(opened) };
-                let _ = inside(&next, device, write, depth - 1);
-            }
+        if folder
+            && depth > 0
+            && let Ok(next) = folder_in(dir, &name)
+        {
+            let _ = inside(&next, device, write, depth - 1);
         }
     }
     Ok(())
@@ -298,6 +403,8 @@ fn entries(dir: &OwnedFd) -> io::Result<Vec<CString>> {
             return Err(io::Error::last_os_error());
         }
         std::mem::forget(copy);
+        // Both share a place in the folder, which may have been read before.
+        libc::rewinddir(stream);
         let mut out = vec![];
         loop {
             let entry = libc::readdir(stream);
@@ -345,7 +452,6 @@ fn inherit(dir: &OwnedFd) {
 #[cfg_attr(target_os = "linux", allow(dead_code))]
 mod counted {
     use super::*;
-    use crate::disks::private;
 
     pub(crate) fn make(base: &Path, size: Size) -> Result {
         let data = base.join("data");
