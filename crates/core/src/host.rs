@@ -76,8 +76,8 @@ pub trait Host: Send + Sync + 'static {
         Err(format!("There is no drive {id}."))
     }
 
-    /// The shared folders on this server, and how full they are.
-    fn folders(&self) -> Result<BTreeMap<String, Usage>> {
+    /// The shared folders on this server.
+    fn folders(&self) -> Result<BTreeMap<String, Room>> {
         Ok(BTreeMap::new())
     }
     /// Deletes a shared folder. The caller knows that no app has it.
@@ -129,6 +129,13 @@ pub struct Facts {
     pub memory: Usage,
     /// Where apps are kept.
     pub disk: Usage,
+}
+/// What a shared folder has room for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Room {
+    pub size_mib: u64,
+    /// Only known while it is open, and not on every system.
+    pub used_mib: Option<u64>,
 }
 /// A filesystem on a disk of the box, which keeps its id wherever it is plugged in.
 #[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, Default, PartialEq)]

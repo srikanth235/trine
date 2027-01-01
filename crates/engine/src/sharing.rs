@@ -26,9 +26,9 @@ fn answers(manifest: &Manifest) -> Vec<Answer> {
 fn called(world: &World, place: &Place) -> String {
     match place {
         Place::Here(name) => format!("the shared folder `{name}`"),
-        Place::Drive { id, path } => {
+        Place::Drive { id, folder } => {
             let drive = world.drives.get(id).unwrap_or(id);
-            format!("{} on the drive {}", quoted(path, 120), quoted(drive, 60))
+            format!("{} on the drive {}", quoted(folder, 120), quoted(drive, 60))
         }
     }
 }
@@ -192,9 +192,8 @@ pub fn ports(manifest: &Manifest) -> impl Iterator<Item = String> {
 pub fn refused(world: &World, target: &App) -> Option<String> {
     let app = &target.manifest;
     for place in opens(app).into_keys() {
-        if let Place::Drive { path, .. } = place
-            && let Some(first) = path.split('/').next()
-            && first.eq_ignore_ascii_case(crate::settings::FOLDER)
+        if let Place::Drive { folder, .. } = place
+            && folder.eq_ignore_ascii_case(crate::settings::FOLDER)
         {
             return Some(format!(
                 "`{}` on a drive is where Trine keeps backups. Use another folder.",

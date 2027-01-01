@@ -40,6 +40,8 @@ fn main() -> ExitCode {
         "backup-vault" => Some(backup_vault(rest)),
         #[cfg(target_os = "linux")]
         "prepare-images" => Some(prepare_images(rest)),
+        #[cfg(target_os = "linux")]
+        "prepare-folder" => Some(prepare_folder(rest)),
         "web" => Some(web()),
         "proxy" => Some(proxy()),
         "door" => Some(door()),
@@ -179,6 +181,17 @@ fn prepare_images(args: &[String]) -> Result<(), String> {
         [arg] if arg == "--apply" => trine_host::storage::apply_pending(&state),
         [arg] if arg == "--release" => image_store::release(&state),
         _ => Err("Usage: trine prepare-images [--apply | --release]".into()),
+    }
+}
+
+/// A folder that apps share, for the unit that opens it. The engine may not mount anything.
+#[cfg(target_os = "linux")]
+fn prepare_folder(args: &[String]) -> Result<(), String> {
+    let state = Paths::default().state;
+    match args {
+        [name] => trine_host::prepare_folder(&state, name, false),
+        [name, arg] if arg == "--release" => trine_host::prepare_folder(&state, name, true),
+        _ => Err("Usage: trine prepare-folder NAME [--release]".into()),
     }
 }
 

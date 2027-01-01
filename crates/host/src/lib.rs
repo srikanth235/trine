@@ -8,6 +8,9 @@ mod container_net;
 mod containers;
 mod disks;
 mod drives;
+mod folders;
+#[cfg(target_os = "linux")]
+pub use folders::prepare as prepare_folder;
 #[cfg(target_os = "linux")]
 pub mod image_runtime;
 #[cfg(target_os = "linux")]
@@ -65,11 +68,11 @@ use std::{
 };
 use trine_core::{
     api::{LogLine, Usage},
-    host::{Drive, Facts, Fetched, Host, Launch, Repository, Result, Running, Snapshot},
+    host::{Drive, Facts, Fetched, Host, Launch, Repository, Result, Room, Running, Snapshot},
     manifest::{Image, Manifest, is_name},
     paths::Paths,
     relay,
-    vm::{Ask, CONTROL_SOCKET, Vitals, WEB_SOCKET},
+    vm::{Ask, CONTROL_SOCKET, Machine, Vitals, WEB_SOCKET},
 };
 use volumes::Volumes;
 
@@ -360,6 +363,7 @@ impl Host for Machines {
     }
 
     fn admit(&self, manifest: &Manifest) -> Result {
+        folders::check(&self.paths.state, manifest)?;
         storage::admit(
             &self.paths.state,
             manifest,
@@ -368,6 +372,9 @@ impl Host for Machines {
     }
     fn start(&self, launch: &Launch) -> Result {
         let app = launch.manifest.name.as_str();
+        if self.lost_a_folder(app) {
+            self.stop(app)?;
+        }
         self.stopped(app)?;
         self.compatible(app)?;
         system::can_run()?;
@@ -386,8 +393,15 @@ impl Host for Machines {
             }
             return Ok(());
         }
+        {
+            let _permit = storage::writer();
+            self.admit(&launch.manifest)?;
+            self.disks.ensure(app, launch.manifest.disk)?;
+            folders::make(&self.paths.state, &launch.manifest)?;
+        }
+        let mut folders = folders::open(&self.paths.state, &launch.manifest)?;
+        unit::place(&mut folders);
         let dial = outbound::socket(&self.paths, app);
-        let folders = BTreeMap::new();
         let (mut machine, list) = machine::plan(
             launch,
             &folders,
@@ -395,11 +409,6 @@ impl Host for Machines {
             &self.disks.disk(app),
             &self.paths.programs,
         )?;
-        {
-            let _permit = storage::writer();
-            self.admit(&launch.manifest)?;
-            self.disks.ensure(app, launch.manifest.disk)?;
-        }
         if list.is_empty() {
             outbound::close(&self.paths, app)?;
         } else {
@@ -424,7 +433,8 @@ impl Host for Machines {
         if launch.manifest.web.is_some() {
             symlink(self.sockets(app).join(WEB_SOCKET), &link).map_err(failed(&link))?;
         }
-        unit::start(app, launch.manifest.memory.mib + OVERHEAD_MIB)
+        let memory = launch.manifest.memory.mib + OVERHEAD_MIB;
+        unit::start(app, memory, &machine.folders)
     }
     fn stop(&self, app: &str) -> Result {
         named(app)?;
@@ -441,10 +451,12 @@ impl Host for Machines {
     fn state(&self, app: &str) -> Result<Running> {
         named(app)?;
         let state = unit::state(app)?;
+        // Then it can't do its work, and needs a new start once the drive is back.
+        let up = state.up && !self.lost_a_folder(app);
         Ok(Running {
-            up: state.up,
+            up,
             crashed: state.crashed,
-            vitals: if state.up { self.vitals(app) } else { None },
+            vitals: if up { self.vitals(app) } else { None },
         })
     }
     fn answers(&self, app: &str, _port: u16, path: &str) -> bool {
@@ -534,6 +546,12 @@ impl Host for Machines {
     fn open_drive(&self, id: &str) -> Result<PathBuf> {
         drives::open(&self.paths.state, id)
     }
+    fn folders(&self) -> Result<BTreeMap<String, Room>> {
+        folders::list(&self.paths.state)
+    }
+    fn erase_folder(&self, name: &str) -> Result {
+        folders::erase(&self.paths.state, name)
+    }
 
     fn open_backup(&self, to: &Repository) -> Result {
         self.restic(to).open(Some(&self.paths.state))
@@ -612,6 +630,16 @@ impl Machines {
     fn machine_file(&self, app: &str) -> PathBuf {
         self.paths.run.join("machines").join(app)
     }
+    /// Whether a drive that it uses was unplugged since it started.
+    fn lost_a_folder(&self, app: &str) -> bool {
+        let text = fs::read(self.machine_file(app)).unwrap_or_default();
+        let used = match self.isolation {
+            Isolation::Kvm => serde_json::from_slice(&text).map(|machine: Machine| machine.folders),
+            Isolation::Container(_) => containers::folders(&text),
+        };
+        let mut used = used.into_iter().flatten();
+        used.any(|folder| folders::is_gone(Path::new(&folder.from)))
+    }
     fn web_link(&self, app: &str) -> PathBuf {
         self.paths.web().join(format!("{app}.sock"))
     }
@@ -622,8 +650,9 @@ impl Machines {
             let _permit = storage::writer();
             self.admit(&launch.manifest)?;
             self.volumes.ensure(app, launch.manifest.disk)?;
+            folders::make(&self.paths.state, &launch.manifest)?;
         }
-        let folders = BTreeMap::new();
+        let folders = folders::open(&self.paths.state, &launch.manifest)?;
         let mut plan = containers::plan(launch, &folders, &self.volumes, runtime)?;
         if plan.reach.is_empty() && plan.answers.is_empty() {
             outbound::close(&self.paths, app)?;
@@ -658,7 +687,7 @@ impl Machines {
             symlink(self.sockets(app).join(trine_core::vm::WEB_SOCKET), &link)
                 .map_err(failed(&link))?;
         }
-        unit::start(app, launch.manifest.memory.mib + OVERHEAD_MIB)
+        unit::start(app, launch.manifest.memory.mib + OVERHEAD_MIB, &[])
     }
 }
 #[cfg(test)]

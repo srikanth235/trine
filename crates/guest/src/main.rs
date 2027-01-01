@@ -10,6 +10,7 @@ mod user;
 
 use keep::Keeper;
 use std::{
+    collections::BTreeMap,
     env, fs,
     io::{self, BufRead, BufReader, Read, Write},
     net::{Ipv4Addr, TcpStream},
@@ -19,7 +20,7 @@ use std::{
 use sys::{During, mount};
 use trine_core::{
     relay,
-    vm::{Ask, CONFIG_PORT, CONTROL_PORT, Guest, STREAM_BASE, Vitals, WEB_PORT},
+    vm::{Ask, CONFIG_PORT, CONTROL_PORT, Guest, STREAM_BASE, Vitals, WEB_PORT, tag},
 };
 
 /// Only this program can see it. Services have a root of their own.
@@ -71,6 +72,15 @@ fn boot() -> io::Result<Guest> {
         options,
     )?;
     service::clear()?;
+    let shared = guest.services.iter().flat_map(|s| s.folders.values());
+    let shared: BTreeMap<usize, bool> = shared.map(|m| (m.folder, m.write)).collect();
+    for (index, write) in shared {
+        let at = service::shared(index);
+        fs::create_dir_all(&at)?;
+        let only = if write { 0 } else { libc::MS_RDONLY };
+        let safe = libc::MS_NOSUID | libc::MS_NODEV;
+        mount(tag(index), at, "virtiofs", safe | only, "")?;
+    }
 
     fs::write("/proc/sys/kernel/hostname", &guest.hostname)?;
     // What container images are used to.

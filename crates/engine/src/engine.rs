@@ -1098,7 +1098,7 @@ impl Engine {
     /// The shared folders on this server, with their room in MiB.
     pub(crate) fn folders(&self) -> Result<BTreeMap<String, u64>, Failure> {
         let folders = self.host.folders().map_err(internal)?;
-        let room = folders.into_iter().map(|(name, has)| (name, has.total_mib));
+        let room = folders.into_iter().map(|(name, has)| (name, has.size_mib));
         Ok(room.collect())
     }
     /// What people call the drives, when one of these app files has to do with any.

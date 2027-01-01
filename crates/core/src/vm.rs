@@ -62,6 +62,9 @@ pub struct Machine {
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Shared {
+    /// Where its files are.
+    pub from: String,
+    /// Where the program that runs the app finds them.
     pub path: String,
     pub write: bool,
 }

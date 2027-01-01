@@ -59,7 +59,7 @@ cp apps/*.toml "$share/apps/"
 cp docs/{access,operations,alerts,recurring,emergency,gateway,people,request-filter}.md LICENSE "$out/tools/tools-licenses" "$share/doc/"
 packaging/licenses.sh "$programs/restic" >"$share/doc/restic-licenses"
 # The kernel is Linux, which is GPL. These say how it was built from its published source.
-cp kernel/build.sh kernel/config kernel/config-aarch64 "$share/doc/kernel/"
+cp kernel/build.sh kernel/folders.patch kernel/config kernel/config-aarch64 "$share/doc/kernel/"
 cp -R $here/install $here/trine.entitlements $here/launchd "$all/"
 # The settings are the same, but not the words about them.
 sed 's|sudo systemctl restart.*|for part in engine web door; do sudo launchctl kickstart -k system/trine.$part; done|; s|/usr/share/doc/trine/|/usr/local/share/trine/doc/|' \

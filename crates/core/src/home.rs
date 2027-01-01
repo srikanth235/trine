@@ -16,7 +16,8 @@ pub struct Folder {
     /// On this server, with room for this much. It only grows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub size: Option<Size>,
-    /// Instead: a folder on a drive, such as `drive:1A2B-3C4D/Films`. `drives` lists them.
+    /// Instead: a folder at the top of a drive, such as `drive:1A2B-3C4D/Films`. `drives` lists
+    /// the drives.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from: Option<String>,
     /// The app may also add, change and delete what is in there.
@@ -37,16 +38,17 @@ fn is_yes(backup: &bool) -> bool {
 pub enum Place {
     /// On this server, by the folder's name.
     Here(String),
-    /// On a drive, by its id.
-    Drive { id: String, path: String },
+    /// At the top of a drive, by the drive's id. An app that may change a folder could put a link in
+    /// the place of one further down.
+    Drive { id: String, folder: String },
 }
 impl Folder {
     /// A checked folder is always somewhere.
     pub fn place(&self, name: &str) -> Place {
         match self.from.as_deref().and_then(on_a_drive) {
-            Some((id, path)) => Place::Drive {
+            Some((id, folder)) => Place::Drive {
                 id: id.into(),
-                path: path.into(),
+                folder: folder.into(),
             },
             None => Place::Here(name.into()),
         }
@@ -59,8 +61,9 @@ pub fn is_drive(id: &str) -> bool {
         && !id.starts_with('-')
 }
 fn on_a_drive(from: &str) -> Option<(&str, &str)> {
-    let (id, path) = from.strip_prefix(DRIVE)?.split_once('/')?;
-    (is_drive(id) && is_path(&format!("/{path}"))).then_some((id, path))
+    let (id, folder) = from.strip_prefix(DRIVE)?.split_once('/')?;
+    let good = is_drive(id) && !folder.contains('/') && is_path(&format!("/{folder}"));
+    good.then_some((id, folder))
 }
 
 /// The devices in the home network that it has to do with. Without this it has none.
@@ -156,7 +159,7 @@ impl Manifest {
                     .as_deref()
                     .is_none_or(|f| on_a_drive(f).is_some()),
                 format!(
-                    "`from` of the folder `{name}` must name a drive and a folder on it, such as {DRIVE}1A2B-3C4D/Films. `drives` lists them."
+                    "`from` of the folder `{name}` must name a drive and a folder at its top, such as {DRIVE}1A2B-3C4D/Films. `drives` lists them."
                 ),
             )?;
             ensure(
@@ -227,7 +230,7 @@ web = { port = 4533 }
 
 [folders]
 music = { size = "20G" }
-films = { from = "drive:1A2B-3C4D/Our films/Old", write = true }
+films = { from = "drive:1A2B-3C4D/Our films", write = true }
 
 [home]
 reach = ["192.168.1.20:443", "10.0.0.7:6668/udp"]
@@ -248,7 +251,7 @@ folders = { "/music" = "music", "/films" = "films" }
         assert!(app.folders["music"].backup && !app.folders["music"].write);
         let films = Place::Drive {
             id: "1A2B-3C4D".into(),
-            path: "Our films/Old".into(),
+            folder: "Our films".into(),
         };
         assert_eq!(place("films"), films);
         let device = |address: [u8; 4], port, udp| Reach::Home {
@@ -284,13 +287,18 @@ folders = { "/music" = "music", "/films" = "films" }
                 "Music = { size",
                 "name of a shared folder",
             ),
-            ("3C4D/Our films/Old", "3C4D", "a folder on it"),
-            ("3C4D/Our films/Old", "3C4D/", "a folder on it"),
-            ("3C4D/Our films/Old", "3C4D/../etc", "a folder on it"),
+            ("3C4D/Our films", "3C4D", "a folder at its top"),
+            ("3C4D/Our films", "3C4D/", "a folder at its top"),
+            ("3C4D/Our films", "3C4D/..", "a folder at its top"),
             (
-                "drive:1A2B-3C4D/Our films/Old",
+                "3C4D/Our films",
+                "3C4D/Our films/Old",
+                "a folder at its top",
+            ),
+            (
+                "drive:1A2B-3C4D/Our films",
                 "/mnt/usb/films",
-                "a folder on it",
+                "a folder at its top",
             ),
             ("write = true", "backup = false", "never in the backup"),
             (

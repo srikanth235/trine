@@ -12,6 +12,7 @@ use crate::{
     user,
 };
 use std::{
+    collections::BTreeMap,
     fs::{self, DirBuilder, File},
     io::{self, Seek, Write},
     os::{
@@ -32,7 +33,7 @@ use trine_core::{
     host::Result,
     launchd::{self, Job},
     paths::Paths,
-    vm::Machine,
+    vm::{Machine, Shared},
 };
 
 /// The first of the numbers that apps' users have. They have no names, and nothing else has numbers
@@ -57,8 +58,10 @@ fn wait(patience: u64, good: impl Fn(&State) -> bool, app: &str) -> Result<bool>
 pub fn state(app: &str) -> Result<State> {
     keeper::state(&Paths::default(), app)
 }
+/// The sandbox allows each folder where it is.
+pub fn place(_folders: &mut BTreeMap<String, Shared>) {}
 /// A VM takes no more memory than its own, so nothing here has to limit that.
-pub fn start(app: &str, _memory_mib: u32) -> Result {
+pub fn start(app: &str, _memory_mib: u32, _folders: &[Shared]) -> Result {
     let paths = Paths::default();
     for dir in ["kept", "users", "jobs"] {
         private(&paths.run.join(dir))?;
@@ -203,7 +206,10 @@ fn vm(paths: &Paths, app: &str, sockets: &Path, number: u32) -> Result<Command> 
     let runner = paths.programs.join("trine-runner");
     let mut command = Command::new("/usr/bin/sandbox-exec");
     command
-        .args(["-p", &sandbox(&runner, sockets, &out, &disk)?])
+        .args([
+            "-p",
+            &sandbox(&runner, sockets, &out, &disk, &machine.folders)?,
+        ])
         .arg(&runner)
         .arg("/dev/stdin")
         .stdin(hidden)
@@ -231,13 +237,29 @@ fn vm(paths: &Paths, app: &str, sockets: &Path, number: u32) -> Result<Command> 
 }
 /// What macOS lets the VM's program do, on top of what its user may. It is asked about real paths,
 /// and `/var` is a link.
-fn sandbox(runner: &Path, sockets: &Path, out: &Path, disk: &Path) -> Result<String> {
+fn sandbox(
+    runner: &Path,
+    sockets: &Path,
+    out: &Path,
+    disk: &Path,
+    folders: &[Shared],
+) -> Result<String> {
     let real = |path: &Path| fs::canonicalize(path).map_err(failed(path));
     let (runner, disk, own) = (real(runner)?, real(disk)?, real(sockets)?);
     // Absent when the app may reach nothing. Then this names what doesn't exist.
     let out = real(out).unwrap_or_else(|_| own.join("none"));
     let (runner, disk) = (runner.display(), disk.display());
     let (own, out) = (own.display(), out.display());
+    let mut shared = String::new();
+    for folder in folders {
+        let at = real(Path::new(&folder.path))?;
+        let at = at
+            .to_string_lossy()
+            .replace('\\', "\\\\")
+            .replace('"', "\\\"");
+        let write = if folder.write { " file-write*" } else { "" };
+        shared += &format!("(allow file-read*{write} (subpath \"{at}\"))\n");
+    }
     Ok(format!(
         r#"(version 1)
 (allow default)
@@ -247,7 +269,7 @@ fn sandbox(runner: &Path, sockets: &Path, out: &Path, disk: &Path) -> Result<Str
 (deny file-write*)
 (allow file-write* (subpath "{own}") (literal "{disk}") (subpath "/dev"))
 (deny file-read* (subpath "/Users") (subpath "/Volumes") (subpath "/private/etc/trine"))
-(deny process-fork)
+{shared}(deny process-fork)
 (deny process-exec*)
 (allow process-exec* (literal "{runner}"))
 (deny signal (target others))

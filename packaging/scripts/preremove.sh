@@ -5,6 +5,7 @@ if [ -d /run/systemd/system ]; then
     # The engine first, so that it doesn't start an app again.
     systemctl stop trine-engine.service trine-web.service trine-door.service
     systemctl stop 'trine-app@*.service' trine-proxy.service
+    systemctl stop 'trine-folder@*.service' 'trine-drive@*.service'
     systemctl reset-failed 'trine-*' 2>/dev/null || :
 fi
 # Only the privileged helper can establish which loop belongs to Trine.

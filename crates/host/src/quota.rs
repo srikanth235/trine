@@ -3,7 +3,7 @@
 //! imported VM disks are always read as data, never mounted.
 use crate::{
     disks::{failed, filesystem_size, private, repair},
-    run::run,
+    run::{run, run_any},
     storage::{MIB, archive_mib, budget},
     volumes::{pack, unpack},
 };
@@ -513,6 +513,114 @@ pub(crate) fn ensure(base: &Path, size: Size) -> Result {
         app.install(size, None)?;
     }
     app.live.attach()
+}
+/// A shared folder has the same kind of disk. Its name is the one in the mark. Apps use it while
+/// others start, so it only ever grows, and in place.
+pub(crate) mod shared {
+    use super::*;
+
+    fn disk(base: &Path) -> Result<Disk> {
+        Ok(Disk::new(
+            &base.canonicalize().map_err(failed(base))?,
+            false,
+        ))
+    }
+    /// Makes the disk or its file longer. That needs no more rights than writing files does.
+    pub(crate) fn make(base: &Path, size: Size) -> Result {
+        private(base)?;
+        let (live, new) = (disk(base)?, base.join(NEW));
+        if !present(&live.image)? {
+            // What a power cut left unfinished.
+            if present(&new)? {
+                fs::remove_file(&new).map_err(failed(&new))?;
+            }
+            Disk::new(base, true).create(size)?;
+            fs::rename(&new, &live.image).map_err(failed(&new))?;
+            return File::open(base)
+                .and_then(|dir| dir.sync_all())
+                .map_err(failed(base));
+        }
+        let file = image_file(&live.image)?;
+        let (has, wanted) = (length(&file, &live.image)?, u64::from(size.mib) * MIB);
+        if has < wanted {
+            file.set_len(wanted)
+                .and_then(|()| file.sync_all())
+                .map_err(failed(&live.image))?;
+        }
+        Ok(())
+    }
+    fn length(file: &File, path: &Path) -> Result<u64> {
+        Ok(file.metadata().map_err(failed(path))?.len())
+    }
+    /// Mounts it, or gives a mounted one the room that its file has by now.
+    pub(crate) fn open(base: &Path) -> Result {
+        let disk = disk(base)?;
+        let wanted = length(&image_file(&disk.image)?, &disk.image)?;
+        let small = filesystem_size(&disk.image).map_err(failed(&disk.image))? < wanted;
+        if disk.active()? {
+            if small {
+                let image = text(&disk.image)?;
+                let found = ["--associated", image, "--noheadings", "--output", "NAME"];
+                let device = run("losetup", &found)?;
+                run("losetup", &["--set-capacity", device.trim()])?;
+                run("resize2fs", &[device.trim()])?;
+            }
+            return Ok(());
+        }
+        ready()?;
+        if small {
+            repair(&disk.image)?;
+            run("resize2fs", &[text(&disk.image)?])?;
+        } else {
+            check(&disk.image)?;
+        }
+        disk.attach()?;
+        // It would be the one thing in a new folder.
+        match fs::remove_dir(disk.root.join("lost+found")) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound && !is_full(&e) => {
+                Err(failed(&disk.root)(e))
+            }
+            _ => Ok(()),
+        }
+    }
+    fn is_full(e: &io::Error) -> bool {
+        e.kind() == io::ErrorKind::DirectoryNotEmpty
+    }
+    /// Only looks closer after a sudden end, because this one can be as big as all the others.
+    fn check(disk: &Path) -> Result {
+        match run_any("e2fsck", &["-p", text(disk)?])? {
+            (Some(0 | 1), ..) => Ok(()),
+            (_, said, _) => Err(format!("The disk is damaged: {}", said.trim())),
+        }
+    }
+    pub(crate) fn close(base: &Path) -> Result {
+        match present(base)? {
+            true => disk(base)?.detach(),
+            false => Ok(()),
+        }
+    }
+    pub(crate) fn size(base: &Path) -> Result<Option<u64>> {
+        let image = base.join(IMAGE);
+        match present(&image)? {
+            true => Ok(Some(length(&image_file(&image)?, &image)? / MIB)),
+            false => Ok(None),
+        }
+    }
+    /// Of a closed one.
+    pub(crate) fn delete(base: &Path) -> Result {
+        // Fails when it is open after all, instead of emptying it.
+        for (path, folder) in [(DATA, true), (IMAGE, false), (NEW, false)] {
+            let path = base.join(path);
+            if present(&path)? {
+                let gone = match folder {
+                    true => fs::remove_dir(&path),
+                    false => fs::remove_file(&path),
+                };
+                gone.map_err(failed(&path))?;
+            }
+        }
+        fs::remove_dir(base).map_err(failed(base))
+    }
 }
 pub(crate) fn release(base: &Path) -> Result {
     if !present(base)? {

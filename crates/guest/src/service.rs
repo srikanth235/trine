@@ -148,6 +148,17 @@ fn data(root: &Root, service: &Service, owner: (u32, u32)) -> io::Result<()> {
     }
     Ok(())
 }
+/// Where the guest has a folder that the app shares with others.
+pub fn shared(index: usize) -> String {
+    format!("/folders/{index}")
+}
+fn folders(root: &Root, service: &Service) -> io::Result<()> {
+    for (at, folder) in &service.folders {
+        let to = root::path(&root.folder(at)?);
+        mount(shared(folder.folder), to, "", libc::MS_BIND, "")?;
+    }
+    Ok(())
+}
 fn names(guest: &Guest) -> String {
     let services: Vec<&str> = guest.services.iter().map(|s| s.name.as_str()).collect();
     let (services, me) = (services.join(" "), &guest.hostname);
@@ -238,6 +249,7 @@ pub fn run(guest: &Guest, service: &Service) -> io::Result<()> {
     kernel(&root)?;
     devices(&root)?;
     data(&root, service, owner)?;
+    folders(&root, service)?;
     if root.find("/tmp").is_err() {
         let tmp = root.folder("/tmp")?;
         fs::set_permissions(root::path(&tmp), fs::Permissions::from_mode(0o1777))

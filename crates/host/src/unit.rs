@@ -1,6 +1,7 @@
 //! Keeps an app running: with systemd when it is PID 1, otherwise with a keeper of our own.
 use crate::{State, containers, isolation, keep_linux, keeper};
 use std::{
+    collections::BTreeMap,
     fs, io,
     os::unix::{net::UnixStream, process::CommandExt},
     process::{Child, Command, Stdio},
@@ -8,7 +9,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use trine_core::{api::LogLine, host::Result, paths};
+use trine_core::{api::LogLine, host::Result, paths, vm::Shared};
 
 #[cfg(target_os = "linux")]
 #[path = "systemd.rs"]
@@ -31,11 +32,20 @@ pub fn state(app: &str) -> Result<State> {
         systemd::state(app)
     }
 }
-pub fn start(app: &str, memory_mib: u32) -> Result {
+/// `folders` are the ones that a VM's program opens itself.
+pub fn start(app: &str, memory_mib: u32, folders: &[Shared]) -> Result {
     if standalone() {
         keeper_start(app)
     } else {
-        systemd::start(app, memory_mib)
+        systemd::start(app, memory_mib, folders)
+    }
+}
+/// A unit of systemd only sees what it lists, so each folder gets a place there.
+pub fn place(folders: &mut BTreeMap<String, Shared>) {
+    if !standalone() {
+        for (index, folder) in folders.values_mut().enumerate() {
+            folder.path = format!("/run/trine/shared/{index}");
+        }
     }
 }
 pub fn stop(app: &str) -> Result {

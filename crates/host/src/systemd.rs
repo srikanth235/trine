@@ -16,6 +16,7 @@ use std::{
 use trine_core::{
     api::LogLine,
     host::{APP_LOG_FILE_BYTES, APP_LOG_FILES, APP_LOG_RECORD_BYTES, Result},
+    vm::Shared,
 };
 
 fn name(app: &str) -> String {
@@ -52,15 +53,30 @@ fn user(app: &str) -> String {
     let hash = hash.trim_start_matches("sha256:");
     format!("app-{}_{}", &app[..18], &hash[..8])
 }
-pub fn start(app: &str, memory_mib: u32) -> Result {
+/// Spelled so that systemd reads it as one path, whatever a drive's folder is called.
+fn quoted(path: &str) -> String {
+    let path = path.replace('\\', "\\\\").replace('"', "\\\"");
+    format!("\"{}\"", path.replace('%', "%%"))
+}
+/// With the folders, which it only has for as long as their drives are there.
+fn settings(app: &str, memory_mib: u32, folders: &[Shared]) -> String {
+    let mut needs = String::from("[Unit]\n");
+    let mut sees = format!("[Service]\nUser={}\nMemoryMax={memory_mib}M\n", user(app));
+    for folder in folders {
+        let from = quoted(&folder.from);
+        let only = if folder.write { "" } else { "ReadOnly" };
+        needs += &format!("RequiresMountsFor={from}\n");
+        sees += &format!("Bind{only}Paths={from}:{}\n", folder.path);
+    }
+    needs + &sees
+}
+pub fn start(app: &str, memory_mib: u32, folders: &[Shared]) -> Result {
     let unit = name(app);
     // What differs between apps is added to the unit file they share.
     let folder = PathBuf::from(format!("/run/systemd/system/{unit}.d"));
     let file = folder.join("app.conf");
-    let user = user(app);
-    let text = format!("[Service]\nUser={user}\nMemoryMax={memory_mib}M\n");
     fs::create_dir_all(&folder)
-        .and_then(|_| fs::write(&file, text))
+        .and_then(|_| fs::write(&file, settings(app, memory_mib, folders)))
         .map_err(failed(&file))?;
     run("systemctl", &["daemon-reload"])?;
     // It may have used up its restarts. That is over once someone starts it.
@@ -196,6 +212,42 @@ mod tests {
         ] {
             assert_eq!(read(said), means, "{said}");
         }
+    }
+    #[test]
+    fn a_unit_sees_the_folders_that_its_app_shares() {
+        let folder = |from: &str, path: &str, write| Shared {
+            from: from.into(),
+            path: path.into(),
+            write,
+        };
+        let folders = [
+            folder(
+                "/var/lib/trine/folders/music/data",
+                "/run/trine/shared/0",
+                false,
+            ),
+            folder(
+                r#"/media/ana/My "100%" \o/: Films"#,
+                "/run/trine/shared/1",
+                true,
+            ),
+        ];
+        assert_eq!(
+            settings("player", 384, &folders),
+            r#"[Unit]
+RequiresMountsFor="/var/lib/trine/folders/music/data"
+RequiresMountsFor="/media/ana/My \"100%%\" \\o/: Films"
+[Service]
+User=app-player
+MemoryMax=384M
+BindReadOnlyPaths="/var/lib/trine/folders/music/data":/run/trine/shared/0
+BindPaths="/media/ana/My \"100%%\" \\o/: Films":/run/trine/shared/1
+"#
+        );
+        assert_eq!(
+            settings("player", 64, &[]),
+            "[Unit]\n[Service]\nUser=app-player\nMemoryMax=64M\n"
+        );
     }
     #[test]
     fn every_app_has_its_own_user() {

@@ -194,7 +194,9 @@ mod linux {
         if let Some(at) = drive.at.filter(|at| fs::read_dir(at).is_ok()) {
             return Ok(at);
         }
-        let at = state.join("drives").join(id);
+        let drives = state.join("drives");
+        crate::disks::private(&drives)?;
+        let at = drives.join(id);
         if trine_core::paths::systemd() {
             // The engine may not do this itself. That unit may do nothing else.
             run(
@@ -205,7 +207,10 @@ mod linux {
             fs::create_dir_all(&at).map_err(crate::disks::failed(&at))?;
             let _ = run("umount", &["-l", &at.to_string_lossy()]);
             let (from, to) = (format!("UUID={id}"), at.to_string_lossy());
-            run("mount", &["-o", "nosuid,nodev,noexec", &from, &to])
+            // On one without permissions of its own, files are open to what is left of 777. Only
+            // root gets this far, and apps to what they are given.
+            let mount = "umask 0; exec mount -o nosuid,nodev,noexec \"$@\"";
+            run("/bin/sh", &["-c", mount, "mount", &from, &to])
         }
         .map_err(|e| format!("The drive {} couldn't be opened. {e}", drive.name))?;
         let dev = |path: &Path| fs::metadata(path).map(|meta| meta.dev()).ok();
@@ -220,7 +225,7 @@ mod linux {
 }
 
 /// A label is whatever someone typed on another computer.
-fn plain(name: &str) -> String {
+pub(crate) fn plain(name: &str) -> String {
     let good = |c: &char| c.is_alphanumeric() || " -_.()+'".contains(*c);
     let name: String = name.chars().filter(good).take(40).collect();
     match name.trim() {

@@ -3,8 +3,9 @@
 //!     trine-runner [MACHINE]   run until the guest powers off
 //!     trine-runner stop        ask the guest to stop its services and wait until it has
 use krun::{
-    BlockDevice, ConsoleDevice, DeviceManager, DiskFormat, KernelFormat, MmioDeviceManager,
-    Payload, RngDevice, TermSize, TsiFlags, VmmBuilder, VsockDevice,
+    BlockDevice, ConsoleDevice, DeviceManager, DiskFormat, FsDevice, KernelFormat,
+    MmioDeviceManager, Payload, PermissionSemantics, RngDevice, TermSize, TsiFlags, VmmBuilder,
+    VsockDevice,
 };
 use std::{
     env, fs,
@@ -19,7 +20,7 @@ use std::{
 };
 use trine_core::vm::{
     Ask, CONFIG_PORT, CONTROL_PORT, CONTROL_SOCKET, DIAL_PORT, Machine, STREAM_BASE, WEB_PORT,
-    WEB_SOCKET, shared_socket,
+    WEB_SOCKET, shared_socket, tag,
 };
 
 /// How this kind of computer starts Linux: the file `kernel/build.sh` makes, how it is told of the
@@ -104,6 +105,20 @@ fn main() -> Result {
         Path::new(&machine.disk),
         DiskFormat::Raw,
     )?);
+    for (index, folder) in machine.folders.iter().enumerate() {
+        let (name, at) = (tag(index), Path::new(&folder.path));
+        let mut share = match folder.write {
+            true => FsDevice::new(&name, at)?,
+            false => FsDevice::new_read_only(&name, at)?,
+        };
+        // Services have users that mean nothing out here. On the host all is done by this one.
+        share.set_permission_semantics(PermissionSemantics::LinuxSimplifiedFixedOwner)?;
+        share.set_fixed_owner(0, 0)?;
+        // Other apps change what is in there. It also keeps the guest from remembering every file
+        // it has ever seen, because each of those is held open here.
+        share.set_cache_timeouts(0, 0)?;
+        devices.add(share);
+    }
     devices.add(RngDevice::new()?);
 
     let mut vsock = VsockDevice::new(3, TsiFlags::empty())?;

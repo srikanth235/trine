@@ -408,6 +408,12 @@ fn write_plan(paths: &Paths, plan: &Plan) -> Result {
 pub fn save(paths: &Paths, plan: &Plan) -> Result {
     write_plan(paths, plan)
 }
+/// The shared folders in a saved plan.
+pub fn folders(plan: &[u8]) -> serde_json::Result<Vec<Shared>> {
+    let plan: Plan = serde_json::from_slice(plan)?;
+    let all = plan.services.into_iter().flat_map(|s| s.folders);
+    Ok(all.map(|(_, folder)| folder).collect())
+}
 
 fn inspect_pid(runtime: Runtime, name: &str) -> Result<u32> {
     let said = run(bin(runtime), &["inspect", "-f", "{{.State.Pid}}", name])?;
@@ -516,7 +522,8 @@ fn scratch<'a>(plan: &Plan, service: &'a Service) -> Result<BTreeSet<&'a str>> {
         "The container plan predates disk limits. Restart the app to refresh its image metadata.",
     )?;
     let reserved = |path: &str| {
-        service.data.iter().any(|d| overlaps(path, d))
+        let own = service.data.iter().chain(service.folders.keys());
+        own.into_iter().any(|d| overlaps(path, d))
             || plan
                 .files
                 .iter()
@@ -545,7 +552,7 @@ fn scratch<'a>(plan: &Plan, service: &'a Service) -> Result<BTreeSet<&'a str>> {
                 service.name
             ));
         }
-        if service.data.iter().any(|d| d == path) {
+        if service.data.iter().any(|d| d == path) || service.folders.contains_key(path) {
             continue;
         }
         if reserved(path) {
@@ -676,6 +683,13 @@ fn service_args(
         args.extend([
             "--mount".into(),
             format!("type=bind,source={},target={path}", host.display()),
+        ]);
+    }
+    for (path, folder) in &service.folders {
+        let only = if folder.write { "" } else { ",readonly" };
+        args.extend([
+            "--mount".into(),
+            format!("type=bind,source={},target={path}{only}", folder.path),
         ]);
     }
     for written in plan

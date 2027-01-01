@@ -46,6 +46,7 @@ contents:
   - { src: LICENSE, dst: /usr/share/doc/trine/LICENSE, file_info: { mode: 0644 } }
   # The kernel is Linux, which is GPL. These say how it was built from its published source.
   - { src: kernel/build.sh, dst: /usr/share/doc/trine/kernel/build.sh }
+  - { src: kernel/folders.patch, dst: /usr/share/doc/trine/kernel/folders.patch }
   - { src: kernel/config, dst: /usr/share/doc/trine/kernel/config }
   - { src: "kernel/config-@MACHINE@", dst: "/usr/share/doc/trine/kernel/config-@MACHINE@" }
 

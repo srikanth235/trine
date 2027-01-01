@@ -139,6 +139,21 @@ fn file(path: &Path) -> Result<Option<fs::Metadata>> {
     }
 }
 
+fn folders(inside: &Path) -> Result<Vec<PathBuf>> {
+    let entries = match fs::read_dir(inside) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(vec![]),
+        entries => entries.map_err(failed(inside))?,
+    };
+    let mut out = vec![];
+    for entry in entries {
+        let entry = entry.map_err(failed(inside))?;
+        if entry.file_type().map_err(failed(inside))?.is_dir() {
+            out.push(entry.path());
+        }
+    }
+    Ok(out)
+}
+
 fn allocated(m: &fs::Metadata) -> u64 {
     m.blocks().saturating_mul(512)
 }
@@ -171,18 +186,8 @@ impl Charges {
             let bytes = charges.growth.entry(download.dev).or_default();
             *bytes = bytes.saturating_add(download.mib.saturating_mul(MIB));
         }
-        let apps = state.join("apps");
-        let dirs = match fs::read_dir(&apps) {
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(charges),
-            entries => entries.map_err(failed(&apps))?,
-        };
-        for item in dirs {
-            let item = item.map_err(failed(&apps))?;
-            if !item.file_type().map_err(failed(&apps))?.is_dir() {
-                continue;
-            }
+        for path in folders(&state.join("apps"))? {
             let mut provisioned = false;
-            let path = item.path();
             for name in ["disk", "volume.ext4"] {
                 if let Some(m) = file(&path.join(name))? {
                     provisioned = true;
@@ -190,6 +195,11 @@ impl Charges {
                 }
             }
             charges.apps += u64::from(provisioned);
+        }
+        for path in folders(&state.join("folders"))? {
+            if let Some(m) = file(&path.join("volume.ext4"))? {
+                charges.add(&m);
+            }
         }
         Ok(charges)
     }
@@ -238,8 +248,11 @@ pub fn before_switch(
     } else {
         0
     };
+    let shared = crate::folders::growth_mib(state, manifest)?;
     budget(state)?.require(
-        copy.saturating_add(stage).saturating_add(logs),
+        copy.saturating_add(stage)
+            .saturating_add(logs)
+            .saturating_add(shared),
         "the copy and staged app disk",
     )
 }
@@ -253,11 +266,12 @@ pub(crate) fn admit(state: &Path, manifest: &Manifest, container: bool) -> Resul
         Some(old) => size.saturating_sub(old.len() / MIB),
         None => size + LOG_ALLOWANCE_MIB,
     };
+    let need = need.saturating_add(crate::folders::growth_mib(state, manifest)?);
     // Existing apps must still restart when the host is under pressure.
     if need == 0 {
         return Ok(());
     }
-    budget(state)?.require(need, &format!("{}'s disk and logs", manifest.name))
+    budget(state)?.require(need, &format!("{}'s disk, folders and logs", manifest.name))
 }
 
 /// Keep an unexpectedly large archive from using the host reserve. In
@@ -609,6 +623,29 @@ mod tests {
         assert_eq!(b.log_allowance_mib, LOG_ALLOWANCE_MIB);
         fs::remove_file(path).unwrap();
         assert_eq!(budget(state).unwrap().sparse_growth_mib, 0);
+    }
+    #[test]
+    fn a_shared_folder_is_promised_once_however_many_apps_have_it() {
+        let root = tempfile::tempdir().unwrap();
+        let state = root.path();
+        let app = |size: &str| {
+            let text = format!(
+                "name = \"player\"\ntitle = \"Player\"\nabout = \"Plays.\"\nmemory = \"64M\"\ndisk = \"64M\"\n[folders]\nmusic = {{ size = \"{size}\" }}\n[services.app]\nimage = \"docker.io/library/player:1\"\nfolders = {{ \"/music\" = \"music\" }}\n"
+            );
+            Manifest::parse(&text).unwrap()
+        };
+        let growth = |size| crate::folders::growth_mib(state, &app(size)).unwrap();
+        assert_eq!(growth("1G"), 1024);
+        let folder = state.join("folders/music");
+        fs::create_dir_all(&folder).unwrap();
+        // What marks a disk as one of ours needs root, so this stands in for what counts it.
+        fs::File::create(folder.join("volume.ext4"))
+            .unwrap()
+            .set_len(1024 * MIB)
+            .unwrap();
+        let budget = budget(state).unwrap();
+        assert_eq!(budget.sparse_growth_mib, 1024);
+        assert_eq!(budget.log_allowance_mib, 0);
     }
     #[test]
     fn reserved_image_growth_is_charged_to_the_host() {

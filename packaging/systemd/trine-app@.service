@@ -21,7 +21,8 @@ Restart=always
 RestartSec=2
 
 # A user of its own for each app, which exists while the app runs. The engine adds its name (User=)
-# and MemoryMax= in /run/systemd/system/trine-app@<app>.service.d. Without a name, all would share one.
+# and MemoryMax= in /run/systemd/system/trine-app@<app>.service.d, and the folders that it shares
+# with others. Without a name, all would share one.
 DynamicUser=yes
 SupplementaryGroups=kvm
 UMask=0007
@@ -64,7 +65,8 @@ ProcSubset=pid
 
 OOMPolicy=stop
 LimitCORE=0
-LimitNOFILE=4096
+# It holds the files of shared folders open for the guest.
+LimitNOFILE=65536
 TasksMax=256
 # The guest limits what its services write. This is for a guest that is broken itself.
 LogNamespace=trine

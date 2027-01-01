@@ -8,10 +8,12 @@ RequiresMountsFor=/var/lib/trine
 Type=oneshot
 RemainAfterExit=yes
 # It has to be visible to the engine and the apps, so this stays in the host's mount namespace.
-ExecStartPre=/usr/bin/mkdir -p /var/lib/trine/drives/%i
+ExecStartPre=/usr/bin/mkdir -p -m 0700 /var/lib/trine/drives/%i
 ExecStart=/usr/bin/mount -o nosuid,nodev,noexec UUID=%i /var/lib/trine/drives/%i
 ExecStop=-/usr/bin/umount -l /var/lib/trine/drives/%i
-UMask=0077
+# What is on a drive without permissions of its own is open to what is left of 777. Only root gets
+# as far as the drive, and apps to the folders that they are given.
+UMask=0000
 CapabilityBoundingSet=CAP_SYS_ADMIN CAP_DAC_OVERRIDE CAP_FOWNER
 NoNewPrivileges=yes
 RestrictAddressFamilies=AF_UNIX AF_NETLINK
