@@ -13,7 +13,7 @@ The app has no outbound network access.
 
 ## First use
 
-An admin signs in first, with Pocket ID, and becomes the administrator. Trine turns others away until then. Everyone after that is a plain user. An administrator can make another one under Settings, Users. Music comes from the shared folder `music`, which Jellyfin plays too. Read the `folders` guide to fill it, or to use one on a drive.
+An admin signs in first, with Pocket ID, and becomes the administrator. Until then Pocket ID tells everyone else that they aren't allowed in. Members after that are plain users, and viewers aren't let in. An administrator can make another one under Settings, Users. Music comes from the shared folder `music`, which Jellyfin plays too. Read the `folders` guide to fill it, or to use one on a drive.
 
 Phone apps that speak Subsonic can't use Pocket ID. Whoever wants one sets a password under their name in Navidrome and types it in the phone app, with the same name. Never ask for it. When someone is removed from Trine, remove them under Settings, Users too. Otherwise their phone app keeps working.
 
