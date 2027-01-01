@@ -13,7 +13,7 @@ When `trine status` says that nothing is backed up, offer this once, in one sent
    `trine backup-to drive:1A2B-3C4D --why "Keep a copy of every app on the Seagate drive"`
 3. **Their approval.** They decide in Trine. Give them the link, then follow it with `trine wait ID`. If it failed, nothing has changed.
 4. **The first backup** starts by itself, as a change of its own. Find it in `trine changes` and wait for it. Then `trine status` names the last good backup, and no app that was left out.
-5. **The password.** Without it nobody can open the backup on a new server. Ask the owner to keep it somewhere other than this server, such as on paper. The dashboard shows it, or they see it privately after `trine show-backup-password --why "…"`. Once they say that they kept it: `trine kept-backup-password --why "…"`.
+5. **The password.** Without it nobody can open the backup on a new server. Ask the owner to keep it somewhere other than this server, such as on paper. The dashboard shows it under Backups, or they see it privately after `trine show-backup-password --why "…"`. Once they say that they kept it: `trine kept-backup-password --why "…"`.
 
 Without a drive:
 

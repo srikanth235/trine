@@ -19,7 +19,7 @@ once it opens, and the first backup follows at once. Undoing goes back to the pl
 Test both, and a drive that isn't plugged in, with the [cases](../../../crates/engine/src/tests/settings.rs).
 
 Follow [scheduling and records](../../../crates/engine/src/backup.rs) through the
-[restic integration](../../../crates/host/src/backup.rs) to the [owner's view](../../../web/src/pages/Backup.tsx).
+[restic integration](../../../crates/host/src/backup.rs) to the [owner's view](../../../web/src/pages/Backups.tsx).
 A completed run can skip an app. Preserve the older usable copy and report the gap. Keep passwords
 out of arguments, history and diagnostics.
 
