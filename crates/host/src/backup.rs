@@ -206,7 +206,7 @@ impl Restic<'_> {
             private(&stage)?;
             write_private(&stage.join("record.json"), record.as_bytes())?;
             let mut bytes = record_bytes;
-            let mut folder = None;
+            let (mut folder, mut used) = (None, None);
             if let Some(Kept::Folder(files, used_mib)) = kept {
                 bytes = bytes.saturating_add(used_mib * MIB);
                 folder = Some(files.to_str().ok_or("Trine's folder has an odd name.")?);
@@ -225,6 +225,9 @@ impl Restic<'_> {
                     fs::copy(disk, &here).map_err(|e| format!("Couldn't stage the copy. {e}"))?;
                 }
                 bytes = bytes.saturating_add(meta.len());
+                let takes = fs::symlink_metadata(&here).map_err(|e| e.to_string())?;
+                let takes = storage::allocated(&takes).div_ceil(MIB);
+                used = Some(format!("used={takes}"));
             }
             let name = match name {
                 Some(app) => format!("app={app}"),
@@ -236,6 +239,9 @@ impl Restic<'_> {
                 "backup", "--json", "--host", HOST, "--tag", "trine", "--tag", &name, "--tag", &at,
                 stage,
             ];
+            if let Some(used) = &used {
+                args.extend(["--tag", used]);
+            }
             if let Some(files) = folder {
                 // An app could put a link in the place of a folder while it is read.
                 args.extend([files, "--one-file-system"]);
@@ -343,20 +349,15 @@ impl Restic<'_> {
             .collect())
     }
 
-    /// The folder the backup `id` was made from, which is in Trine's working folder, or the `shared` one
-    /// that is in there too. restic sorts them.
-    fn made_from(&self, id: &str, shared: bool) -> Result<String> {
+    fn found(&self, id: &str) -> Result<serde_json::Value> {
         let text = self
             .run(&["snapshots", "--json", id], SOON, &|_| {})
             .map_err(|e| e.say(self))?;
-        let all: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
-        let paths = all[0]["paths"].as_array().into_iter().flatten();
-        let own = |path: &&str| Path::new(path).parent().is_some_and(|p| p.ends_with(STAGE));
-        paths
-            .filter_map(|path| path.as_str())
-            .find(|path| own(path) != shared)
-            .map(String::from)
-            .ok_or_else(|| "That backup isn't there any more.".into())
+        let mut all: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
+        Ok(all[0].take())
+    }
+    fn made_from(&self, id: &str, shared: bool) -> Result<String> {
+        made_from(&self.found(id)?, shared)
     }
 
     pub fn record(&self, id: &str) -> Result<String> {
@@ -367,7 +368,8 @@ impl Restic<'_> {
 
     /// Writes the disk of the backup `id` to the file `to`. It is there whole, or not at all.
     pub fn fetch(&self, id: &str, to: &Path, disk_mib: u32) -> Result {
-        let from = format!("{id}:{}", self.made_from(id, false)?);
+        let found = self.found(id)?;
+        let from = format!("{id}:{}", made_from(&found, false)?);
         // Inspect the one file we need before restic writes a byte. A backup
         // can contain arbitrary other entries, including files and links.
         let ceiling = storage::archive_mib(u64::from(disk_mib)) * MIB;
@@ -391,6 +393,9 @@ impl Restic<'_> {
                 ceiling / MIB
             ));
         }
+        let need = storage::archive_mib(takes_mib(&found, bytes));
+        self.host_budget(to.parent().ok_or("Missing copies directory.")?)?
+            .require(need, "a downloaded backup")?;
         // Beside `to`, so that the last step is a rename on one disk.
         let part = to.with_extension("part");
         let _ = fs::remove_dir_all(&part);
@@ -812,18 +817,32 @@ fn exactly(path: &str) -> String {
     }
     out
 }
+fn tag<'a>(found: &'a serde_json::Value, start: &str) -> Option<&'a str> {
+    let mut tags = found["tags"].as_array()?.iter().filter_map(|t| t.as_str());
+    tags.find_map(|tag| tag.strip_prefix(start))
+}
 fn snapshot(found: &serde_json::Value) -> Option<Snapshot> {
-    let tags: Vec<_> = found["tags"]
-        .as_array()?
-        .iter()
-        .filter_map(|t| t.as_str())
-        .collect();
-    let tag = |start: &str| tags.iter().find_map(|t| t.strip_prefix(start));
     Some(Snapshot {
         id: found["id"].as_str()?.into(),
-        app: tag("app=").map(String::from),
-        at: tag("at=")?.parse().ok()?,
+        app: tag(found, "app=").map(String::from),
+        at: tag(found, "at=")?.parse().ok()?,
     })
+}
+/// What its disk of that many `bytes` takes here. Holes come back as holes, and most of a big one is.
+fn takes_mib(found: &serde_json::Value, bytes: u64) -> u64 {
+    let used = tag(found, "used=").and_then(|mib| mib.parse().ok());
+    used.unwrap_or(u64::MAX).min(bytes.div_ceil(MIB))
+}
+/// The folder that backup was made from, which is in Trine's working folder, or the `shared` one that is
+/// in there too. restic sorts them.
+fn made_from(found: &serde_json::Value, shared: bool) -> Result<String> {
+    let paths = found["paths"].as_array().into_iter().flatten();
+    let own = |path: &&str| Path::new(path).parent().is_some_and(|p| p.ends_with(STAGE));
+    paths
+        .filter_map(|path| path.as_str())
+        .find(|path| own(path) != shared)
+        .map(String::from)
+        .ok_or_else(|| "That backup isn't there any more.".into())
 }
 
 /// An unplugged disk leaves an empty folder behind. Writing there would fill the system disk with

@@ -81,4 +81,6 @@ if [ -z "${HERE:-}" ] && [ -z "${HOST_DISK:-}" ]; then
     resize2fs "$scratch/root"
     export HOST_DISK="$scratch/root"
 fi
+# What devices at home use is at the box's address there.
+if grep -q '^\[home\]' "$dir/$name.toml"; then export HOST_NET=1; fi
 HOST_MEMORY=${CHECK_MEMORY:-6144} tests/host.sh run "$dir" "${CHECK_TIME:-6000}"

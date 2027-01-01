@@ -117,7 +117,7 @@ step "the drive is pulled out and comes back"
 virtio=$(basename "$(readlink -f /sys/block/vdc/device)")
 echo "$virtio" >/sys/bus/virtio/drivers/virtio_blk/unbind
 for _ in $(seq 60); do health | grep -q "shower=healthy" || break; sleep 2; done
-no health | grep "shower=healthy"
+health | no grep "shower=healthy"
 health | grep "maker=healthy"
 sleep 20
 trine status

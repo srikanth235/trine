@@ -154,7 +154,7 @@ fn folders(inside: &Path) -> Result<Vec<PathBuf>> {
     Ok(out)
 }
 
-fn allocated(m: &fs::Metadata) -> u64 {
+pub(crate) fn allocated(m: &fs::Metadata) -> u64 {
     m.blocks().saturating_mul(512)
 }
 

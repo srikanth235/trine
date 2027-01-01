@@ -79,6 +79,13 @@ fn a_disk_and_its_record_come_back_as_they_were() {
     assert_eq!(found[1].app.as_deref(), Some("notes"));
     assert_eq!((found[1].at, &found[1].id), (1000, &id));
     assert_eq!(restic.record(&id).unwrap(), "{\"a\":1}");
+    // Bringing it back takes room for what is in it.
+    let mut kept = restic.found(&id).unwrap();
+    let needs = takes_mib(&kept, 256 << 20);
+    assert!(needs < 64, "{kept}: {needs}");
+    assert_eq!(takes_mib(&kept, 0), 0);
+    kept["tags"] = serde_json::json!(["trine"]);
+    assert_eq!(takes_mib(&kept, 256 << 20), 256);
 
     let back = folder.0.join("back");
     fs::write(&back, b"keep").unwrap();

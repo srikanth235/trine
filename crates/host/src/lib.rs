@@ -616,8 +616,6 @@ impl Host for Machines {
         numbered(copy)?;
         let _permit = storage::writer();
         let size = u64::from(manifest.disk.mib);
-        storage::budget(&self.paths.state)?
-            .require(storage::archive_mib(size), "a downloaded backup")?;
         let dest = match self.isolation {
             Isolation::Kvm => self.disks.new_copy(app, copy)?,
             Isolation::Container(_) => self.volumes.new_copy(app, copy)?,
