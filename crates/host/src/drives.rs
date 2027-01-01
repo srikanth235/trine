@@ -119,13 +119,18 @@ mod linux {
         let all = device["mountpoints"].as_array().into_iter().flatten();
         all.filter_map(Value::as_str)
     }
-    fn is_system(place: &str) -> bool {
-        let first = place.trim_start_matches('/').split('/').next();
-        place == "/" || matches!(first, Some("boot" | "efi" | "usr" | "var" | "etc" | "snap"))
+    /// Where `open` put it doesn't count, although that is below /var.
+    fn is_system(device: &Value) -> bool {
+        let ours = format!("/drives/{}", text(device, "uuid"));
+        let system = |place: &str| {
+            let first = place.trim_start_matches('/').split('/').next();
+            place == "/" || matches!(first, Some("boot" | "efi" | "usr" | "var" | "etc" | "snap"))
+        };
+        places(device).any(|at| system(at) && !at.ends_with(&ours))
     }
     fn runs_the_system(device: &Value, own: &str) -> bool {
         text(device, "maj:min") == own
-            || places(device).any(is_system)
+            || is_system(device)
             || parts(device).any(|part| runs_the_system(part, own))
     }
     fn gather(device: &Value, disk: &Value, same_disk: bool, out: &mut Vec<Drive>) {
@@ -140,13 +145,12 @@ mod linux {
             && !text(device, "name").starts_with("zram")
             && places(device).next().is_none()
             && parts(device).next().is_none();
-        let ours = places(device).any(|at| at.contains("/trine/drives/"));
         if size_mib < 64
             || matches!(kind, "loop" | "rom")
             || format.is_empty() && !new
             || PARTS.contains(&format)
             || NOT_FOR_FILES.contains(&text(device, "parttype"))
-            || places(device).any(|at| is_system(at) && !ours)
+            || is_system(device)
             || new && same_disk
         {
             return;
@@ -306,6 +310,8 @@ mod tests {
         {"name":"sda2","type":"part","size":2000188135936,"fstype":"exfat","uuid":"7777-8888","ro":false,"mountpoints":[null]}]},
       {"name":"sdb","type":"disk","size":64000000000,"fstype":"apfs","uuid":"9999-0000","label":"Ana's \u202estick","mountpoints":[null]},
       {"name":"vdb","type":"disk","size":64000000000,"fstype":null,"mountpoints":["/opt/tools"]},
+      {"name":"sde","type":"disk","size":32000000000,"model":"Opened","mountpoints":[null],"children":[
+        {"name":"sde1","type":"part","size":32000000000,"fstype":"exfat","uuid":"eeee-ffff","mountpoints":["/var/lib/trine/drives/eeee-ffff"]}]},
       {"name":"sdc","type":"disk","size":8000000000000,"fstype":null,"model":"Fresh","mountpoints":[null]},
       {"name":"sdd","type":"disk","size":1000000000000,"fstype":"crypto_LUKS","uuid":"cccc-dddd","mountpoints":[null]}]}"#;
 
@@ -325,6 +331,7 @@ mod tests {
                 ("3333-4444", "spare", true, true),
                 ("7777-8888", "Seagate Expansion", false, true),
                 ("9999-0000", "Ana's stick", false, false),
+                ("eeee-ffff", "Opened", false, true),
                 ("", "Fresh", false, false),
                 ("cccc-dddd", "sdd", false, false),
             ]
