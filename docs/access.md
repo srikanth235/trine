@@ -40,7 +40,7 @@ network gives the server another address, and renews the certificate.
 - *The server has a firewall.* Let your home network in, such as with
   `sudo ufw allow from 192.168.1.0/24 to any port 443`.
 
-`trine address localhost` takes the address back. So does undoing the change.
+`trine address localhost --why "…"` takes the address back. So does undoing the change.
 
 **Dangers.**
 

@@ -106,8 +106,8 @@ standalone container install has them in its data folder instead, by default `/v
 2. Connect your agents, as below.
 3. Ask one: "How is my Trine server doing?" Then: "Install Miniflux."
 4. Apps are at `http://NAME.localhost:7474`, on the box and on every computer that runs `trine connect`.
-5. Plug in a drive and ask: "Back everything up to the drive I plugged in." Or choose Set up backups on the
-   dashboard, under The server, for storage elsewhere too. Nothing is backed up before that. Then the dashboard
+5. Plug in a drive and ask: "Back everything up to the drive I plugged in." Or open Backups on the
+   dashboard and choose Set up backups, for storage elsewhere too. Nothing is backed up before that. Then that page
    shows the backup password. Keep it somewhere other than the server, because nobody can read a backup without it.
 6. To open the apps on every phone and computer at home,
    [give the server an address](docs/access.md#an-address-for-your-home).
