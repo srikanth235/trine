@@ -22,3 +22,4 @@ out of arguments, history and diagnostics.
 Check [engine cases](../../../crates/engine/src/tests/backup.rs) for refusal, partial results and undo.
 For storage changes, use [the restore drill](../../../tests/backup.sh) to recover on a fresh box.
 Verify actual app data. Pairing, change history and the owner's login are outside the app backup.
+The [list of people](../../../docs/people.md) is Pocket ID's data and comes back with that app.

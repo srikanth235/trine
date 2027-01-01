@@ -14,8 +14,9 @@ The engine must still enforce the rule for every caller.
 - For a local agent, check the OS user on the engine socket. The displayed client name grants no
   rights. For a paired device, check the [door](../../../crates/door/src/door.rs) and
   [device records](../../../crates/engine/src/places.rs). Exercise revocation while connected.
-- A paired phone is the owner, never an agent's device. Its token counts as a sign-in, so keep it away
-  from agent requests. A serious change also needs the phone's [signature on that change](../../../crates/engine/src/passkey.rs).
+- A paired phone is a person, never an agent's device. The owner's counts as a sign-in once they have
+  signed in on it, so keep its token away from agent requests. Someone else's opens
+  [their apps](../../../docs/design.md#apps-on-a-phone) and decides nothing. A serious change also needs the phone's [signature on that change](../../../crates/engine/src/passkey.rs).
   Try the [refusals](../../../crates/engine/src/tests/phone.rs) as well as the approval. Read
   [why](../../../docs/design.md#the-owners-phone) before changing either.
 - For chat approval, use the engine's [description of the change](../../../crates/engine/src/chat.rs).

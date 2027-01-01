@@ -1,6 +1,6 @@
 # TypeScript and JavaScript by runtime
 
-Start from the entry point and its caller. The [dashboard](../../../../../web/package.json) uses TypeScript and React in the browser. Node runs the build and browser harness. Agent add-ons run inside their client.
+Start from the entry point and its caller. The [dashboard](../../../../../web/package.json) uses TypeScript and React in the browser. Node runs the build and browser harness. The [page for phones](../../../../../web/src/phone/main.tsx) is built apart from the dashboard and brings WebAssembly from Rust.
 
 ## TypeScript contracts
 
