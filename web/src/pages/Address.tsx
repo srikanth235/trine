@@ -63,15 +63,19 @@ function Choose() {
       ready={name !== ""}
       run={() => change({ do: "address", name })}
     >
-      <ol className="steps">
+      <ol className="numbered">
         <li>
-          Open{" "}
-          <a href="https://www.duckdns.org" target="_blank" rel="noreferrer">
-            duckdns.org
-          </a>
-          , sign in and add a name of your own. Keep that page open.
+          <p>
+            Open{" "}
+            <a href="https://www.duckdns.org" target="_blank" rel="noreferrer">
+              duckdns.org
+            </a>
+            , sign in and add a name of your own. Keep that page open.
+          </p>
         </li>
-        <li>Type the name here. Next, Trine shows what will change and asks for the token from that page.</li>
+        <li>
+          <p>Type the name here. Next, Trine shows what will change and asks for the token from that page.</p>
+        </li>
       </ol>
       <Field label="Your name there" hint={name ? "Your server will be at https://" + name : "Such as ana" + FREE}>
         <Input required autoFocus maxLength={100} value={typed} onChange={(e) => setTyped(e.target.value)} />

@@ -6,7 +6,7 @@ import { Told, type ToldText } from "../secret";
 import { refresh, useAsk, useTrine } from "../state";
 import { AppIcon, Back, Button, By, Field, FileText, Glyph, Input, Logo, Problem, Question, Quote, appLink, Says } from "../ui";
 import { way } from "../way";
-import { stateWord, titleOf, when, who } from "../words";
+import { capital, stateWord, titleOf, when, who } from "../words";
 import { stateGlyph } from "./Activity";
 
 export function ChangePage({ id }: { id: number }) {
@@ -171,7 +171,13 @@ function Decision({ change: c, approved }: Deciding) {
       <h2>Your decision</h2>
       {review && <p>{review.reasons.join(" ")}</p>}
       {phrase && (
-        <Field label={<>Type <code>{phrase}</code> to confirm</>}>
+        <Field
+          label={
+            <>
+              Type <code>{phrase}</code> to confirm
+            </>
+          }
+        >
           <Input autoComplete="off" autoCapitalize="none" required value={confirmation} onChange={(e) => type(e.target.value)} />
         </Field>
       )}
@@ -188,8 +194,8 @@ function Decision({ change: c, approved }: Deciding) {
       )}
       {asks.map(([name, about]) => (
         <div key={name} className="asked">
-          <Quote from="The app’s file asks for">{about || name}</Quote>
-          <Field label={<code>{name}</code>}>
+          {c.app && <Quote from="The app’s file asks for">{about || name}</Quote>}
+          <Field label={c.app ? <code>{name}</code> : capital(name.replaceAll("_", " "))} hint={!c.app && <Says>{about}</Says>}>
             <Input
               type="password"
               autoComplete="new-password"
@@ -260,9 +266,15 @@ function Record({ change: c }: { change: Change }) {
         <section>
           <h2>{c.state === "running" ? "What’s happening" : "What happened"}</h2>
           {c.preview.review && (
-            <p><Says>{c.preview.review.reasons.join(" ")}</Says></p>
+            <p>
+              <Says>{c.preview.review.reasons.join(" ")}</Says>
+            </p>
           )}
-          {c.preview.review?.delegated_by && <p>Authorized by <Says>{c.preview.review.delegated_by}</Says></p>}
+          {c.preview.review?.delegated_by && (
+            <p>
+              Authorized by <Says>{c.preview.review.delegated_by}</Says>
+            </p>
+          )}
           <Steps change={c} />
           {lines.map((l, i) => (
             <p key={i}>{l}</p>
@@ -330,7 +342,9 @@ function TheFile({ change: c }: { change: Change }) {
           const scope = "app" in action ? action.app : action.do === "undo" ? "change " + action.id : "";
           return (
             <div className="stack tight" key={index}>
-              <h3>{index + 1}. {action.do} {scope}</h3>
+              <h3>
+                {index + 1}. {action.do} {scope}
+              </h3>
               {action.do === "apply" && <FileText file={action.file} label={"Proposed app file for step " + (index + 1)} />}
               {child ? <a href={link("changes", child)}>View change {child}</a> : <p className="mute">Not started</p>}
             </div>

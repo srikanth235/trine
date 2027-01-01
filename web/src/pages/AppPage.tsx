@@ -119,7 +119,7 @@ function Controls({ app }: { app: App }) {
     </div>
   );
 }
-function Progress({ id }: { id: number }) {
+export function Progress({ id }: { id: number }) {
   const { data: c } = useAsk("change", { id });
   if (!c || c.state !== "running") return null;
   return (

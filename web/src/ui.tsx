@@ -101,7 +101,7 @@ export const PageProblem = ({ name, children }: { name: string; children?: strin
       <p>
         <Says>{children}</Says>
       </p>
-      <Tell>{"Help me set up HTTPS on my Trine server, so that I can use the app " + name + "."}</Tell>
+      <Tell>{"Help me give my Trine server an https address at home, so that I can use the app " + name + "."}</Tell>
     </section>
   ) : null;
 export const Back = ({ to, children }: { to: string; children: ReactNode }) => (

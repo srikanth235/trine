@@ -5,6 +5,7 @@ import { Secret } from "../secret";
 import { useAsk, useTrine } from "../state";
 import { AppIcon, Button, Field, Glyph, Input, Problem, Question, Says, appLink } from "../ui";
 import { capital, size, when } from "../words";
+import { Progress } from "./AppPage";
 
 /** Stays at the top until the owner says that they kept the password. */
 export function KeepPassword() {
@@ -69,6 +70,9 @@ export function Backups() {
   const { status, show, change, lost, setNotice } = useTrine();
   const { backup } = status;
   const apps = status.apps.filter((a) => a.health !== "removed");
+  // The first one can take hours.
+  const running = useAsk("changes", { limit: 20 }).data?.changes.find((c) => c.state === "running" && ["backup", "backup_to"].includes(c.action.do));
+  const wait = lost !== null || !!running;
   return (
     <>
       <section className="title">
@@ -78,6 +82,7 @@ export function Backups() {
         </div>
       </section>
       <KeepPassword />
+      {running && <Progress id={running.id} />}
       <section className="narrow">
         <h2>Where they go</h2>
         {backup ? (
@@ -87,7 +92,8 @@ export function Backups() {
                 <Says>{capital(backup.called)}</Says>
               </strong>
               <small>
-                {last(backup)} {backup.next !== null && (backup.next * 1000 > Date.now() ? "The next one is " + when(backup.next) + "." : "One is due now.")}
+                {last(backup)}{" "}
+                {backup.next !== null && !running && (backup.next * 1000 > Date.now() ? "The next one is " + when(backup.next) + "." : "One is due now.")}
               </small>
               {backup.failed !== null && (
                 <small className="warn">
@@ -104,11 +110,11 @@ export function Backups() {
         )}
         <div className="actions">
           {backup && (
-            <Button kind="outline" disabled={lost !== null} onClick={() => void change({ do: "backup" }).catch((e: Error) => setNotice({ text: e.message }))}>
+            <Button kind="outline" disabled={wait} onClick={() => void change({ do: "backup" }).catch((e: Error) => setNotice({ text: e.message }))}>
               Back up now
             </Button>
           )}
-          <Button kind={backup ? undefined : "primary"} disabled={lost !== null} onClick={() => show(<Where />)}>
+          <Button kind={backup ? undefined : "primary"} disabled={wait} onClick={() => show(<Where />)}>
             {backup ? "Change the place" : "Set up backups"}
           </Button>
         </div>

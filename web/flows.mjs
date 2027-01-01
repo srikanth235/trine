@@ -57,14 +57,10 @@ for (const shipped of ["pocket-id.toml", "uptime-kuma.toml"]) copyFileSync(join(
 // Pairing would call a relay on the internet. Nothing answers at this address.
 const relay = ["--relay", "http://localhost:9"];
 const binary = join(import.meta.dirname, "../target/debug/trine");
-const trine = spawn(
-  binary,
-  ["dev", "--demo", "--port", String(PORT), "--pages", join(import.meta.dirname, "dist"), ...relay],
-  {
-    cwd: folder,
-    stdio: ["ignore", "pipe", "inherit"],
-  },
-);
+const trine = spawn(binary, ["dev", "--demo", "--port", String(PORT), "--pages", join(import.meta.dirname, "dist"), ...relay], {
+  cwd: folder,
+  stdio: ["ignore", "pipe", "inherit"],
+});
 const said = await new Promise((ready, fail) => {
   let text = "";
   trine.stdout.on("data", (part) => {
@@ -200,14 +196,10 @@ try {
 async function woken() {
   await step("a woken agent's run is on the home page and in the activity", async () => {
     const port = PORT - 1;
-    const other = spawn(
-      binary,
-      ["dev", "--demo", "--wake", "--port", String(port), "--pages", join(import.meta.dirname, "dist")],
-      {
-        cwd: folder,
-        stdio: ["ignore", "pipe", "inherit"],
-      },
-    );
+    const other = spawn(binary, ["dev", "--demo", "--wake", "--port", String(port), "--pages", join(import.meta.dirname, "dist")], {
+      cwd: folder,
+      stdio: ["ignore", "pipe", "inherit"],
+    });
     try {
       await new Promise((ready) => other.stdout.on("data", (part) => String(part).includes("The demo is ready.") && ready()));
       const sizes = await Promise.all([390, 1280].map((width) => browser.newContext({ viewport: { width, height: 844 }, reducedMotion: "reduce" })));
@@ -278,8 +270,9 @@ async function flows() {
     await page.getByText(/^Last backup/).waitFor();
     await page.getByRole("link", { name: "See backups" }).click();
     await heading("Backups");
-    await page.getByRole("link", { name: /Immich Copied today/ }).waitFor();
+    await page.getByRole("link", { name: /Immich Copied (just now|today)/ }).waitFor();
     await button("Back up now").click();
+    await page.getByRole("heading", { name: "Backing up every app" }).waitFor();
     await page.getByRole("status").getByText("Backed up every app.").waitFor({ timeout: 90000 });
     await button("Reveal the backup password").click();
     await page.getByText(password).waitFor();
@@ -300,8 +293,9 @@ async function flows() {
     await dialog.getByLabel(/Somewhere else/).check();
     await dialog.getByLabel("Its address").fill("s3:https://s3.example.org/trine");
     await button("Go on", dialog).click();
-    await page.getByLabel("access_key").fill("synthetic-key-id");
+    await page.getByLabel(/^Access key/).fill("synthetic-key-id");
     assert(await button("Approve").isDisabled(), "it also needs the other one");
+    assert.equal(await page.getByText("The app’s file asks for").count(), 0);
     if (pictures) await page.screenshot({ path: join(pictures, "backup-keys.png"), fullPage: true });
     await button("Reject").click();
     await button("Reject", dialog).click();
@@ -325,6 +319,9 @@ async function flows() {
     await dialog.waitFor({ state: "hidden" });
     await open("/backups");
     await goes("Seagate Expansion");
+    // It is backed up there again too, and the next change to the server has to wait for that.
+    for (let newest = null; newest?.action.do !== "backup" || newest.state !== "done"; [newest] = (await asAgent({ op: "changes", limit: 1 })).changes)
+      await page.waitForTimeout(300);
   });
   await step("everyone at home gets an address after the owner types its token", async () => {
     const token = "0b1c2d3e-4f50-4617-8293-a4b5c6d7e8f9";
@@ -335,11 +332,13 @@ async function flows() {
     if (pictures) await page.screenshot({ path: join(pictures, "address.png") });
     await button("Go on", dialog).click();
     assert(await button("Approve").isDisabled());
-    await page.getByLabel("token").fill(token);
+    await page.getByLabel("Token").fill(token);
     if (pictures) await page.screenshot({ path: join(pictures, "address-token.png"), fullPage: true });
     assert(!JSON.stringify(await asAgent({ op: "changes" })).includes(token));
     await button("Reject").click();
     await button("Reject", dialog).click();
+    await dialog.waitFor({ state: "hidden" });
+    await open("/");
   });
 
   await step("approving needs the secret, and the agent never gets it", async () => {
@@ -536,7 +535,7 @@ async function flows() {
     await button("Bring it back").click();
     await button("Undo", dialog).click();
     await until("linkding", well);
-    await open("/");
+    await open("/backups");
     await button("Back up now").click();
     await page.getByRole("status").getByText("Backed up every app.").waitFor({ timeout: 90000 });
     await remove();
@@ -607,7 +606,10 @@ async function flows() {
       await button("Copied. Now paste it in a chat").waitFor();
       const copied = await page.evaluate(() => navigator.clipboard.readText());
       const shown = await message.innerText();
-      assert(copied.split("\n\n").every((part) => shown.includes(part)), shown);
+      assert(
+        copied.split("\n\n").every((part) => shown.includes(part)),
+        shown,
+      );
       // Where the server is comes after the code.
       const code = / join (\w{24})\w{64}@http\S+ --as NAME$/.exec(copied)[1];
       const joined = await direct({ op: "join", code, name });
