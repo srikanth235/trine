@@ -31,6 +31,8 @@ image = "docker.io/opencloudeu/opencloud:9.1.2@sha256:f0ca354de614f4196ce67e9a2b
 # As user 1000. Files lie in storage/users below, under their own names. What OpenCloud knows about
 # them is in extended attributes, so a copy has to keep those.
 data = ["/var/lib/opencloud"]
+# The image keeps its settings there, and these come from this file.
+scratch = ["/etc/opencloud"]
 
 [services.app.env]
 OC_URL = "{{url}}"

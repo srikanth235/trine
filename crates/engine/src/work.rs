@@ -400,11 +400,15 @@ impl Engine {
                     let _ = self.store.add_step(id, step, last.is_some());
                 }
             })?;
+            let named = || {
+                let all = wants.data.iter().chain(wants.folders.keys());
+                all.chain(&wants.scratch)
+            };
             let lost: Vec<_> = fetched
                 .volumes
                 .iter()
                 .filter(|v| {
-                    !wants.data.iter().chain(wants.folders.keys()).any(|d| {
+                    !named().any(|d| {
                         *v == d
                             || v.starts_with(&format!("{d}/"))
                             || d.starts_with(&format!("{v}/"))

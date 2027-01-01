@@ -524,3 +524,23 @@ fn a_failed_change_says_what_the_app_itself_said_last_and_why_it_ended() {
     assert_eq!(last_words(&log)[1], log[1].text);
     assert!(last_words(&[]).is_empty());
 }
+#[test]
+fn an_app_is_warned_of_data_its_image_loses_unless_its_file_says_so() {
+    let home = Home::new();
+    let warned = |folders: &str| {
+        let file = NOTES
+            .replace(
+                "docker.io/example/notes:1.0",
+                "docker.io/library/mariadb:12",
+            )
+            .replace("data = [\"/data\"]", folders);
+        let change = home.owner_does(apply(&file));
+        assert_eq!(change.state, State::Done, "{:?}", change.steps);
+        let lost = |text: &str| text.contains("keeps data in `/var/lib/mysql`");
+        change.steps.iter().any(|step| lost(&step.text))
+    };
+    assert!(warned("data = [\"/data\"]"));
+    assert!(!warned(
+        "data = [\"/data\"]\nscratch = [\"/var/lib/mysql\"]"
+    ));
+}
