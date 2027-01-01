@@ -37,8 +37,9 @@ fi
 if [ ! -f "$dir/pulled/refs.json" ]; then
     "${example[@]}" apps pull "$dir/pulled" "$image"
 fi
-# One of the apps in the catalog, as the package has it. The test owner reviews the digest.
-"${example[@]}" check pull "build/check/store${PI:+-pi}" "$dir/shipped" apps/vaultwarden.toml
+# One of the apps in the catalog, as the package has it, and Pocket ID, which comes along with it. The
+# test owner reviews the digest.
+"${example[@]}" check pull "build/check/store${PI:+-pi}" "$dir/shipped" apps/vaultwarden.toml apps/pocket-id.toml
 # What a paired device and the box find each other by.
 relay=(--release -p trine-door --example relay) built=release
 if [ -n "${PI:-}" ]; then
@@ -69,6 +70,9 @@ command = ["sh", "-c", "echo start >>/keep/starts; ln -sf /keep/starts /usr/shar
 data = ["/keep"]
 ready = 80
 T
+# The disk with this folder is as big as what is in it. This makes way for the backups, of which Trine
+# keeps 512 MiB free. It takes no room here.
+truncate -s 1G "$dir/room"
 cat >"$dir/terminal.py" <<'P'
 # Runs an owner's command on a terminal of its own and types the password when asked.
 import os, pty, sys
@@ -91,7 +95,7 @@ P
 cat >"$dir/run" <<'R'
 #!/bin/bash
 set -euo pipefail
-trap 'echo "FAILED at line $LINENO"; journalctl --no-pager --quiet --lines=60 -u "trine-*"' ERR
+trap 'echo "FAILED at line $LINENO"; trine change "$(newest)" || :; journalctl --no-pager --quiet --lines=60 -u "trine-*"' ERR
 export DEBIAN_FRONTEND=noninteractive
 password="a password of the owner"
 step() { echo; echo "== $*"; }
@@ -110,19 +114,20 @@ healthy() {
     done
     return 1
 }
+newest() { trine changes --limit 1 --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["changes"][0]["id"])'; }
+# What a change does by itself, like the parts of a plan, is newer than the change.
 follow() {
-    local code=0
+    local code=0 id proof
     "$@" || code=$?
+    id=$(newest)
     if [ "$code" = 3 ]; then
-        local id proof
-        id=$(trine changes --limit 1 --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["changes"][0]["id"])')
         proof=$(trine change "$id" --json | python3 /share/decision.py '{}' "${@:2}") || return 1
         ask "$proof" >/dev/null || return 1
         code=5
     fi
     while [ "$code" = 5 ]; do
         code=0
-        trine wait "$(trine changes --limit 1 --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["changes"][0]["id"])')" || code=$?
+        trine wait "$id" || code=$?
     done
     return "$code"
 }
@@ -211,14 +216,29 @@ pid=$(process)
 echo "app process $pid"
 
 step "install an app from the catalog"
-cp /share/shipped/state/images/* /var/lib/trine/image-store/images/
 trine catalog
 # There is no internet here. The catalog file already names the image by digest.
-trine catalog vaultwarden >vaultwarden.toml
-grep -q '@sha256:' vaultwarden.toml
-follow trine apply vaultwarden.toml --why "To keep passwords"
+for app in pocket-id vaultwarden; do
+    trine catalog $app >$app.toml
+    grep -q '@sha256:' $app.toml
+done
+# It asks who comes, so it brings Pocket ID along. Trine clears out an image that no app uses, so here
+# the parts of that plan come one by one, each with its image.
+code=0
+trine apply vaultwarden.toml --why "To keep passwords" || code=$?
+test "$code" = 3
+plan=$(newest)
+trine change "$plan" --json >plan.json
+grep -q '"do": *"plan"' plan.json
+python3 /share/decision.py '{}' apply vaultwarden.toml <plan.json >/dev/null
+ask "{\"op\":\"reject\",\"id\":$plan}" >/dev/null
+for app in pocket-id vaultwarden; do
+    cp /share/shipped/state/images/* /var/lib/trine/image-store/images/
+    follow trine apply $app.toml --why "To keep passwords"
+    trine app $app --json | grep -q '"health": *"healthy"'
+done
 curl -fsS --max-time 20 -H "Host: vaultwarden.localhost:7474" http://127.0.0.1:7474/ | grep "Vaultwarden Web</title>"
-follow trine remove vaultwarden --why "The box is small"
+for app in vaultwarden pocket-id; do follow trine remove $app --why "The box is small"; done
 
 step "apps go on running when the engine and the web server restart"
 systemctl restart trine-engine trine-web
@@ -246,6 +266,7 @@ pid=$(process)
 
 step "a backup to another disk, under the engine's sandbox"
 # /share is a disk of its own.
+rm -f /share/room
 before=$(starts)
 follow trine backup-to /share/backup --why "Before the upgrade"
 # The first one begins by itself.
@@ -275,6 +296,10 @@ python3 terminal.py "$password" trine test-wake | tee wake.out
 for _ in $(seq 30); do systemctl is-active --quiet trine-wake || break; sleep 1; done
 journalctl --no-pager --quiet -u trine-wake | tail -5
 journalctl --no-pager --quiet -u trine-wake | grep -q Started
+# It could read its token and tell the engine how it went.
+finished() { trine status | grep "The agent finished."; }
+for _ in $(seq 20); do finished && break; sleep 2; done
+finished
 healthy
 pid=$(process)
 
