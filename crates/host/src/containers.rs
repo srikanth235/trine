@@ -744,23 +744,6 @@ fn forward_log(mut from: impl io::BufRead, service: &str) {
     }
 }
 
-// A service can exit before the follower attaches. Keep the same bounded,
-// attributed records even for the last two lines of an early failure.
-fn final_logs(program: &str, name: &str, service: &str) -> io::Result<()> {
-    let (reader, writer) = io::pipe()?;
-    let mut command = Command::new(program);
-    tied(&mut command);
-    let mut child = command
-        .args(["logs", "--tail", "2", name])
-        .stdin(Stdio::null())
-        .stdout(writer.try_clone()?)
-        .stderr(writer)
-        .spawn()?;
-    drop(command);
-    forward_log(io::BufReader::new(reader), service);
-    child.wait().map(drop)
-}
-
 // A killed runner cannot reap its own children. Don't let a helper or a
 // logs follower keep its output pipe or network namespace open forever.
 fn tied(command: &mut Command) {
@@ -807,33 +790,48 @@ fn start_helper(paths: &Paths, plan: &Plan, pid: u32) -> Result<std::process::Ch
     .map_err(|e| format!("The network helper: {e}"))
 }
 
-fn follow_logs(scope: &Scope, service: &str) -> Result<Child> {
-    let name = scope.container(service);
-    let program = bin(scope.runtime);
-    let service = service.to_string();
-    let mut cmd = Command::new(program);
-    tied(&mut cmd);
-    let mut child = cmd
-        .args(["logs", "-f", &name])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("Cannot follow {} logs: {e}", service))?;
-    if let Some(out) = child.stdout.take() {
-        let service = service.to_string();
-        thread::spawn(move || {
-            use std::io::BufReader;
-            forward_log(BufReader::new(out), &service);
-        });
+/// Passes on what a service writes, from its beginning on.
+struct Follower {
+    service: String,
+    child: Child,
+    printer: Option<thread::JoinHandle<()>>,
+}
+impl Follower {
+    fn start(scope: &Scope, service: &str) -> Result<Self> {
+        let failed = |e| format!("Cannot follow {service} logs: {e}");
+        // One pipe for both kinds of output keeps the lines in order.
+        let (reader, writer) = io::pipe().map_err(failed)?;
+        let mut command = Command::new(bin(scope.runtime));
+        tied(&mut command);
+        let child = command
+            .args(["logs", "-f", &scope.container(service)])
+            .stdin(Stdio::null())
+            .stdout(writer.try_clone().map_err(failed)?)
+            .stderr(writer)
+            .spawn()
+            .map_err(failed)?;
+        let service = service.to_owned();
+        let name = service.clone();
+        let printer = thread::spawn(move || forward_log(io::BufReader::new(reader), &name));
+        Ok(Self {
+            service,
+            child,
+            printer: Some(printer),
+        })
     }
-    if let Some(err) = child.stderr.take() {
-        let service = service.to_string();
-        thread::spawn(move || {
-            use std::io::BufReader;
-            forward_log(BufReader::new(err), &service);
-        });
+    /// It ends by itself after the service did. Its last lines say why that was.
+    fn finish(&mut self) {
+        let until = Instant::now() + Duration::from_secs(3);
+        while matches!(self.child.try_wait(), Ok(None)) {
+            if Instant::now() >= until {
+                return;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        if let Some(printer) = self.printer.take() {
+            let _ = printer.join();
+        }
     }
-    Ok(child)
 }
 
 fn parse_bytes(text: &str) -> Option<u64> {
@@ -936,7 +934,7 @@ fn sample_usage(scope: &Scope, plan: &Plan, status: &Arc<Mutex<Vitals>>) -> Resu
 
 struct Children {
     helper: Child,
-    logs: Vec<Child>,
+    logs: Vec<Follower>,
 }
 impl Children {
     fn alive(&mut self) -> Result {
@@ -947,14 +945,24 @@ impl Children {
         {
             return Err(format!("The app's network helper ended ({exit})."));
         }
-        self.logs
-            .retain_mut(|c| !matches!(c.try_wait(), Ok(Some(_))));
+        for follower in &mut self.logs {
+            let _ = follower.child.try_wait();
+        }
+        Ok(())
+    }
+    fn check(&mut self, scope: &Scope, service: &Service) -> Result {
+        if !running(scope.runtime, &scope.container(&service.name)) {
+            let mut logs = self.logs.iter_mut();
+            let follower = logs.find(|follower| follower.service == service.name);
+            return Err(stopped(scope, service, follower));
+        }
         Ok(())
     }
 }
 impl Drop for Children {
     fn drop(&mut self) {
-        for child in self.logs.iter_mut().chain([&mut self.helper]) {
+        let logs = self.logs.iter_mut().map(|follower| &mut follower.child);
+        for child in logs.chain([&mut self.helper]) {
             let _ = child.kill();
             let _ = child.wait();
         }
@@ -968,16 +976,18 @@ fn requested(listener: &UnixListener) -> Result<bool> {
         Err(e) => Err(format!("The stop socket: {e}")),
     }
 }
-fn check(scope: &Scope, service: &Service) -> Result {
-    if !running(scope.runtime, &scope.container(&service.name)) {
-        return Err(stopped(scope, service));
-    }
-    Ok(())
-}
-fn stopped(scope: &Scope, service: &Service) -> String {
+fn stopped(scope: &Scope, service: &Service, follower: Option<&mut Follower>) -> String {
     let program = bin(scope.runtime);
     let name = scope.container(&service.name);
-    let _ = final_logs(program, &name, &service.name);
+    match follower {
+        Some(follower) => follower.finish(),
+        // It ended before anything could follow it.
+        None => {
+            if let Ok(mut follower) = Follower::start(scope, &service.name) {
+                follower.finish();
+            }
+        }
+    }
     let status = run(
         program,
         &[
@@ -1036,7 +1046,7 @@ fn serve(paths: &Paths, scope: &Scope, plan: Plan) -> Result {
         println!("trine: starting {}", service.name);
         run_service(scope, &volumes, &plan, service, &files)?;
         let pid = inspect_pid(scope.runtime, &scope.container(&service.name))
-            .map_err(|_| stopped(scope, service))?;
+            .map_err(|_| stopped(scope, service, None))?;
         status
             .lock()
             .map_err(|_| "Cannot report app status.")?
@@ -1061,7 +1071,7 @@ fn serve(paths: &Paths, scope: &Scope, plan: Plan) -> Result {
             children = Some(started);
         }
         let children = children.as_mut().expect("helper started");
-        children.logs.push(follow_logs(scope, &service.name)?);
+        children.logs.push(Follower::start(scope, &service.name)?);
         if let Some(port) = service.ready {
             let until = Instant::now() + PATIENCE;
             loop {
@@ -1069,7 +1079,7 @@ fn serve(paths: &Paths, scope: &Scope, plan: Plan) -> Result {
                     return Ok(());
                 }
                 children.alive()?;
-                check(scope, service)?;
+                children.check(scope, service)?;
                 if port_open(pid, port) {
                     break;
                 }
@@ -1088,7 +1098,7 @@ fn serve(paths: &Paths, scope: &Scope, plan: Plan) -> Result {
         }
         children.alive()?;
         for service in &plan.services {
-            check(scope, service)?;
+            children.check(scope, service)?;
         }
         if !started {
             sample_usage(scope, &plan, &status)?;
@@ -1535,7 +1545,8 @@ case "$1" in
         if [ "$TRINE_TEST_RUNNER" = busy ] && [ ! -e "$TRINE_RUN_DIR/retry" ]; then exit 4; fi
         : > "$owned" ;;
     stats) : > "$TRINE_RUN_DIR/stats"; exec /bin/sleep 3 ;;
-    create|logs|stop) ;;
+    logs) echo "why $3 ended" >&2; echo "the last line" ;;
+    create|stop) ;;
     *) exit 1 ;;
 esac
 "#,
@@ -1552,7 +1563,7 @@ exec /bin/sleep 3
             // Another cargo invocation can replace the test binary while
             // this suite is running. Re-exec the same open image.
             let output = Command::new("/proc/self/exe")
-                .args(["--exact", "containers::tests::teardown_handles_partial_start_helper_death_and_service_exit"])
+                .args(["--exact", "containers::tests::teardown_handles_partial_start_helper_death_and_service_exit", "--nocapture"])
                 .env_clear()
                 .env("PATH", &paths.run)
                 .env("TRINE_DATA_DIR", &paths.state)
@@ -1574,8 +1585,13 @@ exec /bin/sleep 3
             );
             assert!(calls.contains("stop -t 10 0123456789abcdef"), "{calls}");
             assert!(calls.contains("rm -f "), "{calls}");
-            if mode == "early" {
-                assert!(calls.contains("logs --tail 2"), "{calls}");
+            if matches!(mode, "early" | "exit") {
+                let said = String::from_utf8_lossy(&output.stdout);
+                let why = format!(
+                    "[db] why {} ended\n[db] the last line\n",
+                    scope.container("db")
+                );
+                assert_eq!(said.matches(&why).count(), 1, "{said}");
             }
             assert!(!calls.contains("fake value"), "{calls}");
             assert!(!pending(paths, "notes").unwrap());
