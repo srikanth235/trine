@@ -30,6 +30,8 @@ def decision(change, args, secrets):
             target["app"] = args[1]
         if expected == "restore":
             target["copy"] = args[2]
+        if "--backup" in args:
+            target["backup"] = True
         if action != target:
             raise ValueError("Unexpected action")
     preview = change["preview"]
