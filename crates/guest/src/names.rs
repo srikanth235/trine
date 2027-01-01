@@ -6,7 +6,7 @@ use crate::{
 };
 use std::{
     collections::HashMap,
-    io::{self, BufRead, BufReader, Read, Write},
+    io,
     net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream, UdpSocket},
     sync::{Arc, Mutex},
     thread,
@@ -14,7 +14,7 @@ use std::{
 };
 use trine_core::{
     relay,
-    vm::{DIAL_PORT, Dial, Dialled, Reach},
+    vm::{DIAL_PORT, Dial, Reach},
 };
 
 /// The first half of the made-up addresses. Apps often refuse to connect to private or reserved
@@ -147,29 +147,26 @@ impl Names {
         let host = self
             .name(*to.ip())
             .ok_or_else(|| io::Error::other(format!("{to} has no name")))?;
-        let asked = format!("{host}:{}", to.port());
-        let mut stream = sys::host(DIAL_PORT)?;
         let dial = Dial {
             host,
             port: to.port(),
+            udp: false,
         };
-        writeln!(stream, "{}", serde_json::to_string(&dial)?)?;
-        let answer: Dialled = serde_json::from_str(&line(&stream)?)?;
-        if !answer.ok {
-            let why = answer.error.unwrap_or_default();
-            return Err(io::Error::other(format!("{asked}: {why}")));
-        }
+        let stream = dial.through(sys::host(DIAL_PORT)?)?;
         app.set_nodelay(true)?;
         // Ends on either side are ordinary from here on.
         let _ = relay::run(app, stream, relay::IDLE);
         Ok(())
     }
 }
-/// Reads up to the end of a line and not a byte further, since the stream itself comes next.
-fn line(stream: impl Read) -> io::Result<String> {
-    let mut line = String::new();
-    BufReader::with_capacity(1, stream.take(4096)).read_line(&mut line)?;
-    Ok(line)
+/// Why a connection was refused, for the log. An app that is refused may ask again at once, for ever.
+pub fn complaints() -> impl Fn(io::Error) + Send + Sync + 'static {
+    let meter = Mutex::new(Meter::new("the way out", Instant::now()));
+    move |e| {
+        let line = format!("trine: could not connect: {e}\n");
+        let mut meter = meter.lock().unwrap();
+        meter.pass(line.as_bytes(), Instant::now(), output::print);
+    }
 }
 
 pub fn start(services: Vec<String>, reach: Vec<Reach>) -> io::Result<()> {
@@ -184,16 +181,13 @@ pub fn start(services: Vec<String>, reach: Vec<Reach>) -> io::Result<()> {
         let listener = TcpListener::bind("127.0.0.1:0").during("the way out")?;
         crate::steer::steer(RANGE, &listener)?;
         let names = names.clone();
-        // An app that is refused may ask again at once, for ever.
-        let meter = Arc::new(Mutex::new(Meter::new("the way out", Instant::now())));
+        let complain = Arc::new(complaints());
         thread::spawn(move || {
             for app in listener.incoming().flatten() {
-                let (names, meter) = (names.clone(), meter.clone());
+                let (names, complain) = (names.clone(), complain.clone());
                 let _ = thread::Builder::new().spawn(move || {
                     if let Err(e) = names.forward(app) {
-                        let line = format!("trine: could not connect: {e}\n");
-                        let mut meter = meter.lock().unwrap();
-                        meter.pass(line.as_bytes(), Instant::now(), output::print);
+                        complain(e);
                     }
                 });
             }

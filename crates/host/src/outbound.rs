@@ -1,15 +1,19 @@
-//! The only way out for apps: the proxy that decides what each may reach.
+//! The only way out for apps, and in for devices at home: the proxy that decides what each may reach.
 //!
 //! Each app has a folder with a socket that only its own VM can see, so which socket a connection
 //! arrives on says which app is asking. The app's list is next to it, written by the engine.
-use crate::{disks::failed, system::Changes};
+use crate::{
+    disks::failed,
+    home::{self, Answering, Find},
+    system::Changes,
+};
 use rustls::server::Acceptor;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, HashMap},
     fs,
     io::{self, BufRead, BufReader, Read, Write},
-    net::{IpAddr, Ipv4Addr, Ipv6Addr, TcpStream, ToSocketAddrs},
+    net::{IpAddr, Ipv4Addr, Ipv6Addr, TcpStream, ToSocketAddrs, UdpSocket},
     os::{
         fd::AsRawFd,
         unix::{
@@ -23,8 +27,10 @@ use std::{
     time::{Duration, Instant},
 };
 use trine_core::{
+    address::here,
     host::Result,
     manifest::is_name,
+    packets,
     paths::Paths,
     relay,
     vm::{Answer, Dial, Dialled, Reach, shared_socket},
@@ -33,8 +39,8 @@ use trine_core::{
 // One fixed-size record per listener. No guest-supplied names, URLs, payloads
 // or error text leave the proxy. An old handler only holds its own inode.
 const ACTIVITY: &str = "activity";
-const COUNTERS: usize = 6;
-struct Activity {
+const COUNTERS: usize = 7;
+pub(crate) struct Activity {
     file: fs::File,
     totals: Mutex<[u64; COUNTERS]>,
 }
@@ -45,7 +51,7 @@ fn epoch() -> u64 {
         .as_secs()
 }
 impl Activity {
-    fn open(paths: &Paths, app: &str) -> io::Result<Self> {
+    pub(crate) fn open(paths: &Paths, app: &str) -> io::Result<Self> {
         let path = folder(paths).join(app).join(ACTIVITY);
         let _ = fs::remove_file(&path);
         let file = fs::OpenOptions::new()
@@ -55,12 +61,12 @@ impl Activity {
             .open(path)?;
         let activity = Self {
             file,
-            totals: Mutex::new([epoch(), 0, 0, 0, 0, 0]),
+            totals: Mutex::new([epoch(), 0, 0, 0, 0, 0, 0]),
         };
         activity.record(None)?;
         Ok(activity)
     }
-    fn record(&self, event: Option<usize>) -> io::Result<()> {
+    pub(crate) fn record(&self, event: Option<usize>) -> io::Result<()> {
         let mut values = self.totals.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(index) = event {
             values[index] = values[index].saturating_add(1);
@@ -95,7 +101,7 @@ pub fn network_activity(paths: &Paths, app: &str) -> Option<serde_json::Value> {
     Some(
         serde_json::json!({"since":counts.next(),"last_attempt":counts.next().filter(|n|*n!=0),
         "internet_connected":counts.next(),"app_connected":counts.next(),"denied_or_failed":counts.next(),
-        "at_capacity":counts.next(),"connection_limit":MOST}),
+        "at_capacity":counts.next(),"home_connected":counts.next(),"connection_limit":MOST}),
     )
 }
 
@@ -104,8 +110,8 @@ const LIST: &str = "reach.json";
 /// Next to the apps' folders. No app can have a name with a dot.
 const LISTENER: &str = "https.json";
 const SUFFIX: &str = ".trine.internal";
-/// Connections one app may have open.
-const MOST: usize = 256;
+/// Connections one app may have open, and as many that devices at home have to it.
+pub(crate) const MOST: usize = 256;
 const PATIENCE: Duration = Duration::from_secs(10);
 
 /// What one app may reach.
@@ -181,7 +187,7 @@ pub fn socket(paths: &Paths, app: &str) -> PathBuf {
     folder(paths).join(app).join(SOCKET)
 }
 
-/// Lets an app out. Returns when the proxy is listening.
+/// Lets an app out, and devices at home in. Returns when the proxy is listening.
 pub fn open(paths: &Paths, app: &str, list: &List, proxy: (u32, u32)) -> Result {
     close(paths, app)?;
     let dir = folder(paths);
@@ -208,7 +214,15 @@ pub fn open(paths: &Paths, app: &str, list: &List, proxy: (u32, u32)) -> Result 
         }
         thread::sleep(Duration::from_millis(20));
     }
-    Ok(())
+    // It tried each port at home first.
+    match home::trouble(&dir.join(app)) {
+        Some(why) => close(paths, app).and(Err(why)),
+        None => Ok(()),
+    }
+}
+/// What it has found since.
+pub fn trouble(paths: &Paths, app: &str) -> Option<String> {
+    home::trouble(&folder(paths).join(app))
 }
 pub fn close(paths: &Paths, app: &str) -> Result {
     let dir = folder(paths).join(app);
@@ -252,11 +266,14 @@ pub fn https_listener(paths: &Paths, port: u16, names: Vec<String>) -> Result {
 pub fn proxy(paths: &Paths) -> Result {
     proxy_with(paths, public)
 }
-/// The same, with another idea of which addresses apps may reach. For tests.
+/// The same, with another idea of which public addresses apps may reach. For tests.
 pub fn proxy_with(paths: &Paths, allowed: fn(IpAddr) -> bool) -> Result {
+    proxy_at(paths, allowed, here)
+}
+fn proxy_at(paths: &Paths, allowed: fn(IpAddr) -> bool, find: Find) -> Result {
     let dir = folder(paths);
     let mut changes = Changes::of(&dir).map_err(failed(&dir))?;
-    let mut listening: HashMap<String, (u64, UnixListener)> = HashMap::new();
+    let mut listening: HashMap<String, (u64, UnixListener, Option<Answering>)> = HashMap::new();
     loop {
         let mut found = HashMap::new();
         for entry in fs::read_dir(&dir).map_err(failed(&dir))?.flatten() {
@@ -267,7 +284,7 @@ pub fn proxy_with(paths: &Paths, allowed: fn(IpAddr) -> bool) -> Result {
                 found.insert(name, about.ino());
             }
         }
-        listening.retain(|app, (folder, listener)| {
+        listening.retain(|app, (folder, listener, _)| {
             let stays = found.get(app) == Some(folder);
             if !stays {
                 // This ends the thread that waits on it.
@@ -277,25 +294,37 @@ pub fn proxy_with(paths: &Paths, allowed: fn(IpAddr) -> bool) -> Result {
         });
         found.retain(|app, _| !listening.contains_key(app));
         for (app, folder) in found {
-            match listen(paths, &app, allowed) {
-                Ok(listener) => drop(listening.insert(app, (folder, listener))),
+            match listen(paths, &app, allowed, find) {
+                Ok((listener, home)) => drop(listening.insert(app, (folder, listener, home))),
                 Err(e) => eprintln!("{app}: {e}"),
             }
         }
         changes.wait().map_err(failed(&dir))?;
     }
 }
-fn listen(paths: &Paths, app: &str, allowed: fn(IpAddr) -> bool) -> io::Result<UnixListener> {
+fn listen(
+    paths: &Paths,
+    app: &str,
+    allowed: fn(IpAddr) -> bool,
+    find: Find,
+) -> io::Result<(UnixListener, Option<Answering>)> {
     let path = socket(paths, app);
     // From before the proxy was restarted.
     if path.exists() {
         fs::remove_file(&path)?;
     }
+    let activity = Arc::new(Activity::open(paths, app)?);
+    let answers = read_list(paths, app).map_err(io::Error::other)?.answers;
+    let home = (!answers.is_empty()).then(|| {
+        let run = paths.run.join("apps").join(app);
+        let own = (app, folder(paths).join(app), run.as_path());
+        Answering::start(own, &answers, activity.clone(), find)
+    });
+    let home = home.transpose()?;
     let listener = UnixListener::bind(&path)?;
     // The folder decides who gets this far.
     fs::set_permissions(&path, fs::Permissions::from_mode(0o666))?;
     let ours = listener.try_clone()?;
-    let activity = Arc::new(Activity::open(paths, app)?);
     let app: Arc<(Paths, String)> = Arc::new((paths.clone(), app.into()));
     thread::spawn(move || {
         while let Ok((stream, _)) = listener.accept() {
@@ -312,10 +341,12 @@ fn listen(paths: &Paths, app: &str, allowed: fn(IpAddr) -> bool) -> io::Result<U
             });
         }
     });
-    Ok(ours)
+    Ok((ours, home))
 }
 enum Way {
     Out(TcpStream),
+    Home(TcpStream),
+    Datagrams(UdpSocket),
     App(UnixStream),
     /// Where the approved name has its certificate.
     Front(TcpStream),
@@ -337,6 +368,7 @@ fn answer(
     let _ = activity.record(Some(match &way {
         Ok(Way::Out(_)) => 2,
         Ok(Way::App(_) | Way::Front(_)) => 3,
+        Ok(Way::Home(_) | Way::Datagrams(_)) => 6,
         Err(_) => 4,
     }));
     let reply = Dialled {
@@ -345,7 +377,8 @@ fn answer(
     };
     writeln!(stream, "{}", serde_json::to_string(&reply)?)?;
     match way {
-        Ok(Way::Out(to)) => relay::run(stream, to, relay::IDLE),
+        Ok(Way::Out(to) | Way::Home(to)) => relay::run(stream, to, relay::IDLE),
+        Ok(Way::Datagrams(to)) => home::carry(stream, &to, packets::QUIET),
         Ok(Way::App(to)) => relay::run(stream, to, relay::IDLE),
         Ok(Way::Front(mut to)) => {
             let hello = greeting(&stream, &dial.host).inspect_err(|_| {
@@ -388,11 +421,26 @@ fn greeting(mut stream: &UnixStream, name: &str) -> io::Result<Vec<u8>> {
     }
     Err(refused())
 }
-fn way(dial: &Dial, paths: &Paths, app: &str, allowed: fn(IpAddr) -> bool) -> Result<Way> {
+fn read_list(paths: &Paths, app: &str) -> Result<List> {
     let list = folder(paths).join(app).join(LIST);
     let list = fs::read(&list).map_err(failed(&list))?;
-    let list: List = serde_json::from_slice(&list).map_err(|e| e.to_string())?;
+    serde_json::from_slice(&list).map_err(|e| e.to_string())
+}
+fn way(dial: &Dial, paths: &Paths, app: &str, allowed: fn(IpAddr) -> bool) -> Result<Way> {
+    let list = read_list(paths, app)?;
     let (host, port) = (dial.host.as_str(), dial.port);
+    let device = list.reach.iter().find_map(|reach| match *reach {
+        Reach::Home { address, port, udp } => {
+            ((port, udp) == (dial.port, dial.udp) && address.to_string() == host).then_some(address)
+        }
+        _ => None,
+    });
+    match device {
+        Some(device) if dial.udp => return home::datagrams(device, port).map(Way::Datagrams),
+        Some(device) => return home::connect(device, port).map(Way::Home),
+        None if dial.udp => return Err("The app may not reach this.".into()),
+        None => (),
+    }
     if let Some((place, tls)) = shared(&list, host, port) {
         let socket = paths
             .run
@@ -498,8 +546,8 @@ fn global6(ip: Ipv6Addr) -> bool {
         && a != 0x2002
         && !(a == 0x3fff && b < 0x1000)
 }
-struct Network {
-    address: IpAddr,
+pub(crate) struct Network {
+    pub(crate) address: IpAddr,
     mask: IpAddr,
 }
 impl Network {
@@ -512,7 +560,7 @@ impl Network {
     }
 }
 /// The networks this box is in. A public address can be one of its neighbours at home.
-fn networks() -> io::Result<Vec<Network>> {
+pub(crate) fn networks() -> io::Result<Vec<Network>> {
     let mut all = vec![];
     unsafe {
         let mut first = std::ptr::null_mut();
@@ -654,6 +702,17 @@ pub(crate) mod tests {
     }
     /// The app's side of a connection, or why there is none.
     fn dial(paths: &Paths, app: &str, host: &str, port: u16) -> Result<UnixStream> {
+        ask(
+            paths,
+            app,
+            Dial {
+                host: host.into(),
+                port,
+                udp: false,
+            },
+        )
+    }
+    fn ask(paths: &Paths, app: &str, dial: Dial) -> Result<UnixStream> {
         let (mut client, server) = UnixStream::pair().unwrap();
         client.set_read_timeout(Some(PATIENCE)).unwrap();
         let (paths, app) = (paths.clone(), app.to_string());
@@ -661,10 +720,6 @@ pub(crate) mod tests {
             let activity = Activity::open(&paths, &app).unwrap();
             answer(server, &paths, &app, public, &activity)
         });
-        let dial = Dial {
-            host: host.into(),
-            port,
-        };
         writeln!(client, "{}", serde_json::to_string(&dial).unwrap()).unwrap();
         let mut line = String::new();
         BufReader::with_capacity(1, &client)
@@ -682,7 +737,7 @@ pub(crate) mod tests {
             tls: true,
         }
     }
-    fn place() -> (tempfile::TempDir, Paths) {
+    pub(crate) fn place() -> (tempfile::TempDir, Paths) {
         // macOS may provide a TMPDIR too long for a nested Unix socket.
         let dir = tempfile::tempdir_in("/tmp").unwrap();
         let paths = Paths::inside(dir.path());
@@ -839,6 +894,126 @@ pub(crate) mod tests {
         }
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_app_reaches_only_the_devices_in_its_list_and_never_this_server() {
+        let Some(_others) = crate::home::tests::alone() else {
+            return;
+        };
+        let (_dir, paths) = place();
+        let device = |address: &str, port, udp| Reach::Home {
+            address: address.parse().unwrap(),
+            port,
+            udp,
+        };
+        let list = List {
+            reach: vec![
+                device("192.168.1.20", 443, false),
+                device("192.168.1.20", 6668, true),
+                device("192.168.1.20", 444, false),
+                device("192.168.1.5", 22, false),
+                device("192.168.1.5", 53, true),
+                // As if the check of the app's file had let it through.
+                device("8.8.8.8", 53, true),
+            ],
+            ..List::default()
+        };
+        write_list(&paths, "lamps", &list);
+        let star = Reach::Host {
+            host: "*".into(),
+            port: 443,
+        };
+        write_list(
+            &paths,
+            "other",
+            &List {
+                reach: vec![star],
+                ..List::default()
+            },
+        );
+        let lamp = TcpListener::bind("192.168.1.20:443").unwrap();
+        let _own = TcpListener::bind("192.168.1.5:22").unwrap();
+        let sensor = UdpSocket::bind("192.168.1.20:6668").unwrap();
+        let ask = |app: &str, host: &str, port, udp| {
+            let host = host.into();
+            ask(&paths, app, Dial { host, port, udp })
+        };
+
+        let mut stream = ask("lamps", "192.168.1.20", 443, false).unwrap();
+        lamp.accept().unwrap().0.write_all(b"on").unwrap();
+        let mut text = [0; 2];
+        stream.read_exact(&mut text).unwrap();
+        assert_eq!(&text, b"on");
+        let connected = network_activity(&paths, "lamps").unwrap();
+        assert_eq!(connected["home_connected"], 1);
+
+        let mut stream = ask("lamps", "192.168.1.20", 6668, true).unwrap();
+        packets::send(&mut stream, None, b"how warm").unwrap();
+        let mut text = [0; 32];
+        let (length, from) = sensor.recv_from(&mut text).unwrap();
+        assert_eq!(&text[..length], b"how warm");
+        // Only the one that was asked can answer.
+        let other = UdpSocket::bind("192.168.1.20:6669").unwrap();
+        other.send_to(b"very", from).unwrap();
+        sensor.send_to(b"21", from).unwrap();
+        assert_eq!(packets::receive(&mut stream).unwrap(), b"21");
+
+        for (app, host, port, udp, why) in [
+            ("lamps", "192.168.1.20", 443, true, "may not reach this"),
+            ("lamps", "192.168.1.20", 6668, false, "may not reach this"),
+            ("lamps", "192.168.1.21", 443, false, "may not reach this"),
+            ("lamps", "192.168.1.5", 22, false, "own address"),
+            ("lamps", "192.168.1.5", 53, true, "own address"),
+            ("lamps", "8.8.8.8", 53, true, "isn't a device"),
+            ("lamps", "192.168.1.20", 444, false, "doesn't answer"),
+            ("other", "192.168.1.20", 443, false, "private"),
+            ("other", "192.168.1.20", 443, true, "may not reach this"),
+        ] {
+            let refused = ask(app, host, port, udp).unwrap_err();
+            assert!(refused.contains(why), "{host}:{port} {udp}: {refused}");
+        }
+    }
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_app_doesnt_start_without_its_port_at_home() {
+        let Some(_others) = crate::home::tests::alone() else {
+            return;
+        };
+        let (_dir, paths) = place();
+        fs::create_dir_all(folder(&paths)).unwrap();
+        let find: Find = || Some(Ipv4Addr::new(192, 168, 1, 5));
+        let proxy = paths.clone();
+        thread::spawn(move || proxy_at(&proxy, public, find));
+        let list = List {
+            answers: vec![Answer {
+                port: 53,
+                inside: 5300,
+                udp: false,
+            }],
+            ..List::default()
+        };
+        // What listens on loopback, as some systems do on this port, is no trouble.
+        let _stub = TcpListener::bind("127.0.0.53:53").unwrap();
+        let taken = TcpListener::bind("192.168.1.5:53").unwrap();
+        assert_eq!(
+            open(&paths, "dns", &list, (0, 0)).unwrap_err(),
+            "Port 53 at home is taken by another program on this server."
+        );
+        assert!(!folder(&paths).join("dns").exists());
+        drop(taken);
+        // One after the other, as when it is started again.
+        for _ in 0..3 {
+            open(&paths, "dns", &list, (0, 0)).unwrap();
+            assert!(TcpStream::connect("192.168.1.5:53").is_ok());
+        }
+        close(&paths, "dns").unwrap();
+        let until = Instant::now() + PATIENCE;
+        while TcpStream::connect("192.168.1.5:53").is_ok() {
+            assert!(Instant::now() < until, "it still listens");
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
     #[test]
     fn only_the_internet_is_public() {
         for ip in [
@@ -947,6 +1122,7 @@ pub(crate) mod tests {
             let dial = Dial {
                 host: host.into(),
                 port,
+                udp: false,
             };
             writeln!(client, "{}", serde_json::to_string(&dial).unwrap()).unwrap();
             let mut from = BufReader::new(&client);
@@ -1051,6 +1227,7 @@ pub(crate) mod tests {
             let dial = Dial {
                 host: host.into(),
                 port,
+                udp: false,
             };
             writeln!(client, "{}", serde_json::to_string(&dial).unwrap()).unwrap();
             let mut from = BufReader::new(&client);

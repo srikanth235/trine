@@ -23,7 +23,7 @@ use trine_core::{
     manifest::is_name,
     paths::Paths,
     relay,
-    vm::{Ask, CONTROL_SOCKET, Dial, Dialled, Reach, Vitals, WEB_SOCKET, shared_socket},
+    vm::{Ask, CONTROL_SOCKET, Dial, Reach, Vitals, WEB_SOCKET, shared_socket},
 };
 
 const SUFFIX: &str = ".trine.internal";
@@ -111,6 +111,7 @@ impl Names {
                 target: Dial {
                     host: name.into(),
                     port,
+                    udp: false,
                 },
                 last_used: Instant::now(),
             });
@@ -198,14 +199,7 @@ fn line(stream: &UnixStream) -> io::Result<String> {
 }
 
 fn forward_out(dial: &Path, target: &Dial, app: TcpStream) -> io::Result<()> {
-    let mut stream = UnixStream::connect(dial)?;
-    stream.set_write_timeout(Some(crate::PATIENCE))?;
-    stream.set_read_timeout(Some(Duration::from_secs(45)))?;
-    writeln!(stream, "{}", serde_json::to_string(target)?)?;
-    let answer: Dialled = serde_json::from_str(&line(&stream)?)?;
-    if !answer.ok {
-        return Err(io::ErrorKind::PermissionDenied.into());
-    }
+    let stream = target.through(UnixStream::connect(dial)?)?;
     app.set_nodelay(true)?;
     relay::run(app, stream, relay::IDLE)
 }
@@ -408,13 +402,15 @@ pub(crate) fn read_plan(paths: &Paths, app: &str) -> Result<Plan> {
     // A serde error can quote a value from a file that includes app secrets.
     let plan: Plan =
         serde_json::from_slice(&bytes).map_err(|_| format!("{app}: unreadable container plan."))?;
-    let expected = (!plan.reach.is_empty()).then(|| crate::outbound::socket(paths, app));
+    let out = !plan.reach.is_empty() || !plan.answers.is_empty();
+    let expected = out.then(|| crate::outbound::socket(paths, app));
     if plan.app != app
         || plan.dial.as_deref().map(Path::new) != expected.as_deref()
         || plan.services.is_empty()
         || plan.services.iter().any(|s| !is_name(&s.name))
         || plan.web == Some(0)
         || plan.publish.contains(&0)
+        || plan.answers.iter().any(|a| a.port == 0 || a.inside == 0)
         || plan.reach.iter().any(|r| match r {
             Reach::Host { host, port } => *port == 0 || (host == "*" && *port != 443),
             Reach::Home { address, port, .. } => *port == 0 || !address.is_private(),
@@ -455,6 +451,40 @@ fn ports(
     Ok(incoming)
 }
 
+/// Devices at home that the app reaches, and those that call it. The proxy counts both.
+#[cfg(target_os = "linux")]
+fn home(dir: &Path, plan: &Plan, proxy: Option<u32>) -> Result {
+    use trine_core::{
+        inside::Home,
+        vm::{Answer, home_socket},
+    };
+    let dial = plan.dial.clone().unwrap_or_default();
+    let complain = |e| eprintln!("trine: could not connect: {e}");
+    let home = Home::new(move || UnixStream::connect(&dial), complain);
+    let why = |e| format!("The home network: {e}");
+    home.reach(&plan.reach).map_err(why)?;
+    for (port, udp) in Answer::insides(&plan.answers) {
+        let listener = publish(&dir.join(home_socket(port, udp)), proxy)?;
+        listener.set_nonblocking(false).map_err(why)?;
+        let home = home.clone();
+        let each = move || {
+            loop {
+                let Ok((stream, _)) = listener.accept() else {
+                    thread::sleep(Duration::from_millis(100));
+                    continue;
+                };
+                let home = home.clone();
+                let _ = thread::Builder::new().spawn(move || match udp {
+                    true => home.told(stream, port),
+                    false => home.called(stream, port),
+                });
+            }
+        };
+        thread::Builder::new().spawn(each).map_err(why)?;
+    }
+    Ok(())
+}
+
 /// Runs in the app's network namespace, with the host's filesystem.
 pub fn serve(app: &str) -> Result {
     let paths = Paths::default();
@@ -467,12 +497,12 @@ pub fn serve(app: &str) -> Result {
         .web
         .map(|_| crate::user(crate::system::WEB).map(|(_, gid)| gid))
         .transpose()?;
-    let proxy = plan
-        .publish
-        .first()
-        .map(|_| crate::user(crate::system::PROXY).map(|(_, gid)| gid))
+    let proxy = (!plan.publish.is_empty() || !plan.answers.is_empty())
+        .then(|| crate::user(crate::system::PROXY).map(|(_, gid)| gid))
         .transpose()?;
     let incoming = ports(&dir, &plan, web, proxy)?;
+    #[cfg(target_os = "linux")]
+    home(&dir, &plan, proxy)?;
     let names = Names {
         services: plan.services.iter().map(|s| s.name.clone()).collect(),
         reach: plan.reach.clone(),
@@ -536,7 +566,7 @@ pub fn control(paths: &Paths, app: &str, vitals: impl Fn() -> Vitals + Send + 's
 mod tests {
     use super::*;
     use std::os::unix::fs::MetadataExt;
-    use trine_core::vm::Alias;
+    use trine_core::vm::{Alias, Answer};
 
     struct Place(Paths);
     impl Place {
@@ -611,6 +641,15 @@ mod tests {
         plan.reach.push(host("example.com", 443));
         crate::containers::save(paths, &plan).unwrap();
         assert!(read_plan(paths, "mail").is_ok());
+        let reach = std::mem::take(&mut plan.reach);
+        plan.answers.push(Answer {
+            port: 8883,
+            inside: 8883,
+            udp: false,
+        });
+        crate::containers::save(paths, &plan).unwrap();
+        assert!(read_plan(paths, "mail").is_ok(), "devices at home call it");
+        plan.reach = reach;
         plan.dial = Some(
             crate::outbound::socket(paths, "other")
                 .display()
@@ -873,7 +912,8 @@ mod tests {
             target,
             Dial {
                 host: "second.example".into(),
-                port
+                port,
+                udp: false
             }
         );
         stream.write_all(b"{\"ok\":true}\nhello").unwrap();
@@ -910,7 +950,8 @@ mod tests {
             names.outgoing[0].target,
             Dial {
                 host: "pocket-id.localhost".into(),
-                port: 7474
+                port: 7474,
+                udp: false
             }
         );
         assert_eq!(

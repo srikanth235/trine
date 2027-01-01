@@ -51,6 +51,11 @@ pub trait Host: Send + Sync + 'static {
     fn state(&self, app: &str) -> Result<Running>;
     /// Whether a GET of `path` on the app's web port answers below 400.
     fn answers(&self, app: &str, port: u16, path: &str) -> bool;
+    /// Why devices at home can't get to a running app on one of its ports. It can lose one later, such
+    /// as when the server's address changes.
+    fn closed_at_home(&self, _app: &str) -> Option<String> {
+        None
+    }
     /// Where the app's web server listens, for as long as the app runs.
     fn web_socket(&self, app: &str) -> PathBuf;
     /// Oldest first. Only the last `lines`.

@@ -219,6 +219,16 @@ impl Engine {
                     since: *since,
                 });
             }
+            if seen.vitals.is_some()
+                && !app.manifest.home.answer.is_empty()
+                && let Some(text) = self.host.closed_at_home(name)
+            {
+                out.push(Problem {
+                    app: Some(name.clone()),
+                    text,
+                    since: now(),
+                });
+            }
             if let Some(vitals) = &seen.vitals
                 && vitals.disk_free_mib < vitals.disk_total_mib / 20
             {

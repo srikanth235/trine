@@ -12,6 +12,7 @@ mod folders;
 pub use folders::fill as fill_folder;
 #[cfg(target_os = "linux")]
 pub use folders::prepare as prepare_folder;
+mod home;
 #[cfg(target_os = "linux")]
 pub mod image_runtime;
 #[cfg(target_os = "linux")]
@@ -460,6 +461,10 @@ impl Host for Machines {
             crashed: state.crashed,
             vitals: if up { self.vitals(app) } else { None },
         })
+    }
+    fn closed_at_home(&self, app: &str) -> Option<String> {
+        named(app).ok()?;
+        outbound::trouble(&self.paths, app)
     }
     fn answers(&self, app: &str, _port: u16, path: &str) -> bool {
         if named(app).is_err() || path.bytes().any(|b| !b.is_ascii_graphic()) {

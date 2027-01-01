@@ -41,7 +41,7 @@ answer = ["53:5300/udp"]                               # devices talk to the app
 - Name only what the app's docs ask for. Trine shows the owner each device and port. Whoever is at home can use a port in `answer` without signing in to Trine, so say whether the app asks for a password there.
 - An app can't search the home for devices, and can't use USB or Bluetooth sticks. Add devices in the app by their address.
 
-If a port is taken, by another app, Trine or a program of the server, choose another and set it in the devices as well.
+The server's own firewall has to let the ports in `answer` in, which the owner sets on the server. If a port is taken, Trine says so: choose another and set it in the devices as well, or have the owner stop the program that has it.
 
 ## When something can't be reached
 
