@@ -3,8 +3,9 @@ ask() { web -G -d 'v=1.16.1&c=check&f=json' --data-urlencode "p=$1" "${@:3}" "/r
 api() { ask "$SECRET_cookie" "$@" -d u=admin; }
 seed() {
     python3 -I checks/song.py music "kept song.wav"
-    has "$(api startScan)" '"status":"ok"'
     for _ in $(seq 60); do
+        # It refuses while it still looks through the folder from before the song was there.
+        api startScan >/dev/null
         if [[ $(api search3 -d query=kept) == *'"title":"kept song"'* ]]; then break; fi
         sleep 2
     done

@@ -8,12 +8,14 @@
 use std::{
     collections::BTreeMap,
     env, fs,
+    os::unix::fs::symlink,
     path::Path,
     process::{Command, ExitCode},
     thread,
     time::{Duration, Instant},
 };
 use trine_core::{
+    home::Place,
     host::{Host, Launch},
     manifest::{Image, Manifest},
     paths::Paths,
@@ -194,6 +196,17 @@ impl Box {
         println!("started at {} s", self.started.elapsed().as_secs());
         self.healthy(launch)
     }
+    /// Lets `checks/NAME.sh` put files into the app's shared folders, under the names they have in its file.
+    fn link_folders(&self, app: &Manifest) -> Result {
+        for (name, folder) in &app.folders {
+            let Place::Here(at) = folder.place(name) else {
+                return Err(format!("`{name}` is on a drive. There is none here."));
+            };
+            let files = Paths::default().state.join("folders").join(at);
+            symlink(files.join("data/files"), name).map_err(|e| format!("{name}: {e}"))?;
+        }
+        Ok(())
+    }
     /// The app's own part, in `checks/NAME.sh`: `seed` makes something, `verify` finds it again.
     fn script(&self, launch: &Launch, step: &str) -> Result {
         let app = &launch.manifest.name;
@@ -255,6 +268,7 @@ fn run(name: &str, old: Option<&str>) -> Result {
         None => new.clone(),
     };
     on.start(&first)?;
+    on.link_folders(&first.manifest)?;
     on.script(&first, "seed")?;
     on.script(&first, "verify")?;
     if old.is_none() {
