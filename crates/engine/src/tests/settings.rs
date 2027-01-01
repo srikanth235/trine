@@ -232,7 +232,7 @@ fn a_place_that_would_not_survive_or_gives_a_password_away_is_refused() {
     for to in ["rest:http://127.0.0.1:8473/", "rest:https://nas.home/"] {
         let asked = home.agent_does(vault(to));
         let asks: Vec<_> = asked.preview.asks.keys().collect();
-        assert_eq!(asks, ["server_password"]);
+        assert_eq!(asks, ["login_password"]);
         home.owner(Request::Reject {
             id: asked.id,
             why: String::new(),
@@ -250,11 +250,11 @@ fn a_place_that_doesnt_open_changes_nothing_and_its_password_shows_up_nowhere() 
     let asked = home.agent_does(back_up_to(&to));
     assert_eq!(asked.state, State::Waiting);
     let asks: Vec<_> = asked.preview.asks.keys().cloned().collect();
-    assert_eq!(asks, ["server_password", "server_user"]);
+    assert_eq!(asks, ["login_name", "login_password"]);
     assert_eq!(error(home.owner(approve(&asked, &[]))).0, Code::Invalid);
     let typed = [
-        ("server_user", "trine"),
-        ("server_password", "hunter2-and-more"),
+        ("login_name", "trine"),
+        ("login_password", "hunter2-and-more"),
     ];
     let failed = home.approve(asked.id, &typed);
     assert_eq!(failed.state, State::Failed, "{failed:#?}");

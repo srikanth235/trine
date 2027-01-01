@@ -33,7 +33,7 @@ def exercise(source, destination):
     marker = f"Restored from {source} to {destination}"
     select(source, data)
     vault = os.environ.get("TRINE_TEST_VAULT_PASSWORD")
-    keys = {"server_password": vault} if vault else {}
+    keys = {"login_password": vault} if vault else {}
     trial.install()
     try:
         trial.categories(marker)
@@ -52,7 +52,7 @@ def exercise(source, destination):
 
     select(destination, data)
     result = trial.change("restore_isolated", to=repo,
-                          typed={"password": password, **(keys and {"server_user": "trine", **keys})})
+                          typed={"password": password, **(keys and {"login_name": "trine", **keys})})
     assert any("Converted" in step["text"] for step in result["steps"])
     kit = trial.ask("recovery_kit")["apps"][app]
     assert kit["isolated"] and not kit["restored_data_confirmed"]

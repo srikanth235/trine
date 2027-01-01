@@ -1,0 +1,94 @@
+name = "opencloud"
+title = "OpenCloud"
+about = "Files and folders for everyone at home, in the browser and on the phone."
+website = "https://opencloud.eu"
+first_use = "It only works at an https:// address. Sign in with Pocket ID. Your own files are under Personal. For a folder you share, an admin makes a space under Spaces and adds people. An admin in Trine is an admin here too."
+memory = "2G"
+disk = "100G"
+cpus = 2
+
+[web]
+port = 9200
+health = "/status.php"
+# At an http address it sends everyone to https.
+needs_https = "always"
+
+# The page signs in by itself, in the browser, and has nowhere to keep a secret. The other callbacks are
+# those of the phone and computer apps.
+[sign_in]
+callbacks = ["/oidc-callback.html", "/oidc-silent-redirect.html", "oc://android.opencloud.eu", "oc://ios.opencloud.eu", "http://127.0.0.1", "http://localhost"]
+
+# No network. Files come and go through its own page.
+
+[secrets]
+inside = { generate = 32, about = "What the parts of OpenCloud know each other by" }
+tokens = { generate = 32, about = "Signs who is signed in" }
+links = { generate = 32, about = "Signs the addresses files are fetched from" }
+system = { generate = 32, about = "For OpenCloud's own account" }
+
+[services.app]
+image = "docker.io/opencloudeu/opencloud:9.1.2@sha256:f0ca354de614f4196ce67e9a2bd896baf3b08e77fe5794ba3c7905b056cf0d66"
+# As user 1000. Files lie in storage/users below, under their own names. What OpenCloud knows about
+# them is in extended attributes, so a copy has to keep those.
+data = ["/var/lib/opencloud"]
+
+[services.app.env]
+OC_URL = "{{url}}"
+# Trine speaks https to the browser. Inside it's plain.
+PROXY_TLS = "false"
+OC_LOG_LEVEL = "warn"
+# Trine asks who it is. OpenCloud's own sign-in stays off, and so does its account `admin`.
+OC_EXCLUDE_RUN_SERVICES = "idp"
+OC_OIDC_ISSUER = "{{sign_in.url}}"
+OC_OIDC_CLIENT_ID = "opencloud"
+# With offline_access nobody has to sign in again every hour.
+OC_OIDC_CLIENT_SCOPES = "openid profile email groups offline_access"
+PROXY_CSP_CONFIG_FILE_LOCATION = "/etc/opencloud/csp.yaml"
+PROXY_OIDC_ACCESS_TOKEN_VERIFY_METHOD = "none"
+# Accounts make themselves at the first sign-in. The group from Trine decides who is an admin, each time.
+PROXY_AUTOPROVISION_ACCOUNTS = "true"
+PROXY_USER_OIDC_CLAIM = "preferred_username"
+PROXY_USER_CS3_CLAIM = "username"
+PROXY_ROLE_ASSIGNMENT_DRIVER = "oidc"
+GRAPH_ASSIGN_DEFAULT_USER_ROLE = "false"
+GRAPH_USERNAME_MATCH = "none"
+# Files put into a space's folder from outside show up.
+STORAGE_USERS_POSIX_WATCH_FS = "true"
+# Otherwise everyone's browser asks update.opencloud.eu for news.
+FRONTEND_CHECK_FOR_UPDATES = "false"
+# `opencloud init` would write the rest into a file. It only has to stay the same. The ids aren't secret.
+OC_JWT_SECRET = "{{secret.tokens}}"
+OC_TRANSFER_SECRET = "{{secret.links}}"
+OC_URL_SIGNING_SECRET = "{{secret.links}}"
+OC_MACHINE_AUTH_API_KEY = "{{secret.inside}}"
+OC_SYSTEM_USER_API_KEY = "{{secret.system}}"
+OC_SYSTEM_USER_ID = "b3c02e99-ba9a-4802-a9fe-135117feb94c"
+OC_SERVICE_ACCOUNT_ID = "8b3b91b3-9d70-457b-af07-6ae1f77d90d8"
+OC_SERVICE_ACCOUNT_SECRET = "{{secret.inside}}"
+OC_LDAP_BIND_PASSWORD = "{{secret.inside}}"
+IDM_SVC_PASSWORD = "{{secret.inside}}"
+IDM_REVASVC_PASSWORD = "{{secret.inside}}"
+IDM_IDPSVC_PASSWORD = "{{secret.inside}}"
+COLLABORATION_WOPI_SECRET = "{{secret.inside}}"
+GRAPH_APPLICATION_ID = "c5bc598a-5b92-4033-9ce7-22255f6a48e0"
+STORAGE_USERS_MOUNT_ID = "1582c1ea-b0a1-42c3-aff9-86b32d37eb3a"
+GATEWAY_STORAGE_USERS_MOUNT_ID = "1582c1ea-b0a1-42c3-aff9-86b32d37eb3a"
+
+[services.app.files]
+"/etc/opencloud/proxy.yaml" = """
+role_assignment:
+  driver: oidc
+  oidc_role_mapper:
+    role_claim: groups
+    role_mapping:
+      - role_name: admin
+        claim_value: admins
+      - role_name: user
+        claim_value: members
+"""
+# The page asks Trine's sign-in itself, so it must be allowed to.
+"/etc/opencloud/csp.yaml" = """
+directives:
+  connect-src:
+    - "{{sign_in.url}}"
+"""

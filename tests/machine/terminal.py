@@ -6,8 +6,8 @@ if pid == 0:
     os.execvp(sys.argv[2], sys.argv[2:])
 keys = json.loads(os.environ.get("KEYS", "{}"))
 answers = {b"password: ": sys.argv[1], b"showed: ": os.environ.get("BACKUP", ""), b"[y/N] ": "y",
-           b"calls it trine. Type none if it doesn't ask: ": keys.get("server_user"),
-           b"The password there. Type none if it doesn't ask: ": keys.get("server_password")}
+           b"calls it trine. Type none if it doesn't ask: ": keys.get("login_name"),
+           b"The password there. Type none if it doesn't ask: ": keys.get("login_password")}
 seen = b""
 while True:
     try:

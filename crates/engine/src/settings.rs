@@ -141,18 +141,18 @@ const AZURE: [Key; 2] = [
 ];
 const REST: [Key; 2] = [
     key(
-        "server_user",
+        "login_name",
         "RESTIC_REST_USERNAME",
         "Who to sign in as at that server. A Trine backup vault calls it trine. Type none if it doesn't ask.",
     ),
     key(
-        "server_password",
+        "login_password",
         "RESTIC_REST_PASSWORD",
         "The password there. Type none if it doesn't ask.",
     ),
 ];
 const VAULT: [Key; 1] = [key(
-    "server_password",
+    "login_password",
     "RESTIC_REST_PASSWORD",
     "The vault's password, which it showed when it was set up.",
 )];
@@ -927,26 +927,26 @@ mod tests {
             asked("s3:https://s3.example.org/x", false),
             "access_key secret_key"
         );
-        // The owner reads them in this order, and the second one says "that belongs to it".
+        // The owner is asked in this order: who, and then the secret that belongs to it.
         assert_eq!(asked("b2:x:trine", false), "key_id secret_key");
         assert_eq!(
             asked("rest:https://nas/", false),
-            "server_password server_user"
+            "login_name login_password"
         );
-        assert_eq!(asked("rest:https://nas/", true), "server_password");
+        assert_eq!(asked("rest:https://nas/", true), "login_password");
     }
     #[test]
     fn what_was_typed_goes_by_the_names_that_restic_knows() {
         let mut nas = backup("rest:https://nas/", false);
-        type_key(&mut nas, "server_user", " ana ").unwrap();
+        type_key(&mut nas, "login_name", " ana ").unwrap();
         assert!(type_key(&mut nas, "access_key", "x").is_err());
-        assert!(type_key(&mut nas, "server_password", "a\nb").is_err());
-        type_key(&mut nas, "server_password", "long enough").unwrap();
+        assert!(type_key(&mut nas, "login_password", "a\nb").is_err());
+        type_key(&mut nas, "login_password", "long enough").unwrap();
         assert!(still_asked(&nas).is_empty());
         assert_eq!(nas.env["RESTIC_REST_USERNAME"], "ana");
         // Only what would open something is kept out of logs.
         assert_eq!(secrets(&nas), ["long enough"]);
-        type_key(&mut nas, "server_password", "none").unwrap();
+        type_key(&mut nas, "login_password", "none").unwrap();
         assert!(still_asked(&nas).is_empty() && secrets(&nas).is_empty());
     }
     #[test]

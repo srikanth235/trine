@@ -1,0 +1,83 @@
+name = "navidrome"
+title = "Navidrome"
+about = "Your music, in the browser and in the many phone apps that speak Subsonic."
+website = "https://www.navidrome.org"
+first_use = "An admin signs in first and manages it. Music in the shared folder shows up by itself. For a phone app, set a password under your name in Navidrome, and use it there with the same name."
+memory = "512M"
+disk = "10G"
+
+[web]
+port = 4180
+health = "/ping"
+
+# Navidrome makes the first person its administrator, and everyone after that a plain user.
+[sign_in]
+callbacks = ["/oauth2/callback"]
+first_is_admin = true
+
+# An app that takes files, such as Nextcloud, puts them in with the same folder and `write`. Or they come
+# from a drive: { from = "drive:ID/Music" }.
+[folders]
+music = { size = "100G" }
+
+# No network. It shows what is in your files. Pictures and texts about artists would need
+# api.deezer.com:443 and api.listenbrainz.org:443 here, and ND_ENABLEEXTERNALSERVICES set to "true".
+
+[secrets]
+key = { generate = 32, about = "Encrypts the passwords for phone apps. Never change it" }
+cookie = { generate = 32, about = "Signs sign-in sessions" }
+sign_in = { generate = 32, about = "What the app shows Pocket ID" }
+
+[services.app]
+image = "docker.io/deluan/navidrome:0.66.0@sha256:3df0fca81d2b81d3ccff31ab654dff091f87925aaf88ff1724fc4a6baed2e04f"
+data = ["/data"]
+ready = 4533
+folders = { "/music" = "music" }
+
+[services.app.env]
+ND_ADDRESS = "127.0.0.1"
+ND_BASEURL = "{{url}}"
+ND_PASSWORDENCRYPTIONKEY = "{{secret.key}}"
+# The sign-in service below is the only one that reaches it, and says who came.
+ND_EXTAUTH_TRUSTEDSOURCES = "127.0.0.1/32"
+ND_EXTAUTH_USERHEADER = "X-Forwarded-Preferred-Username"
+ND_EXTAUTH_LOGOUTURL = "{{url}}/oauth2/sign_out"
+# Changes made outside this server don't wake it, so it looks every hour.
+ND_SCANNER_SCHEDULE = "@every 1h"
+ND_ENABLEINSIGHTSCOLLECTOR = "false"
+ND_ENABLEEXTERNALSERVICES = "false"
+
+# Navidrome doesn't know OpenID Connect, but believes a proxy that says who came. This one asks
+# Pocket ID. It removes such a name from what a browser sends.
+[services.sign-in]
+image = "quay.io/oauth2-proxy/oauth2-proxy:v7.15.6@sha256:c3415e8660af553f5e18f5d90db050614c02493c0ac6260ac59442f6d9b12048"
+after = ["app"]
+
+[services.sign-in.env]
+OAUTH2_PROXY_HTTP_ADDRESS = "0.0.0.0:4180"
+OAUTH2_PROXY_UPSTREAMS = "http://127.0.0.1:4533"
+OAUTH2_PROXY_REVERSE_PROXY = "true"
+OAUTH2_PROXY_TRUSTED_PROXY_IPS = "127.0.0.1/32"
+OAUTH2_PROXY_PROVIDER = "oidc"
+OAUTH2_PROXY_CLIENT_ID = "navidrome"
+OAUTH2_PROXY_CLIENT_SECRET = "{{secret.sign_in}}"
+OAUTH2_PROXY_REDIRECT_URL = "{{url}}/oauth2/callback"
+OAUTH2_PROXY_OIDC_ISSUER_URL = "{{sign_in.url}}"
+# It starts when Pocket ID is down too.
+OAUTH2_PROXY_SKIP_OIDC_DISCOVERY = "true"
+OAUTH2_PROXY_LOGIN_URL = "{{sign_in.url}}/authorize"
+OAUTH2_PROXY_REDEEM_URL = "{{sign_in.url}}/api/oidc/token"
+OAUTH2_PROXY_OIDC_JWKS_URL = "{{sign_in.url}}/.well-known/jwks.json"
+OAUTH2_PROXY_SCOPE = "openid profile email"
+OAUTH2_PROXY_CODE_CHALLENGE_METHOD = "S256"
+OAUTH2_PROXY_EMAIL_DOMAINS = "*"
+OAUTH2_PROXY_SKIP_PROVIDER_BUTTON = "true"
+OAUTH2_PROXY_API_ROUTES = "^/api/"
+# Phone apps can't ask Pocket ID. They come in here with a name and the password that its owner set.
+OAUTH2_PROXY_SKIP_AUTH_ROUTES = "^/rest/,^/ping$"
+OAUTH2_PROXY_PING_PATH = "/oauth2/ping"
+OAUTH2_PROXY_COOKIE_SECRET = "{{secret.cookie}}"
+OAUTH2_PROXY_COOKIE_NAME = "trine_navidrome"
+# Then Pocket ID is asked again. At home the address may be an http one.
+OAUTH2_PROXY_COOKIE_EXPIRE = "24h"
+OAUTH2_PROXY_COOKIE_SECURE = "false"

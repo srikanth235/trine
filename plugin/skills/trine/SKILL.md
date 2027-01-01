@@ -90,7 +90,7 @@ Read the one for the job before you start, here or with `trine guide NAME`, such
 
 For each catalog app, `trine guide app-NAME` has its first use, a disposable test and how to recover it.
 
-[actual](apps/actual.md), [forgejo](apps/forgejo.md), [immich](apps/immich.md), [mealie](apps/mealie.md), [miniflux](apps/miniflux.md), [paperless](apps/paperless.md), [pocket-id](apps/pocket-id.md), [uptime-kuma](apps/uptime-kuma.md), [vaultwarden](apps/vaultwarden.md).
+[actual](apps/actual.md), [adguard-home](apps/adguard-home.md), [audiobookshelf](apps/audiobookshelf.md), [forgejo](apps/forgejo.md), [home-assistant](apps/home-assistant.md), [immich](apps/immich.md), [jellyfin](apps/jellyfin.md), [mealie](apps/mealie.md), [miniflux](apps/miniflux.md), [navidrome](apps/navidrome.md), [nextcloud](apps/nextcloud.md), [opencloud](apps/opencloud.md), [paperless](apps/paperless.md), [pocket-id](apps/pocket-id.md), [uptime-kuma](apps/uptime-kuma.md), [vaultwarden](apps/vaultwarden.md).
 
 ## Jobs
 

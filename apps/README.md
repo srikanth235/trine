@@ -47,5 +47,4 @@ images. It is slow: minutes for a small app. Run one at a time.
 
 - **A mail server** (Stalwart and others): mail needs ports open to the internet and to mail programs,
   and Trine opens none.
-- **Jellyfin**: nothing can put films or music into it yet.
-- **A static site**: nothing can put a folder into an app, and the Zola image has no git.
+- **A static site**: the Zola image has no git.

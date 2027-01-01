@@ -55,7 +55,7 @@ reach() {
 }
 owner() { ask "{\"op\":\"propose\",\"action\":$1,\"reason\":\"For the test\"}"; }
 # What the owner types to open the rest-server.
-keys='{"server_user":"box","server_password":"a rest password"}'
+keys='{"login_name":"box","login_password":"a rest password"}'
 place() {
     case $1 in
     rest:*) back_up_to "$1" "$keys" ;;

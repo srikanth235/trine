@@ -81,6 +81,7 @@ fn a_page_that_refuses_http_says_so_in_first_use() {
         needing,
         [
             ("actual".into(), NeedsHttps::ExceptLocalhost),
+            ("opencloud".into(), NeedsHttps::Always),
             ("pocket-id".into(), NeedsHttps::ExceptLocalhost),
             ("vaultwarden".into(), NeedsHttps::Always),
         ]
