@@ -1,6 +1,7 @@
 //! Against the real restic, which has to be installed.
 use super::*;
 use std::{
+    collections::BTreeMap,
     io::{Seek, SeekFrom},
     os::unix::fs::PermissionsExt,
     sync::atomic::{AtomicU32, Ordering},
@@ -415,23 +416,6 @@ fn pruning_one_app_leaves_the_others_alone() {
     };
     // Of one day, restic keeps the newest, and the oldest while it has fewer than asked for.
     assert_eq!((count("a"), count("b")), (2, 2));
-}
-
-#[test]
-fn credentials_are_only_read_from_a_file_that_others_can_not_read() {
-    let folder = Folder::new();
-    let file = folder.0.join("backup.env");
-    assert!(credentials(&file).unwrap().is_empty());
-    fs::write(
-        &file,
-        "# for s3\nAWS_ACCESS_KEY_ID=id\nAWS_SECRET_ACCESS_KEY=\"a secret\"\n",
-    )
-    .unwrap();
-    fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
-    assert!(credentials(&file).unwrap_err().contains("chmod 600"));
-    fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
-    let read = credentials(&file).unwrap();
-    assert_eq!(read["AWS_SECRET_ACCESS_KEY"], "a secret");
 }
 
 #[test]

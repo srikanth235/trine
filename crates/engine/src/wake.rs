@@ -99,7 +99,7 @@ impl Engine {
 
     /// Looks once, after supervision has.
     pub(crate) fn follow_up(self: &Arc<Self>) -> Result<(), String> {
-        let Some(wake) = &self.config.wake else {
+        let Some(wake) = &self.config().wake else {
             return Ok(());
         };
         let mut memory = lock(&self.memory);
@@ -429,7 +429,7 @@ impl Engine {
     /// Once, for the owner, to see that it all works.
     pub(crate) fn wake_test(self: &Arc<Self>) -> Result<Result<(), String>, String> {
         let mut memory = lock(&self.memory);
-        let Some(wake) = &self.config.wake else {
+        let Some(wake) = &self.config().wake else {
             return Ok(Err(format!(
                 "Waking an agent isn't set up. Add `[wake]` to {} and restart Trine.",
                 self.paths.config.display()

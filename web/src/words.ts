@@ -8,7 +8,11 @@ export const healthWord: Record<Health, { word: string; tone: "ok" | "off" | "wa
   stopped: { word: "Stopped", tone: "off" },
   removed: { word: "Removed", tone: "off" },
 };
-export const size = (mib: number) => (mib < 1000 ? Math.round(mib) + " MB" : (mib / 1024).toFixed(mib < 10240 ? 1 : 0).replace(".0", "") + " GB");
+export function size(mib: number) {
+  if (mib < 1000) return Math.round(mib) + " MB";
+  const [n, unit] = mib < 1000 * 1024 ? [mib / 1024, " GB"] : [mib / 1048576, " TB"];
+  return n.toFixed(n < 10 ? 1 : 0).replace(".0", "") + unit;
+}
 export const share = (u: Usage) => (u.total_mib ? Math.min(100, Math.round((u.used_mib * 100) / u.total_mib)) : 0);
 /** `512M` and `2G`, as an app file writes them. */
 export const written = (text: string) => text.replace(/M$/, " MB").replace(/G$/, " GB");

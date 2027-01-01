@@ -7,7 +7,6 @@ use crate::{
     system,
 };
 use std::{
-    collections::BTreeMap,
     fs::{self, DirBuilder},
     io::{BufRead, BufReader, Read, Write},
     os::{
@@ -791,41 +790,6 @@ fn write_private(path: &Path, bytes: &[u8]) -> Result {
         .open(path)
         .and_then(|mut file| file.write_all(bytes))
         .map_err(|e| format!("{}: {e}", path.display()))
-}
-/// Credentials from a file that only its owner, which is whoever runs this, can read. None when
-/// there is no file.
-pub fn credentials(file: &Path) -> Result<BTreeMap<String, String>> {
-    let at = |why: &str| format!("{}: {why}", file.display());
-    let meta = match fs::metadata(file) {
-        Ok(meta) => meta,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(BTreeMap::new()),
-        Err(e) => return Err(at(&e.to_string())),
-    };
-    // SAFETY: a plain call.
-    if meta.mode() & 0o077 != 0 || meta.uid() != unsafe { libc::geteuid() } {
-        return Err(at(
-            "only root may read this file. Run `sudo chmod 600` on it.",
-        ));
-    }
-    let text = fs::read_to_string(file).map_err(|e| at(&e.to_string()))?;
-    let mut all = BTreeMap::new();
-    for line in text.lines().map(str::trim) {
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
-        let (name, value) = line
-            .split_once('=')
-            .filter(|(name, _)| {
-                !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
-            })
-            .ok_or_else(|| at("each line must look like NAME=value."))?;
-        let value = value
-            .strip_prefix('"')
-            .and_then(|v| v.strip_suffix('"'))
-            .unwrap_or(value);
-        all.insert(name.into(), value.into());
-    }
-    Ok(all)
 }
 
 #[cfg(test)]

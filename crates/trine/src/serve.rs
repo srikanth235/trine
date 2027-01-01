@@ -217,7 +217,7 @@ fn config(path: &Path) -> io::Result<()> {
         .open(path)
     {
         Ok(mut file) => {
-            file.write_all(b"listen = \"127.0.0.1:7474\"\nurl = \"http://localhost:7474\"\n")?;
+            file.write_all(b"listen = \"127.0.0.1:7474\"\n")?;
             file.set_permissions(Permissions::from_mode(0o644))
         }
         Err(e) if e.kind() == ErrorKind::AlreadyExists => {
@@ -382,13 +382,10 @@ fn spawn(
 ) -> Result<(Child, Capture), String> {
     let program = std::env::current_exe().map_err(|e| format!("Trine's own program: {e}"))?;
     let mut command = Command::new(program);
-    if let Some((uid, gid)) = account {
-        // Dropping UID with CommandExt also clears supplementary groups.
+    if account.is_some() {
         command
             .env_clear()
-            .env("PATH", "/usr/local/bin:/usr/bin:/bin")
-            .gid(gid)
-            .uid(uid);
+            .env("PATH", "/usr/local/bin:/usr/bin:/bin");
         if part == "door" {
             command.envs(
                 trine_door::WAY_OUT
@@ -412,6 +409,9 @@ fn spawn(
         // No allocation or locking between fork and exec.
         unsafe {
             command.pre_exec(move || {
+                if let Some(account) = account {
+                    become_user(account, part == "web")?;
+                }
                 if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM, 0, 0, 0) != 0 {
                     return Err(io::Error::last_os_error());
                 }
@@ -439,6 +439,59 @@ fn spawn(
         .env("TRINE_ISOLATION", runtime.program());
     log.spawn(command)
         .map_err(|e| format!("Couldn't start the {part}: {e}"))
+}
+
+/// Drops all of root's rights but the one to answer at port 443, which the web server keeps. Without
+/// that one it says that it can't, and the owner chooses another port.
+///
+/// # Safety
+/// Only between fork and exec.
+#[cfg(target_os = "linux")]
+unsafe fn become_user((uid, gid): Account, low_ports: bool) -> io::Result<()> {
+    const NET_BIND_SERVICE: u32 = 10;
+    #[repr(C)]
+    struct Head {
+        version: u32,
+        pid: i32,
+    }
+    /// Effective, permitted, inheritable.
+    #[repr(C)]
+    struct Rights([u32; 3]);
+    let ok = |answer: libc::c_int| match answer {
+        0 => Ok(()),
+        _ => Err(io::Error::last_os_error()),
+    };
+    // SAFETY: plain system calls, with values that live through them.
+    unsafe {
+        ok(libc::setgroups(0, std::ptr::null()))?;
+        ok(libc::setgid(gid))?;
+        if low_ports {
+            ok(libc::prctl(libc::PR_SET_KEEPCAPS, 1, 0, 0, 0))?;
+        }
+        ok(libc::setuid(uid))?;
+        if low_ports {
+            let head = Head {
+                version: 0x2008_0522,
+                pid: 0,
+            };
+            let all = [Rights([1 << NET_BIND_SERVICE; 3]), Rights([0; 3])];
+            if libc::syscall(libc::SYS_capset, &head, all.as_ptr()) == 0 {
+                libc::prctl(
+                    libc::PR_CAP_AMBIENT,
+                    libc::PR_CAP_AMBIENT_RAISE,
+                    NET_BIND_SERVICE,
+                    0,
+                    0,
+                );
+            } else {
+                // Nothing of root's may be left.
+                let none = [Rights([0; 3]), Rights([0; 3])];
+                let gone = libc::syscall(libc::SYS_capset, &head, none.as_ptr());
+                ok(gone as libc::c_int)?;
+            }
+        }
+    }
+    Ok(())
 }
 
 #[derive(Default)]
@@ -486,7 +539,7 @@ fn supervise(
         .and_then(|()| directory(&paths.logs(), (0, 0), 0o700))
         .map_err(|e| format!("Couldn't prepare service folders: {e}"))?;
     config(&paths.config).map_err(|e| format!("{}: {e}", paths.config.display()))?;
-    let url = Config::load(&paths.config)?.url;
+    let here = Config::load(&paths.config)?.url();
     #[cfg(target_os = "linux")]
     let mut private = trine_host::image_runtime::start(paths, runtime)?;
     #[cfg(target_os = "linux")]
@@ -573,7 +626,7 @@ fn supervise(
             ready = true;
             let _ = writeln!(
                 io::stdout(),
-                "Trine is running. Dashboard: {url}\nData: {}\nSockets: {}\nStop with sudo trine serve --stop and the same folder options.",
+                "Trine is running. Dashboard on this server: {here}\nData: {}\nSockets: {}\nStop with sudo trine serve --stop and the same folder options.",
                 paths.state.display(),
                 paths.run.display()
             );

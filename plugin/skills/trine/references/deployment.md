@@ -12,4 +12,4 @@ Use one manifest per app. Pin versions, keep companion services in the same VM w
 
 ## Verify and hand off
 
-Use `verify-app` and the app-specific first-use check. Confirm a recovery copy and the owner’s actual access path. Stop after rollback and report which version still serves.
+Use `verify-app` and the app-specific first-use check. Check that a backup includes it and that the owner can open it where they want to. `networking` helps if not. Stop after rollback and report which version still serves.

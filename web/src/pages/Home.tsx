@@ -5,7 +5,8 @@ import { AppIcon, By, Glyph, HealthWord, Meter, OpenApp, Tell, appLink, Says } f
 import { capital, count, titleOf, when } from "../words";
 import { link } from "../route";
 import { ChangeList } from "./Activity";
-import { Backup, KeepPassword } from "./Backup";
+import { Address } from "./Address";
+import { KeepPassword, LastBackup } from "./Backups";
 import { FirstSignIn } from "./People";
 import { Runs } from "../runs";
 
@@ -106,7 +107,8 @@ export function Home() {
           <Meter label="Memory" use={status.memory} />
           <Meter label="Disk" use={status.disk} />
         </div>
-        <Backup />
+        <Address />
+        <LastBackup />
       </section>
     </>
   );

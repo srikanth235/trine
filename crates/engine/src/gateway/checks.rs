@@ -99,36 +99,6 @@ impl Engine {
                 });
             }
         }
-        if let Some((
-            _,
-            Action::Https {
-                mode,
-                port,
-                url,
-                hosts,
-            },
-        )) = self.https_setting().map_err(|e| e.message)?
-            && mode != "disabled"
-        {
-            let seen = &runtime["https"];
-            let selected = hostnames(hosts.as_deref().unwrap_or_default(), &titles(apps));
-            let expected = HttpsPolicy {
-                mode: mode.clone(),
-                port,
-            }
-            .domains(&self.config, &selected);
-            if !fresh(at)
-                || url.as_ref() != Some(&self.config.url)
-                || !expected.is_ok_and(|names| seen["domains"] == json!(names))
-                || seen["mode"] != mode
-                || seen["port"] != port
-                || seen["listening"] != true
-                || !seen["error"].is_null()
-                || !matches!(seen["certificate"].as_str(), Some("deployed" | "local"))
-            {
-                problems.push(Problem{app:None,since,text:"The approved HTTPS listener and certificate are not confirmed. Inspect gateway before relying on HTTPS.".into()});
-            }
-        }
         Ok(problems)
     }
 }

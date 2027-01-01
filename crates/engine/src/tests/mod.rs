@@ -14,6 +14,7 @@ mod places;
 mod policy;
 mod recurring;
 mod rules;
+mod settings;
 mod wake;
 
 use crate::{
@@ -35,10 +36,11 @@ use std::{
     time::{Duration, Instant},
 };
 use trine_core::{
+    address::Address,
     api::{
         Action, AppDetail, Change, Code, Envelope, Fault, Health, Reply, Request, State, Status,
     },
-    config::Config,
+    config::{Backup, Config},
     host::Host,
     paths::Paths,
 };
@@ -85,6 +87,7 @@ fn quick() -> Timing {
         patience: Duration::from_millis(150),
         settled: Duration::from_millis(200),
         pause: Duration::from_millis(200),
+        served: Duration::from_millis(400),
     }
 }
 fn new_dir() -> PathBuf {
@@ -106,7 +109,21 @@ fn engine_parts(
     let mut paths = Paths::inside(dir);
     paths.apps = dir.join("apps");
     let store = Store::open(&paths).unwrap();
-    Engine::new(store, &paths, config, host, outside, true, quick())
+    Engine::new(store, &paths, config, host, outside, true, quick()).unwrap()
+}
+/// Where a web proxy of the owner's answers.
+fn behind_a_proxy(name: &str, port: Option<u16>) -> Config {
+    Config {
+        address: Address::read(name, true, port).unwrap(),
+        ..Config::default()
+    }
+}
+/// Backups in this folder, as if the owner had set that up before.
+fn backup_in(to: &std::path::Path) -> Option<Backup> {
+    Some(Backup {
+        to: to.to_str().unwrap().into(),
+        ..Backup::default()
+    })
 }
 impl Home {
     pub fn new() -> Self {
@@ -381,7 +398,8 @@ fn a_day_with_an_agent_through_the_socket() {
         outside,
         true,
         quick(),
-    );
+    )
+    .unwrap();
     let listener = server::listen(&paths).unwrap();
     engine.wake().unwrap();
     std::thread::spawn(move || server::serve(&engine, &listener));

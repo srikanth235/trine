@@ -1,6 +1,6 @@
 //! Rules delivered only over the local web socket. Changes hold one section
 //! at a time so changing the cache cannot accidentally remove authentication.
-use crate::{api::WebRule, filter::FilterPolicy, https::HttpsPolicy};
+use crate::{address::Address, api::WebRule, filter::FilterPolicy};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -54,12 +54,14 @@ pub struct Gateway {
 }
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 pub struct Dispatch {
+    /// How people reach the dashboard.
     #[serde(default)]
     pub url: String,
     pub rules: BTreeMap<String, WebRule>,
     pub gateways: BTreeMap<String, Gateway>,
-    pub https: HttpsPolicy,
-    pub hosts: Vec<String>,
+    /// Where the web server answers itself: at the address, and at the one that is to take its place.
+    #[serde(default)]
+    pub serve: Vec<Address>,
     /// By the hash of each one's token.
     #[serde(default)]
     pub phones: BTreeMap<String, Phone>,

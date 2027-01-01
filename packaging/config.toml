@@ -1,14 +1,11 @@
-# Trine's settings. Everyone on the box can read this file, so keep secrets out of it.
+# What no agent may even ask for. All of it is optional. Trine keeps everything else itself: you choose
+# this server's address, and where backups go, in the dashboard or with your agent.
+# Everyone on the box can read this file, so keep secrets out of it.
 # After a change: sudo systemctl restart trine-engine trine-web trine-door
 # Then check it:  trine doctor
-# Ways to reach Trine from other devices, and the risks of each: /usr/share/doc/trine/access.md
 
-# Where the dashboard and apps are served. 127.0.0.1 means this box only.
+# Where the dashboard and apps are served on this box itself.
 #listen = "127.0.0.1:7474"
-
-# How people reach it, without a path. Apps are one name below, such as
-# http://miniflux.localhost:7474
-#url = "http://localhost:7474"
 
 # Your agent's app asks you before a change that needs you. To decide only in the dashboard or on your
 # phone, so that not even a tricked agent can approve its own work:
@@ -25,13 +22,6 @@
 # The second website of that page, at which it shows your apps. Give it one of its own, with nothing else
 # there, and build the page for it: see docs/access.md. Then the others at home can connect their phones too.
 #phone_window = "https://apps.example.org"
-
-# A nightly backup, to a folder on another disk or to any restic address. See `trine backup --help`.
-# Credentials for an address are NAME=value lines in /etc/trine/backup.env, readable by root only.
-# For sftp:, root on this box needs the SSH key and the server in its known_hosts.
-#[backup]
-#to = "/mnt/usb/trine"
-#append_only = true  # Skip pruning and verify new app snapshots. Plan for storage growth.
 
 # Start your agent when restarting doesn't cure a problem. Then try it:
 # trine test-wake. See `trine test-wake --help`.

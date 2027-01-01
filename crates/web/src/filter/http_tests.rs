@@ -17,7 +17,7 @@ use trine_core::{api::Reply, config::Config, paths::Paths};
 
 async fn engine(listener: UnixListener) {
     let report = Reply::Report {
-        data: json!({"rules":{},"https":{},"hosts":[],"gateways":{
+        data: json!({"rules":{},"gateways":{
             "notes":{"running":true,"born":1,"cache":{"paths":["/assets/"],"seconds":60},"filter":{
                 "waf":true,"bots":"block",
                 "login":{"path":"/login","failures":1,"window_seconds":60,"ban_seconds":60},
@@ -112,7 +112,6 @@ async fn proxy_enforces_the_policy_before_forwarding_and_observes_only_app_repli
     let listen = listener.local_addr().unwrap();
     let config = Config {
         listen,
-        url: format!("http://localhost:{}", listen.port()),
         ..Config::default()
     };
     let server = crate::server(&paths, &config, dir.path());

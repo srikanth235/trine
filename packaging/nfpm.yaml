@@ -41,7 +41,6 @@ contents:
   - { src: docs/recurring.md, dst: /usr/share/doc/trine/recurring.md }
   - { src: docs/emergency.md, dst: /usr/share/doc/trine/emergency.md }
   - { src: docs/gateway.md, dst: /usr/share/doc/trine/gateway.md }
-  - { src: docs/https.md, dst: /usr/share/doc/trine/https.md }
   - { src: docs/people.md, dst: /usr/share/doc/trine/people.md }
   - { src: docs/request-filter.md, dst: /usr/share/doc/trine/request-filter.md }
   - { src: LICENSE, dst: /usr/share/doc/trine/LICENSE, file_info: { mode: 0644 } }

@@ -1,6 +1,9 @@
 //! The one API. The command, the woken agent's tools and the dashboard all send a [`Request`] and get a
 //! [`Reply`]. Everything that alters the box is a [`Change`].
 use crate::{
+    address::Served,
+    config::{NOWHERE, shown},
+    host::Drive,
     manifest::{Manifest, Role},
     vm::Vital,
 };
@@ -24,9 +27,12 @@ pub struct WebSample {
     pub connections: u32,
     pub peak_connections: u32,
     pub total: WebCounts,
-    /// Aggregate web enforcement counters and certificate status only.
+    /// Aggregate web enforcement counters only.
     #[serde(default)]
     pub gateway: serde_json::Value,
+    /// The addresses that it answers at itself.
+    #[serde(default)]
+    pub served: Vec<Served>,
     pub apps: BTreeMap<String, WebCounts>,
 }
 #[derive(Serialize, Deserialize, Debug, Default, Clone, PartialEq)]
@@ -69,7 +75,7 @@ pub enum Request {
     RecoveryKit,
     /// Check private emergency key readiness, access restrictions and the last drill. Never asks for the key.
     EmergencyStatus,
-    /// Show effective web controls and evidence for one app or all apps. Includes HTTPS, IP blocks, WAF, login defenses, bots, API validation, geo, sign-in, caching and authorized incident response. Read guide gateway before changing them.
+    /// Show effective web controls and evidence for one app or all apps. Includes IP blocks, WAF, login defenses, bots, API validation, geo, sign-in, caching and authorized incident response. Read guide gateway before changing them.
     Gateway {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         app: Option<String>,
@@ -94,6 +100,8 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         app: Option<String>,
     },
+    /// Drives of this server that a backup or an app's files can be on, with their id, room and what is wrong with them. For `backup_to`, and for folders in an app's file.
+    Drives,
     /// Outstanding problems, approvals, failed changes and maintenance outcomes. Poll for updates.
     Notifications,
     /// Services, persistent paths, network requirements and the apps that depend on this one.
@@ -385,19 +393,17 @@ pub enum Action {
         address: String,
         until: i64,
     },
-    /// Manage HTTPS for the configured domain and selected apps. Use local for installed certificates or staging or production for automatic ACME. Private owner approval. Disabled closes the extra listener.
+    /// Gives this server an address that everyone at home can open, with https, and apps one name below it. Free: the owner signs in at duckdns.org, adds a name and types its token in the private review. Trine gets the certificate and keeps both current. Nobody away from home gets an answer there, and nothing is opened on the router. Apps that know their address restart, and people need a new sign-in link. Takes some minutes. `localhost` takes it back.
     #[schemars(extend("destructive" = true))]
-    Https {
-        /// disabled, local, staging or production
-        mode: String,
-        /// Local listening port 1024 through 65535. Public HTTPS requires external TCP 443.
-        port: u16,
-        /// For enabling, pass the exact HTTPS url from gateway.
+    Address {
+        /// Such as ana.duckdns.org. Or localhost: only the server itself
+        name: String,
+        /// The owner's own web proxy answers at this name, which can be any, and passes it on to this server. Then Trine gets no certificate, and who can open it is up to that proxy
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        proxy: bool,
+        /// When another program has 443. Then it is part of the address, such as 8443
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        url: Option<String>,
-        /// Optional comma-separated app:birth entries from gateway. Omit for dashboard only.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        hosts: Option<String>,
+        port: Option<u16>,
     },
     /// Set normal, review (every agent change needs private approval), frozen (stop agent writes) or revoke (also disconnect all agents and cancel pairing codes). Owner decides privately.
     #[schemars(extend("destructive" = true))]
@@ -533,11 +539,23 @@ pub enum Action {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         backup: bool,
     },
+    /// Chooses where every app is backed up each night, encrypted, and makes the first backup at once. Look at `drives` first: a drive that stays plugged in is the easiest. Backups in the place before it stay there, and undoing this goes back to them. Owner approves privately.
+    #[schemars(extend("destructive" = true))]
+    BackupTo {
+        /// `drive:` and an id from `drives`, a folder on another disk such as /mnt/usb/trine, or an address that restic knows, such as s3:https://s3.example.org/bucket, b2:bucket:folder, rest:https://host/ or sftp:user@host:/backups. The owner types what opens it. For sftp, root here needs the SSH key. `nowhere` ends backups
+        to: String,
+        /// Never delete old backups there, and check each new one. Plan for it to grow
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        append_only: bool,
+        /// It is a `trine backup-vault`, which also says how much room there is
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        vault: bool,
+    },
     /// Copies every app to the owner's backup now. Each one is stopped for a moment. Trine does it every night by itself, so this is for before something risky. Once an hour at most.
     Backup,
     /// Brings every app back from a backup, onto a server that has none. The owner types the backup password.
     RestoreBox {
-        /// Where the backup is: a full path such as /mnt/usb/trine, or an address such as sftp:user@host:/backups
+        /// Where the backup is, as for `backup_to`. Backups go on there afterwards
         to: String,
     },
     /// Shows the owner a password or key that Trine made for an app. Only when they ask for it. The owner sees it privately. Never request the value in chat.
@@ -637,7 +655,8 @@ impl Action {
             | Self::Alerts { .. }
             | Self::ExportKit
             | Self::RestoreIsolated { .. }
-            | Self::Https { .. }
+            | Self::Address { .. }
+            | Self::BackupTo { .. }
             | Self::AgentGuard { .. }
             | Self::LockBackups { .. }
             | Self::ImagePolicy { .. }
@@ -672,7 +691,6 @@ impl Action {
                 | Self::WebAccess { .. }
                 | Self::WebPolicy { .. }
                 | Self::BlockIp { .. }
-                | Self::Https { .. }
                 | Self::TrafficWatch { .. }
                 | Self::RateLimit { .. }
                 | Self::Firewall { .. }
@@ -734,7 +752,17 @@ impl Action {
             Self::AgentGuard { .. } => {
                 (["Set", "Setting", "Set"], "server-wide agent access".into())
             }
-            Self::Https { .. } => (["Set", "Setting", "Set"], "HTTPS for this server".into()),
+            Self::Address { name, .. } => (
+                ["Set", "Setting", "Set"],
+                format!("this server's address to {name}"),
+            ),
+            Self::BackupTo { to, .. } if to == NOWHERE => {
+                (["End", "Ending", "Ended"], "the nightly backup".into())
+            }
+            Self::BackupTo { to, .. } => (
+                ["Set up", "Setting up", "Set up"],
+                format!("a nightly backup to {}", shown(to)),
+            ),
             Self::BlockIp { .. } => (
                 ["Set", "Setting", "Set"],
                 format!("IP restriction for {}", app()),
@@ -855,6 +883,9 @@ pub enum Reply {
     Report {
         data: serde_json::Value,
     },
+    Drives {
+        drives: Vec<Drive>,
+    },
     App(AppDetail),
     Logs {
         lines: Vec<LogLine>,
@@ -933,6 +964,7 @@ pub struct Status {
     pub waiting: Vec<Change>,
     /// What is wrong now, in sentences. Empty when all is well.
     pub problems: Vec<Problem>,
+    pub address: AddressState,
     pub backup: Option<BackupState>,
     /// Times Trine woke an agent, newest first.
     #[serde(default)]
@@ -961,12 +993,26 @@ pub struct Problem {
     /// Unix seconds.
     pub since: i64,
 }
+/// Where people open the dashboard. Apps are one name below.
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq)]
+pub struct AddressState {
+    pub url: String,
+    /// The owner's own web proxy answers there.
+    pub proxy: bool,
+    /// How it goes with a free name that Trine looks after.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub served: Option<Served>,
+}
 #[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 pub struct BackupState {
-    /// Where the backup is, without any password in it.
+    /// As `backup_to` and `restore_box` take it. It never has a password in it.
     pub to: String,
+    /// What people call the place.
+    pub called: String,
     pub last_good: Option<i64>,
     pub next: Option<i64>,
+    /// When the newest copy of each app there was made. One that isn't named has none.
+    pub copied: BTreeMap<String, i64>,
     /// Apps the last run left out, and why.
     pub skipped: BTreeMap<String, String>,
     /// Why the last run didn't work at all.
@@ -1273,7 +1319,11 @@ impl Change {
         let (mut verb, mut what) = self.action.words(app);
         if let Some(id) = self.undoes {
             verb = ["Undo", "Undoing", "Undid"];
-            what = format!("change {id} to {app}");
+            what = match &self.action {
+                Action::Address { .. } => format!("change {id} to this server's address"),
+                Action::BackupTo { .. } => format!("change {id} to where backups go"),
+                _ => format!("change {id} to {app}"),
+            };
         } else if let Action::Apply { file } = &self.action {
             match (&self.before, version(file)) {
                 (None, _) => verb = ["Install", "Installing", "Installed"],

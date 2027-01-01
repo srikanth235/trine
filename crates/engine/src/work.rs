@@ -10,6 +10,7 @@ use crate::{
     people::signs_in,
     policy::{self, Plan, Target},
     record::{App, Held as Secret, Saved, copy_id},
+    settings::Kind,
     store::Hidden,
     watch::{Seen, watch},
 };
@@ -160,9 +161,10 @@ impl Engine {
         }
         match &plan.target {
             Target::Backup => return self.run_backup(id),
-            Target::RestoreBox(to) => {
+            Target::Setting(new) => return self.run_setting(held, id, new),
+            Target::RestoreBox(from) => {
                 let _images = self.images.read().unwrap_or_else(|e| e.into_inner());
-                return self.run_restore_box(id, to);
+                return self.run_restore_box(id, &from.0, &from.1);
             }
             _ => {}
         }
@@ -171,7 +173,9 @@ impl Engine {
             let done = guarded(|| match plan.target.clone() {
                 Target::App(target) => self.attempt(id, &plan, *target),
                 Target::Erased => self.erase(id, &app, &plan.action),
-                Target::Backup | Target::RestoreBox(_) => unreachable!("they ran above"),
+                Target::Backup | Target::RestoreBox(_) | Target::Setting(_) => {
+                    unreachable!("they ran above")
+                }
                 Target::Batch(..) | Target::Nothing => unreachable!("it is done at once"),
             });
             if let Err(why) = &done {
@@ -752,6 +756,9 @@ impl Engine {
         let _images = self.images.read().unwrap_or_else(|e| e.into_inner());
         let id = change.id;
         self.note(id, "Trine was stopped in the middle of this.");
+        if let Some(kind) = Kind::of(&change.action) {
+            return self.take_up_setting(change, kind);
+        }
         match &change.action {
             Action::Plan {..} => self.end(id, State::Failed, "Plan interrupted. Inspect child changes for recovery. Remaining steps were not started."),
             Action::StorageQuota { .. } => self.end(id, State::Failed, "Quota change interrupted. Check readiness before proposing another change."),
@@ -782,7 +789,7 @@ impl Engine {
             Action::RestoreBox { .. } => self.end(
                 id,
                 State::Failed,
-                "Not every app may be back. Bring them back again: `trine restore-box PLACE --owner`.",
+                "Not every app may be back. Ask for `restore_box` again.",
             ),
             Action::Erase { .. } => {
                 if let Err(why) = guarded(|| self.erase(id, app, &change.action)) {
@@ -852,5 +859,6 @@ fn finish(change: &mut Change, hidden: &mut Hidden, state: State, step: Step) {
     change.steps.push(step);
     if state != State::Done {
         hidden.before = None;
+        hidden.was = None;
     }
 }

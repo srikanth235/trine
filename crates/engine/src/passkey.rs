@@ -86,7 +86,8 @@ impl Engine {
             );
         };
         let passkey = self.store.passkey(phone).map_err(internal)?;
-        let page = self.config.phone_page_parts();
+        let config = self.config();
+        let page = config.phone_page_parts();
         let right = passkey
             .zip(page)
             .is_some_and(|(key, page)| agreed(&key, signed, &challenge(id, digest), page));

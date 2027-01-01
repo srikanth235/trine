@@ -16,7 +16,6 @@ use trine_core::{
     api::{Action, Code, Failure, WebRule},
     filter::FilterPolicy,
     gateway::{CachePolicy, Gateway, Mitigation, Sources},
-    https::HttpsPolicy,
 };
 
 type Result<T> = std::result::Result<T, Failure>;
@@ -185,20 +184,6 @@ pub(crate) struct Activation {
     pub last_window_requests: u64,
 }
 
-fn titles(apps: &BTreeMap<String, App>) -> BTreeSet<String> {
-    apps.iter()
-        .filter(|(_, a)| !a.removed && a.manifest.web.is_some())
-        .map(|(name, a)| format!("{name}:{}", a.born))
-        .collect()
-}
-fn hostnames(hosts: &str, valid: &BTreeSet<String>) -> Vec<String> {
-    hosts
-        .split(',')
-        .filter(|s| valid.contains(*s))
-        .filter_map(|s| s.split_once(':').map(|(name, _)| name.to_owned()))
-        .collect()
-}
-
 impl Engine {
     pub(crate) fn gateway(&self, app: &App) -> Result<Gateway> {
         let mut g = Gateway {
@@ -234,119 +219,28 @@ impl Engine {
         }
         Ok(g)
     }
-    fn https_setting(&self) -> Result<Option<(u64, Action)>> {
-        self.store
-            .get("https")
-            .map_err(internal)?
-            .map(|s| {
-                serde_json::from_str(&s).map_err(|_| internal("Unreadable HTTPS setting.".into()))
-            })
-            .transpose()
-    }
-    pub(crate) fn listener(
-        &self,
-        apps: &BTreeMap<String, App>,
-    ) -> Result<(HttpsPolicy, Vec<String>)> {
-        if let Some((
-            _,
-            Action::Https {
-                mode,
-                port,
-                url,
-                hosts,
-            },
-        )) = self.https_setting()?
-            && url.as_ref() == Some(&self.config.url)
-            && mode != "disabled"
-        {
-            let policy = HttpsPolicy { mode, port };
-            let names = hostnames(hosts.as_deref().unwrap_or_default(), &titles(apps));
-            if policy.domains(&self.config, &names).is_ok() {
-                return Ok((policy, names));
-            }
-        }
-        Ok((HttpsPolicy::default(), vec![]))
-    }
     /// What a linked app can expect of each web app's own address, when that is HTTPS. Over plain
     /// HTTP it leads straight to the app, so there is nothing to say.
-    pub(crate) fn https_pages(
-        &self,
-        apps: &BTreeMap<String, App>,
-    ) -> Result<BTreeMap<String, String>> {
-        if !self.config.url.starts_with("https://") {
-            return Ok(BTreeMap::new());
-        }
-        let (policy, served) = self.listener(apps)?;
+    pub(crate) fn https_pages(&self, apps: &BTreeMap<String, App>) -> BTreeMap<String, String> {
+        let config = self.config();
+        let Some(address) = &config.address else {
+            return BTreeMap::new();
+        };
         let page = |name: &String| {
-            let url = self.config.app_url(name);
-            match policy.mode.as_str() {
-                "disabled" => format!(
+            let url = config.app_url(name);
+            match address.proxy {
+                true => format!(
                     "It can also open `{url}`, where this server finds that name. Check that the server itself can open it."
                 ),
-                _ if !served.contains(name) => format!(
-                    "Trine's HTTPS listener doesn't serve `{url}`, so the app can't open it until the owner adds `{name}`."
-                ),
-                "production" => {
-                    format!("It can also open `{url}`, through Trine's HTTPS listener.")
-                }
-                mode => format!(
-                    "It can also open `{url}`, through Trine's HTTPS listener. That is in `{mode}` mode, so the app has to be told to trust its certificate."
-                ),
+                false => format!("It can also open `{url}`, through Trine's own web server."),
             }
         };
-        Ok(apps
-            .iter()
+        apps.iter()
             .filter(|(_, app)| !app.removed && app.manifest.web.is_some())
             .map(|(name, _)| (name.clone(), page(name)))
-            .collect())
+            .collect()
     }
     pub(crate) fn gateway_effect(&self, action: &Action) -> Result<String> {
-        if let Action::Https {
-            mode,
-            port,
-            url,
-            hosts,
-        } = action
-        {
-            let policy = HttpsPolicy {
-                mode: mode.clone(),
-                port: *port,
-            };
-            let previous = self.https_setting()?.map_or(0, |p| p.0);
-            if mode == "disabled" && url.is_none() && hosts.is_none() {
-                return Ok(format!(
-                    "Close Trine's additional HTTPS listener. Existing connections may finish. Replaces HTTPS setting {previous}."
-                ));
-            }
-            if mode == "disabled" || url.as_ref() != Some(&self.config.url) {
-                return fail(
-                    Code::Invalid,
-                    "For HTTPS, use the configured url from gateway. Omit url and hosts when disabling.",
-                );
-            }
-            let valid = titles(&self.store.apps().map_err(internal)?);
-            let names = hostnames(hosts.as_deref().unwrap_or_default(), &valid);
-            if !unique(&names) || names.len() != hosts.as_ref().map_or(0, |s| s.split(',').count())
-            {
-                return fail(
-                    Code::Invalid,
-                    "Pass only exact, distinct comma-separated TLS host entries listed by gateway.",
-                );
-            }
-            let domains = match policy.domains(&self.config, &names) {
-                Ok(v) => v,
-                Err(e) => return fail(Code::Invalid, e),
-            };
-            let scope = if mode == "local" {
-                "Loopback only with a locally provisioned certificate."
-            } else {
-                "Listen on all IPv4 interfaces. This may expose the dashboard and selected apps. Submit the names to Let's Encrypt. Production names can appear in public certificate logs. Forward TCP 443 to this port."
-            };
-            return Ok(format!(
-                "Enable {mode} HTTPS on port {port} for {}. {scope} Replaces HTTPS setting {previous}.",
-                domains.join(", ")
-            ));
-        }
         let name = action.app().unwrap_or_default();
         let record = self.present(name)?;
         if record.removed || record.manifest.web.is_none() {
@@ -446,7 +340,6 @@ impl Engine {
         if let Some(name) = selected {
             self.present(name)?;
         }
-        let (policy, hosts) = self.listener(&apps)?;
         let (at, runtime) = lock(&self.traffic).runtime();
         let mut policies = serde_json::Map::new();
         for (name, record) in &apps {
@@ -469,8 +362,7 @@ impl Engine {
         }
         Ok(
             json!({"now":now(),"simulated":self.simulated,"apps":policies,"sample_at":at,
-            "stale":at.is_none_or(|t|now()-t>6),"https":{"url":self.config.url,"eligible_hosts":titles(&apps),
-            "setting":self.https_setting()?.map(|(_,a)|a),"effective":policy,"app_names":hosts,"observed":runtime["https"]},
+            "stale":at.is_none_or(|t|now()-t>6),"address":self.address_state(),
             "datasets":runtime["datasets"],"scope":"Direct socket peers only. Proxies and iroh connections can share one address. Policies apply to new requests. Check observed versions after propagation. Read guide gateway."}),
         )
     }

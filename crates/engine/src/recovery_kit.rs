@@ -21,10 +21,8 @@ impl Engine {
             .map_err(internal)
     }
     fn private_route(&self) -> bool {
-        self.config.listen.ip().is_loopback()
-            && ["localhost", "127.0.0.1", "[::1]"].iter().any(|host| {
-                self.config.url == format!("http://{host}:{}", self.config.listen.port())
-            })
+        let config = self.config();
+        config.listen.ip().is_loopback() && config.address.is_none()
     }
     pub(crate) fn recovery_closed(&self, born: u64) -> Result<bool> {
         Ok(!self.private_route() && self.staged(born)?.is_some())
@@ -33,12 +31,15 @@ impl Engine {
         if matches!(action, Action::RestoreIsolated { .. }) && !self.private_route() {
             return fail(
                 Code::Invalid,
-                "Use a clean replacement with loopback HTTP and a matching localhost URL. Keep reverse proxies disconnected.",
+                "Use a clean replacement that only the server itself opens: `address` localhost, and `listen` on 127.0.0.1. Keep web proxies disconnected.",
             );
         }
         if matches!(
             action,
-            Action::Backup | Action::RestoreBox { .. } | Action::Https { .. }
+            Action::Backup
+                | Action::RestoreBox { .. }
+                | Action::Address { .. }
+                | Action::BackupTo { .. }
         ) {
             for app in self.store.apps().map_err(internal)?.values() {
                 if self.staged(app.born)?.is_none() {
@@ -46,7 +47,7 @@ impl Engine {
                 }
                 return fail(
                     Code::Conflict,
-                    "An isolated recovery is pending. Verify restored data and reconnect each app before normal backups, public HTTPS or a normal whole-box restore.",
+                    "An isolated recovery is pending. Verify restored data and reconnect each app before normal backups, a new address or a normal whole-box restore.",
                 );
             }
         }
@@ -228,7 +229,7 @@ impl Engine {
         }
         Ok(json!({
             "apps": inventory, "as_of": now(), "simulated": self.simulated,
-            "backup_configured": self.config.backup.is_some(),
+            "backup_configured": self.config().backup.is_some(),
             "password_retention_confirmed": self.backup_state().map_err(internal)?.is_some_and(|b|b.password_saved),
             "restore_formats": (!self.simulated).then_some(crate::reports::RESTORE_FORMATS),
             "portable_recovery": {
@@ -247,11 +248,16 @@ impl Engine {
     }
     pub(crate) fn private_kit(&self) -> Result<String> {
         let info = self.recovery_kit()?;
-        let location = self
-            .config
+        let config = self.config();
+        let location = config
             .backup
             .as_ref()
-            .map(|b| crate::backup::shown(&b.to))
+            .map(|b| {
+                format!(
+                    "{}, for restore_box and restore_isolated {}",
+                    b.called, b.to
+                )
+            })
             .unwrap_or_else(|| {
                 "No backup destination configured. Set one up before relying on recovery.".into()
             });
@@ -287,8 +293,8 @@ impl Engine {
              compatible host. Run trine set-up privately. Keep the replacement on loopback without \
              public forwarding. Check readiness for compatible images, available space and quota support. \
              Containers share the host kernel. Review this boundary before moving VM apps.\n\
-             2. Mount an independent copy of the repository, install storage credentials privately \
-             and configure the backup destination. Pair one trusted recovery device. Allow staging \
+             2. Plug in the drive with the backup, or have the storage's keys ready to type. Pair one \
+             trusted recovery device. Allow staging \
              space for automatic conversion between ext4 VM copies and volume_tar archives.\n\
              3. Preview restore_isolated for the repository. Type the backup password only into the \
              owner's private prompt. Review recovery_kit, app health and original data in the \

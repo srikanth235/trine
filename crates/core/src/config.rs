@@ -1,21 +1,18 @@
-//! `/etc/trine/config.toml`: the few settings the box's owner makes. All are optional.
+//! `/etc/trine/config.toml`: what no agent may even ask for. All of it is optional. What the owner
+//! decides in a change, which is the address and the place for backups, joins it in the engine.
 use crate::{
+    address::Address,
     manifest::{Manifest, NeedsHttps},
     wake::Tool,
 };
-use serde::Deserialize;
-use std::{
-    net::SocketAddr,
-    path::{Path, PathBuf},
-};
+use serde::{Deserialize, Serialize};
+use std::{collections::BTreeMap, net::SocketAddr, path::Path};
 
 #[derive(Deserialize, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields, default)]
 pub struct Config {
-    /// Where the dashboard and apps are served.
+    /// Where the dashboard and apps are served on the box itself, and to a web proxy.
     pub listen: SocketAddr,
-    /// How people reach it, without a path. Apps are one name below: `http://miniflux.localhost:7474`.
-    pub url: String,
     pub approve: Approve,
     /// The page that a paired phone opens. It is a file on a website, which never learns what the
     /// phone and this box say to each other. Whoever can change that file could, so it is Trine's own
@@ -26,10 +23,14 @@ pub struct Config {
     pub phone_window: Option<String>,
     /// A relay of the owner's own, by which paired devices find this box. Otherwise iroh's public ones.
     pub relay: Option<String>,
-    /// Without it nothing is backed up elsewhere.
-    pub backup: Option<Backup>,
     /// The agent to start when something stays broken. None unless said.
     pub wake: Option<Wake>,
+    /// A change sets it. Without one only the box itself opens Trine.
+    #[serde(skip)]
+    pub address: Option<Address>,
+    /// A change sets it. Without one nothing is backed up elsewhere.
+    #[serde(skip)]
+    pub backup: Option<Backup>,
 }
 /// Where the owner approves changes.
 #[derive(Deserialize, Debug, Clone, Copy, PartialEq, Default)]
@@ -42,22 +43,20 @@ pub enum Approve {
     /// Only where Trine itself knows them.
     Dashboard,
 }
-/// `[backup]`. It is the owner's business where this is, so no agent can change it.
-#[derive(Deserialize, Debug, Clone, PartialEq)]
-#[serde(deny_unknown_fields)]
+/// Where backups go.
+#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq)]
 pub struct Backup {
-    /// A folder on another disk, such as `/mnt/usb/trine`, or an `sftp:`, `s3:`, `rest:` or other
-    /// restic address.
+    /// `drive:` and a drive's id, a folder on another disk such as `/mnt/usb/trine`, or an `sftp:`,
+    /// `s3:`, `rest:` or other restic address.
     pub to: String,
-    /// A file only root can read, with `NAME=value` lines for the address. `backup.env` beside the
-    /// config file if unsaid.
-    pub credentials: Option<PathBuf>,
-    /// Keep all repository snapshots. Give this host append-only credentials at the storage provider too.
-    #[serde(default)]
+    /// What to call it, without anything secret.
+    pub called: String,
+    /// Keep all of its snapshots. The credentials should not be able to delete any either.
     pub append_only: bool,
-    /// Use the quota API of a Trine backup vault configured by the owner.
-    #[serde(default)]
+    /// It is a Trine backup vault, which says how much room there is.
     pub vault: bool,
+    /// What opens the address, by the names that restic knows.
+    pub env: BTreeMap<String, String>,
 }
 #[derive(Deserialize, Debug, Clone, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -76,13 +75,13 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             listen: ([127, 0, 0, 1], 7474).into(),
-            url: "http://localhost:7474".into(),
             approve: Approve::Chat,
             phone_page: PHONE_PAGE.into(),
             phone_window: None,
             relay: None,
-            backup: None,
             wake: None,
+            address: None,
+            backup: None,
         }
     }
 }
@@ -95,18 +94,6 @@ impl Config {
             Err(e) => return Err(format!("{}: {e}", path.display())),
         };
         let config: Self = toml::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
-        config.split().map(|_| ()).ok_or(format!(
-            "{}: `url` must look like http://localhost:7474.",
-            path.display()
-        ))?;
-        if let Some(backup) = &config.backup
-            && !is_address(&backup.to)
-        {
-            return Err(format!(
-                "{}: `to` under [backup] must be a full path such as /mnt/usb/trine, or an address that starts with sftp:, s3:, rest:, b2:, azure:, gs:, swift: or rclone:.",
-                path.display()
-            ));
-        }
         config
             .check()
             .map_err(|e| format!("{}: {e}", path.display()))?;
@@ -133,44 +120,38 @@ impl Config {
         }
         Ok(())
     }
-    fn split(&self) -> Option<(&str, &str)> {
-        let (scheme, host) = self.url.split_once("://")?;
-        (matches!(scheme, "http" | "https") && !host.is_empty() && !host.contains('/'))
-            .then_some((scheme, host))
+    /// How people reach the dashboard, without a path. Apps are one name below.
+    pub fn url(&self) -> String {
+        match &self.address {
+            Some(address) => address.url(),
+            None => format!("http://localhost:{}", self.listen.port()),
+        }
     }
     pub fn app_url(&self, app: &str) -> String {
-        let (scheme, host) = self.split().unwrap_or(("http", "localhost:7474"));
-        format!("{scheme}://{app}.{host}")
+        self.url().replacen("://", &format!("://{app}."), 1)
     }
     /// Why people can't use the app's page at its address here, and the way out. `None` when they
     /// can, or when its file doesn't say.
     pub fn page_problem(&self, app: &Manifest) -> Option<String> {
         let needs = app.web.as_ref()?.needs_https?;
-        let (host, _) = self.app_host_port(&app.name);
-        let works = self.url.starts_with("https://")
-            || needs == NeedsHttps::ExceptLocalhost && host.ends_with(".localhost");
+        let works = self.address.is_some() || needs == NeedsHttps::ExceptLocalhost;
         (!works).then(|| {
             format!(
-                "Its web page won't work at {}, because it needs an https:// address. To use it, set up Trine's built-in HTTPS (docs/https.md) or your own reverse proxy (docs/access.md).",
+                "Its web page won't work at {}, because it needs an https:// address. Give this server one first, with `address`.",
                 self.app_url(&app.name)
             )
         })
     }
     /// Host and TCP port of [`Self::app_url`].
     pub fn app_host_port(&self, app: &str) -> (String, u16) {
-        let (scheme, host) = self.split().unwrap_or(("http", "localhost:7474"));
-        let name = format!("{app}.{host}");
-        match name.rsplit_once(':') {
-            Some((host, port)) if port.bytes().all(|b| b.is_ascii_digit()) => {
-                (host.into(), port.parse().unwrap_or(0))
-            }
-            _ if scheme == "https" => (name, 443),
-            _ => (name, 80),
+        match &self.address {
+            Some(address) => (format!("{app}.{}", address.name), address.port),
+            None => (format!("{app}.localhost"), self.listen.port()),
         }
     }
     /// Where the owner decides about a change.
     pub fn change_url(&self, id: u64) -> String {
-        format!("{}/changes/{id}", self.url)
+        format!("{}/changes/{id}", self.url())
     }
     /// The same on a paired phone. What comes after # isn't sent to that website.
     pub fn phone_change_url(&self, id: u64) -> String {
@@ -216,11 +197,27 @@ impl Config {
                 .is_some_and(|(page, _)| page != window)
     }
 }
+/// Instead of a place for backups: none.
+pub const NOWHERE: &str = "nowhere";
+/// Before the id of a drive that Trine finds by itself, wherever it is plugged in.
+pub const DRIVE: &str = "drive:";
+/// The place for backups as others may see it.
+pub fn shown(to: &str) -> String {
+    if to.starts_with(DRIVE) {
+        return "a drive".into();
+    }
+    match to.split_once("://") {
+        Some((scheme, rest)) => {
+            let host = rest.find('/').unwrap_or(rest.len());
+            let from = rest[..host].rfind('@').map_or(0, |at| at + 1);
+            format!("{scheme}://{}", &rest[from..])
+        }
+        None => to.into(),
+    }
+}
 /// Whether restic would take this as a place for backups.
 pub fn is_address(to: &str) -> bool {
-    const SCHEMES: [&str; 8] = [
-        "sftp:", "s3:", "rest:", "b2:", "azure:", "gs:", "swift:", "rclone:",
-    ];
+    const SCHEMES: [&str; 6] = ["sftp:", "s3:", "rest:", "b2:", "azure:", "rclone:"];
     to.starts_with('/')
         || SCHEMES
             .iter()
@@ -250,22 +247,18 @@ mod tests {
         let always = app("needs_https = \"always\"");
         assert_eq!(Manifest::parse(&always.to_toml()).unwrap(), always);
         let secure = app("needs_https = \"except_localhost\"");
-        for (url, refuses, insecure) in [
-            ("http://localhost:7474", true, false),
-            ("http://home.lan:7474", true, true),
-            ("http://localhost.example.org", true, true),
-            ("https://home.example.org", false, false),
-        ] {
-            let config = Config {
-                url: url.into(),
-                ..Config::default()
-            };
-            assert_eq!(config.page_problem(&silent), None, "{url}");
-            assert_eq!(config.page_problem(&always).is_some(), refuses, "{url}");
-            assert_eq!(config.page_problem(&secure).is_some(), insecure, "{url}");
-        }
-        let said = Config::default().page_problem(&always).unwrap();
+        let here = Config::default();
+        assert_eq!(here.page_problem(&silent), None);
+        assert_eq!(here.page_problem(&secure), None);
+        let said = here.page_problem(&always).unwrap();
         assert!(said.contains("http://notes.localhost:7474"), "{said}");
+        let there = Config {
+            address: Address::read("ana.duckdns.org", false, None).unwrap(),
+            ..Config::default()
+        };
+        for app in [&silent, &secure, &always] {
+            assert_eq!(there.page_problem(app), None);
+        }
     }
     #[test]
     fn the_phone_page_is_a_folder_that_a_browser_trusts_with_a_key() {
@@ -330,11 +323,20 @@ mod tests {
         let mut config = Config::default();
         assert_eq!(config.app_url("git"), "http://git.localhost:7474");
         assert_eq!(config.app_host_port("git"), ("git.localhost".into(), 7474));
-        config.url = "https://home.example.org".into();
+        config.listen.set_port(7650);
+        assert_eq!(config.url(), "http://localhost:7650");
+        config.address = Address::read("home.example.org", true, None).unwrap();
         assert_eq!(config.app_url("git"), "https://git.home.example.org");
         assert_eq!(
             config.app_host_port("git"),
             ("git.home.example.org".into(), 443)
         );
+    }
+    #[test]
+    fn what_a_change_sets_is_not_read_from_the_file() {
+        for old in ["url = \"http://home.lan\"", "[backup]\nto = \"/mnt/usb\""] {
+            let said = toml::from_str::<Config>(old).unwrap_err().to_string();
+            assert!(said.contains("unknown field"), "{said}");
+        }
     }
 }

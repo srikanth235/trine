@@ -6,14 +6,14 @@ use crate::{record::App, simulated::Simulated};
 use std::{
     path::Path,
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicBool, AtomicI64, Ordering},
     },
     time::Duration,
 };
 use trine_core::{
     api::{Action, Fault, Health, LogLine, Request, State},
-    host::{Facts, Fetched, Host, Launch, Repository, Result, Running, Snapshot},
+    host::{Drive, Facts, Fetched, Host, Launch, Repository, Result, Running, Snapshot},
     manifest::Image,
     paths::Paths,
 };
@@ -25,6 +25,8 @@ pub(super) struct Mortal {
     left: AtomicI64,
     how: How,
     pub(super) dead: AtomicBool,
+    /// What is plugged in instead of the machine's own drive.
+    pub(super) plugged: Mutex<Option<Vec<Drive>>>,
 }
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum How {
@@ -39,6 +41,7 @@ impl Mortal {
             left: AtomicI64::new(left),
             how,
             dead: AtomicBool::new(false),
+            plugged: Mutex::default(),
         })
     }
     fn die_if_dead(&self) {
@@ -109,6 +112,14 @@ impl Host for Mortal {
     }
     fn erase(&self, app: &str) -> Result {
         self.act(|| self.machine.erase(app))
+    }
+    fn drives(&self) -> Result<Vec<Drive>> {
+        self.die_if_dead();
+        let plugged = self.plugged.lock().unwrap().clone();
+        plugged.map_or_else(|| self.machine.drives(), Ok)
+    }
+    fn open_drive(&self, id: &str) -> Result<std::path::PathBuf> {
+        self.act(|| self.machine.open_drive(id))
     }
     fn open_backup(&self, to: &Repository) -> Result {
         self.act(|| self.machine.open_backup(to))

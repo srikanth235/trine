@@ -21,7 +21,7 @@ impl Engine {
             message:"A recurring patch requires one catalog entry on the installed major and minor release, with no other manifest changes. Request a separate review.".into()
         }
         };
-        if self.config.backup.is_none() {
+        if self.config().backup.is_none() {
             return fail(
                 Code::Invalid,
                 "Configure backups before scheduling catalog patches.",
@@ -68,7 +68,7 @@ impl Engine {
         let Action::Recurring { task, app, .. } = &parent.action else {
             return fail(Code::Invalid, "Missing recurring task.");
         };
-        if task == "backup" && app.is_none() && self.config.backup.is_some() {
+        if task == "backup" && app.is_none() && self.config().backup.is_some() {
             return Ok(Some(Action::Backup));
         }
         let Some(name) = app else {

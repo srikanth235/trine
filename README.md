@@ -21,9 +21,12 @@ you can't lose.
   apps with external connections disabled while you check your data.
 - Everyone at home has [one sign-in for all apps](docs/people.md), with a passkey. You say who is an admin, a
   member or a viewer.
-- Ask your agent to [protect a web app](docs/gateway.md) with HTTPS, request filtering or
-  automatic temporary limits. Check what the web service is enforcing and whether your latest
-  backup has passed a restore drill.
+- Choose a drive or storage elsewhere, and every app is [backed up](docs/design.md#backups) there each night,
+  encrypted.
+- Give the server [a free address](docs/access.md#an-address-for-your-home), and everyone at home can open the apps
+  in their browser.
+- Ask your agent to [protect a web app](docs/gateway.md) with request filtering or automatic temporary
+  limits. Check what the web service is enforcing and whether your latest backup has passed a restore drill.
 - Ask your agent to [review traffic, restrict access or quarantine an app](docs/agent-workflows.md#protection).
   Trine enforces approved rules locally, even after the agent disconnects.
 - Every change is on record, with who did it and why. An app that is unwell after a change is put
@@ -52,14 +55,14 @@ It does not protect against:
 - **Untrusted app code.** An app you install can read the data and credentials you give it.
 - **What an app's page does in your browser.** The limits on what an app reaches hold for the app on
   the box. A page it serves you can still load things from, and send things to, the internet.
-- **Losing the disk.** The copies Trine makes before a change are on the same disk. Set up
-  `[backup]` in `/etc/trine/config.toml`, to another disk or another place, and keep its password.
+- **Losing the disk.** The copies Trine makes before a change are on the same disk. Until you
+  [set up backups](#the-first-five-minutes), a broken disk takes everything with it.
 - **Someone at a computer you paired.** What runs as you there can do what your agents can. If you lose
   it, disconnect it in the dashboard under Agents.
 - **Someone who can change Trine's page for your phone.** It is a file on GitHub Pages, and while it is open it
   acts for you. [What that means](docs/access.md#from-your-phone), and how to use your own copy.
-- **Your network.** Trine listens only on the box itself unless you change that. Read
-  [docs/access.md](docs/access.md) before you do.
+- **Your home network.** At first only the server itself opens Trine. Once you give it an address, whoever is on
+  your network can try the sign-in pages. [docs/access.md](docs/access.md) has the dangers of each way.
 
 ## Install
 
@@ -92,10 +95,9 @@ The same line brings a newer version later, and keeps your apps and settings.
 To remove Trine from a Mac: `sudo /usr/local/lib/trine/uninstall`, with `--all` for the apps' data too.
 
 The installer checks the box, installs, and prints a link to set your password.
-The standalone container install keeps its configuration at `DATA/config.toml`. By default
-that is `/var/lib/trine/config.toml`. Use that path wherever the packaged server instructions
-mention `/etc/trine/config.toml`. See the [container guide](docs/containers.md) for setup,
-storage requirements and recovery.
+The [few settings that no agent may ask for](docs/access.md#the-settings-file) are in `/etc/trine/config.toml`. The
+standalone container install has them in its data folder instead, by default `/var/lib/trine/config.toml`. See the
+[container guide](docs/containers.md) for setup, storage requirements and recovery.
 
 ## The first five minutes
 
@@ -104,13 +106,14 @@ storage requirements and recovery.
 2. Connect your agents, as below.
 3. Ask one: "How is my Trine server doing?" Then: "Install Miniflux."
 4. Apps are at `http://NAME.localhost:7474`, on the box and on every computer that runs `trine connect`.
+5. Plug in a drive and ask: "Back everything up to the drive I plugged in." Or choose Set up backups on the
+   dashboard, under The server, for storage elsewhere too. Nothing is backed up before that. Then the dashboard
+   shows the backup password. Keep it somewhere other than the server, because nobody can read a backup without it.
+6. To open the apps on every phone and computer at home,
+   [give the server an address](docs/access.md#an-address-for-your-home).
 
-If something is wrong, `trine doctor` says what and how to mend it.
-
-Two more things are worth setting up, both in `/etc/trine/config.toml`: `[backup]`, to
-another disk or place, and `[wake]`, which starts your agent when restarting doesn't cure a problem.
-Nothing is backed up until `[backup]` is set. The dashboard then shows the backup password: keep it
-somewhere other than the server. Without it a backup can't be read.
+If something is wrong, `trine doctor` says what and how to mend it. Trine can also
+[start your agent](docs/design.md#when-restarting-doesnt-help) when restarting an app doesn't cure it.
 
 Linux hosts keep images on a [bounded filesystem](docs/containers.md#image-storage-and-growth).
 For a hard backup limit on a second machine, set up a [Trine vault](docs/backup-vault.md).
@@ -127,7 +130,8 @@ are outside the VM model.
 - “Can you run https://github.com/sissbruecker/linkding on my server? Show me the plan first.”
 - “My bookmarks app keeps restarting. Here’s the project link. Fix it and keep my bookmarks.”
 - “Set up my photos privately. How do I know they synced from my phone?”
-- “Back up everything and test that you can recover my recipes without replacing them.”
+- “Back everything up to the drive I plugged in, and test that you can recover my recipes without replacing them.”
+- “Let everyone at home open the apps on their phone.”
 - “Which app is using the space? Check the image cache, logs and backup disk before changing anything.”
 - “Check all my apps for updates. Tell me which ones need a database migration.”
 - “Uninstall my feed reader but keep the data. Tell me how I can bring it back.”

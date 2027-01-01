@@ -102,7 +102,7 @@ impl Engine {
                 ),
             );
         }
-        if kind == PlaceKind::Phone && !self.config.phone_page_reaches_box() {
+        if kind == PlaceKind::Phone && !self.config().phone_page_reaches_box() {
             return fail(
                 Code::Invalid,
                 "Trine's page for phones can't use a relay of your own. Put a copy of the page somewhere and name it as `phone_page` in the server's settings: docs/access.md tells how.",
@@ -162,7 +162,7 @@ impl Engine {
                 });
             }
             if kind == PlaceKind::Phone {
-                let link = self.config.phone_pair_url(&text);
+                let link = self.config().phone_pair_url(&text);
                 let qr = qr(&link)?;
                 let about = match person {
                     None => "Point your phone's camera at the picture, or open this link there. It works once, for ten minutes.".into(),
@@ -193,7 +193,8 @@ impl Engine {
             .put_place(name, &Known::Device { tokens, kind }, now())
             .map_err(internal)?;
         let text = key + &at;
-        let relays = match self.config.relay.as_deref() {
+        let config = self.config();
+        let relays = match config.relay.as_deref() {
             Some(url) => url
                 .split(['/', ':'])
                 .find(|part| part.contains('.'))

@@ -8,7 +8,7 @@ def decision(change, args, secrets):
     if change["state"] != "waiting" or change["by"]["is"] != "agent":
         raise ValueError("Expected a pending agent request")
     action = change["action"]
-    expected = args[0]
+    expected = args[0].replace("-", "_")
     if expected == "undo":
         if change["undoes"] != int(args[1]):
             raise ValueError("Unexpected undo target")
@@ -17,7 +17,9 @@ def decision(change, args, secrets):
             raise ValueError("Unexpected application file")
     else:
         target = {"do": expected}
-        if expected != "backup":
+        if expected == "backup_to":
+            target["to"] = args[1]
+        elif expected != "backup":
             target["app"] = args[1]
         if expected == "restore":
             target["copy"] = args[2]

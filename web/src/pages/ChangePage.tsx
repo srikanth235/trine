@@ -169,7 +169,7 @@ function Decision({ change: c, approved }: Deciding) {
       }}
     >
       <h2>Your decision</h2>
-      {review && <p>{review.risk_tier.toUpperCase()} · {review.reasons.join(" ")}</p>}
+      {review && <p>{review.reasons.join(" ")}</p>}
       {phrase && (
         <Field label={<>Type <code>{phrase}</code> to confirm</>}>
           <Input autoComplete="off" autoCapitalize="none" required value={confirmation} onChange={(e) => type(e.target.value)} />
@@ -260,7 +260,7 @@ function Record({ change: c }: { change: Change }) {
         <section>
           <h2>{c.state === "running" ? "What’s happening" : "What happened"}</h2>
           {c.preview.review && (
-            <p><Says>{c.preview.review.risk_tier.toUpperCase() + " · " + c.preview.review.reasons.join(" ")}</Says></p>
+            <p><Says>{c.preview.review.reasons.join(" ")}</Says></p>
           )}
           {c.preview.review?.delegated_by && <p>Authorized by <Says>{c.preview.review.delegated_by}</Says></p>}
           <Steps change={c} />
@@ -311,10 +311,9 @@ export function Undo({ change: c }: { change: Change }) {
       title="Undo this change?"
       icon={c.app && <AppIcon name={c.app} size={48} />}
       body={
-        <>
-          {titleOf(c.app, status)} goes back to how it was before {when(c.created)}, with the data it had then. The data it has now is copied first, so you can
-          undo this too.
-        </>
+        c.app
+          ? `${titleOf(c.app, status)} goes back to how it was before ${when(c.created)}, with the data it had then. The data it has now is copied first, so you can undo this too.`
+          : `This goes back to how it was before ${when(c.created)}. You can undo that too.`
       }
       word="Undo"
       run={() => change({ do: "undo", id: c.id })}

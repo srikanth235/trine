@@ -1,6 +1,7 @@
 import { Activity } from "./pages/Activity";
 import { Agents } from "./pages/Agents";
 import { AppPage } from "./pages/AppPage";
+import { Backups } from "./pages/Backups";
 import { Catalog, CatalogApp } from "./pages/Catalog";
 import { ChangePage } from "./pages/ChangePage";
 import { Home } from "./pages/Home";
@@ -15,6 +16,7 @@ export function Page() {
   if (page === "activity") return <Activity key={name} app={name} />;
   if (page === "agents") return <Agents />;
   if (page === "people") return <People />;
+  if (page === "backups") return <Backups />;
   if (page === "catalog") return name ? <CatalogApp key={name} name={name} /> : <Catalog />;
   return (
     <section className="title">

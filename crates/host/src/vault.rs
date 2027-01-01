@@ -90,11 +90,15 @@ fn endpoint(to: &str) -> Result<String> {
         || !base.ends_with('/')
         || !(uri.scheme_str() == Some("https") || (loopback && uri.scheme_str() == Some("http")))
     {
-        return Err("Use a vault REST address ending in / over HTTPS or a loopback IP tunnel. Keep credentials in backup.env.".into());
+        return Err("Use a vault REST address ending in / over HTTPS or a loopback IP tunnel. Keep the password out of it.".into());
     }
     Ok(format!("{base}trine-quota"))
 }
 
+/// Whether a vault can be at this address.
+pub fn validate_address(to: &str) -> Result {
+    endpoint(to).map(drop)
+}
 pub fn validate_repository(repo: &Repository) -> Result {
     endpoint(&repo.to)?;
     if repo.env.get("RESTIC_REST_USERNAME").map(String::as_str) != Some("trine")
@@ -102,7 +106,7 @@ pub fn validate_repository(repo: &Repository) -> Result {
             !(32..=256).contains(&p.len()) || !p.bytes().all(|c| c.is_ascii_graphic())
         })
     {
-        return Err("The vault requires RESTIC_REST_USERNAME=trine and a private RESTIC_REST_PASSWORD in backup.env.".into());
+        return Err("The vault needs its own password, of at least 32 characters. Give the place again and type it.".into());
     }
     Ok(())
 }

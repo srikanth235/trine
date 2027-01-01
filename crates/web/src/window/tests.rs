@@ -114,7 +114,7 @@ async fn home() -> Home {
     let gate = json!({"issuer": "", "back": "", "people": []});
     let may = |person: &str| json!({"person": person, "apps": ["notes", "stopped"]});
     let mut rules = json!({
-        "url": url, "rules": {}, "https": {}, "hosts": [],
+        "url": url, "rules": {},
         "gateways": {
             "notes": running, "other": running, "stopped": running, "pocket-id": running
         },
@@ -132,7 +132,6 @@ async fn home() -> Home {
     tasks.spawn(pocket_id(bind(paths.web().join("pocket-id.sock"))));
     let config = Config {
         listen: at,
-        url,
         ..Config::default()
     };
     let server = crate::server(&paths, &config, dir.path());

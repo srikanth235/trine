@@ -23,7 +23,7 @@ build)
     fi
     if [ ! -d "$root" ]; then
         debootstrap --components=main,universe --variant=minbase \
-            --include=systemd,systemd-sysv,dbus,udev,openssh-client,python3-minimal,libpython3-stdlib,e2fsprogs,squashfs-tools,restic,curl,ca-certificates,iproute2,acl \
+            --include=systemd,systemd-sysv,dbus,udev,openssh-client,python3-minimal,libpython3-stdlib,e2fsprogs,squashfs-tools,restic,curl,ca-certificates,iproute2,acl,libnss-myhostname \
             noble "$root.part" http://archive.ubuntu.com/ubuntu
         mv "$root.part" "$root"
     fi

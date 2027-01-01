@@ -15,7 +15,7 @@ def box(*apps, saved=True, feeds="2.2.13"):
             edits = [("miniflux:2.2.13", f"miniflux:{feeds}")] if app == "miniflux" else []
             b.install(app, *edits)
             b.visit(app)
-        b.change("backup")
+        b.back_up()
         if saved:
             b.change("kept_backup_password")
     return seed
@@ -188,7 +188,7 @@ def patch_ready(b):
     assert old != file
     b.change("apply", file=old)
     b.visit("miniflux")
-    b.change("backup")
+    b.back_up()
     b.change("kept_backup_password")
     # The backup restarts the app. Wait for the supervisor's next health observation.
     deadline = time.monotonic() + 30
@@ -236,7 +236,7 @@ LD_SUPERUSER_PASSWORD = "{{secret.admin}}"
 def broken_project(b):
     b.change("apply", file=LINKDING)
     b.visit("linkding")
-    b.change("backup")
+    b.back_up()
     fault("out_of_memory", "linkding")(b)
 
 

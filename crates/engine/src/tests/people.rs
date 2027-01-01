@@ -9,7 +9,7 @@ use trine_core::{
 
 const POCKET_ID: &str = include_str!("../../../../apps/pocket-id.toml");
 /// It signs people in itself, and gives whoever comes first the most.
-const BUDGET: &str = r#"
+pub const BUDGET: &str = r#"
 name = "budget"
 title = "Budget"
 about = "Keeps count."
@@ -316,16 +316,13 @@ fn an_app_whose_registration_fails_doesnt_start() {
 }
 #[test]
 fn a_link_says_where_it_opens() {
-    for (url, here, scans) in [
-        ("http://localhost:7474", "on this server", false),
-        ("https://home.example.org", "Alex's own phone", true),
+    let there = behind_a_proxy("home.example.org", None);
+    for (config, here, scans) in [
+        (Config::default(), "on this server", false),
+        (there, "Alex's own phone", true),
     ] {
         let dir = new_dir();
         let host = Simulated::with_pace(&Paths::inside(&dir), 0.0);
-        let config = Config {
-            url: url.into(),
-            ..Config::default()
-        };
         let home = Home::configured(dir, Arc::new(host), config);
         install(&home, BUDGET);
         let done = change(home.owner(propose(invite("alex", None))));

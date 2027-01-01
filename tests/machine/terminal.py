@@ -1,10 +1,13 @@
 # Runs a command on a terminal of its own and answers what the owner is asked: the password, the
-# backup password (in BACKUP) and "Go ahead?".
-import os, pty, sys
+# backup password (in BACKUP), what opens a rest-server (in KEYS) and "Go ahead?".
+import json, os, pty, sys
 pid, terminal = pty.fork()
 if pid == 0:
     os.execvp(sys.argv[2], sys.argv[2:])
-answers = {b"password: ": sys.argv[1], b"showed: ": os.environ.get("BACKUP", ""), b"[y/N] ": "y"}
+keys = json.loads(os.environ.get("KEYS", "{}"))
+answers = {b"password: ": sys.argv[1], b"showed: ": os.environ.get("BACKUP", ""), b"[y/N] ": "y",
+           b"calls it trine. Type none if it doesn't ask: ": keys.get("server_user"),
+           b"The password there. Type none if it doesn't ask: ": keys.get("server_password")}
 seen = b""
 while True:
     try:

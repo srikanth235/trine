@@ -61,7 +61,7 @@ impl Engine {
     }
     /// Whose phone is to be paired, unless it is the owner's.
     pub(crate) fn whose(&self, person: Option<&str>) -> Result<Option<Person>, Failure> {
-        if person.is_some() && self.config.phone_window.is_none() {
+        if person.is_some() && self.config().phone_window.is_none() {
             return fail(
                 Code::Invalid,
                 "Trine's page for phones can't show apps yet, so a phone of theirs would be of no use. It needs a second website, `phone_window` in the server's settings: docs/access.md tells how.",

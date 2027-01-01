@@ -1,5 +1,5 @@
 #!/bin/bash
-# Backups to a second disk, a rest-server and over sftp, with a wrong password, a full disk and a
+# Backups to a drive that nobody mounted, a rest-server and over sftp, with a wrong password, a full disk and a
 # server that goes away halfway. Then a new box with only the backup and its password gets every
 # app back. rest-server and sshd run here, outside the emulated box, on 127.0.0.1 only.
 # Needs what tests/machine.sh says, and Go, sshd and openssl.
@@ -36,7 +36,6 @@ sshd=$!
 start_rest
 trap 'kill "$sshd" "$rest" 2>/dev/null || :' EXIT
 cat >"$dir/share/places.sh" <<T
-disk_to=/mnt/backup/trine
 rest_to=rest:http://10.0.2.2:$rest_port/trine
 sftp_to=sftp://root@10.0.2.2:$ssh_port/$dir/sftp/trine
 T
@@ -45,21 +44,23 @@ cat >"$dir/guest.sh" <<'R'
 . /share/box.sh
 . /share/apps.sh
 . /share/places.sh
-# What a box needs to reach the three places.
+# What a box needs to reach the three places. Trine opens the drive by itself.
 reach() {
-    mkdir -p /mnt/backup /root/.ssh /etc/trine
-    mount /dev/vdc /mnt/backup
+    disk_to=$(trine drives --json | json 'next(d["backup_to"] for d in j["drives"] if d["backup_to"])')
+    drive=/var/lib/trine/drives/${disk_to#drive:}
+    test ! -e "$drive"
+    mkdir -p /root/.ssh
     install -m600 id_ed25519 /root/.ssh/id_ed25519
     install -m644 known_hosts /root/.ssh/known_hosts
-    printf 'RESTIC_REST_USERNAME=box\nRESTIC_REST_PASSWORD="a rest password"\n' >/etc/trine/backup.env
-    chmod 600 /etc/trine/backup.env
 }
 owner() { ask "{\"op\":\"propose\",\"action\":$1,\"reason\":\"For the test\"}"; }
+# What the owner types to open the rest-server.
+keys='{"server_user":"box","server_password":"a rest password"}'
 place() {
-    sed -i '/^\[backup\]/,$d' /etc/trine/config.toml
-    printf '[backup]\nto = "%s"\n' "$1" >>/etc/trine/config.toml
-    systemctl restart trine-engine
-    sleep 3
+    case $1 in
+    rest:*) back_up_to "$1" "$keys" ;;
+    *) back_up_to "$1" ;;
+    esac
 }
 ended() {
     local state
@@ -89,24 +90,29 @@ R
 cat >"$dir/first.sh" <<'R'
 #!/bin/bash
 . /share/guest.sh
-reach
 new_box
+reach
 install_app ledger.toml
 install_app web.toml "$note"
 all_healthy
 counted ledger rows >/dev/null
 counted web ticks >/dev/null
 
-step "to a second disk"
+step "to a drive"
 place "$disk_to"
+mountpoint "$drive"
 backup done
+step "a drive that was pulled out and plugged in again"
+umount -l "$drive"
+backup done
+mountpoint "$drive"
 
 step "a password that doesn't open what is there"
 echo "another password" >/root/other
-/usr/lib/trine/restic -r /mnt/backup/foreign --password-file /root/other --no-cache -q init
-place /mnt/backup/foreign
-backup failed
-grep -q "password doesn't open" backup.out
+/usr/lib/trine/restic -r "$drive/foreign" --password-file /root/other --no-cache -q init
+no place "$drive/foreign"
+grep -q "password doesn't open" place.out || steps "$(newest)" | grep "password doesn't open"
+trine status --json | json 'j["backup"]["to"]' | grep -qx "$disk_to"
 all_healthy
 
 step "a full disk"
@@ -158,20 +164,20 @@ cat >"$dir/new.sh" <<'R'
 #!/bin/bash
 . /share/guest.sh
 . /share/facts.sh
-reach
 new_box
+reach
 to=$(eval echo "\$$(cat from)_to")
 images
 step "a wrong password brings nothing back"
 code=0
-BACKUP=not-the-password python3 terminal.py "$password" trine restore-box "$to" --owner >wrong.out 2>&1 || code=$?
+KEYS=$keys BACKUP=not-the-password python3 terminal.py "$password" trine restore-box "$to" --owner >wrong.out 2>&1 || code=$?
 cat wrong.out
 test "$code" != 0
 grep -q "password doesn't open" wrong.out
 test -z "$(health)"
 step "restore-box from $to"
 began=$SECONDS
-BACKUP=$BACKUP python3 terminal.py "$password" trine restore-box "$to" --owner
+KEYS=$keys BACKUP=$BACKUP python3 terminal.py "$password" trine restore-box "$to" --owner
 echo "restored in $((SECONDS - began)) s"
 all_healthy
 trine status
@@ -185,7 +191,7 @@ test "$(secret ledger database)" = "$DB"
 test "$(secret web note | tr ' ' _)" = "$NOTE"
 curl -fsS -H "Host: web.localhost:7474" http://127.0.0.1:7474/note.txt | grep -qx "typed by the owner"
 step "the next backup from the new box"
-place "$to"
+trine status --json | json 'j["backup"]["to"]' | grep -qx "$to"
 backup done
 echo "test ended with 0"
 R

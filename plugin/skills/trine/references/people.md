@@ -11,9 +11,9 @@ Read `people`. It lists each person with `role` and `ready`, and in `opens` whic
 `there` is false when Pocket ID isn't installed. An app that needs it brings it along: `apply` then proposes
 both in one plan. If someone has no passkey yet, `ready` is false and they need a link.
 
-Check that the address works for them. With a `url` that ends in `localhost` a link opens only on the server, or on a
-computer that runs `trine connect`. For people who use their own phones, connect those with the `connectivity` guide if
-`phones` is true, or set up HTTPS first with the `gateway` guide.
+Check that the address in `status` works for them. With `localhost` a link opens only on the server, or on a computer
+that runs `trine connect`. First [open the apps to everyone at home](networking.md#open-the-apps-on-everyones-phone-at-home),
+or connect their phones with the `connectivity` guide if `phones` is true.
 
 ## Let someone in
 
@@ -41,5 +41,5 @@ with its own sign-in keeps someone in until it next asks. Tell the owner, and ho
 
 Read `status` for a problem of `pocket-id`, then `app` for both apps. Then `people`: a role that isn't in `opens` for
 that app is turned away on purpose. Someone who isn't `ready` needs a new link. Until an admin has signed in to
-an app with `first_is_admin`, everyone else is turned away there. If the server's `url` changed, everyone needs a new link.
+an app with `first_is_admin`, everyone else is turned away there. After a new address, everyone needs a new link.
 Never turn on an app's own login to get around this unless Pocket ID can't be repaired and the owner agrees.

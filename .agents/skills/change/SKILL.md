@@ -23,6 +23,11 @@ Trace a similar operation from the caller to the durable outcome. For an app upd
 4. **Outcome.** Check the history and the actual app after success, refusal and failure. A lost reply
    leaves the outcome unknown. Look up the change before retrying a write.
 
+**Where does a setting belong?** One that an agent may propose, such as the server's address or the place for backups,
+is a change: [settings.rs](../../../crates/engine/src/settings.rs) plans, carries out and undoes it, and asks the owner
+for its keys. The [settings file](../../../crates/core/src/config.rs) holds only what no agent may ask for, such as
+how changes are approved.
+
 For host or isolation changes, follow the [machine boundary](machines.md). For data changes,
 check [recovery](../backup/SKILL.md). Exercise [policy](../../../crates/engine/src/tests/policy.rs),
 [interruption](../../../crates/engine/src/tests/crash.rs) and the affected

@@ -122,7 +122,6 @@ phase 2-after-reboot <<'R'
 step "after a proper reboot"
 sound
 journalctl -b -1 --no-pager --quiet -o short-monotonic | grep -E 'Stopp(ing|ed) Trine|trine-app@|Failed' | tail -20 || :
-printf '[backup]\nto = "/mnt/backup/trine"\n' >>/etc/trine/config.toml
 step "power cut while the apps write"
 mark
 sleep 3
@@ -159,7 +158,7 @@ settled "$(cat /root/cut-change)" 256M 224M
 sound
 change_works 288M
 step "a backup, then a power cut in the next one while it sends"
-follow trine backup --why "A first one" >backup.out || { cat backup.out; false; }
+back_up_to /mnt/backup/trine
 mark
 id=$(ask '{"op":"propose","action":{"do":"backup"},"reason":"Cut this one"}' | json 'j["id"]')
 echo "$id" >/root/cut-change

@@ -178,9 +178,7 @@ impl Engine {
             Action::Alerts { .. } => self.alert_effect(action)?,
             Action::Recurring { .. } => self.recurring_effect(action)?,
             Action::Objective { .. } => self.objective_effect(action)?,
-            Action::WebPolicy { .. } | Action::BlockIp { .. } | Action::Https { .. } => {
-                self.gateway_effect(action)?
-            }
+            Action::WebPolicy { .. } | Action::BlockIp { .. } => self.gateway_effect(action)?,
             Action::AgentGuard { .. }
             | Action::WebAccess { .. }
             | Action::TrafficWatch { .. }
@@ -338,7 +336,7 @@ impl Engine {
                                 record.last
                             )
                         }
-                        ("backup", None) if self.config.backup.is_some() => {
+                        ("backup", None) if self.config().backup.is_some() => {
                             "Back up every app once, briefly stopping each app".into()
                         }
                         _ => {

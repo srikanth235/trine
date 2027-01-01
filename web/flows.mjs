@@ -276,6 +276,9 @@ async function flows() {
     await button("Yes, I have it", dialog).click();
     await card.waitFor({ state: "hidden" });
     await page.getByText(/^Last backup/).waitFor();
+    await page.getByRole("link", { name: "See backups" }).click();
+    await heading("Backups");
+    await page.getByRole("link", { name: /Immich Copied today/ }).waitFor();
     await button("Back up now").click();
     await page.getByRole("status").getByText("Backed up every app.").waitFor({ timeout: 90000 });
     await button("Reveal the backup password").click();
@@ -286,6 +289,57 @@ async function flows() {
       .first()
       .waitFor();
     await open("/");
+  });
+
+  await step("backups get another place, which can be undone", async () => {
+    const goes = (place) => page.getByRole("strong").filter({ hasText: place }).waitFor({ timeout: 25000 });
+    await open("/backups");
+    await goes("Seagate Expansion");
+    await button("Change the place").click();
+    assert(await button("Go on", dialog).isDisabled());
+    await dialog.getByLabel(/Somewhere else/).check();
+    await dialog.getByLabel("Its address").fill("s3:https://s3.example.org/trine");
+    await button("Go on", dialog).click();
+    await page.getByLabel("access_key").fill("synthetic-key-id");
+    assert(await button("Approve").isDisabled(), "it also needs the other one");
+    if (pictures) await page.screenshot({ path: join(pictures, "backup-keys.png"), fullPage: true });
+    await button("Reject").click();
+    await button("Reject", dialog).click();
+    await dialog.waitFor({ state: "hidden" });
+    await open("/backups");
+    await button("Change the place").click();
+    await dialog.getByText("Backups go there now").waitFor();
+    if (pictures) await page.screenshot({ path: join(pictures, "backup-place.png") });
+    await dialog.getByLabel(/Somewhere else/).check();
+    await dialog.getByLabel("Its address").fill(join(folder, "nas"));
+    await button("Go on", dialog).click();
+    await dialog.waitFor({ state: "hidden" });
+    await open("/backups");
+    await goes(join(folder, "nas"));
+    // The first backup there is made at once. Nothing else about the whole server happens meanwhile.
+    await page.getByText(/^Last backup/).waitFor({ timeout: 60000 });
+    const { changes } = await asAgent({ op: "changes", limit: 20 });
+    await open("/changes/" + changes.find((c) => c.action.to === join(folder, "nas")).id);
+    await button("Undo this").click();
+    await button("Undo", dialog).click();
+    await dialog.waitFor({ state: "hidden" });
+    await open("/backups");
+    await goes("Seagate Expansion");
+  });
+  await step("everyone at home gets an address after the owner types its token", async () => {
+    const token = "0b1c2d3e-4f50-4617-8293-a4b5c6d7e8f9";
+    await open("/");
+    await button("Open it to everyone at home").click();
+    await dialog.getByLabel("Your name there").fill("Ana");
+    await dialog.getByText("https://ana.duckdns.org").waitFor();
+    if (pictures) await page.screenshot({ path: join(pictures, "address.png") });
+    await button("Go on", dialog).click();
+    assert(await button("Approve").isDisabled());
+    await page.getByLabel("token").fill(token);
+    if (pictures) await page.screenshot({ path: join(pictures, "address-token.png"), fullPage: true });
+    assert(!JSON.stringify(await asAgent({ op: "changes" })).includes(token));
+    await button("Reject").click();
+    await button("Reject", dialog).click();
   });
 
   await step("approving needs the secret, and the agent never gets it", async () => {
@@ -811,6 +865,7 @@ async function pages() {
     activity: "/activity",
     agents: "/agents",
     people: "/people",
+    backups: "/backups",
     catalog: "/catalog",
     "catalog-app": "/catalog/linkding",
     nothing: "/nowhere",

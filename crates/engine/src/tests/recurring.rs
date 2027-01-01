@@ -1,6 +1,6 @@
 //! The actual policy, database and worker on the simulated machine. Only the
 //! timer is manual so that a test can put a grant change between two ticks.
-use super::{Home, NOTES, apply, change, error, new_dir, online, propose, quick};
+use super::{Home, NOTES, apply, backup_in, change, error, new_dir, online, propose, quick};
 use crate::{
     auth,
     engine::Engine,
@@ -12,7 +12,7 @@ use serde_json::Value;
 use std::{fs, sync::Arc};
 use trine_core::{
     api::{Action, Change, Code, Fault, Reply, Request, State},
-    config::{Backup, Config},
+    config::Config,
     paths::Paths,
 };
 
@@ -22,12 +22,7 @@ fn home() -> Home {
     paths.apps = dir.join("catalog");
     fs::create_dir_all(&paths.apps).unwrap();
     let config = Config {
-        backup: Some(Backup {
-            to: dir.join("repository").to_str().unwrap().into(),
-            credentials: None,
-            append_only: false,
-            vault: false,
-        }),
+        backup: backup_in(&dir.join("repository")),
         ..Config::default()
     };
     let host = Arc::new(Simulated::with_pace(&paths, 0.0));
@@ -39,7 +34,8 @@ fn home() -> Home {
         Arc::<super::wake::Fake>::default(),
         true,
         quick(),
-    );
+    )
+    .unwrap();
     let owner = auth::new_session(&engine.store).unwrap();
     let agent = auth::new_token().unwrap();
     engine

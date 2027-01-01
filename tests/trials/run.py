@@ -179,6 +179,17 @@ class Box:
         assert change["state"] == "done", change
         return change
 
+    def back_up(self):
+        """The first one is made as soon as there is a place."""
+        if self.status()["backup"] is None:
+            self.change("backup_to", to=str(self.folder / "backup"))
+            deadline = time.monotonic() + 60
+            while not self.status()["backup"]["last_good"]:
+                assert time.monotonic() < deadline, "no first backup"
+                time.sleep(0.2)
+        else:
+            self.change("backup")
+
     def file(self, app):
         return self.api({"op": "app", "app": app})["file"]
 

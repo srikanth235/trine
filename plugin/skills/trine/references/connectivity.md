@@ -29,7 +29,7 @@ The picture, its link, the password, codes and fingerprints stay between the own
 
 ## Connect someone else's phone
 
-Offer this when someone at home wants their apps away from home, or when the server has no HTTPS address. They needn't use their sign-in link for it.
+Offer this when someone at home wants their apps away from home, or when [an address at home](networking.md#open-the-apps-on-everyones-phone-at-home) won't work. They needn't use their sign-in link for it.
 
 1. Read `people`. When `phones` is false, Trine's page for phones can't show apps yet. The owner has to set up a second website first, as in docs/access.md under "Your apps on the phone". Say so and stop. Don't suggest the owner's own way in instead.
 2. If the person isn't listed, `invite` them first. Say which apps their role opens.

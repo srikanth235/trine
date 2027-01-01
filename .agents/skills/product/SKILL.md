@@ -5,6 +5,10 @@ description: Use when deciding Trine's scope, what an owner can delegate, what n
 
 # Product
 
+Trine makes the server side of self-hosting simple, for people and for their agents. Giving each app an address that
+works at home is part of that. What connects to an app, such as Immich's phone app, isn't: Trine neither ships nor
+configures it.
+
 Start from the owner's task and the [limits Trine publishes](../../../README.md). An owner can ask
 an existing agent to look after a server and leave. Routine health checks, restarts, rollback and
 configured backups must keep working without a model, a signed-in agent or a chat window.

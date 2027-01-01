@@ -4,18 +4,13 @@ use super::*;
 use serde_json::{Value, json};
 use trine_core::api::{WebCounts, WebSample};
 
-const URL: &str = "https://home.example.org";
-
 fn installed() -> Home {
     let dir = new_dir();
     let host = Simulated::with_pace(&Paths::inside(&dir), 0.0);
     let home = Home::configured(
         dir,
         Arc::new(host),
-        Config {
-            url: URL.to_owned(),
-            ..Default::default()
-        },
+        behind_a_proxy("home.example.org", None),
     );
     assert_eq!(home.owner_does(apply(NOTES)).state, State::Done);
     home
@@ -27,15 +22,6 @@ fn policy(section: &str, version: u64, value: Value) -> Action {
         section: section.into(),
         policy: value.to_string(),
         version: Some(version),
-    }
-}
-
-fn https(url: &str, hosts: &str) -> Action {
-    Action::Https {
-        mode: "staging".into(),
-        port: 8443,
-        url: Some(url.into()),
-        hosts: Some(hosts.into()),
     }
 }
 
@@ -66,9 +52,7 @@ fn sample(home: &Home, at: i64, seconds: u32, requests: u64) -> Value {
         apps: [("notes".into(), counts)].into(),
         ..Default::default()
     };
-    // SAFETY: geteuid has no preconditions. The simulated web worker shares our uid.
-    let uid = unsafe { libc::geteuid() };
-    match home.engine.web_sample_at(sample, uid, at).unwrap() {
+    match home.engine.web_sample_at(sample, at).unwrap() {
         Reply::Report { data } => data,
         e => panic!("{e:?}"),
     }
@@ -114,7 +98,7 @@ fn replacing_a_section_preserves_the_others_and_stale_approvals_are_refused() {
 }
 
 #[test]
-fn invalid_rules_and_mismatched_domains_are_rejected_before_approval() {
+fn invalid_rules_are_rejected_before_approval() {
     let home = installed();
     for action in [
         policy("identity", 0, json!({"users":["alex"]})),
@@ -135,8 +119,6 @@ fn invalid_rules_and_mismatched_domains_are_rejected_before_approval() {
             address: "192.0.2.0/24".into(),
             until: crate::now() - 1,
         },
-        https("https://different.example.org", "notes:1"),
-        https(URL, "notes:0"),
     ] {
         assert_eq!(
             error(home.agent(Request::Preview { action })).0,
@@ -146,11 +128,8 @@ fn invalid_rules_and_mismatched_domains_are_rejected_before_approval() {
 }
 
 #[test]
-fn approved_hosts_are_pinned_to_the_configured_url_and_the_app_installation() {
-    let mut home = installed();
-    let before = report(&home);
-    let host = before["https"]["eligible_hosts"][0].as_str().unwrap();
-    approved(&home, https(URL, host));
+fn a_block_goes_out_at_once_and_an_app_installed_afresh_starts_without_the_old_rules() {
+    let home = installed();
     approved(
         &home,
         policy("cache", 0, json!({"paths":["/assets/"],"seconds":60})),
@@ -163,51 +142,28 @@ fn approved_hosts_are_pinned_to_the_configured_url_and_the_app_installation() {
     let until = crate::now() + 3600;
     approved(&home, block(until));
     let data = sample(&home, crate::now(), 1, 0);
-    assert_eq!(data["hosts"], json!(["notes"]));
     assert_eq!(data["gateways"]["notes"]["blocks"]["192.0.2.0/24"], until);
     approved(&home, block(0));
-    assert_eq!(report(&home)["apps"]["notes"]["blocks"], json!({}));
-    let restart = |home: &mut Home, url: &str| {
-        home.config.url = url.to_owned();
-        let host = Simulated::with_pace(&Paths::inside(&home.dir), 0.0);
-        home.restart(Arc::new(host));
-    };
-    restart(&mut home, "https://different.example.org");
-    assert_eq!(report(&home)["https"]["effective"]["mode"], "disabled");
-    restart(&mut home, URL);
-    assert_eq!(report(&home)["https"]["effective"]["mode"], "staging");
-    let remove = || Action::Remove {
-        app: "notes".into(),
-    };
-    let removed = home.owner_does(remove());
-    assert_eq!(removed.state, State::Done);
-    assert_eq!(report(&home)["https"]["app_names"], json!([]));
+    let before = report(&home);
+    assert_eq!(before["apps"]["notes"]["blocks"], json!({}));
+
+    let app = || "notes".to_string();
     assert_eq!(
-        home.owner_does(Action::Undo { id: removed.id }).state,
+        home.owner_does(Action::Remove { app: app() }).state,
         State::Done
     );
-    assert_eq!(report(&home)["https"]["app_names"], json!(["notes"]));
-    assert_eq!(home.owner_does(remove()).state, State::Done);
-    assert_eq!(
-        home.owner_does(Action::Erase {
-            app: "notes".into(),
-            backup: false
-        })
-        .state,
-        State::Done
-    );
+    let erase = Action::Erase {
+        app: app(),
+        backup: false,
+    };
+    assert_eq!(home.owner_does(erase).state, State::Done);
     assert_eq!(home.owner_does(apply(NOTES)).state, State::Done);
     let after = report(&home);
     assert_ne!(
         after["apps"]["notes"]["born"],
         before["apps"]["notes"]["born"]
     );
-    assert_eq!(after["https"]["app_names"], json!([]));
     assert_eq!(after["apps"]["notes"]["versions"], json!({}));
-    assert_eq!(
-        error(home.agent(propose(https(URL, host)))).0,
-        Code::Invalid
-    );
 }
 
 fn arm(home: &Home, version: u64) -> u64 {
@@ -302,13 +258,9 @@ fn automatic_limits_expire_wait_through_cooldown_and_respect_manual_rules() {
 }
 
 /// `notes` signs people in, and `reader` sends them there.
-fn sign_in(url: &str) -> Home {
+fn sign_in(config: Config) -> Home {
     let dir = new_dir();
     let host = Simulated::with_pace(&Paths::inside(&dir), 0.0);
-    let config = Config {
-        url: url.into(),
-        ..Default::default()
-    };
     let home = Home::configured(dir, Arc::new(host), config);
     let provider = swap(
         NOTES,
@@ -338,11 +290,12 @@ fn expects(home: &Home) -> Vec<String> {
 
 #[test]
 fn an_approved_link_says_whether_the_address_is_https() {
-    for (url, host, port, tls) in [
-        ("http://localhost:7474", "notes.localhost", 7474, false),
-        (URL, "notes.home.example.org", 443, true),
+    let there = behind_a_proxy("home.example.org", None);
+    for (config, host, port, tls) in [
+        (Config::default(), "notes.localhost", 7474, false),
+        (there, "notes.home.example.org", 443, true),
     ] {
-        let home = sign_in(url);
+        let home = sign_in(config);
         assert_eq!(home.owner_does(reader()).state, State::Done);
         let apps = home.engine.store.apps().unwrap();
         let alias = home.engine.launch(&apps["reader"]).unwrap().uses["oidc"]
@@ -357,70 +310,25 @@ fn an_approved_link_says_whether_the_address_is_https() {
 }
 
 #[test]
-fn the_proxy_hears_where_https_is_served_whenever_that_changes() {
-    let home = sign_in(URL);
-    let file = home.dir.join("run/proxy/https.json");
-    let told = || {
-        sample(&home, crate::now(), 1, 0);
-        let text = std::fs::read(&file).ok()?;
-        Some(serde_json::from_slice::<Value>(&text).unwrap())
-    };
-    assert_eq!(told(), None);
-    let born = |home: &Home| home.engine.store.apps().unwrap()["notes"].born;
-    approved(&home, https(URL, &format!("notes:{}", born(&home))));
-    let both = json!({"port":8443,"names":["home.example.org","notes.home.example.org"]});
-    assert_eq!(told(), Some(both.clone()));
-
-    // An app that is gone, or another one of the same name, isn't served.
-    let notes = || "notes".to_string();
-    home.owner_does(Action::Remove { app: notes() });
-    let alone = json!({"port":8443,"names":["home.example.org"]});
-    assert_eq!(told(), Some(alone.clone()));
-    home.owner_does(Action::Erase {
-        app: notes(),
-        backup: false,
-    });
-    home.owner_does(apply(NOTES));
-    assert_eq!(told(), Some(alone));
-    approved(&home, https(URL, &format!("notes:{}", born(&home))));
-    assert_eq!(told(), Some(both));
-    approved(
-        &home,
-        Action::Https {
-            mode: "disabled".into(),
-            port: 8443,
-            url: None,
-            hosts: None,
-        },
+fn a_preview_says_what_a_linked_app_can_expect_of_the_address() {
+    assert_eq!(expects(&sign_in(Config::default())), [""; 0]);
+    let said = expects(&sign_in(behind_a_proxy("home.example.org", None)));
+    assert!(
+        said.len() == 1 && said[0].contains("Check that the server itself can open it."),
+        "{said:?}"
     );
-    assert_eq!(told(), None);
-}
-
-#[test]
-fn a_preview_says_what_a_linked_app_can_expect_of_an_https_address() {
-    assert_eq!(expects(&sign_in("http://localhost:7474")), [""; 0]);
-    let home = sign_in(URL);
-    let expected = |part: &str| {
-        let said = expects(&home);
-        assert!(
-            said.len() == 1 && said[0].contains(part),
-            "{part}: {said:?}"
-        );
+    let own = Address {
+        name: "ana.duckdns.org".into(),
+        port: 443,
+        ..Address::default()
     };
-    expected("Check that the server itself can open it.");
-    let born = home.engine.store.apps().unwrap()["notes"].born;
-    for (mode, served, part) in [
-        ("production", false, "until the owner adds `notes`"),
-        ("staging", true, "told to trust its certificate"),
-        ("production", true, "through Trine's HTTPS listener."),
-    ] {
-        let setting = Action::Https {
-            mode: mode.into(),
-            port: 8443,
-            url: Some(URL.into()),
-            hosts: served.then(|| format!("notes:{born}")),
-        };
-        approved(&home, setting);
-        expected(part);
-    }
+    let said = expects(&sign_in(Config {
+        address: Some(own),
+        ..Config::default()
+    }));
+    assert!(
+        said.len() == 1 && said[0].contains("https://notes.ana.duckdns.org"),
+        "{said:?}"
+    );
+    assert!(!said[0].contains("Check that"), "{said:?}");
 }

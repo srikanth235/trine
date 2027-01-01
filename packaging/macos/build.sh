@@ -56,7 +56,7 @@ install "$target/aarch64-apple-darwin/release/trine-runner" "$out"/tools/{mksqua
 install -m 644 "$arm/vmlinux" "$arm/initramfs" "$programs/"
 cp -R web/dist "$share/web"
 cp apps/*.toml "$share/apps/"
-cp docs/{access,operations,alerts,recurring,emergency,gateway,https,people,request-filter}.md LICENSE "$out/tools/tools-licenses" "$share/doc/"
+cp docs/{access,operations,alerts,recurring,emergency,gateway,people,request-filter}.md LICENSE "$out/tools/tools-licenses" "$share/doc/"
 packaging/licenses.sh "$programs/restic" >"$share/doc/restic-licenses"
 # The kernel is Linux, which is GPL. These say how it was built from its published source.
 cp kernel/build.sh kernel/config kernel/config-aarch64 "$share/doc/kernel/"

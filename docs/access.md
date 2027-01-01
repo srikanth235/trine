@@ -1,44 +1,59 @@
 # Reaching Trine from other devices
 
-Out of the box Trine listens on `127.0.0.1:7474`: only the box itself can reach it. The dashboard
-is at `http://localhost:7474` and each app one name below, such as `http://miniflux.localhost:7474`.
+At first only the server itself can open Trine, at `http://localhost:7474`, and each app one name below it, such
+as `http://miniflux.localhost:7474`. Each way below opens it a little further. None opens anything on your router,
+and you can use several.
 
-Pick one of the ways below. The first three open nothing on your network, and are the ones to start with.
+| Way | Works for | Who can reach the sign-in page |
+|---|---|---|
+| [A chat app](#from-the-claude-chatgpt-or-grok-app) | asking your agent, anywhere. Not the dashboard or the apps | nobody |
+| [An address for your home](#an-address-for-your-home) | the dashboard and your apps, in any browser at home | everyone on your home network |
+| [Your phone](#from-your-phone) | seeing how things are and approving changes, anywhere, and [your apps](#your-apps-on-the-phone) with a second website | only the phones you connected |
+| [Paired computer](#from-a-paired-computer) | a laptop or desktop, anywhere | only the computers you paired |
+| [Your own web proxy](#your-own-web-proxy) | any browser, if you already run one | everyone your proxy lets in |
 
-| Way | Works for | Encrypted | Who can reach the sign-in page |
-|---|---|---|---|
-| [A chat app](#from-the-claude-chatgpt-or-grok-app) | asking your agent, anywhere. Not the dashboard or the apps | yes | nobody |
-| [Paired computer](#from-a-paired-computer) | a laptop or desktop, anywhere | yes | only the computers you paired |
-| [Your phone](#from-your-phone) | seeing how things are and approving changes, anywhere, and [your apps](#your-apps-on-the-phone) with a second website | yes | only the phones you paired |
-| Home network | every device at home | **no** | everyone on your network |
-| VPN | your devices, anywhere | yes | everyone on your VPN |
-| [Built-in HTTPS](https.md) | browsers with DNS access to selected names | yes | everyone who can reach the HTTPS listener |
-| Reverse proxy | any browser | yes | everyone who can reach the proxy |
+All of them are encrypted.
 
-The settings are in `/etc/trine/config.toml`. After a change:
+## An address for your home
 
-```sh
-sudo systemctl restart trine-engine trine-web trine-door
-trine doctor
-```
+Everyone at home can then open your apps in a browser, such as `https://photos.ana.duckdns.org`, with nothing to
+install. It is free. The name comes from [DuckDNS](https://www.duckdns.org) and the certificate from
+[Let's Encrypt](https://letsencrypt.org).
 
-On a Mac, the first is
-`for part in engine web door; do sudo launchctl kickstart -k system/trine.$part; done`.
+1. Open [duckdns.org](https://www.duckdns.org), sign in there and add a name of your own.
+2. In the dashboard under The server, choose Open it to everyone at home. Or tell your agent the name, or run
+   `trine address ana.duckdns.org --why "For everyone at home"`.
+3. Trine shows what will change and asks you, not your agent, for the token from that page.
 
-Two things hold for every way:
+It takes some minutes. If it doesn't work, Trine says why and nothing has changed. The dashboard moves to the new
+address too, and `http://localhost:7474` goes on working on the server. Apps that know their own address restart.
+Passkeys belong to an address, so everyone needs [a new sign-in link](people.md) after it.
 
-- `url` is the only address Trine answers to, besides `localhost`. Anything else is refused.
-- Each app needs its own name below `url`. Use a DNS name for the box and point each app name
-  you want to use at it. A wildcard DNS record can cover all the app names.
+**Nobody away from home gets in.** The name leads to the server's address on your home network, which means nothing
+elsewhere, and Trine answers only to computers there. From then on Trine looks after it: it tells DuckDNS when your
+network gives the server another address, and renews the certificate.
 
-**Some apps need an `https://` address.** Vaultwarden's page refuses every `http://` one, also
-`http://vaultwarden.localhost:7474`, so it needs [built-in HTTPS](https.md) or a
-[reverse proxy](#reverse-proxy-with-your-own-domain-and-https). The pages of Actual Budget and Pocket ID work at
-`*.localhost`, but not at a plain `http://` name on a home network or VPN. Trine says so before it installs such
-an app, and beside its address afterwards. You can install it first and set up HTTPS later.
+**If it doesn't open**, `trine status` and the dashboard say what Trine knows about it.
 
-Trine refuses what one app's page tries to write to another app. Over plain HTTP your browser says
-less, so a page can still make it open another app's pages, though not see them.
+- *Many routers hide names that lead home.* They call it DNS rebind protection. Allow the name in the router's settings.
+- *Another program has port 443.* Choose another with `--port 8443`. Then it is part of the address.
+- *The server has a firewall.* Let your home network in, such as with
+  `sudo ufw allow from 192.168.1.0/24 to any port 443`.
+
+`trine address localhost` takes the address back. So does undoing the change.
+
+**Dangers.**
+
+- Whoever is on your home network can try the sign-in pages, also a guest. Keep guests on the guest network, and
+  check that each app [asks who comes](people.md).
+- DuckDNS and Let's Encrypt learn the name and your server's address at home. So can anyone, because both publish
+  them. They don't learn which apps you have. Whoever has the DuckDNS token could lead the name elsewhere, so keep it
+  like a password.
+- Both are run by others, who promise nothing. Without DuckDNS the name stops working, without Let's Encrypt the
+  certificate ends within three months. The other ways don't need them.
+
+**Some apps need it.** Vaultwarden's page refuses every `http://` address, also `http://vaultwarden.localhost:7474`.
+Trine says so before it installs such an app, and beside its address afterwards.
 
 ## From the Claude, ChatGPT or Grok app
 
@@ -78,7 +93,7 @@ like a [paired computer](#from-a-paired-computer) does, through a relay that can
 - The app's maker can read the chat, with all that your server answers there, and has the key of that chat on
   its computers. The key does what an agent may. It never opens the dashboard.
 - Trine can't see who typed the answer that the agent passes on. To decide everything in Trine itself, set
-  `approve = "dashboard"` in the server's settings.
+  `approve = "dashboard"` in [the settings file](#the-settings-file).
 - Whoever uses a message first is let in with it. Paste it only in a chat of your own.
 
 ## From a paired computer
@@ -114,7 +129,7 @@ allow it, they go on without it. No port is opened, and the box calls no relay a
 paired. A relay sees which two are connected, from where, and how much they send, but can't read it. The
 public ones belong to the makers of [iroh](https://www.iroh.computer), who promise nothing about them.
 Without a direct way they are slow, about 50 KB a second: enough for agents, but an app's page can take a
-minute. To use one of your own, and nothing of theirs:
+minute. To use one of your own, and nothing of theirs, name it in [the settings file](#the-settings-file):
 
 ```toml
 relay = "https://relay.example.org"
@@ -182,14 +197,13 @@ from that website. It believes only your phone's own keys.
   make ordinary changes, and show you one thing while you confirm another. The same goes for any other page at
   `srikanth235.github.io`. That is why it is Trine's own and not some other service's. You still rely on
   Trine's GitHub account and on GitHub. To rely on neither, [build a copy](../web/phone.sh), put it on an
-  https address that serves nothing else and say where, in the server's settings:
+  https address that serves nothing else and say where, in [the settings file](#the-settings-file):
 
 ```toml
 phone_page = "https://trine-phone.example.org/"
 ```
 
-It is the address of a folder and ends in `/`. Restart Trine as [above](#reaching-trine-from-other-devices)
-and pair your phones again: a passkey belongs to one website. With a [`relay` of your own](#from-a-paired-computer)
+It is the address of a folder and ends in `/`. Restart Trine and pair your phones again: a passkey belongs to one website. With a [`relay` of your own](#from-a-paired-computer)
 you need a copy too, built for that relay. Trine's page may only call the public ones, so the server refuses
 to pair a phone until `phone_page` names yours.
 
@@ -228,8 +242,8 @@ in it doesn't stay there. Besides that:
   such as Forgejo's for a clone, don't work elsewhere.
 - Miniflux and Forgejo ask for one tap on their sign-in button the first time, and Actual each time.
 - Actual sends an entry to the server about a second after you make it. Wait for that before you leave it.
-- An app's own phone app, such as Immich's, can't use this way. It needs [HTTPS](https.md) or a
-  [VPN](#vpn-such-as-tailscale).
+- An app's own phone app, such as Immich's, can't use this way. At home it can use
+  [the address for your home](#an-address-for-your-home).
 
 This has been tested in Chromium over the public relays, with Immich, Actual, Forgejo, Miniflux, Mealie and Uptime
 Kuma in containers. It hasn't been tested on an iPhone yet.
@@ -253,79 +267,17 @@ that runs in its sessions. So make an environment of its own for this if you sha
 agent access. Every agent needs private owner approval for permanent deletion and pairing.
 `trine shut-out cloud --owner` ends the key.
 
-## Home network
+## Your own web proxy
 
-The owner can approve an agent's `web-access` proposal to close an app or temporarily open
-its existing route to everyone who can reach it. A `rate-limit` proposal sets one expiring
-HTTP budget across all clients of that app. These apply to new web requests and leave the
-dashboard available. Keep app sign-in and network controls in place.
-See [gateway controls](gateway.md) and [request filtering](request-filter.md).
+If you run one already, such as Caddy or nginx, it can answer at a name of your own and pass it on to Trine. That is
+also the way to put your apps on the internet, which Trine doesn't do by itself.
 
-```toml
-listen = "0.0.0.0:7474"
-url = "http://home.lan:7474"
-```
-
-`home.lan` and every name below it (`*.home.lan`) must lead to the box. Names ending in `.local`
-don't work for this. Ways to do it:
-
-- your router's or Pi-hole's DNS, if it can answer for all names below one. In dnsmasq:
-  `address=/home.lan/192.168.1.10`
-- a public service that answers with the address in the name, such as
-  `url = "http://192-168-1-10.sslip.io:7474"`. It needs the internet, you rely on someone else's
-  DNS, and some routers refuse such answers.
-
-Open the port if the box has a firewall:
-
-```sh
-sudo ufw allow from 192.168.1.0/24 to any port 7474        # Ubuntu, Debian
-sudo firewall-cmd --permanent --add-port=7474/tcp && sudo firewall-cmd --reload   # Fedora
-```
-
-**Dangers.** This is plain HTTP. Anyone on the network, including a guest or a hacked television,
-can read your password, your session and what you do in your apps. Never forward this port from
-your router to the internet.
-
-## VPN, such as Tailscale
-
-Listen on the box's address in the VPN, so that nothing else can connect:
-
-```toml
-listen = "100.101.102.103:7474"                    # `tailscale ip -4`
-url = "http://100-101-102-103.sslip.io:7474"
-```
-
-Tailscale's own names (`box.your-tailnet.ts.net`) have no names below them, so apps can't use them.
-Use `sslip.io` as above, or a domain of yours with a `*` record pointing at the VPN address.
-
-**Dangers.** Everyone and everything on your VPN can reach the sign-in page. The VPN encrypts the
-way; the browser still calls it "not secure", and [some apps](#reaching-trine-from-other-devices) don't work
-without HTTPS.
-
-## Built-in HTTPS
-
-Trine can serve the dashboard and selected apps on a separate HTTPS port. Keep the original
-HTTP listener on loopback. Ask your agent to read `gateway`, review the names with you and
-preview an `https` proposal. You decide privately. Keep a paired computer connected so you can
-still administer the server if the public address fails.
-
-For automatic certificates, you need public DNS and a route from TCP 443 to Trine's HTTPS
-port. Both staging and production can make the dashboard and selected apps reachable from
-the internet. First check that each app [asks who comes](people.md). For local testing, you can supply your own certificate and
-keep both listeners on loopback. Follow the [HTTPS guide](https.md) for setup and shutdown.
-
-## Reverse proxy with your own domain and HTTPS
-
-If you already run a reverse proxy, leave Trine's extra HTTPS listener disabled. Keep Trine
-on `127.0.0.1` and have the proxy on the box handle HTTPS. The proxy determines which app
-names are reachable through this route. Review its rules separately.
-
-```toml
-url = "https://home.example.org"
-```
-
-You need DNS records for `home.example.org` and `*.home.example.org`, and a certificate for both.
-A certificate for `*` needs the DNS challenge.
+1. Point `home.example.org` and `*.home.example.org` at your proxy, with a certificate for both. One for `*` needs the
+   DNS challenge.
+2. Have the proxy pass them on to port 7474 on the server, as below. On another computer, it also needs Trine to listen
+   on the network: set `listen` in [the settings file](#the-settings-file) to the server's address there, and let only the
+   proxy reach it.
+3. Run `trine address home.example.org --proxy --why "My own proxy answers there"`, or ask your agent, and approve it.
 
 With [Caddy](https://caddyserver.com/docs/caddyfile), built with your DNS provider's module:
 
@@ -372,7 +324,7 @@ server. Trine looks the name up there and connects to your proxy, wherever it is
 curl -I https://pocket-id.home.example.org
 ```
 
-Many home routers don't lead back in. If this fails, add the name to `/etc/hosts` on the server with
+Many routers don't lead back in. If this fails, add the name to `/etc/hosts` on the server with
 your proxy's address, such as `127.0.0.1 pocket-id.home.example.org`. This works for every app that
 is linked to it.
 
@@ -383,4 +335,16 @@ proxy serves more than this app.
 **Dangers.** If the internet can reach it, so can everyone on the internet. They can try passwords
 on your dashboard, and attack every app's sign-in and its bugs. Trine slows wrong passwords down,
 but behind a proxy all visitors count as one, so an attacker can also make you wait. Use a long
-password. Better, let only your VPN or home network reach the proxy.
+password. Better, let only your home network reach the proxy.
+
+## The settings file
+
+`/etc/trine/config.toml` holds only what no agent may even ask for, such as how changes are approved. All of it is
+optional, and the file says what each line does. After a change:
+
+```sh
+sudo systemctl restart trine-engine trine-web trine-door
+trine doctor
+```
+
+On a Mac, the first is `for part in engine web door; do sudo launchctl kickstart -k system/trine.$part; done`.

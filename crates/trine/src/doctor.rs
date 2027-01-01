@@ -103,7 +103,7 @@ fn paired(home: crate::client::Result<Home>) -> Check {
 fn checks(paths: &Paths, socket: &Path) -> Vec<Check> {
     let (config, config_check) = match Config::load(&paths.config) {
         Ok(config) => {
-            let at = format!("Trine listens on {} as {}.", config.listen, config.url);
+            let at = format!("Trine listens on {}.", config.listen);
             (config, good("config", at))
         }
         Err(e) => {
@@ -125,7 +125,7 @@ fn checks(paths: &Paths, socket: &Path) -> Vec<Check> {
     checks.extend(system::services());
     checks.push(engine(socket));
     checks.push(web(&config));
-    checks.push(names(&config));
+    checks.push(names());
     checks.extend(system::after());
     checks
 }
@@ -279,82 +279,44 @@ fn here(listen: SocketAddr) -> SocketAddr {
     };
     SocketAddr::new(ip, listen.port())
 }
-/// The name and port of the configured address.
-fn host_port(url: &str) -> (&str, u16) {
-    let (scheme, host) = url.split_once("://").unwrap_or(("http", url));
-    let usual = if scheme == "https" { 443 } else { 80 };
-    match host.rsplit_once(':') {
-        Some((name, port)) if !port.ends_with(']') => (name, port.parse().unwrap_or(usual)),
-        _ => (host, usual),
-    }
-}
+/// Only on the box itself. What others find at its address is in `trine status`.
 fn web(config: &Config) -> Check {
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(10)))
         .proxy(None)
         .build()
         .into();
-    let host = config.url.split_once("://").map_or("", |(_, h)| h);
     let local = format!("http://{}/", here(config.listen));
-    if let Err(e) = agent.get(&local).header("Host", host).call() {
-        return bad(
+    let host = format!("localhost:{}", config.listen.port());
+    match agent.get(&local).header("Host", host).call() {
+        Ok(_) => good(
+            "web",
+            "The dashboard answers on this server. `trine status` says where others open it.",
+        ),
+        Err(e) => bad(
             "web",
             format!(
                 "The dashboard doesn't answer on {local}: {e}. `{}` says why.",
                 log_of("web")
             ),
-        );
-    }
-    let (name, _) = host_port(&config.url);
-    if name == "localhost" {
-        return good(
-            "web",
-            "The dashboard answers. Another computer is paired first: `trine pair NAME --owner`. Then, there: `trine connect`. For your phone: `trine pair NAME --phone --owner`.",
-        );
-    }
-    match agent.get(&config.url).call() {
-        Ok(_) => good("web", format!("The dashboard answers at {}.", config.url)),
-        Err(e) => warn(
-            "web",
-            format!(
-                "The dashboard answers on the box, but {} didn't from here: {e}. Check the DNS name, the proxy or VPN in between, and the firewall.",
-                config.url
-            ),
         ),
     }
 }
-fn names(config: &Config) -> Check {
-    let (host, port) = host_port(&config.url);
-    if host.trim_matches(['[', ']']).parse::<IpAddr>().is_ok() {
-        return bad(
-            "names",
-            "`url` is an IP address, so apps have no name below it and can't be opened. Use a name: see docs/access.md.",
-        );
-    }
-    let app = format!("trine-doctor.{host}");
-    let found: Vec<_> = (app.as_str(), port)
+fn names() -> Check {
+    let found: Vec<_> = ("trine-doctor.localhost", 80)
         .to_socket_addrs()
         .map(Iterator::collect)
         .unwrap_or_default();
-    let local = host == "localhost";
-    if local && !found.is_empty() && found.iter().all(|a| a.ip().is_loopback()) {
-        good("names", "Names like app.localhost lead to this box.")
-    } else if local {
-        warn(
-            "names",
-            format!(
-                "Names like app.localhost don't resolve here. Browsers manage without; other programs on the box may not.{}",
-                system::NAMES
-            ),
-        )
-    } else if found.is_empty() {
-        bad(
-            "names",
-            format!("{app} doesn't resolve. Point *.{host} at this box in your DNS."),
-        )
-    } else {
-        good("names", format!("Names below {host} resolve."))
+    if !found.is_empty() && found.iter().all(|a| a.ip().is_loopback()) {
+        return good("names", "Names like app.localhost lead to this box.");
     }
+    warn(
+        "names",
+        format!(
+            "Names like app.localhost don't resolve here. Browsers manage without; other programs on the box may not.{}",
+            system::NAMES
+        ),
+    )
 }
 #[cfg(test)]
 mod tests {
@@ -390,13 +352,7 @@ mod tests {
         assert_eq!(state(8000, 4000), State::Ok);
     }
     #[test]
-    fn addresses_are_read_as_a_browser_would() {
-        assert_eq!(host_port("http://localhost:7474"), ("localhost", 7474));
-        assert_eq!(
-            host_port("https://home.example.org"),
-            ("home.example.org", 443)
-        );
-        assert_eq!(host_port("http://[::1]"), ("[::1]", 80));
+    fn what_listens_everywhere_is_tried_here() {
         assert_eq!(
             here("0.0.0.0:80".parse().unwrap()).to_string(),
             "127.0.0.1:80"

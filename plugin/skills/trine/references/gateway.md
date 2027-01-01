@@ -1,8 +1,8 @@
 # Protect a web app and verify its gateway
 
-**When** — The owner asks for HTTPS, filtering, caching, IP blocks or automatic flood relief.
+**When** — The owner asks for filtering, caching, IP blocks or automatic flood relief.
 
-Read `gateway` with optional `app` first. Inspect `apps[name]`, `https`, `datasets`, `sample_at`
+Read `gateway` with optional `app` first. Inspect `apps[name]`, `address`, `datasets`, `sample_at`
 and `stale`. Understand the owner's route, recovery access and API clients. All IP decisions
 see the socket peer. A proxy or tunnel can group users. Never infer an individual attacker from
 a shared address. Only Trine web requests are covered. Network saturation needs upstream help.
@@ -37,16 +37,7 @@ below shows the decoded content. For example, to enable only the WAF on a fresh 
   active manual or automatic limit wins. For a one-time shared cap use `rate-limit` instead.
 
 Who gets into an app isn't a web policy. Its file says so: see the `people` and `app-files` guides.
-
-## Manage HTTPS
-
-Use `https` with the exact `url` from `gateway.https`, listener `port`, `mode` and optional
-comma-separated `hosts` copied from `eligible_hosts` (e.g. `notes:17`). Include every intended
-app, and the one that others sign people in at. Omitting hosts selects only the dashboard. Require the owner's agreement to exposure
-and disclosure of names to the CA. Use `local` for owner-installed certificates or `staging`
-then `production` for automatic Let's Encrypt issuance and renewal. Confirm DNS and forwarding
-of raw TCP 443 first. Staging certificates are untrusted. To stop the listener use `disabled`
-with its `port` and omit `url` and `hosts`. Retain a private recovery route.
+For an address with https, see `networking`.
 
 ## Verify
 
@@ -57,6 +48,6 @@ without weakening the rule. Check the backup age target and latest copy's drill 
 
 Preview the action and explain any risk of lockout. Wait for the owner's private
 decision. Read `gateway` again. Compare the installation, approved versions and web service's
-`observed` versions and check HTTPS runtime status. Recheck after propagation. Report stale
+`observed` versions. Recheck after propagation. Report stale
 or missing evidence and distinguish a simulation from a real deployment. Test the expected
 client route and access denial with synthetic data. No live flood or credential guessing.

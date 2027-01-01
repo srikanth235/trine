@@ -108,7 +108,7 @@ impl Engine {
     /// A snapshot for this request only. The engine checks authorization and
     /// expected size again under its locks. The vault does the conditional write.
     pub(crate) fn probe_for(&self, envelope: &Envelope, from: u32) -> Option<Reading> {
-        if self.simulated || !self.config.backup.as_ref().is_some_and(|b| b.vault) {
+        if self.simulated || !self.config().backup.as_ref().is_some_and(|b| b.vault) {
             return None;
         }
         let actor = || {
@@ -161,16 +161,20 @@ impl Engine {
     }
 
     fn quota_vault(&self) -> Result<Repository, String> {
-        let target = self.config.backup.as_ref().filter(|b|b.vault)
+        let config = self.config();
+        let target = config.backup.as_ref().filter(|b|b.vault)
             .ok_or("The owner has not configured a managed backup vault. Provider quotas must be set at the destination.")?;
-        self.repository_at(&target.to, String::new())
+        self.repository_of(target, String::new())
             .map_err(|_| "Check the vault configuration and private credentials.".into())
     }
 
     // Dashboard polling and the watchdog share a short-lived report. Explicit
     // readiness checks and all changes fetch fresh evidence from the vault.
     pub(crate) fn backup_space(&self, target: &Backup, refresh: bool) -> Value {
-        let mut space = backup::space(&target.to, &self.paths.state);
+        let mut space = match self.where_it_is(&target.to) {
+            Ok(to) => backup::space(&to, &self.paths.state),
+            Err(why) => json!({"kind":"local","ready":false,"reason":why}),
+        };
         if !target.vault {
             return space;
         }

@@ -1,8 +1,9 @@
 """Restore between two fresh, disposable Trine instances as a paired agent.
 
 The packaged KVM server listens on 7485. The standalone container server
-listens on 7486, with its data directory passed as TRINE_DATA_DIR. Only
-the source has backup.to configured. Both can read that test repository.
+listens on 7486, with its data directory passed as TRINE_DATA_DIR. Both can
+read TRINE_TEST_BACKUP, a fresh repository. For a `trine backup-vault` of 256 MiB give
+its password in TRINE_TEST_VAULT_PASSWORD.
 """
 import argparse
 import os
@@ -31,16 +32,16 @@ def exercise(source, destination):
     app = "miniflux"
     marker = f"Restored from {source} to {destination}"
     select(source, data)
-    vault = os.environ.get("TRINE_TEST_VAULT") == "1"
-    if vault:
-        trial.vault_quota()
+    vault = os.environ.get("TRINE_TEST_VAULT_PASSWORD")
+    keys = {"server_password": vault} if vault else {}
     trial.install()
     try:
         trial.categories(marker)
         if source != "kvm":
             trial.disk_probe(512)
-        trial.change("backup")
+        trial.back_up_to(os.environ["TRINE_TEST_BACKUP"], keys, vault=bool(vault))
         if vault:
+            trial.vault_quota()
             quota = trial.ask("readiness")["storage"]["backup"]
             assert quota["enforced"] and quota["used_mib"] > 0 and quota["limit_mib"] == 192
             print("Verified a real backup to a capped remote REST repository.", flush=True)
@@ -50,7 +51,8 @@ def exercise(source, destination):
         trial.change("stop", app=app)
 
     select(destination, data)
-    result = trial.change("restore_isolated", to=repo, backup_password=password)
+    result = trial.change("restore_isolated", to=repo,
+                          typed={"password": password, **(keys and {"server_user": "trine", **keys})})
     assert any("Converted" in step["text"] for step in result["steps"])
     kit = trial.ask("recovery_kit")["apps"][app]
     assert kit["isolated"] and not kit["restored_data_confirmed"]

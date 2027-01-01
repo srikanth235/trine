@@ -7,13 +7,14 @@
 use crate::{
     people::signs_in,
     record::{App, Held, Link, Saved, copy_id},
+    settings::Setting,
     text::{clean, is_hidden, quoted, time},
 };
 use std::collections::{BTreeMap, BTreeSet};
 use trine_core::{
     api::{Action, Actor, Code, Failure, Preview},
-    config::Config,
-    host::{Fetched, Repository},
+    config::{Backup, Config},
+    host::Fetched,
     manifest::{Image, Manifest, PEOPLE, Service, SignIn},
     vm::Reach,
 };
@@ -69,7 +70,9 @@ pub enum Target {
     Batch(Vec<Preview>, BTreeMap<String, (u64, u64)>),
     Erased,
     Backup,
-    RestoreBox(Box<Repository>),
+    /// Where that backup is, and its password.
+    RestoreBox(Box<(Backup, String)>),
+    Setting(Box<Setting>),
     /// No app. It is done at once.
     Nothing,
 }

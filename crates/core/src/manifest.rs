@@ -490,6 +490,18 @@ impl Manifest {
     }
 }
 impl Manifest {
+    /// Whether it is told where people open it, or where they sign in, when it starts.
+    pub fn names_its_address(&self) -> bool {
+        let texts = |s: &Service| {
+            s.env
+                .values()
+                .chain(s.files.values())
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        let mut texts = self.services.values().flat_map(texts);
+        texts.any(|text| words(&text).any(|word| matches!(word, "url" | "sign_in.url")))
+    }
     /// The image people think of as the app.
     pub fn main(&self) -> Option<Image> {
         let main = ["app", &self.name]

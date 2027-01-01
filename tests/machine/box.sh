@@ -63,6 +63,19 @@ follow() {
     done
     return "$code"
 }
+# Has backups go to a place, and waits until the first one there ended. What opens it is JSON.
+back_up_to() {
+    local fixture_secrets=${2:-}
+    follow trine backup-to "$1" --why "For the test" >place.out || { cat place.out; return 1; }
+    for _ in $(seq 600); do
+        case $(trine changes --limit 1 --json | json 'j["changes"][0]["action"]["do"]+" "+j["changes"][0]["state"]') in
+        "backup running" | backup_to*) sleep 1 ;;
+        *) return 0 ;;
+        esac
+    done
+    echo "the first backup never ended"
+    return 1
+}
 newest() { trine changes --limit 1 --json | json 'j["changes"][0]["id"]'; }
 change_state() { trine change "$1" --json | json 'j["state"]'; }
 steps() { trine change "$1" --json | json '"\n".join(s["text"] for s in j["steps"])'; }

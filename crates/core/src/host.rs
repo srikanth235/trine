@@ -7,6 +7,7 @@ use crate::{
     manifest::{Image, Manifest},
     vm::{Alias, Vitals},
 };
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, path::PathBuf};
 
@@ -66,6 +67,15 @@ pub trait Host: Send + Sync + 'static {
     /// Deletes the app's disk and copies.
     fn erase(&self, app: &str) -> Result;
 
+    /// The drives of the box that files can be kept on, besides its own system.
+    fn drives(&self) -> Result<Vec<Drive>> {
+        Ok(vec![])
+    }
+    /// Where that drive's files are. One that is plugged in but not in use yet is opened first.
+    fn open_drive(&self, id: &str) -> Result<PathBuf> {
+        Err(format!("There is no drive {id}."))
+    }
+
     // The backup, kept elsewhere. Only one of these runs at a time.
 
     /// Gets the repository ready: makes it if there is none and removes stale locks. A folder that
@@ -110,6 +120,27 @@ pub struct Facts {
     pub memory: Usage,
     /// Where apps are kept.
     pub disk: Usage,
+}
+/// A filesystem on a disk of the box, which keeps its id wherever it is plugged in.
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, Default, PartialEq)]
+pub struct Drive {
+    pub id: String,
+    /// What people call it: its label, or its maker's name for it.
+    pub name: String,
+    pub size_mib: u64,
+    /// Only known once it is in use.
+    pub free_mib: Option<u64>,
+    /// How its files are kept, such as `ext4` or `exfat`. Empty on a new drive.
+    pub format: String,
+    /// Why it can't be used, and the way out.
+    pub problem: Option<String>,
+    /// Where its files are, if it is in use.
+    pub at: Option<PathBuf>,
+    /// It is part of the disk that the server itself runs from, so both would be lost together.
+    pub same_disk: bool,
+    /// What `backup_to` takes for it, unless it can't be used for that. The engine fills this in.
+    #[serde(default)]
+    pub backup_to: Option<String>,
 }
 /// An image that is ready to run. The engine stores this, so that a start never depends on the
 /// registry and an undo gets exactly the image that worked.

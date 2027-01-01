@@ -136,7 +136,8 @@ fn catalog_home(dir: PathBuf, apps: PathBuf) -> Home {
         Arc::<super::wake::Fake>::default(),
         true,
         quick(),
-    );
+    )
+    .unwrap();
     let owner = auth::new_session(&engine.store).unwrap();
     let agent = auth::new_token().unwrap();
     engine

@@ -1,6 +1,6 @@
 //! Backups on the simulated machine, with a real restic repository in its folder.
 use super::{
-    Home, NOTES, apply,
+    Home, NOTES, apply, backup_in,
     crash::{How, Mortal},
     error, new_dir, propose, swap, typing,
 };
@@ -20,12 +20,7 @@ use trine_core::{
 
 fn config(to: &Path) -> Config {
     Config {
-        backup: Some(Backup {
-            append_only: false,
-            vault: false,
-            to: to.to_str().unwrap().into(),
-            credentials: None,
-        }),
+        backup: backup_in(to),
         ..Config::default()
     }
 }
@@ -85,7 +80,8 @@ impl Home {
             Arc::<super::wake::Fake>::default(),
             true,
             timing,
-        );
+        )
+        .unwrap();
         self.engine.wake().unwrap();
     }
     fn restore_box(&self, to: &str, password: &str) -> Reply {
@@ -137,6 +133,8 @@ fn a_backup_can_be_restored_and_the_restore_undone() {
     let copies = home.kept("notes", Kept::Backup);
     assert_eq!(copies.len(), 1);
     assert_eq!(home.kept("notes", Kept::Here), Vec::<String>::new());
+    let copied = home.state_of_backup().copied;
+    assert!(copied["notes"] >= run.created && copied.len() == 1);
     let restore = Action::Restore {
         app: "notes".into(),
         copy: copies[0].clone(),
@@ -188,7 +186,7 @@ fn what_the_owner_sees_and_says() {
     assert_eq!(
         asked.preview.effects,
         [
-            "Brings back every app from the backup in `/x'. Trine has checked it`.",
+            "Brings back every app from the backup in `/x'. Trine has checked it`. Backups go on there.",
             "Apps may reconnect and resume external jobs immediately. Prefer restore_isolated to verify data first."
         ]
     );
@@ -598,6 +596,27 @@ fn isolated_replacement_releases_only_verified_installations_and_preserves_remov
 }
 
 #[test]
+fn a_new_box_keeps_what_the_old_one_promised_to_keep() {
+    let dir = new_dir();
+    let host = Simulated::with_pace(&Paths::inside(&dir), 0.0);
+    let mut config = config(&dir.join("backup"));
+    config.backup.as_mut().unwrap().append_only = true;
+    let old = Home::configured(dir, Arc::new(host), config);
+    old.reviewed(apply(NOTES));
+    let until = crate::now() + 86400;
+    old.owner_does(Action::LockBackups { until });
+    old.backed_up();
+
+    let new = Home::new();
+    let to = old.dir.join("backup");
+    let run = new.follow(new.restore_box(to.to_str().unwrap(), &old.password()));
+    assert_eq!(run.state, State::Done, "{run:#?}");
+    let setting = new.engine.config().backup.clone().unwrap();
+    assert!(setting.append_only && !setting.vault, "{setting:?}");
+    assert_eq!(new.engine.backup_lock(), Ok(until));
+}
+
+#[test]
 fn an_app_that_has_no_backup_is_named_and_can_be_tried_again() {
     let dir = new_dir();
     let host = Arc::new(Picky::new(&dir));
@@ -926,27 +945,21 @@ fn locked_repository_verifies_new_snapshots_and_rejects_shortening_or_deletion()
 
 #[test]
 fn a_slow_vault_does_not_block_status_or_sign_out_and_access_is_checked_again() {
-    use std::{net::TcpListener, os::unix::fs::PermissionsExt, thread};
+    use std::{net::TcpListener, thread};
 
     let mut home = Home::new();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
-    let file = home.dir.join("backup.env");
-    fs::write(
-        &file,
-        format!(
-            "RESTIC_REST_USERNAME=trine\nRESTIC_REST_PASSWORD={}\n",
-            "x".repeat(32)
-        ),
-    )
-    .unwrap();
-    fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
     // Exercise the real HTTP client against a paused local vault.
     home.config.backup = Some(Backup {
         vault: true,
-        append_only: false,
         to: format!("rest:http://{}/", listener.local_addr().unwrap()),
-        credentials: Some(file),
+        env: [
+            ("RESTIC_REST_USERNAME".into(), "trine".into()),
+            ("RESTIC_REST_PASSWORD".into(), "x".repeat(32)),
+        ]
+        .into(),
+        ..Backup::default()
     });
     let paths = Paths::inside(&home.dir);
     home.engine = Engine::new(
@@ -957,7 +970,8 @@ fn a_slow_vault_does_not_block_status_or_sign_out_and_access_is_checked_again() 
         Arc::<super::wake::Fake>::default(),
         false,
         super::quick(),
-    );
+    )
+    .unwrap();
     thread::scope(|scope| {
         let proposal = scope.spawn(|| {
             home.owner(Request::Submit {

@@ -7,6 +7,7 @@ use crate::{
     engine::{Engine, Held},
     now,
     record::App,
+    settings::Setting,
     work::{SPARE_MIB, guarded},
 };
 use serde::{Deserialize, Serialize};
@@ -18,6 +19,7 @@ use std::{
 };
 use trine_core::{
     api::{Actor, BackupState, Problem, State},
+    config::{Backup, Config},
     host::{Repository, Snapshot},
 };
 
@@ -66,6 +68,10 @@ pub struct Skipped {
 struct Box_ {
     /// Each app, by the change that installed it.
     apps: BTreeMap<String, u64>,
+    /// How this server treats the place. One that takes over must not delete what this one keeps.
+    append_only: bool,
+    vault: bool,
+    locked_until: i64,
 }
 
 /// Some time between 01:00 and 05:00 on the night after `after`, local time.
@@ -109,18 +115,6 @@ fn record_of(name: &str, text: &str) -> Result<App> {
     Ok(app)
 }
 
-/// The address as others may see it.
-pub fn shown(to: &str) -> String {
-    match to.split_once("://") {
-        Some((scheme, rest)) => {
-            let host = rest.find('/').unwrap_or(rest.len());
-            let from = rest[..host].rfind('@').map_or(0, |at| at + 1);
-            format!("{scheme}://{}", &rest[from..])
-        }
-        None => to.into(),
-    }
-}
-
 impl Engine {
     pub(crate) fn ledger(&self) -> Result<Ledger> {
         let text = self.store.get(LEDGER)?;
@@ -147,45 +141,19 @@ impl Engine {
         self.store.set(SAVED, Some("yes"))
     }
 
-    /// The place `[backup]` names, with what opens it.
+    /// Where backups go, with what opens it.
     pub(crate) fn repository(&self) -> Result<Option<Repository>> {
-        let Some(backup) = &self.config.backup else {
+        let config = self.config();
+        let Some(backup) = &config.backup else {
             return Ok(None);
         };
-        let password = self.backup_password()?;
-        self.repository_at(&backup.to, password).map(Some)
-    }
-    pub(crate) fn repository_at(&self, to: &str, password: String) -> Result<Repository> {
-        let file = self
-            .config
-            .backup
-            .as_ref()
-            .and_then(|backup| backup.credentials.clone())
-            .unwrap_or_else(|| self.paths.config.with_file_name("backup.env"));
-        let mut repo = Repository {
-            to: to.into(),
-            password,
-            env: trine_host::backup::credentials(&file)?,
-        };
-        repo.env.remove("TRINE_VAULT");
-        if let Some(backup) = &self.config.backup
-            && backup.vault
-        {
-            if to != backup.to {
-                return Err(
-                    "Vault credentials can only be used with the owner's configured repository."
-                        .into(),
-                );
-            }
-            repo.env.insert("TRINE_VAULT".into(), "1".into());
-            trine_host::vault::validate_repository(&repo)?;
-        }
-        Ok(repo)
+        self.repository_of(backup, self.backup_password()?)
+            .map(Some)
     }
 
     /// Writes down when it began, so that a backup that never works is overdue one day.
     pub(crate) fn begin_backups(&self) -> Result {
-        if self.config.backup.is_none() {
+        if self.config().backup.is_none() {
             return Ok(());
         }
         self.backup_password()?;
@@ -200,7 +168,7 @@ impl Engine {
 
     /// Starts the nightly backup when it is time. A box that was off catches up.
     pub(crate) fn backup_if_due(self: &Arc<Self>) -> Result {
-        if self.config.backup.is_none()
+        if self.config().backup.is_none()
             || self.started.elapsed() < self.timing.catch_up
             || self.ledger()?.next > now()
         {
@@ -217,12 +185,23 @@ impl Engine {
     }
 
     pub(crate) fn backup_state(&self) -> Result<Option<BackupState>> {
-        let Some(backup) = &self.config.backup else {
+        let config = self.config();
+        let Some(backup) = &config.backup else {
             return Ok(None);
         };
         let ledger = self.ledger()?;
+        // Another app may have had that name before, and its copies don't help this one.
+        let mut copied = BTreeMap::new();
+        let apps = self.store.apps()?;
+        for (name, born, at) in self.store.newest_remotes()? {
+            if apps.get(&name).is_some_and(|app| app.born == born) {
+                copied.insert(name, at);
+            }
+        }
         Ok(Some(BackupState {
-            to: shown(&backup.to),
+            copied,
+            to: backup.to.clone(),
+            called: backup.called.clone(),
             last_good: ledger.last_good,
             next: (ledger.next > 0).then_some(ledger.next),
             skipped: ledger
@@ -262,7 +241,8 @@ impl Engine {
                 });
             }
         }
-        let Some(target) = &self.config.backup else {
+        let config = self.config();
+        let Some(target) = &config.backup else {
             return Ok(out);
         };
         if !self.simulated {
@@ -272,9 +252,7 @@ impl Engine {
             {
                 out.push(Problem {
                     app: None,
-                    text: format!(
-                        "Backup storage needs attention. {reason} Check readiness before retrying."
-                    ),
+                    text: format!("Backups can't go to {} now. {reason}", target.called),
                     since: now(),
                 });
             }
@@ -287,7 +265,7 @@ impl Engine {
             out.push(Problem {
                 app: None,
                 text: format!(
-                    "Nothing was backed up for {} days. {why} Look at the backup disk or address, then run a backup.",
+                    "Nothing was backed up for {} days. {why} Look at the drive or address, then run a backup.",
                     days(good)
                 ),
                 since: good,
@@ -311,7 +289,7 @@ impl Engine {
             out.push(Problem {
                 app: None,
                 text: format!(
-                    "The backup failed its check, so a restore from it may not work. {why} Run `restic check` on it, or start a new backup folder."
+                    "The backup failed its check, so a restore from it may not work. {why} Run `restic check` on it, or have backups go to another place with `backup_to`."
                 ),
                 since,
             });
@@ -320,7 +298,7 @@ impl Engine {
     }
 
     /// Waits for whatever else is being done to the app.
-    fn lock_for(self: &Arc<Self>, app: &str, change: u64) -> Result<Held> {
+    pub(crate) fn lock_for(self: &Arc<Self>, app: &str, change: u64) -> Result<Held> {
         let start = Instant::now();
         loop {
             if let Some(held) = self.try_hold(app, Some(change)) {
@@ -333,7 +311,7 @@ impl Engine {
         }
     }
     /// Says how far something is in one step that is replaced, a few times a second at most.
-    fn progress<'a>(&'a self, id: u64, label: String) -> impl Fn(&str) + 'a {
+    pub(crate) fn progress<'a>(&'a self, id: u64, label: String) -> impl Fn(&str) + 'a {
         let said = Cell::new(None::<Instant>);
         move |progress: &str| {
             let last = said.get();
@@ -400,7 +378,8 @@ impl Engine {
         if trine_host::vault::enabled(&to) {
             trine_host::vault::inspect(&to)?.allowance(false)?;
         }
-        self.note(id, &format!("Opening {}.", shown(&to.to)));
+        let setting = self.config().backup.clone().unwrap_or_default();
+        self.note(id, &format!("Opening {}.", setting.called));
         self.host.open_backup(&to)?;
         let apps = self.store.apps()?;
         let mut ledger = self.ledger()?;
@@ -414,8 +393,13 @@ impl Engine {
         listed.extend(apps.iter().map(|(name, app)| (name.clone(), app.born)));
         // An empty box would hide the apps of an earlier one from `restore-box`.
         if !listed.is_empty() {
-            let record =
-                serde_json::to_string(&Box_ { apps: listed }).map_err(|e| e.to_string())?;
+            let record = serde_json::to_string(&Box_ {
+                apps: listed,
+                append_only: setting.append_only,
+                vault: setting.vault,
+                locked_until: self.backup_lock()?,
+            })
+            .map_err(|e| e.to_string())?;
             self.host.back_up(&to, None, &record, &|_| {})?;
         }
 
@@ -559,7 +543,7 @@ impl Engine {
     }
 
     /// Makes what Trine knows of the backup match what is in it.
-    fn list_backups(&self, to: &Repository) -> Result {
+    pub(crate) fn list_backups(&self, to: &Repository) -> Result {
         let found = self.host.backups(to)?;
         let known = self.store.remote_ids()?;
         if self.locked_backups()? && known.iter().any(|id| !found.iter().any(|s| s.id == *id)) {
@@ -585,8 +569,8 @@ impl Engine {
     }
 
     /// Brings back every app from a backup.
-    pub(crate) fn run_restore_box(self: &Arc<Self>, id: u64, to: &Repository) {
-        let done = guarded(|| self.restore_all(id, to));
+    pub(crate) fn run_restore_box(self: &Arc<Self>, id: u64, from: &Backup, password: &str) {
+        let done = guarded(|| self.restore_all(id, from, password));
         match done {
             Ok((true, text)) => self.end(id, State::Done, &text),
             Ok((false, text)) => self.end(id, State::Failed, &text),
@@ -595,8 +579,14 @@ impl Engine {
     }
 
     /// Says whether everything is back and healthy.
-    fn restore_all(self: &Arc<Self>, id: u64, to: &Repository) -> Result<(bool, String)> {
-        self.note(id, &format!("Looking in {}.", shown(&to.to)));
+    fn restore_all(
+        self: &Arc<Self>,
+        id: u64,
+        from: &Backup,
+        password: &str,
+    ) -> Result<(bool, String)> {
+        self.note(id, &format!("Looking in {}.", from.called));
+        let to = &self.repository_of(from, password.into())?;
         let mut found = self.host.backups(to)?;
         found.sort_by_key(|s| std::cmp::Reverse(s.at));
         let box_ = found
@@ -609,6 +599,18 @@ impl Engine {
         // It opened, so this is the password to go on with.
         self.store.set(PASSWORD, Some(&to.password))?;
         self.password_saved()?;
+        self.extend_backup_lock(listed.locked_until)?;
+        let goes_there = |config: &Config| config.backup.as_ref().is_some_and(|b| b.to == from.to);
+        if !goes_there(&self.config()) {
+            let kept = Backup {
+                append_only: listed.append_only,
+                vault: listed.vault,
+                ..from.clone()
+            };
+            self.save_setting(id, Setting::Backup(Some(kept)))?;
+            self.store.forget_all_remote()?;
+            self.start_ledger(&found)?;
+        }
         let present = self.store.apps()?;
         let missing: BTreeMap<_, _> = listed
             .apps
@@ -676,7 +678,7 @@ impl Engine {
             let retry = if isolated {
                 "Retry restore_isolated to recover the missing apps without reconnecting them."
             } else {
-                "For these, run `trine restore-box PLACE --owner` again."
+                "For these, ask for `restore_box` again."
             };
             text.push_str(&format!(" Not brought back: {}. {retry}", lost.join("; ")));
         }

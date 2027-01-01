@@ -255,6 +255,21 @@ class Journey(unittest.TestCase):
         change = self.home.settle(self.owner_decision(request))
         self.assertEqual(change["state"], "done", change)
 
+    def first_backup(self):
+        """Trine makes it by itself as soon as there is a place."""
+        deadline = time.monotonic() + 60
+        while not (backup := self.call("status")["backup"])["last_good"]:
+            self.assertLess(time.monotonic(), deadline, backup)
+            time.sleep(.2)
+        return backup
+
+    def back_up_to_a_folder(self):
+        """One that a second server can read, too."""
+        folder = tempfile.TemporaryDirectory(dir="/tmp")
+        self.addCleanup(folder.cleanup)
+        self.private("backup_to", to=folder.name + "/trine")
+        return self.first_backup()
+
     def web(self, app, path="/", *, data=None, headers=None):
         # Bypass any proxy configured for the host and never follow a redirect off the box.
         client = http.client.HTTPConnection("127.0.0.1", self.home.port, timeout=7)
@@ -300,7 +315,7 @@ class Journey(unittest.TestCase):
         self.assertNotIn("web_sample", commands)
         self.assertTrue({"protection", "traffic", "traffic_watch", "inspect_image", "agent_guard", "firewall",
                          "rate_limit", "web_access", "quarantine", "lock_backups", "image_policy",
-                         "gateway", "web_policy", "block_ip", "https"} <= commands)
+                         "gateway", "web_policy", "block_ip", "address"} <= commands)
         self.install("actual")
         self.install("mealie")
         app = "actual"
@@ -439,29 +454,55 @@ class Journey(unittest.TestCase):
         self.assertEqual(disarmed["web_rule"]["per_second"], 1)
         self.wait_web(app, 429)
 
-    def test_gateway_https_requires_an_owner_configured_address(self):
-        app = "actual"
+    def test_everyone_at_home_gets_an_address_and_it_can_be_taken_back(self):
+        app, name = "actual", "ana.duckdns.org"
         self.install(app)
-        report = self.call("gateway")
-        self.assertTrue(report["simulated"])
-        https = report["https"]
-        self.assertEqual(https["url"], self.home.url)
-        host = f"{app}:{report['apps'][app]['born']}"
-        others = f"pocket-id:{report['apps']['pocket-id']['born']}"
-        self.assertEqual(set(https["eligible_hosts"]), {host, others})
-        self.assertEqual(https["effective"]["mode"], "disabled")
-        # The disposable server has an HTTP URL. No public certificate order is attempted.
-        result = self.call("https", preview=True, mode="local", port=8443, url=https["url"],
-                           hosts=host, fails=True)
-        self.assertIn("HTTPS", result["message"])
-        self.call("https", mode="local", port=8443, url="https://home.test:8443",
-                  hosts=host, why="An agent cannot pick the owner's domain.", fails=True)
-        self.assertFalse(self.call("status")["waiting"])
-        self.private("https", mode="disabled", port=8443)
-        after = self.call("gateway")["https"]
-        self.assertEqual(after["setting"]["mode"], "disabled")
-        self.assertFalse(after["observed"]["listening"])
+        before = self.call("status")["address"]
+        self.assertEqual(before["url"], self.home.url)
+        self.call("address", preview=True, name="ana", fails=True)
+        other = self.call("address", preview=True, name="home.example.org", fails=True)
+        self.assertIn("proxy", other["message"])
+
+        change = self.propose("address", "So that everyone at home can open it.", name=name)
+        self.assertEqual(change["state"], "waiting")
+        self.assertFalse(change.get("allows"), "Only the owner types the token, in Trine")
+        self.assertEqual(list(change["preview"]["asks"]), ["token"])
+        self.call("approve", id=change["id"], digest=change["preview"]["review"]["digest"], fails=True)
+        token = "a7c4d0ad-114e-40ef-ba1d-d217904a50f2"
+        self.assertEqual(self.home.settle(self.owner_decision(change, {"token": token}))["state"], "done")
+        status = self.call("status")
+        self.assertEqual(status["address"]["url"], f"https://{name}")
+        self.assertTrue(status["address"]["served"]["ready"])
+        self.assertEqual(self.app(app)["app"]["url"], f"https://{app}.{name}")
+        for seen in (status, self.call("change", id=change["id"]), self.call("changes", limit=10)):
+            self.assertNotIn(token, json.dumps(seen))
+
+        self.assertEqual(self.home.settle(self.decide(self.propose("undo", "Only the server again.", id=change["id"])))["state"], "done")
+        self.assertEqual(self.call("status")["address"], before)
         self.assertEqual(self.web(app)[0], 200)
+
+    def test_a_usb_drive_becomes_the_backup(self):
+        self.install("mealie")
+        self.assertIsNone(self.call("status")["backup"])
+        self.assertIn("drives", self.call("backup", preview=True, fails=True)["message"])
+        drive, = self.call("drives")["drives"]
+        change = self.propose("backup_to", "They plugged a drive in.", to=drive["backup_to"])
+        self.assertFalse(change.get("allows"))
+        self.assertIn(drive["name"], change["preview"]["effects"][0])
+        self.owner_decision(change)
+        self.assertEqual(self.call("wait", id=change["id"])["state"], "done")
+        backup = self.first_backup()
+        self.assertEqual((backup["to"], backup["skipped"]), (drive["backup_to"], {}))
+        self.assertTrue(any(c["kept"] == "backup" for c in self.app("mealie")["copies"]))
+        self.call("backup_to", preview=True, to=drive["backup_to"], fails=True)
+
+        ended = self.propose("backup_to", "They want it back.", to="nowhere")
+        self.assertIn("broken disk", json.dumps(ended["preview"]))
+        self.owner_decision(ended)
+        self.assertEqual(self.call("wait", id=ended["id"])["state"], "done")
+        self.assertIsNone(self.call("status")["backup"])
+        self.decide(self.propose("undo", "They changed their mind.", id=ended["id"]))
+        self.assertEqual(self.call("status")["backup"]["to"], drive["backup_to"])
 
     def test_agent_discovers_quota_grows_without_shrinking_and_checks_usage(self):
         self.assertIn("quota", self.says("readiness", "--help"))
@@ -810,7 +851,7 @@ class Journey(unittest.TestCase):
         self.assertIn("Ask the owner before trying another change", change["next"])
         self.assertEqual(self.app("mealie")["file"], file)
         self.assertIn("<dd>3</dd>", self.home.page("mealie"))
-        self.done("backup", "Keep today's recipes.")
+        self.back_up_to_a_folder()
         jobs.fault("damaged_data")(self.home)
         copies = self.call("app", app="mealie")["copies"]
         saved = next(c for c in copies if c["kept"] == "backup")
@@ -848,8 +889,7 @@ class Journey(unittest.TestCase):
         app = "miniflux"
         self.install(app)
         self.home.visit(app, 3)
-        self.done("backup", "Keep my feeds.")
-        backup = self.call("status")["backup"]
+        backup = self.back_up_to_a_folder()
         pending = self.propose("show_backup_password", "I will save it offline.")
         self.assertFalse(pending.get("allows"))
         with self.assertRaises(RuntimeError):
@@ -914,7 +954,7 @@ class Journey(unittest.TestCase):
         start = self.call("maintenance")["now"] + 600
         when = dict(start=start, minutes=10, every_hours=24, until=start + 172800, max_runs=2)
         self.call("recurring", preview=True, task="restart", app=app, fails=True, **when)
-        self.done("backup", "Back up the data now.")
+        self.back_up_to_a_folder()
         self.private("recurring", task="drill", app=app, **when)
         plan, = self.call("maintenance")["plans"]
         self.private("recurring", task="cancel", plan=plan["plan"])
@@ -927,10 +967,9 @@ class Journey(unittest.TestCase):
     def test_recover_on_a_new_box(self):
         self.install("actual")
         self.home.visit("actual", 3)
-        self.done("backup", "Save my budgets.")
-        backup = self.call("status")["backup"]
-        self.assertTrue(backup["last_good"])
+        backup = self.back_up_to_a_folder()
         self.assertFalse(backup["password_saved"])
+        self.done("backup", "Once more, before something risky.")
         self.call("backup", why="Duplicate request.", fails=True)
         pending = self.propose("show_backup_password", "I want to save the password.")
         self.assertFalse(pending.get("allows"))

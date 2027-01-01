@@ -39,4 +39,4 @@ For containers, check rootful Podman with overlay or local `docker`, `dockerd` a
 
 ## Plan recovery
 
-Check `storage.backup` for repository readiness and read `trine guide backups` for remote vault quotas. Check `backup_on_server_disk`. If true, inspect the backup mount. Even separate filesystems may share one physical disk. Compare the source `copy_format` and destination `restore_formats`. Trine can fetch ext4 VM copies and `volume_tar` container archives across runtimes. Read `trine guide recovery` before a move.
+Read `trine guide backups` for `storage.backup`, and to set one up when `backup_configured` is false. If `backup_on_server_disk` is true, the disk for backups isn't plugged in. Compare the source `copy_format` and destination `restore_formats`. Trine can fetch ext4 VM copies and `volume_tar` container archives across runtimes. Read `trine guide recovery` before a move.

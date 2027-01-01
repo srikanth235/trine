@@ -1,9 +1,9 @@
 # Set a hard limit on remote backups
 
-Use a Trine vault on a second computer when you control both ends. It serves one
+A Trine vault keeps your backups on a second computer of yours. It serves one
 encrypted restic repository over REST. Each vault has a hard ceiling chosen on the
 backup computer and an active limit that the owner can change through Trine. Use
-one directory, user, password and port per vault. Keep a separate verified copy
+one directory, password and port per vault. Keep a separate verified copy
 until you have restored a known record from this one.
 
 ## On the backup computer
@@ -42,26 +42,22 @@ Agent pairing over iroh does not create a backup tunnel.
 
 ## On the app server
 
-Put the following in `/etc/trine/config.toml` or the standalone `DATA/config.toml`.
-Use the trailing slash. With a proxy use a URL such as `rest:https://backup.example.org/home/`.
+With the tunnel above, run this or ask your agent to. With a proxy the address looks like
+`rest:https://backup.example.org/home/`. It ends in `/` and has no password in it.
 
-```toml
-[backup]
-to = "rest:http://127.0.0.1:8473/"
-vault = true
+```sh
+trine backup-to rest:http://127.0.0.1:8473/ --vault --why "Backups on the other computer"
 ```
 
-Privately transfer the REST password to the owner. In the same directory as the
-configuration, create a root-owned `backup.env` with mode `0600`. Set
-`RESTIC_REST_USERNAME=trine` and `RESTIC_REST_PASSWORD` to the generated value
-on separate lines. Restart the engine or standalone supervisor.
+In the private review you type the vault's password, which is the one generated above. Keep it away from
+agents. Whoever has it can delete the backups and change the limit up to the ceiling. Trine's own
+[protection against deletion](design.md#backups) doesn't help against that, only a separate copy does.
 
-The REST password gives full repository access, including deletion and quota
-changes within the ceiling. Keep it away from agents. The dashboard's **backup
-password** encrypts the content. Store that separately off the server. Recovery
-on another computer needs both credentials, the repository address and a working
-connection. Trine's retention controls govern its own actions. An independent
-immutable copy protects against theft of repository credentials.
+**To restore on a new server**, use the same address with `restore-box` or
+[`restore-isolated`](operations.md#recover-to-a-clean-replacement). You type three things: the user, which is
+always `trine`, the vault's password, and the backup password that the dashboard showed. Keep both passwords and
+the address somewhere off the server. Once every app is back and connected, run the command above again. Until then the new server
+doesn't know that the place is a vault.
 
 ## Ask the paired agent to check or resize it
 
@@ -93,4 +89,4 @@ Resizing requires 5 MiB above current usage. Trine leaves 4 MiB for backup work
 and budgets a quarter of the rest, up to 256 MiB, for other apps when planning an
 app write. A whole vault shares one hard quota across its snapshots. A failed
 preflight or an unavailable vault prevents a new backup. Other REST servers,
-S3 and SFTP use the destination's own quota controls. Leave `vault` unset for them.
+S3 and SFTP use the destination's own quota controls. Leave `--vault` out for them.

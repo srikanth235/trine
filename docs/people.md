@@ -15,14 +15,15 @@ the first app that asks who comes, and it is the only one that changes anything 
 Send each link only to its person. Whoever opens it first is that person on your server from then on. If
 someone loses their phone, use **New link**. Their old passkeys keep working until you remove the person.
 
-Browsers keep passkeys only for `https://` addresses and for `localhost`. As long as your server's `url` ends in
-`localhost`, a link opens only on the server itself or on a computer that runs `trine connect`. For people who
-use their own phones, set up [HTTPS](https.md) before you invite them, or connect their phones.
+Browsers keep passkeys only for `https://` addresses and for `localhost`. Until your server has
+[an address for your home](access.md#an-address-for-your-home), a link opens only on the server itself or on a
+computer that runs `trine connect`. For people with their own phones, give it one before you invite them, or
+connect their phones.
 
 ## On their own phones
 
 Once [the page for phones shows apps](access.md#your-apps-on-the-phone), the others can open theirs from anywhere.
-Your server needs no HTTPS for this.
+Your server needs no address for this.
 
 1. Invite them first. They needn't open the link for this.
 2. On the **People** page choose **Connect phone** at their name. Or ask your agent: “Connect Sam's phone.”
@@ -62,7 +63,7 @@ There are two ways in, and the app's file decides which one holds:
   disconnects their phones as well.
 - **Pocket ID is down.** Nobody new gets in, and `status` says why. The dashboard has a password of its own, so you can
   still put it right. Most apps keep a first account for this case: the comment in their file says how to turn it on.
-- **You change the server's `url`.** Passkeys belong to an address. Everyone needs a new link afterwards.
+- **The server gets another address**, or its first. Passkeys belong to an address, so everyone needs a new link.
 - **You restore a backup of Pocket ID.** People and passkeys are as they were then. Trine puts back what the
   apps need. Check `people` for anyone who should not be there.
 

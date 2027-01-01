@@ -25,8 +25,7 @@ async fn engine(listener: UnixListener, rules: Rules) {
         let (stream, _) = listener.accept().await.unwrap();
         let mut stream = BufReader::new(stream);
         stream.read_line(&mut String::new()).await.unwrap();
-        let data =
-            json!({"rules":{},"https":{},"hosts":[],"gateways":rules.lock().unwrap().clone()});
+        let data = json!({"rules":{},"gateways":rules.lock().unwrap().clone()});
         let reply = serde_json::to_string(&Reply::Report { data }).unwrap() + "\n";
         stream.get_mut().write_all(reply.as_bytes()).await.unwrap();
     }
@@ -120,7 +119,6 @@ async fn home() -> Home {
     tasks.spawn(pocket_id(bind(paths.web().join("pocket-id.sock"))));
     let config = Config {
         listen: at,
-        url: format!("http://localhost:{port}"),
         ..Config::default()
     };
     let server = crate::server(&paths, &config, dir.path());

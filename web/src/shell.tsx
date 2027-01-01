@@ -10,6 +10,7 @@ const pages = [
   { path: "/", name: "Home", glyph: glyphs.home },
   { path: "/catalog", name: "Catalog", glyph: glyphs.catalog },
   { path: "/people", name: "People", glyph: glyphs.person },
+  { path: "/backups", name: "Backups", glyph: glyphs.backups },
   { path: "/activity", name: "Activity", glyph: glyphs.activity },
   { path: "/agents", name: "Agents", glyph: glyphs.agents },
 ];

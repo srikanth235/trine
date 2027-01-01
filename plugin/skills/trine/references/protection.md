@@ -2,7 +2,7 @@
 
 **When** — An owner asks for a security review, reports traffic spikes or wants to contain an incident.
 
-For request filtering, IP blocks, HTTPS, auto mitigation or a healthy app
+For request filtering, IP blocks, auto mitigation or a healthy app
 returning 503, read `trine guide gateway`. Check `gateway_check` and `recovery_check` in
 `protection`. Compare observed policy versions and required files with the owner's rules.
 A recent repository copy alone does not demonstrate recovery.

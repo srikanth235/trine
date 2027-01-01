@@ -1,33 +1,50 @@
-# Check independent backup coverage
+# Set up backups and check them
 
-**When** — A new app, a missed backup or a question about what could be lost.
+**When** — Nothing is backed up, a new drive or place for backups, a missed one, or a question about what could be lost.
 
-## Inspect
+Copies on the server are lost with its disk. A backup keeps every app, encrypted, in another place.
 
-Read `recovery`, `status.backup`, `readiness` and `recovery-kit`. Compare each active app's newest repository copy with the owner's acceptable data loss. Check skipped apps, failed runs, retention and the saved-password flag. A local copy shares the disk's fate.
+## Set up the first one
 
-Read `readiness.storage.backup` on the actual server. If `ready` is false, resolve `reason` before starting another backup. Null means unknown. Compare `repository_free_mib`, `repository_reserve_mib` and `app_write_limit_mib`. The last value estimates how much new data one app can send this run. Deduplication and sparse files can make a large disk cheap to back up.
+When `trine status` says that nothing is backed up, offer this once, in one sentence.
 
-| `kind` | What the measurement covers | What to do |
+1. **A drive.** One that stays plugged into the server by USB is the easiest. `trine drives` says for each `Backups can go there as drive:1A2B-3C4D`, or what is wrong with it. Formatting erases a drive, so the owner does that, on another computer.
+2. **The change.** Name the drive and its size to the owner. Files on it stay. Every night each app stops for a moment while it is copied.
+   `trine backup-to drive:1A2B-3C4D --why "Keep a copy of every app on the Seagate drive"`
+3. **Their approval.** They decide in Trine. Give them the link, then follow it with `trine wait ID`. If it failed, nothing has changed.
+4. **The first backup** starts by itself, as a change of its own. Find it in `trine changes` and wait for it. Then `trine status` names the last good backup, and no app that was left out.
+5. **The password.** Without it nobody can open the backup on a new server. Ask the owner to keep it somewhere other than this server, such as on paper. The dashboard shows it, or they see it privately after `trine show-backup-password --why "…"`. Once they say that they kept it: `trine kept-backup-password --why "…"`.
+
+Without a drive:
+
+| Place | `backup-to` | The owner types in Trine |
 | --- | --- | --- |
-| `local` | Free space on a separate filesystem, with 512 MiB reserved and 64 MiB for work. | Check the mount and physical independence. A second partition can fail with the first. |
-| `remote` | An ordinary restic destination such as SFTP. Its quota may be unknown. | Have the owner verify capacity and set limits at the destination. |
-| `vault` | One Trine vault shared by every app and snapshot in this repository. | Confirm `enforced=true`. Check `used_mib`, `limit_mib` and the owner's `maximum_mib`. |
+| Storage at a company | `s3:https://s3.example.org/bucket`, `b2:bucket:folder` | Its keys |
+| Another computer | `sftp:user@host:/backups` | Nothing. Root on the server needs the SSH key for it |
+| A restic REST server | `rest:https://host/` | Its user and password |
+| A Trine vault, with `--vault` | `rest:https://host/` | Its password |
+| A folder on another disk | `/mnt/usb/trine` | Nothing |
 
-A vault charges stored objects, filesystem overhead, space for read locks and in-flight uploads. Other uses of the destination disk can reduce real free space. The sending host leaves 4 MiB for vault work. A full vault can still serve earlier snapshots. Follow `trine guide recovery` for a read or drill.
+Keep keys out of the address and the chat. Backups of 7 days, 4 weeks and 6 months stay. With `--append-only` all of them do, so it grows.
 
-Check host `storage.available_mib`, app `requested_disk_mib` and measured usage. A sparse disk can need its full quota while staging a restore. Include space for temporary conversion and the working app. VM hosts write ext4 copies and container hosts write `volume_tar` archives of kept folders. Trine can convert either on repository fetch. Use `restore_formats` on the actual destination and read `trine guide recovery` for a move.
+To change the keys, propose the same place again. Backups in an older place stay there, and `trine undo ID` goes back to it. `trine backup-to nowhere --why "…"` ends them.
+
+## Check
+
+Read `trine status` and `trine recovery`. Compare each app's newest copy in the backup with what the owner can afford to lose. A finished run can still leave an app out: `status.backup.skipped` says why, and its older copies stay.
+
+Before another try, read `readiness.storage.backup`. If `ready` is false, deal with `reason` first, such as a drive that isn't plugged in. Null means unknown. `app_write_limit_mib` estimates how much new data one app can send. What `kind` is it?
+
+- `local`: compare `repository_free_mib` with `repository_reserve_mib`.
+- `remote`: Trine doesn't know how much room there is. The owner looks there.
+- `vault`: expect `enforced=true`. All apps share `limit_mib`, which `trine guide operations` changes. A full one still gives back old copies.
+
+A restore can need an app's whole `requested_disk_mib` on the server, beside the working app. VM hosts write ext4 copies, container hosts `volume_tar` archives, and either restores both.
 
 ## Act within the request
 
-For an age alert preview `recovery-target` with the app and `hours`. Zero clears it. A target shorter than the backup cadence needs additional scheduled backups. The owner configures an independent disk or restic destination and stores credentials privately. Explain that a backup briefly stops each app. Preview `backup` before risky work. Never mark `kept-backup-password` unless the owner personally confirms it.
-
-If a vault runs out of room, keep the earlier snapshots, inspect skipped apps and ask which recovery points must survive. Read `trine guide operations` before proposing `storage-quota` with `--store vault`. Only the owner configures the destination, transport, credentials and maximum. Keep the vault login and the separate restic encryption password out of chat. A quota limits writes. For protection against deletion review `lock-backups` and independent retention with the owner.
-
-## Verify and hand off
-
-Inspect `recovery` with `app` for copy IDs, ages, saved disk sizes, readback times and drill outcomes. Check omitted apps. Escalate any app without a viable independent copy. A successful readback demonstrates storage access on the tested host. Booting a replacement, checking a record and verifying real sign-in require separate evidence.
-
-After an approved capacity change, re-read `readiness`. If a retry was authorized, preview and run one `backup`, follow its change ID and check each previously skipped app for a newer repository copy. A completed run can still omit an app.
-
-Only when the owner requests a rehearsal, preview `restore-drill` with the exact repository `copy` and `app`. Wait for private approval. Verify that the drill succeeded and left the live revision unchanged. If the question is simply whether the backup included the app, answer from `recovery`.
+- `trine backup --why "…"` runs one now, once an hour at most.
+- `trine recovery-target immich 48 --why "…"` alerts the owner when an app's newest copy is older than that many hours. Zero ends it. For less than a day, add runs with `recurring`.
+- When room runs out, keep the old copies and ask which ones matter.
+- `lock-backups` stops Trine from deleting copies until a time. It can't stop someone who has the keys.
+- Only when the owner asks for a test: `trine restore-drill APP COPY --why "…"` reads one copy back, without starting it. Whether an app is in the backup, `recovery` tells.

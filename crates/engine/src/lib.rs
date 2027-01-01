@@ -8,6 +8,7 @@
 //! - `people`: who has a sign-in, and which apps ask for it. Pocket ID keeps that.
 //! - `work`: carries a change out, and puts things back when it doesn't work.
 //! - `watch`: keeps apps running without an AI.
+//! - `settings`: the server's address and the place for backups, which changes set.
 //! - `backup`: the nightly backup, and bringing a box back from it.
 //! - `wake`: hands what restarting can't cure to the owner's agent.
 //! - `outside`: starts that agent.
@@ -53,6 +54,7 @@ mod recovery_kit;
 mod recurring;
 mod reports;
 mod server;
+mod settings;
 pub mod simulated;
 mod store;
 #[cfg(test)]
@@ -108,7 +110,7 @@ pub fn run(
         outside,
         simulated,
         timing,
-    );
+    )?;
     let listener = server::listen(paths)?;
     engine.wake()?;
     server::serve(&engine, &listener);

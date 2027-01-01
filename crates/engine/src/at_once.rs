@@ -29,7 +29,6 @@ impl Engine {
             | Action::LockBackups { .. }
             | Action::WebPolicy { .. }
             | Action::BlockIp { .. }
-            | Action::Https { .. }
             | Action::TrafficWatch { .. }
             | Action::RateLimit { .. }
             | Action::WebAccess { .. }
@@ -50,7 +49,7 @@ impl Engine {
             }
             Action::ShowBackupPassword => {
                 let made = self.store.get(PASSWORD).map_err(internal)?.is_some();
-                if !made && self.config.backup.is_none() {
+                if !made && self.config().backup.is_none() {
                     return fail(Code::Invalid, "Backups aren't set up, so there is none.");
                 }
                 (
@@ -137,7 +136,6 @@ impl Engine {
             | Action::LockBackups { .. }
             | Action::WebPolicy { .. }
             | Action::BlockIp { .. }
-            | Action::Https { .. }
             | Action::TrafficWatch { .. }
             | Action::RateLimit { .. }
             | Action::WebAccess { .. }

@@ -7,6 +7,7 @@ pub mod backup;
 mod container_net;
 mod containers;
 mod disks;
+mod drives;
 #[cfg(target_os = "linux")]
 pub mod image_runtime;
 #[cfg(target_os = "linux")]
@@ -63,7 +64,7 @@ use std::{
 };
 use trine_core::{
     api::{LogLine, Usage},
-    host::{Facts, Fetched, Host, Launch, Repository, Result, Running, Snapshot},
+    host::{Drive, Facts, Fetched, Host, Launch, Repository, Result, Running, Snapshot},
     manifest::{Image, Manifest, is_name},
     paths::Paths,
     relay,
@@ -522,6 +523,13 @@ impl Host for Machines {
             Isolation::Kvm => self.disks.erase(app),
             Isolation::Container(_) => self.volumes.erase(app),
         }
+    }
+
+    fn drives(&self) -> Result<Vec<Drive>> {
+        drives::list(&self.paths.state)
+    }
+    fn open_drive(&self, id: &str) -> Result<PathBuf> {
+        drives::open(&self.paths.state, id)
     }
 
     fn open_backup(&self, to: &Repository) -> Result {

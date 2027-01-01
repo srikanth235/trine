@@ -3,6 +3,7 @@
 use crate::{
     news::News,
     record::{App, Saved},
+    settings::Setting,
 };
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
@@ -126,6 +127,9 @@ pub struct Hidden {
     pub was_healthy: bool,
     /// Undoing it takes the data back too.
     pub data_back: bool,
+    /// What a change to a setting replaced.
+    #[serde(default)]
+    pub was: Option<Setting>,
 }
 type Window = (Change, Option<String>, Option<u64>);
 type Result<T = ()> = std::result::Result<T, String>;
@@ -659,12 +663,14 @@ impl Store {
     }
     pub fn remember_secrets(&self, app: &str, record: &App) -> Result {
         for held in record.secrets.values() {
-            self.run(
-                "insert or ignore into secret values (?1, ?2)",
-                [app, &held.value],
-            )?;
+            self.remember_secret(app, &held.value)?;
         }
         Ok(())
+    }
+    /// One of the server itself has no app.
+    pub fn remember_secret(&self, app: &str, value: &str) -> Result {
+        let sql = "insert or ignore into secret values (?1, ?2)";
+        self.run(sql, [app, value]).map(drop)
     }
     /// The values of every app. One app may show another's.
     pub fn secrets(&self) -> Result<Vec<String>> {
@@ -724,6 +730,14 @@ impl Store {
         })
         .collect()
     }
+    /// Each app in the backup by its name and the change that installed it, and its newest copy.
+    pub fn newest_remotes(&self) -> Result<Vec<(String, u64, i64)>> {
+        self.all(
+            "select app, json_extract(record, '$.born'), max(at) from remote group by 1, 2",
+            [],
+            |r| Ok((r.get(0)?, r.get::<_, i64>(1)?.cast_unsigned(), r.get(2)?)),
+        )
+    }
     pub fn remote_ids(&self) -> Result<Vec<String>> {
         self.all("select id from remote", [], |r| r.get(0))
     }
@@ -737,6 +751,9 @@ impl Store {
     pub fn forget_remotes(&self, app: &str) -> Result {
         self.run("delete from remote where app = ?1", [app])
             .map(drop)
+    }
+    pub fn forget_all_remote(&self) -> Result {
+        self.run("delete from remote", []).map(drop)
     }
     pub fn forget_remote(&self, id: &str) -> Result {
         self.run("delete from remote where id = ?1", [id]).map(drop)
@@ -1121,9 +1138,6 @@ impl Store {
                 }
                 Action::LockBackups { until } => {
                     setting("backup_lock", &until.to_string())?;
-                }
-                Action::Https { .. } => {
-                    setting("https", &json(&(id, &change.action))?)?;
                 }
                 Action::WebPolicy {
                     section, policy, ..

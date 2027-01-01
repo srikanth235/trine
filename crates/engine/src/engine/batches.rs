@@ -39,7 +39,7 @@ impl Engine {
                 | Action::Stop { .. }
                 | Action::Remove { .. } => {
                     let world = World {
-                        config: &self.config,
+                        config: &self.config(),
                         apps: &inventory,
                         coming: &coming(busy),
                         copy: None,
@@ -50,7 +50,7 @@ impl Engine {
                                 .unwrap_or_default(),
                             _ => action.app().unwrap_or_default().into(),
                         })?,
-                        pages: &self.https_pages(&inventory)?,
+                        pages: &self.https_pages(&inventory),
                     };
                     policy::plan(&world, action, by, &Typed::new())?
                 }

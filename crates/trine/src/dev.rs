@@ -11,10 +11,10 @@ use std::{
 };
 use trine_core::{
     api::{Action, Failure, Fault, Reply, Request, State},
-    config::{Backup, Config, Wake},
+    config::{Config, Wake},
     paths::Paths,
 };
-use trine_engine::simulated::Simulated;
+use trine_engine::simulated::{DRIVE, Simulated};
 
 const USAGE: &str = "Usage: trine dev [--port N] [--dir FOLDER] [--pages FOLDER] [--demo] [--wake]
                  [--relay URL] [--phone-page URL] [--phone-window URL]
@@ -110,8 +110,6 @@ fn serve(dir: &Path, options: Options) -> Result<(), String> {
     for folder in [&paths.state, &paths.run, &paths.web()] {
         fs::create_dir_all(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
     }
-    // A folder on the same disk is no backup, but it is enough to try it all.
-    let backup = std::path::absolute(dir.join("backup")).map_err(|e| e.to_string())?;
     let pretend = if options.wake {
         let program = std::env::current_exe().map_err(|e| format!("Where is `trine`: {e}"))?;
         Some(Wake {
@@ -125,17 +123,11 @@ fn serve(dir: &Path, options: Options) -> Result<(), String> {
     let config = Config {
         approve: trine_core::config::Approve::Chat,
         listen: ([127, 0, 0, 1], port).into(),
-        url: format!("http://localhost:{port}"),
         relay: options.relay,
         phone_page: options.phone_page,
         phone_window: options.phone_window,
         wake: pretend,
-        backup: Some(Backup {
-            append_only: false,
-            vault: false,
-            to: backup.to_string_lossy().into_owned(),
-            credentials: None,
-        }),
+        ..Config::default()
     };
     let pages = options.pages;
     let access = trine_engine::prepare_dev(&paths)?;
@@ -175,7 +167,7 @@ fn serve(dir: &Path, options: Options) -> Result<(), String> {
                  For the `trine` command, as an agent with a token:\n\n  \
                  export TRINE_SOCKET={socket} TRINE_TOKEN={token}\n",
                 socket = paths.engine().display(),
-                url = config.url,
+                url = config.url(),
                 password = access.password,
                 token = access.agent_token,
             );
@@ -307,8 +299,24 @@ fn seed(paths: &Paths, password: &str) -> Result<(), Failure> {
         apps.into_iter()
             .try_for_each(|app| app.join().expect("seeding doesn't panic").map(|_| ()))
     })?;
-    does(&owner, Action::Backup, "From the dashboard.")?;
-    Ok(())
+    let backups = Action::BackupTo {
+        to: format!("drive:{DRIVE}"),
+        append_only: false,
+        vault: false,
+    };
+    does(&agent, backups, "Nothing was backed up yet.")?;
+    // The first one is made by itself.
+    let begin = Instant::now();
+    while begin.elapsed() < PATIENCE {
+        let Reply::Status(status) = owner.send(Request::Status)? else {
+            return Err(unexpected());
+        };
+        if status.backup.is_some_and(|b| b.last_good.is_some()) {
+            return Ok(());
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    Err(unexpected())
 }
 fn app(file: &str, image: &str) -> String {
     file.replace("IMAGE", image)

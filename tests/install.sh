@@ -246,11 +246,12 @@ pid=$(process)
 
 step "a backup to another disk, under the engine's sandbox"
 # /share is a disk of its own.
-printf '[backup]\nto = "/share/backup"\n' >>/etc/trine/config.toml
-systemctl restart trine-engine
-sleep 3
 before=$(starts)
-follow trine backup --why "Before the upgrade"
+follow trine backup-to /share/backup --why "Before the upgrade"
+# The first one begins by itself.
+backed_up() { trine status --json | python3 -c 'import json,sys; sys.exit(json.load(sys.stdin)["backup"]["last_good"] is None)'; }
+for _ in $(seq 120); do backed_up && break; sleep 2; done
+backed_up
 test -f /share/backup/config
 trine status | grep -i backup
 healthy

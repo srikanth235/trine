@@ -23,6 +23,8 @@ The names below are commands: `restore-drill` is `trine restore-drill`.
 | “Install a feed reader.” | Use a matching `catalog` file or write one from upstream deployment docs. Preview it and explain outbound access. Run `apply` with the file and a reason. | Check `app`, give the address and first sign-in steps. A healthy server alone cannot prove the owner can sign in. |
 | “Send mail through my provider.” | Declare a typed secret, preview the reach and submit once. Give the owner the change link for private input. | Resume with `wait`. Check the secret's presence and configuration. Report delivery separately if unverified. |
 | “Fix the recipes page.” | Read `status`, `app`, `logs` and `changes`. Let an automatic restart finish. Preview only the repair the evidence supports. | Recheck health and recent logs. Report a rolled-back update as an unsuccessful update even if service returned. |
+| “Back everything up to the drive I plugged in.” | Run `drives`, then `backup-to` with that drive's `drive:ID`. For a storage address, the owner types its keys in the private review. Trine makes the first backup by itself. | Follow that `backup` in `changes`. Read `recovery` for skipped apps. Ask the owner to keep the backup password elsewhere. |
+| “Let everyone at home open the apps.” | Have the owner add a name at duckdns.org. Propose `address` with it. They type the token in the private review, never in chat. | Read `address` in `status`, and have someone open an app at home. A router can [hide the name](access.md#an-address-for-your-home). |
 | “Undo yesterday’s update.” | Find the app's latest eligible change. Read `change 7`, then run `undo 7 --preview`. Explain which later writes would be lost. | Run `undo` with a reason if requested. Verify version, data and reach. For a specific saved copy use `restore` with its copy ID. |
 | “Change the image or remote backup limit.” | Read `readiness.storage.image_quota` or [`storage.backup`](backup-vault.md). Run `storage-quota images EXPECTED_MIB LIMIT_MIB --preview`, or `vault`, with the limit you observed and the one you propose. Then give a reason instead of `--preview`. | Wait for private owner approval, check `change` and re-read capacity. Images grow in 128 MiB steps on Linux. A vault can also shrink within the server's allowed range. |
 | “Which disk is full?” | Read `status`, `readiness.storage` and `readiness.apps`. Compare the app filesystem, scratch limits, image cache, captured logs, local copies and backup destination. | Explain the [affected limit](containers.md#shared-storage). Check `recovery` for skips and retain the last good copy. Verify both free space and app health after a repair. |
@@ -118,10 +120,10 @@ can finish. Use `shut-out` to end access. Changing grants, scheduling, confirmin
 setting backup age alerts and testing a restore require the owner's private decision.
 
 **Checking the host.** On Linux, `readiness` checks whether the app runners have permission to
-use the KVM device. Boot an app to verify that virtualization works. For a local repository,
-`backup_on_server_disk` flags a destination on the system or app filesystem, including a
-missing backup mount that would put writes there. A separate filesystem can still share a
-physical disk. Both checks return `null` in simulation.
+use the KVM device. Boot an app to verify that virtualization works. When backups go to a folder,
+`backup_on_server_disk` flags one on the system or app filesystem, which is also what an unplugged
+disk leaves behind. Another filesystem can still share a physical disk, and `drives` says so. Both
+`readiness` checks return `null` in simulation.
 
 **What a check proves.** `verify-app` checks the recorded services and configured HTTP health
 route. After the owner performs an app-specific test, `confirm-check` records their private
@@ -192,12 +194,12 @@ private owner approval. Recheck the recorded change and the effective rule after
 
 For a request such as “Limit sign-in attempts on my family photos,”
 read the guide [gateway](../plugin/skills/trine/references/gateway.md), then run `gateway`.
-Use `web-policy` to propose one section, `block-ip` for temporary source blocks and `https`
-for the additional listener. Check the owner's route and client needs before proposing any
-restriction. The owner approves each change privately. Check both `gateway` and `protection`
-afterwards. [Gateway operations](gateway.md) covers evidence, prerequisites, automatic
-limits and diagnostics. The [request filter](request-filter.md) and [HTTPS](https.md) guides
-explain the controls in detail. Who gets into an app is in its file. See [people](people.md).
+Use `web-policy` to propose one section and `block-ip` for temporary source blocks.
+Check the owner's route and client needs before proposing any restriction. The owner approves
+each change privately. Check both `gateway` and `protection` afterwards.
+[Gateway operations](gateway.md) covers evidence, prerequisites, automatic limits and
+diagnostics. The [request filter](request-filter.md) guide explains its controls in detail.
+Who gets into an app is in its file. See [people](people.md).
 
 A healthy guest can still be inaccessible. If an owner reports HTTP 503, compare the
 gateway's observed versions and required files with the approved policy. Report missing

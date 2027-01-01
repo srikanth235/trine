@@ -2,23 +2,15 @@
 use super::*;
 use crate::now;
 use serde_json::{Value, json};
-use trine_core::{api::WebSample, config::Backup};
-
-const URL: &str = "https://home.example.org:8443";
+use trine_core::api::WebSample;
 
 fn configured(backup: bool) -> Home {
     let dir = new_dir();
     let host = Simulated::with_pace(&Paths::inside(&dir), 0.0);
-    let config = Config {
-        url: URL.into(),
-        backup: backup.then(|| Backup {
-            to: dir.join("repo").to_str().unwrap().into(),
-            credentials: None,
-            append_only: false,
-            vault: false,
-        }),
-        ..Config::default()
-    };
+    let mut config = behind_a_proxy("home.example.org", Some(8443));
+    if backup {
+        config.backup = backup_in(&dir.join("repo"));
+    }
     let h = Home::configured(dir, Arc::new(host), config);
     h.owner_does(apply(NOTES));
     h
@@ -42,14 +34,12 @@ fn observed(h: &Home) -> Value {
     }
 }
 fn sample(h: &Home, at: i64, gateway: Value) -> Value {
-    // SAFETY: the simulated local web worker shares this process's UID.
-    let uid = unsafe { libc::geteuid() };
     let sample = WebSample {
         seconds: 1,
         gateway,
         ..WebSample::default()
     };
-    match h.engine.web_sample_at(sample, uid, at).unwrap() {
+    match h.engine.web_sample_at(sample, at).unwrap() {
         Reply::Report { data } => data,
         reply => panic!("{reply:?}"),
     }

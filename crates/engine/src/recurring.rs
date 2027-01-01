@@ -231,7 +231,7 @@ impl Engine {
             }
         }
         let effect=match (task.as_str(),app.as_deref()){
-            ("backup",None) if self.config.backup.is_some()=>
+            ("backup",None) if self.config().backup.is_some()=>
                 "Back up every app in the configured repository. Each app may stop briefly. A partial backup stops this plan".into(),
             ("restart"|"update"|"drill",Some(name))=>{
                 self.objective_permits(task,Some(name))?;
@@ -247,7 +247,7 @@ impl Engine {
                         format!("Apply only newer catalog patches on the same major and minor line to {name}, starting at {} revision {revision}. Each patch requires a backup of that revision and may restart the app and migrate data. An unexpected revision or permission change stops the plan",current.version())
                     }
                     _=>{
-                        if self.config.backup.is_none(){return fail(Code::Invalid,"Configure backups before scheduling a storage drill.");}
+                        if self.config().backup.is_none(){return fail(Code::Invalid,"Configure backups before scheduling a storage drill.");}
                         format!("Test the newest repository copy of {name} at revision {revision} in temporary storage. {} The live app stays in place",crate::engine::DRILL_WARNING)
                     }
                 }

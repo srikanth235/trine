@@ -24,7 +24,7 @@ impl Engine {
     /// to look at it in the dashboard.
     pub(crate) fn allows(&self, change: &Change) -> Option<String> {
         let review = change.preview.review.as_ref()?;
-        if self.config.approve != Approve::Chat
+        if self.config().approve != Approve::Chat
             || !self.agent_mode().is_ok_and(|mode| mode == "normal")
             || change.state != State::Waiting
             || asker(&change.by).is_err()

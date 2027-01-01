@@ -1,15 +1,33 @@
-# Diagnose reachability and sharing
+# Open apps at home, and find out why one can't be reached
 
-**When** — A phone cannot open an app, a service cannot connect or a family member needs access.
+**When** — Someone wants an app on a phone or computer at home, an app doesn't open, or a service can't connect.
 
-## Inspect
+## Open the apps on everyone's phone at home
 
-Separate the browser path into Trine, the app’s outbound reach and the named ports shared between apps. Check `status`, `dependencies`, `verify-app` and the affected service logs. Localhost on a phone points at the phone. A connected phone opens apps inside Trine's page from anywhere if `people` has `phones` true. Without that the owner's shows only changes and status. An app's own phone app can't use this way.
+Offer this when someone wants it. With a `localhost` address in `trine status`, only the server itself opens apps, and a computer that runs `trine connect`. A free address opens them in any browser at home, with nothing to install. Nobody away from home gets in.
 
-## Act within the request
+1. At [duckdns.org](https://www.duckdns.org) the owner signs in, adds a name of their own such as `ana`, and leaves the page open for the token at its top. They tell you only the name.
+2. Read `trine address ana.duckdns.org --preview`. Tell them which apps restart, which ones ask nobody who they are, and that everyone with a passkey needs a new link.
+3. `trine address ana.duckdns.org --why "Open the apps on everyone's phone at home"`. Give them the link. They type the token there, never in the chat.
+4. It takes some minutes. Repeat `trine wait ID` while it is still going. If it failed, its last step says why, and nothing has changed.
+5. In `status.address.served`, `ready` and `found` become true. Have the owner open an app on a phone in the home Wi-Fi. `trine app NAME` gives its address, such as `https://immich.ana.duckdns.org`.
+6. `invite` everyone with a passkey again, as the `people` guide says.
 
-For remote use prefer pairing the owner’s computer and running `trine connect` there. For family access connect their phones with the `connectivity` guide, or use a private network with correctly configured names. Check DNS, TLS expiry, the expected Host header and proxy exclusions from the affected device. A guest never needs an agent key.
+| It doesn't open, or the change failed | Do |
+| --- | --- |
+| `found` is false | The router hides names that lead home. The owner allows `ana.duckdns.org` in its settings, under DNS rebind protection |
+| The port is taken | Propose the same name with `--port 8443`, which is then part of each address |
+| DuckDNS doesn't know the name with that token | The owner looks at duckdns.org whether it was added. Propose the same name again, and the owner types it anew |
+| `ready` and `found` are true | The phone is on mobile data, a guest network or a VPN. Or the server's firewall keeps the home network out, and the owner has to let it in on that port |
 
-## Verify and hand off
+`trine address localhost --why "…"` takes it back, and so does `undo`.
 
-Preview the narrowest required host and port. Do not add internet access to fix an inbound routing failure. Check access from the intended device and verify that unrequested access stays blocked.
+If the owner runs a web proxy, any name works: `trine address home.example.org --proxy --why "…"`. docs/access.md says how to set the proxy up. Who gets in is then up to the proxy.
+
+An app's own phone app takes the same address. Trine neither brings nor sets up those. Away from home, connect the phones with the `connectivity` guide.
+
+## When something can't be reached
+
+Tell apart the browser's way to Trine, what the app may reach outside, and the ports that apps share. Check `status`, `dependencies`, `verify-app` and the logs of the service. `localhost` on a phone is the phone itself. A connected phone opens apps from anywhere if `people` has `phones` true. Without that, the owner's shows only changes and status.
+
+Preview the narrowest host and port. Never give an app internet access because people can't open it. Check from the device in question, and that nothing else became reachable. Nobody needs an agent's key to open an app.

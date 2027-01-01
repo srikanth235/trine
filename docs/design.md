@@ -29,7 +29,7 @@ Trine has no chat and no agent of its own.
 | `crates/host` | The real `Host`: images, disks, starting apps, the outbound proxy | root, proxy unprivileged |
 | `crates/door` | Lets paired devices in from anywhere, over iroh, and is their way to the box | unprivileged |
 | `crates/phone` | The same way to the box for the page on a phone | the phone's browser |
-| `crates/web` | Serves the dashboard and app requests, enforces gateway policies and passes `/api` to the engine | unprivileged, with private web state |
+| `crates/web` | Serves the dashboard and app requests, looks after [the address at home](#an-address-at-home), enforces gateway policies and passes `/api` to the engine | unprivileged, with private web state |
 | `crates/trine` | The `trine` program: every command, the tools of a woken agent, `trine dev` | whoever runs it |
 | `crates/runner` | One app's microVM, with libkrun | a throwaway user per app |
 | `crates/guest` | The first program in each VM: mounts, names, services | root in the VM |
@@ -100,11 +100,9 @@ rules and recent temporary limits, scoped to app installations. The web service 
 new requests locally. Aggregate observations contain enforcement counts, status and
 policy versions. A manually blocked address is part of the owner's configuration.
 
-The gateway can read TLS keys, password verifiers, authenticator seeds and replay records.
-It cannot approve changes or read the engine database. Dashboard accounts, paired agents
-and app gateway users are separate identities. Keep access to the gateway's private state
-as narrow as access to the server itself. Back up web credentials and recovery information
-separately from app data.
+The gateway has the key of [the server's certificate](#an-address-at-home) and the DuckDNS token.
+It cannot approve changes or read the engine database. Keep access to its private state as narrow as
+access to the server itself. Nothing in it needs a backup, because a new server gets a certificate of its own.
 
 ## People
 
@@ -139,7 +137,7 @@ reasons in `preview.review` alongside the effects and any additional policy warn
 | T1 | Confirm once | Start, stop or restart an independent app. Install an isolated catalog app with the exact image digests recorded in the catalog. Connect isolated apps over a low-risk internal link. Grow an app disk, change a probe, run a backup or restore drill, or test alerts. |
 | T2 | Type the phrase shown. Capitals and spaces around it don't matter | Remove an app while keeping its data, switch to a different pinned catalog image, change CPU or memory, or set a backup age warning. |
 | T3 | Private owner review | Erase, restore, replace newer data, interrupt a shared service, install unverified software, change executable configuration or credentials, widen outbound access even to one host, or change sensitive links, exposure, gateway protection or containment. |
-| T3 | Private owner review | Pair or revoke devices, grant authority, schedule work, change policy, objectives, shared storage limits or backup protection, confirm checks, access recovery material or use emergency controls. |
+| T3 | Private owner review | Give the server an address, choose where backups go, pair or revoke devices, grant authority, schedule work, change policy, objectives, shared storage limits or backup protection, confirm checks, access recovery material or use emergency controls. |
 
 The image registry selects the digest when a reference includes both a tag and a digest.
 Adding a digest to a tag-only catalog entry therefore needs private owner review.
@@ -159,8 +157,8 @@ digest names. It checks the review again and refuses one that has changed since.
 Trine instead, and no agent can approve it. Only the owner sees a requested secret.
 
 An agent could make up the owner's answer, and Trine can't tell. That is why nothing that can't be undone depends
-on it. Set `approve = "dashboard"` in `/etc/trine/config.toml` to decide on every waiting change yourself, in the
-dashboard or on your phone.
+on it. Set `approve = "dashboard"` in [the settings file](access.md#the-settings-file) to decide on every waiting
+change yourself, in the dashboard or on your phone.
 
 For a second check of T3, under **Agents → Also ask for an authenticator code** or with
 `trine owner totp setup` on the server, enroll a desktop or mobile authenticator and save the
@@ -190,6 +188,28 @@ private review because the link carries sign-ins.
 Follow the parent with `wait` or `change`. Inspect `children` for individual outcomes. Failure stops
 later steps and preserves earlier successes. `plan-cancel` stops before the next step. After completion
 or interruption, `plan-rollback` proposes a new plan to undo eligible successes in reverse order.
+
+## An address at home
+
+At first only the box itself opens Trine. [Everyone else at home](access.md#an-address-for-your-home) needs an
+`https://` address. On a plain one the whole network could read along, and browsers keep no passkeys there. So
+there is no plain address but `localhost`.
+
+- **The name is at DuckDNS, because one token does everything.** With it Trine says that the name leads to the
+  box's address on the home network, and shows Let's Encrypt that the name is the owner's. Nothing has to come in
+  from the internet for either. At any other name [a proxy](access.md#your-own-web-proxy) of the owner's has to
+  answer.
+- **One certificate covers the name and all below it.** Let's Encrypt publishes each one, so one for each app
+  would tell everyone which apps there are. This way a new app needs nothing either.
+- **Nobody else gets an answer.** The web server hangs up unless the visitor's address is one of a home network.
+  If the router forwards the port, that still holds, as long as it passes on where visitors come from.
+- **The engine decides, the web server does.** The engine tells it each second where to answer. The web server
+  runs without root's rights, so it is the one that talks to DuckDNS, Let's Encrypt and visitors.
+- **Apps follow.** Those that know their address start again, Pocket ID first, because the others ask it. An app
+  that signs people in at another one is led straight to the web server, since many routers don't lead back in.
+
+The tests of [home.rs](../crates/web/src/home.rs) use stand-ins for DuckDNS and Let's Encrypt. None asks the
+real ones.
 
 ## From elsewhere
 
@@ -238,8 +258,8 @@ send. It decides nothing:
 Disconnect under Agents, or `trine shut-out NAME`, ends all of it at once, also what is connected.
 
 The public relays are those of iroh's makers. They are free, come without a promise, and
-pass on about 50 KB a second. That is plenty for an agent, and little for pages. `relay` in
-`/etc/trine/config.toml` names one of the owner's own, and then nothing of anyone else's is used. `phone_page`
+pass on about 50 KB a second. That is plenty for an agent, and little for pages. `relay` in the
+settings file names one of the owner's own, and then nothing of anyone else's is used. `phone_page`
 does the same for the page on a phone.
 
 ### The owner's phone
@@ -330,19 +350,32 @@ are not a backup.
 Erasing a removed app deletes its data and copies on the box. What the backup has of it stays until
 the owner approves an erase with `--backup`, which also works for an app that was erased before.
 
+### The address and the place for backups
+
+These two are changes as well. So an agent can propose them, the owner needs no terminal, and both are on record.
+
+- **Neither counts before it works.** Trine first opens the place, or waits until the web server answers at the new
+  address. If that fails, or the box loses power meanwhile, the one before goes on.
+- **What opens them stays private.** The owner types a storage's keys or the DuckDNS token in the private review.
+  No agent can read them, and Trine cuts them out of what programs say.
+- **Undo brings back the one before**, with its keys. Only the newest change to each can be undone.
+
+`/etc/trine/config.toml` keeps [what no agent may even ask for](access.md#the-settings-file). Read
+[settings.rs](../crates/engine/src/settings.rs) for the rules. [Its tests](../crates/engine/src/tests/settings.rs)
+also kill the engine in the middle of both.
+
 ## Backups
 
-`[backup]` in `/etc/trine/config.toml` names a place: a folder on another disk, or any restic
-address. Credentials for it are `NAME=value` lines in `/etc/trine/backup.env`, which only root
-reads. Agents can't change either.
+`trine backup-to` names [the place](#the-address-and-the-place-for-backups): a drive, a folder on another disk, or
+any address that restic knows. The first backup begins at once, so the owner sees whether it works.
 
-```toml
-[backup]
-to = "/mnt/usb/trine"
-```
+- **A drive goes by the id of its filesystem**, as in `drive:1A2B-3C4D`, wherever it is plugged in. `drives`
+  lists them, with what keeps one from being used. On Linux nobody may be signed in to open a drive, so Trine does
+  it when it needs one. It never formats any, and refuses the disk that the box runs from.
+- **A folder has to be on another disk** than the apps and the system. An unplugged disk leaves an empty
+  folder behind, so this is how Trine tells.
 
-A folder has to be on another disk than the apps and the system. An unplugged disk leaves an empty
-folder behind, so this is how Trine tells.
+No test opens a real drive yet. They read a list as Linux gives it, and use a simulated drive.
 
 Each night, between 01:00 and 05:00, each app in turn is stopped, its disk is copied on the box, and
 it is started again. The copy goes to the backup with the app's record: its file, image digests and
@@ -367,14 +400,14 @@ Its unallocated growth counts against host capacity, even while images are absen
 The engine can request growth through a restricted helper. The helper checks the current
 mount, size and free space again. Only the owner can approve shared storage changes.
 
-For retention against deletion through Trine, set `append_only = true` under `[backup]` or
+For retention against deletion through Trine, use `backup-to` with `--append-only` or
 approve a time-limited `lock-backups` proposal. A time lock can be extended up to ten years
 from today. During protection Trine skips pruning, blocks repository erasure and verifies
 each new app snapshot by restoring it to a separate temporary location without booting it.
 Check `recovery` for `verified_at`, missing copies and skipped apps. Plan for storage growth,
 temporary space and bandwidth. This covers repository snapshots. Local undo copies still age
 out. Use independent storage permissions or retention for protection against direct deletion
-by a server administrator. Replacement hosts need their own controls.
+by a server administrator. A restored server keeps both, as they were at the last backup.
 
 Status has a problem when nothing, or one app, wasn't backed up for two days, or the check failed.
 
@@ -385,17 +418,17 @@ apps for a copy that has nowhere to go, and starts again within 4 hours.
 Trine makes the password of the backup. The dashboard shows it to the owner and asks them to keep it
 elsewhere until they say they did. Without it nothing can be read back.
 
-A copy in the backup is restored like one on the box. On a new box, `trine restore-box PLACE --owner`
-asks for the passwords and brings every app back, with those that provide something first.
-What was paired, the history of changes and the owner's password aren't in the backup.
+A copy in the backup is restored like one on the box. On a new box, `trine restore-box TO --owner`
+asks for what opens the place and for the backup password. It brings every app back, with those that
+provide something first, and later backups go on there.
+What was paired, the address, the history of changes and the owner's password aren't in the backup.
 
 Restic runs with the lowest priority. The password reaches it through a pipe.
 
 ## When restarting doesn't help
 
 Trine restarts apps by itself, without AI. When that isn't enough, it can start the owner's own
-agent on the box. This is off until the owner turns it on in `/etc/trine/config.toml`, which only root
-can change:
+agent on the box. This is off until the owner turns it on in [the settings file](access.md#the-settings-file):
 
 ```toml
 [wake]

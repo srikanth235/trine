@@ -76,17 +76,17 @@ Unknown fields are errors. `trine check FILE` finds mistakes without asking the 
 - `web.health` is asked with `Host: localhost` and without signing in. A protected API answers 401; pick another path.
 - `web.needs_https` is for a page that doesn't work at an `http://` address. Use `"always"` when the page itself
   refuses `http://`, also at `http://NAME.localhost:7474`. Use `"except_localhost"` when it only needs what browsers
-  keep for secure pages, such as Web Crypto or SharedArrayBuffer: browsers count `*.localhost` as secure, but not
-  `http://NAME.home.lan`. Leave it out when only extras such as passkeys or copy buttons need https. It blocks
-  nothing. If the server's `url` doesn't suit the page, Trine says so in the preview, `catalog`, `status` and `app`.
-  Pass that on before installing. The way out is an `https://` `url`: see the `gateway` guide. A healthy app
-  doesn't prove that its page works in a browser.
+  keep for secure pages, such as Web Crypto or SharedArrayBuffer: they count `*.localhost` as secure. Leave it out
+  when only extras such as passkeys or copy buttons need https. It blocks nothing. If the server's address doesn't
+  suit the page, Trine says so in the preview, `catalog`, `status` and `app`. Pass that on before installing. The way
+  out is `trine address`: see the `networking` guide. A healthy app doesn't prove that its page works in a browser.
 - Everything outside is blocked until `outbound` lists it. An app that works alone needs no network.
   List single places when they are known, `https` when the app fetches from anywhere.
 - To use another app's port: that app has `provides = { smtp = 587 }`, this one `uses = ["smtp"]` and connects to
   `smtp.trine.internal:587`. If the provider has a web page, its public URL is reachable too, so a client that
   must use that URL (for example an OIDC issuer) can keep it. When that URL is HTTPS, the client gets the same
-  certificate as a browser. The preview says whether Trine serves it. `NAME.trine.internal` leads straight to the app.
+  certificate as a browser. If the owner's own proxy answers there, check that the server itself can open it.
+  `NAME.trine.internal` leads straight to the app.
 - Anything outside needs the owner's approval once. Say what it is for in `--why`.
 - For authenticated mail, use the app's documented settings for the server, port, encryption and account.
   Check the installed version. For example, Immich 2.4.1 reads `notifications.smtp` from the file named

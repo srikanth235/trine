@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 use trine_core::{
     api::{Action, Actor, Failure, Reply, Request, State, Usage},
+    config::DRIVE,
     manifest::Image,
 };
 use trine_host::{Runtime, storage};
@@ -298,11 +299,12 @@ impl Engine {
                         "log_backend":if files {"rotating_files"} else {"trine_journal"},
                         "shared_journal_target_mib":(!files).then_some(64),
                         "log_rate_bytes_per_second":files.then_some(trine_core::host::APP_LOG_BYTES_PER_SECOND),
-                        "backup":self.config.backup.as_ref().map(|b| self.backup_space(b,true)),
+                        "backup":self.config().backup.as_ref().map(|b| self.backup_space(b,true)),
                     })
                 };
-                let local_backup = self.config.backup.as_ref().filter(|b| {
-                    !self.simulated && (b.to.starts_with('/') || b.to.starts_with("local:"))
+                let config = self.config();
+                let local_backup = config.backup.as_ref().filter(|b| {
+                    !self.simulated && ["/", "local:", DRIVE].iter().any(|s| b.to.starts_with(s))
                 });
                 let same_disk = local_backup.map(|b| {
                     trine_host::backup::on_another_disk(
@@ -328,7 +330,7 @@ impl Engine {
                     "requested_memory_mib": memory,
                     "requested_disk_mib": disk,
                     "virtual_disk_limits_mib": disk,
-                    "backup_configured": self.config.backup.is_some(),
+                    "backup_configured": self.config().backup.is_some(),
                     "backup_on_server_disk": same_disk,
                     "next": if self.simulated {
                         "Repeat readiness on the real server before deployment or migration."

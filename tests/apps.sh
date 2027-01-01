@@ -45,9 +45,8 @@ trap 'journalctl --namespace=+trine --no-pager --quiet --lines=150 -u "trine-*"'
 systemctl start trine-images trine-proxy
 mountpoint -q /var/lib/trine/image-store
 if [ "$(cat what)" = engine ]; then
-    mkdir -p /etc/trine /usr/share/trine/web /usr/share/trine/apps
+    mkdir -p /usr/share/trine/web /usr/share/trine/apps
     echo "<!doctype html>" >/usr/share/trine/web/index.html
-    printf '[backup]\nto = "/share/backup"\n' >/etc/trine/config.toml
     systemctl start trine-engine trine-web
     python3 engine.py --long
 else

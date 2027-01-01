@@ -9,11 +9,11 @@ use std::{
 };
 use trine_core::{
     api::{
-        Actor, AppDetail, BackupState, CatalogEntry, Change, Health, Kept, LogLine, Person, Place,
-        PlaceKind, Preview, Reply, State, Status, Step, Usage, their_phone,
+        Actor, AddressState, AppDetail, BackupState, CatalogEntry, Change, Health, Kept, LogLine,
+        Person, Place, PlaceKind, Preview, Reply, State, Status, Step, Usage, their_phone,
     },
+    host::Drive,
     manifest::Role,
-    paths::Paths,
 };
 
 /// Colours only for a person: never into a pipe.
@@ -95,8 +95,10 @@ fn date_time(at: i64) -> (String, String) {
 fn size(mib: u64) -> String {
     if mib < 1024 {
         format!("{mib}M")
-    } else {
+    } else if mib < 1000 * 1024 {
         format!("{:.1}G", mib as f64 / 1024.0)
+    } else {
+        format!("{:.1}T", mib as f64 / 1_048_576.0)
     }
 }
 fn usage(usage: &Option<Usage>) -> String {
@@ -188,6 +190,7 @@ pub fn reply(reply: &Reply) -> Option<String> {
     Some(match reply {
         Reply::Status(s) => status(s),
         Reply::Report { data } => serde_json::to_string_pretty(data).ok()?,
+        Reply::Drives { drives } => self::drives(drives),
         Reply::App(detail) => app(detail),
         Reply::Logs { lines } => logs(lines),
         Reply::Changes { changes } => self::changes(changes),
@@ -220,6 +223,7 @@ pub fn status(s: &Status) -> String {
         usage(&Some(s.memory)),
         usage(&Some(s.disk)),
     );
+    address(&mut out, &s.address);
     backup(&mut out, s.backup.as_ref());
     if s.apps.is_empty() {
         out.push_str("\nNo apps yet.\n");
@@ -296,19 +300,26 @@ fn page_problems<'a>(
         }
     }
 }
+fn address(out: &mut String, at: &AddressState) {
+    let who = match &at.served {
+        Some(served) if served.ready => "at home",
+        Some(_) => "at home, once it is ready",
+        None if at.proxy => "through the owner's own web proxy",
+        None => {
+            "on this server itself, and with `trine connect`. `trine address` gives it one at home"
+        }
+    };
+    let _ = writeln!(out, "Address {}, {who}", at.url);
+}
 fn backup(out: &mut String, state: Option<&BackupState>) {
     let Some(b) = state else {
-        let _ = writeln!(
-            out,
-            "Nothing is backed up elsewhere: there is no [backup] in {}.",
-            Paths::default().config.display()
-        );
+        out.push_str("Nothing is backed up elsewhere. `trine drives` shows where backups could go, and `trine backup-to` has them go there.\n");
         return;
     };
     let _ = writeln!(
         out,
         "Backup to {}: last good {}, next {}",
-        clean(&b.to),
+        clean(&b.called),
         b.last_good.map_or("never".into(), ago),
         b.next.map_or("not set".into(), |at| match at - now() {
             s if s <= 0 => "due".into(),
@@ -588,6 +599,33 @@ pub fn picture(rows: &[String], terminal: bool) -> String {
     }
     out
 }
+fn drives(drives: &[Drive]) -> String {
+    let mut out = String::new();
+    for drive in drives {
+        let free = drive.free_mib;
+        let free = free.map_or_else(String::new, |mib| format!(", {} free", size(mib)));
+        let _ = writeln!(
+            out,
+            "{}, {}{free}",
+            clean(&drive.name),
+            size(drive.size_mib)
+        );
+        let about = match (&drive.backup_to, &drive.problem) {
+            (Some(to), _) => format!("Backups can go there as {to}"),
+            (None, Some(problem)) => clean(problem),
+            (None, None) => {
+                "This server runs from it, so a backup there would be lost together with the rest."
+                    .into()
+            }
+        };
+        let _ = writeln!(out, "  {about}");
+    }
+    if !drives.iter().any(|drive| drive.backup_to.is_some()) {
+        out.push_str("No drive here can take backups yet. Plug one in and look again.\n");
+    }
+    out
+}
+
 fn places(places: &[Place]) -> String {
     if places.is_empty() {
         return "No agent is let in yet.\n".into();
@@ -665,7 +703,40 @@ mod tests {
         );
     }
     #[test]
-    fn status_names_the_active_config_file() {
+    fn drives_say_how_to_use_them_or_why_not() {
+        let drive = Drive {
+            name: "Seagate Expansion".into(),
+            size_mib: 1_907_729,
+            ..Drive::default()
+        };
+        let good = Drive {
+            free_mib: Some(512),
+            backup_to: Some("drive:1A2B-3C4D".into()),
+            ..drive.clone()
+        };
+        let text = reply(&Reply::Drives { drives: vec![good] }).unwrap();
+        assert_eq!(
+            text,
+            "Seagate Expansion, 1.8T, 512M free\n  Backups can go there as drive:1A2B-3C4D\n"
+        );
+        let locked = Drive {
+            problem: Some("It can only be read.".into()),
+            ..drive.clone()
+        };
+        let own = Drive {
+            same_disk: true,
+            ..drive
+        };
+        let text = reply(&Reply::Drives {
+            drives: vec![locked, own],
+        })
+        .unwrap();
+        assert!(text.contains("  It can only be read.\n"), "{text}");
+        assert!(text.contains("  This server runs from it"), "{text}");
+        assert!(text.ends_with("Plug one in and look again.\n"), "{text}");
+    }
+    #[test]
+    fn status_says_what_to_do_without_a_backup_or_an_address() {
         let report = Status {
             host: "box".into(),
             simulated: true,
@@ -679,6 +750,11 @@ mod tests {
                 used_mib: 1,
                 total_mib: 2,
             },
+            address: AddressState {
+                url: "http://localhost:7474".into(),
+                proxy: false,
+                served: None,
+            },
             backup: None,
             apps: vec![],
             problems: vec![],
@@ -686,9 +762,12 @@ mod tests {
             waiting: vec![],
         };
         let text = status(&report);
-        let config = Paths::default().config;
         assert!(
-            text.contains(&format!("there is no [backup] in {}.", config.display())),
+            text.contains("`trine backup-to` has them go there."),
+            "{text}"
+        );
+        assert!(
+            text.contains("Address http://localhost:7474, on this server itself"),
             "{text}"
         );
     }

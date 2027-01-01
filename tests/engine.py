@@ -111,7 +111,8 @@ os.environ["TRINE_SOCKET"] = "/run/trine/engine.sock"
 ok(apply(GOOD % "one") == 0, "an agent installs an app")
 ok(log() == ["one"], "its page is on the web server")
 
-ok(trine("backup", "--why", "Testing") == 0, "everything is backed up")
+ok(trine("backup-to", "/share/backup", "--why", "Testing") == 0, "backups have a place")
+wait("everything is backed up at once", lambda: ask(op="status")["backup"]["last_good"])
 wait("the app is back after its backup", healthy)
 ok(log()[0] == "one", "with its data")
 

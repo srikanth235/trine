@@ -185,7 +185,7 @@ pub fn setup_code() -> Result {
     let paths = Paths::default();
     let code = trine_engine::setup_code(&paths)
         .map_err(|e| internal(format!("{e} Run this as root: sudo trine setup-code")))?;
-    let url = Config::load(&paths.config).unwrap_or_default().url;
+    let url = Config::load(&paths.config).unwrap_or_default().url();
     print(&format!(
         "{code}\n\nOpen {url}/set-up#{code} and choose your password.\nOr run `trine set-up` and type the code. It works once."
     ));

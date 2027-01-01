@@ -86,7 +86,7 @@ impl Traffic {
             stats.insert(name.clone(),serde_json::json!({"born":g.born,"versions":g.versions,
                 "filter":server.filter.counts(&key),"cache":server.cache.counts(&key),"sessions":server.gates.count(&key)}));
         }
-        serde_json::json!({"apps":stats,"https":server.https.status(),"datasets":server.sources.status()})
+        serde_json::json!({"apps":stats,"datasets":server.sources.status()})
     }
     pub fn gate(&self, app: Option<&str>, peer: IpAddr) -> Option<Response<Body>> {
         let mut state = self.0.lock().unwrap_or_else(|e| e.into_inner());
@@ -138,6 +138,7 @@ impl Traffic {
         let elapsed = s.start.get_or_insert_with(Instant::now).elapsed().as_secs();
         let sample = WebSample {
             gateway: serde_json::Value::Null,
+            served: vec![],
             seconds: elapsed.min(u64::from(u32::MAX)) as u32,
             connections: open,
             peak_connections: s.peak.max(open),
@@ -185,6 +186,7 @@ pub async fn exchange(server: &Server, slots: &Semaphore) {
     let open = (super::CONNECTIONS - slots.available_permits()) as u32;
     let mut sample = server.traffic.sample(open);
     sample.gateway = server.traffic.stats(server);
+    sample.served = server.home.served();
     let request = Envelope {
         token: String::new(),
         agent: None,
@@ -195,11 +197,8 @@ pub async fn exchange(server: &Server, slots: &Semaphore) {
         && let Ok(Reply::Report { data }) = serde_json::from_slice(&line)
         && let Ok(rules) = serde_json::from_value::<trine_core::gateway::Dispatch>(data)
     {
-        if rules.url == server.site.url {
-            server.https.update(rules.https, rules.hosts);
-        } else {
-            server.https.update(Default::default(), Vec::new());
-        }
+        server.site.update(&rules.url, &rules.serve);
+        server.home.update(rules.serve);
         server.traffic.update(rules.rules, rules.gateways);
         let now = |app: &str| {
             server

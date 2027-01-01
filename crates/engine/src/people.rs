@@ -155,7 +155,7 @@ impl Engine {
         } else {
             &sign_in.who
         };
-        let url = self.config.app_url(name);
+        let url = self.config().app_url(name);
         let at = |path: &str| match path.starts_with('/') {
             true => format!("{url}{path}"),
             false => path.to_owned(),
@@ -373,7 +373,7 @@ impl Engine {
                 .filter(|(_, app)| !app.removed)
                 .filter_map(|(name, app)| Some((name.clone(), opens(app)?)))
                 .collect(),
-            phones: self.config.phone_window.is_some(),
+            phones: self.config().phone_window.is_some(),
         })
     }
 
@@ -388,8 +388,8 @@ impl Engine {
             may.map(|person| person.id).collect()
         };
         Ok(Some(Gate {
-            issuer: self.config.app_url(PEOPLE),
-            back: self.config.app_url(&app.manifest.name) + GATE_BACK,
+            issuer: self.config().app_url(PEOPLE),
+            back: self.config().app_url(&app.manifest.name) + GATE_BACK,
             people: self.known()?.map(of),
         }))
     }
@@ -501,7 +501,10 @@ impl Engine {
     }
     /// Pocket ID has an address that only browsers on this server can open.
     fn only_here(&self) -> bool {
-        self.config.app_host_port(PEOPLE).0.ends_with(".localhost")
+        self.config()
+            .app_host_port(PEOPLE)
+            .0
+            .ends_with(".localhost")
     }
     /// Who gets a link: what to call them, their role, and whether they are new.
     fn guest(&self, action: &Action) -> Result<(String, Role, bool), Failure> {
@@ -607,7 +610,7 @@ impl Engine {
                     .one_time(&id, &format!("{LINK_HOURS}h"))
                     .map_err(refused)?;
                 self.look_up_people().map_err(internal)?;
-                let link = format!("{}/lc/{token}", self.config.app_url(PEOPLE));
+                let link = format!("{}/lc/{token}", self.config().app_url(PEOPLE));
                 // A phone's camera would lead it to an address that only this server has.
                 let (where_to, qr) = if self.only_here() {
                     (

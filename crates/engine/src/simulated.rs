@@ -21,7 +21,7 @@ use std::{
 };
 use trine_core::{
     api::{Fault, LogLine, Usage},
-    host::{Facts, Fetched, Host, Launch, Repository, Result, Running, Snapshot},
+    host::{Drive, Facts, Fetched, Host, Launch, Repository, Result, Running, Snapshot},
     manifest::{Image, Manifest, PEOPLE},
     paths::Paths,
     vm::{Vital, Vitals},
@@ -29,6 +29,8 @@ use trine_core::{
 use trine_host::backup::Restic;
 
 const LOG_LINES: usize = 400;
+/// The drive that is plugged into it.
+pub const DRIVE: &str = "1A2B-3C4D";
 
 #[derive(Clone)]
 pub struct Simulated {
@@ -40,6 +42,8 @@ struct Inner {
     web: PathBuf,
     /// Restic's working folder.
     work: PathBuf,
+    /// Where the one drive that is plugged in gets opened.
+    drives: PathBuf,
     /// 1 is believable, 0 is as fast as possible.
     pace: Mutex<f64>,
     world: Mutex<World>,
@@ -115,6 +119,7 @@ impl Simulated {
             file,
             web: paths.web(),
             work: paths.state.join("backup-work"),
+            drives: paths.state.join("drives"),
             pace: Mutex::new(pace),
             world: Mutex::new(world),
             pages: Mutex::default(),
@@ -377,6 +382,27 @@ impl Host for Simulated {
         let mut world = guard(&self.inner.world);
         world.apps.remove(app);
         self.inner.save(&world)
+    }
+
+    fn drives(&self) -> Result<Vec<Drive>> {
+        let at = self.inner.drives.join(DRIVE);
+        Ok(vec![Drive {
+            id: DRIVE.into(),
+            name: "Seagate Expansion".into(),
+            size_mib: 1_907_000,
+            free_mib: at.exists().then_some(1_860_000),
+            format: "exfat".into(),
+            at: at.exists().then_some(at),
+            ..Drive::default()
+        }])
+    }
+    fn open_drive(&self, id: &str) -> Result<PathBuf> {
+        if id != DRIVE {
+            return Err("That drive isn't plugged in.".into());
+        }
+        let at = self.inner.drives.join(id);
+        fs::create_dir_all(&at).map_err(|e| e.to_string())?;
+        Ok(at)
     }
 
     // The disks are pretended. The backup is a real restic repository.

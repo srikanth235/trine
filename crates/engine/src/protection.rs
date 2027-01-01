@@ -73,8 +73,18 @@ impl Engine {
             .map_err(|_| internal("Unreadable backup lock. Deletion blocked.".into()))
     }
     pub(crate) fn locked_backups(&self) -> std::result::Result<bool, String> {
-        Ok(self.config.backup.as_ref().is_some_and(|b| b.append_only)
-            || self.lock_until().map_err(|e| e.message)? > now())
+        Ok(self.config().backup.as_ref().is_some_and(|b| b.append_only)
+            || self.backup_lock()? > now())
+    }
+    pub(crate) fn backup_lock(&self) -> std::result::Result<i64, String> {
+        self.lock_until().map_err(|e| e.message)
+    }
+    /// For a restore. It never makes a lock shorter.
+    pub(crate) fn extend_backup_lock(&self, until: i64) -> std::result::Result<(), String> {
+        if until > self.backup_lock()? {
+            self.store.set("backup_lock", Some(&until.to_string()))?;
+        }
+        Ok(())
     }
 
     pub(crate) fn cancel_agent_work(&self) -> std::result::Result<(), String> {
@@ -115,7 +125,7 @@ impl Engine {
                 ))
             }
             Action::LockBackups { until } => {
-                if self.config.backup.is_none() {
+                if self.config().backup.is_none() {
                     return fail(Code::Invalid, "Configure a backup repository first.");
                 }
                 if *until <= now()
@@ -145,7 +155,7 @@ impl Engine {
             Action::TrafficWatch { app, enabled } => {
                 let record = self.present(app)?;
                 if *enabled {
-                    if self.config.wake.is_none() || record.manifest.web.is_none() {
+                    if self.config().wake.is_none() || record.manifest.web.is_none() {
                         return fail(
                             Code::Invalid,
                             "Traffic watch requires a web app and an agent configured by the owner in [wake].",
@@ -400,10 +410,10 @@ impl Engine {
         };
         let until = self.lock_until()?;
         Ok(
-            json!({"now":now(),"wake_configured":self.config.wake.is_some(),"wake_limits":self.wake_limits(),
+            json!({"now":now(),"wake_configured":self.config().wake.is_some(),"wake_limits":self.wake_limits(),
            "agent_guard":self.agent_mode()?,"image_policy":self.image_policy()?,
-           "backups":{"configured":self.config.backup.is_some(),"locked":self.locked_backups().map_err(internal)?,
-               "lock_until":(until>0).then_some(until),"append_only_configured":self.config.backup.as_ref().is_some_and(|b|b.append_only),
+           "backups":{"configured":self.config().backup.is_some(),"locked":self.locked_backups().map_err(internal)?,
+               "lock_until":(until>0).then_some(until),"append_only_configured":self.config().backup.as_ref().is_some_and(|b|b.append_only),
                "scope":"Trine blocks repository deletion and pruning. Enforce independent retention at the storage provider for protection against server administrators."},
            "apps":apps,"simulated":self.simulated,"network_scope":"Configured VM access. App login and external router exposure are separate."}),
         )

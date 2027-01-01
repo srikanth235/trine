@@ -260,8 +260,9 @@ impl Engine {
             | Action::Delegate { .. }
             | Action::AgentGuard { .. }
             | Action::Emergency { .. } => (T3, "Change access to the server."),
-            Action::Https { .. }
-            | Action::WebAccess { .. }
+            Action::Address { .. } => (T3, "Change how this server is reached."),
+            Action::BackupTo { .. } => (T3, "Change where the data of every app goes."),
+            Action::WebAccess { .. }
             | Action::WebPolicy { .. }
             | Action::Firewall { .. }
             | Action::BlockIp { .. }
@@ -329,7 +330,7 @@ impl Engine {
         {
             app.unseen = false;
         }
-        let private = tier == T3 || self.config.approve == Approve::Dashboard;
+        let private = tier == T3 || self.config().approve == Approve::Dashboard;
         if agent && tier != T0 && delegated.is_none() && plan.preview.needs_approval.is_empty() {
             plan.preview.needs_approval.extend(reasons.clone());
         }

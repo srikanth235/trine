@@ -1,5 +1,5 @@
 //! Attacks on the policy by an agent that has a token.
-use super::{MAIL, NOTES, apply, swap};
+use super::{MAIL, NOTES, apply, behind_a_proxy, swap};
 use crate::{
     policy::{Past, Plan, Target, World, plan, plan_undo},
     record::{App, Held, Saved},
@@ -430,10 +430,7 @@ fn a_page_that_needs_https_is_told_before_installing_and_blocks_nothing() {
     let plan = home.agent(&apply(&refusing));
     says(&plan, refused);
     is_free(&plan);
-    let https = Config {
-        url: "https://home.example.org".into(),
-        ..Config::default()
-    };
+    let https = behind_a_proxy("home.example.org", None);
     let world = World {
         config: &https,
         ..home.world()

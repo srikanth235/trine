@@ -9,7 +9,7 @@ mod cache;
 mod cookies;
 mod filter;
 mod gate;
-mod https;
+mod home;
 mod pages;
 mod proxy;
 mod site;
@@ -64,21 +64,21 @@ struct Server {
     cache: cache::Cache,
     gates: gate::Gates,
     windows: window::Windows,
-    https: https::Https,
+    home: home::Home,
     slots: Arc<Semaphore>,
     exchange: tokio::sync::Mutex<()>,
 }
 
 fn server(paths: &Paths, config: &Config, pages: &Path) -> Arc<Server> {
-    Arc::new(Server {
-        site: Site::new(config),
+    Arc::new_cyclic(|itself| Server {
+        site: Site::new(config.listen.port()),
         traffic: traffic::Traffic::default(),
         filter: filter::Filter::default(),
         sources: sources::Datasets::new(paths),
         cache: cache::Cache::default(),
         gates: gate::Gates::default(),
         windows: window::Windows::default(),
-        https: https::Https::new(paths, config),
+        home: home::Home::new(paths, itself.clone()),
         slots: Arc::new(Semaphore::new(CONNECTIONS)),
         exchange: tokio::sync::Mutex::new(()),
         api: api::Api::new(paths.engine()),
@@ -102,7 +102,6 @@ async fn serve(listener: TcpListener, server: Arc<Server>) -> Result<(), String>
     server.sources.run();
     let slots = server.slots.clone();
     traffic::exchange(&server, &slots).await;
-    server.https.run(server.clone(), slots.clone());
     tokio::spawn(traffic::report(server.clone(), slots.clone()));
     loop {
         let slot = slots.clone().acquire_owned().await.expect("never closed");
@@ -219,12 +218,6 @@ async fn pass(
     {
         traffic::exchange(server, &server.slots).await;
     }
-    if sni.is_some_and(|tls_name| !server.https.allows(tls_name)) {
-        return pages::text(
-            StatusCode::MISDIRECTED_REQUEST,
-            "This name is not enabled for HTTPS.",
-        );
-    }
     if let Some(reply) = server.traffic.gate(name.as_deref(), peer.ip()) {
         return reply;
     }
@@ -232,7 +225,7 @@ async fn pass(
     let reply = match place {
         None => pages::text(
             StatusCode::MISDIRECTED_REQUEST,
-            &format!("Trine isn't at this address. Open {}\n", server.site.url),
+            &format!("Trine isn't at this address. Open {}\n", server.site.url()),
         ),
         Some(_) if request.method() == Method::CONNECT => {
             pages::text(StatusCode::METHOD_NOT_ALLOWED, "This isn't a proxy.\n")

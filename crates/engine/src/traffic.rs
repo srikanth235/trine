@@ -4,10 +4,15 @@ use crate::{
     engine::{Answer, Engine, fail, internal, lock},
     gateway::Activation,
     now,
+    text::clean,
 };
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, VecDeque};
-use trine_core::api::{Action, Code, Failure, Problem, Reply, WebCounts, WebRule, WebSample};
+use trine_core::{
+    address::{Address, Served},
+    api::{Action, Code, Failure, Problem, Reply, WebCounts, WebRule, WebSample},
+    config::Config,
+};
 
 pub(crate) const PRESSURE_WINDOWS: usize = 3;
 
@@ -19,8 +24,29 @@ pub(crate) struct Traffic {
     streaks: BTreeMap<u64, (u64, i64, u32)>,
     windows: VecDeque<(i64, WebSample)>,
     alerts: BTreeMap<String, Problem>,
+    /// The address that is to take the place of the one there is, once it works.
+    pub(crate) coming: Option<Address>,
+    /// How often the web server asked what to do.
+    pub(crate) exchanges: u64,
 }
 impl Traffic {
+    /// What the web server said about that address just now.
+    pub(crate) fn served(&self, address: &Address) -> Option<Served> {
+        let (at, sample) = self.last.as_ref()?;
+        let served = sample.served.iter();
+        let mut here = served.filter(|s| (&s.name, s.port) == (&address.name, address.port));
+        here.next().filter(|_| now() - at <= 10).cloned()
+    }
+    /// Where the web server answers itself. The one that is coming may be the same with a new token.
+    fn serve(&self, config: &Config) -> Vec<Address> {
+        let at = |address: &Address| (address.name.clone(), address.port);
+        let coming = self.coming.as_ref().map(at);
+        let here = config.address.iter().filter(|a| Some(at(a)) != coming);
+        here.chain(&self.coming)
+            .filter(|a| !a.proxy)
+            .cloned()
+            .collect()
+    }
     pub(crate) fn runtime(&self) -> (Option<i64>, Value) {
         (
             self.last.as_ref().map(|(at, _)| *at),
@@ -98,10 +124,10 @@ impl Engine {
         fail(Code::OwnerOnly, "Only the local web service asks this.")
     }
     pub(crate) fn web_sample(&self, sample: WebSample, from: u32) -> Answer {
-        self.web_sample_at(sample, from, now())
-    }
-    pub(crate) fn web_sample_at(&self, mut sample: WebSample, from: u32, at: i64) -> Answer {
         self.is_web(from)?;
+        self.web_sample_at(sample, now())
+    }
+    pub(crate) fn web_sample_at(&self, mut sample: WebSample, at: i64) -> Answer {
         let apps = self.store.apps().map_err(internal)?;
         let mut rules = BTreeMap::new();
         let mut gateways = BTreeMap::new();
@@ -115,13 +141,21 @@ impl Engine {
             }
         }
         sample.apps.retain(|name, _| rules.contains_key(name));
-        let (https, hosts) = self.listener(&apps)?;
-        // The web service asks this every second, so the proxy hears of a change when it does.
-        let served = https.domains(&self.config, &hosts).unwrap_or_default();
-        if let Err(e) = trine_host::https_listener(&self.paths, https.port, served) {
-            eprintln!("Apps can't find the HTTPS listener: {e}");
+        sample.served.truncate(4);
+        for served in &mut sample.served {
+            for said in [&mut served.step, &mut served.problem]
+                .into_iter()
+                .flatten()
+            {
+                *said = clean(said, 400);
+            }
         }
+        // The web service asks this every second, so the proxy hears of a new app when it does.
+        self.show_listener(&apps);
+        let phones = self.phones(&apps).map_err(internal)?;
+        let config = self.config();
         let mut data = lock(&self.traffic);
+        data.exchanges += 1;
         data.observations = std::mem::take(&mut sample.gateway);
         data.streaks.retain(|_, (_, last, _)| at - *last <= 15);
         for (name, g) in &gateways {
@@ -197,12 +231,14 @@ impl Engine {
         data.last = Some((at, sample));
         Ok(Reply::Report {
             data: json!(trine_core::gateway::Dispatch {
-                url: self.config.url.clone(),
+                url: config.url(),
                 rules,
                 gateways,
-                https,
-                hosts,
-                phones: self.phones(&apps).map_err(internal)?,
+                serve: match self.simulated {
+                    true => vec![],
+                    false => data.serve(&config),
+                },
+                phones,
             }),
         })
     }

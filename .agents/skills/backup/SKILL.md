@@ -11,8 +11,12 @@ Start with what was lost and which copy still exists.
 | --- | --- |
 | An update fails its health check | The [worker](../../../crates/engine/src/work.rs) restores the previous app and data, then checks them. Distinguish a successful rollback from a failed recovery. |
 | Someone asks to undo or restore | Check [policy](../../../crates/engine/src/policy.rs) against the resulting app. Restoring old access or a typed secret can need consent. Verify what happens to writes made since the copy. |
-| The disk is gone | Local copies are gone too. Check for a [configured backup](../../../docs/design.md#backups), a usable password and the app's last successful copy. |
+| The disk is gone | Local copies are gone too. Check for a [place for backups](../../../docs/design.md#backups), a usable password and the app's last successful copy. |
 | Someone removes an app | Removal retains data. Permanent local erasure and erasure from the backup have different consequences. Show which copies survive before approval. |
+
+The place is a [change](../change/SKILL.md) that the owner approves, with its keys typed in that review. It counts only
+once it opens, and the first backup follows at once. Undoing goes back to the place before, where nothing was deleted.
+Test both, and a drive that isn't plugged in, with the [cases](../../../crates/engine/src/tests/settings.rs).
 
 Follow [scheduling and records](../../../crates/engine/src/backup.rs) through the
 [restic integration](../../../crates/host/src/backup.rs) to the [owner's view](../../../web/src/pages/Backup.tsx).

@@ -55,7 +55,7 @@ def ask(name, **args):
     return answer
 
 
-def change(action, *, backup_password=None, expected="done", owner=False, **args):
+def change(action, *, typed=(), expected="done", owner=False, **args):
     reason = "Standalone integration test."
     if owner or action in ("pair", "show_secret", "show_backup_password"):
         x = api("propose", action=dict(do=action, **args), reason=reason)
@@ -66,12 +66,8 @@ def change(action, *, backup_password=None, expected="done", owner=False, **args
     if action == "storage_quota" and not owner:
         assert x["state"] == "waiting" and not x.get("allows"), x["state"]
     if x["state"] == "waiting":
-        answers = {}
-        if backup_password is not None:
-            key, = x["preview"]["asks"]
-            answers[key] = backup_password
         review = x["preview"]["review"]
-        x = api("approve", id=x["id"], secrets=answers, digest=review["digest"],
+        x = api("approve", id=x["id"], secrets=dict(typed), digest=review["digest"],
                 confirm_text=review["confirm_text"])
     deadline = time.monotonic() + 360
     while x["state"] == "running" and time.monotonic() < deadline:
@@ -83,6 +79,17 @@ def change(action, *, backup_password=None, expected="done", owner=False, **args
             print(re.sub(r"[a-zA-Z0-9_-]{20,}", "[omitted]", step["text"][:300]), flush=True)
         raise RuntimeError(f"{action} did not finish successfully")
     return x
+
+
+def back_up_to(place, typed=(), **how):
+    """Trine makes the first backup in a new place by itself."""
+    change("backup_to", to=place, typed=typed, **how)
+    deadline = time.monotonic() + 360
+    while not api("status")["backup"]["last_good"]:
+        newest = api("changes", limit=1)["changes"][0]
+        if newest["state"] == "failed" or time.monotonic() > deadline:
+            raise RuntimeError("The first backup did not finish successfully")
+        time.sleep(1)
 
 
 def categories(add=None):
@@ -426,9 +433,8 @@ def apps():
         assert "Family records" in {c["title"] for c in categories()}
         if backup:
             pressure = os.environ.get("TRINE_TEST_BACKUP_PRESSURE") == "1"
-            # Preserve the one-agent-backup-per-hour policy. An independent
-            # owner creates the good snapshot before the agent hits pressure.
-            change("backup", owner=pressure)
+            # Trine makes the good snapshot by itself, so the agent still has its one of this hour.
+            back_up_to(backup)
             if pressure:
                 check_backup_pressure()
             copies = ask("app", app=name)["copies"]
@@ -559,11 +565,9 @@ if __name__ == "__main__":
         with socket.socket() as probe:
             probe.bind(("127.0.0.1", 0))
             port = probe.getsockname()[1]
-        config = f'listen = "127.0.0.1:{port}"\nurl = "http://localhost:{port}"\napprove = "dashboard"\n'
+        config = f'listen = "127.0.0.1:{port}"\napprove = "dashboard"\n'
         if relay := os.environ.get("TRINE_TEST_RELAY"):
             config += f'relay = {json.dumps(relay)}\n'
-        if backup:
-            config += f'[backup]\nto = {json.dumps(backup)}\n'
         (data / "config.toml").write_text(config)
         (data / "config.toml").chmod(0o644)
         with subprocess.Popen([trine, "serve", "--data-dir", str(data)]) as daemon:

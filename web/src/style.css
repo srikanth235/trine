@@ -269,9 +269,9 @@ main .needs-you { gap: 8px; }
 .qr { width: 260px; max-width: 100%; border-radius: 12px; }
 .connect { max-width: 760px; padding: 26px 28px; border: 1px solid var(--field); border-radius: 18px; }
 main .connect { gap: 18px; }
-.connect ol { counter-reset: step; display: flex; flex-direction: column; gap: 26px; }
-.connect li { counter-increment: step; position: relative; min-width: 0; padding-left: 40px; display: flex; flex-direction: column; gap: 10px; }
-.connect li::before { content: counter(step); position: absolute; left: 0; top: -2px; width: 26px; height: 26px; border-radius: 50%; background: var(--pick); font-size: 13.5px; font-weight: 600; line-height: 26px; text-align: center; }
+.connect ol, .steps { counter-reset: step; display: flex; flex-direction: column; gap: 26px; }
+.connect li, .steps li { counter-increment: step; position: relative; min-width: 0; padding-left: 40px; display: flex; flex-direction: column; gap: 10px; }
+.connect li::before, .steps li::before { content: counter(step); position: absolute; left: 0; top: -2px; width: 26px; height: 26px; border-radius: 50%; background: var(--pick); font-size: 13.5px; font-weight: 600; line-height: 26px; text-align: center; }
 
 /* Dialogs, toast and sign-in */
 .tick { display: flex; align-items: center; gap: 10px; }

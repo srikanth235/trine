@@ -1,6 +1,6 @@
 ---
 name: trine
-description: Look after the owner's home server with the trine command. Use whenever they ask about their server or anything on it, such as whether all is well, installing an app like Immich, Vaultwarden or Home Assistant from its name, a GitHub link or a Compose file, updating, backing up, or fixing something that is slow, down or lost. Also use it when they paste a message from Trine with a code, want to undo a change, let someone in, or suspect an attack.
+description: Look after the owner's home server with the trine command. Use whenever they ask about their server or anything on it, such as whether all is well, installing an app like Immich, Vaultwarden or Home Assistant from its name, a GitHub link or a Compose file, updating, backing up to a drive, opening apps on a phone at home, or fixing something that is slow, down or lost. Also use it when they paste a message from Trine with a code, want to undo a change, let someone in, or suspect an attack.
 ---
 
 # Trine
@@ -10,7 +10,7 @@ Every change is on record. An app that is unwell after a change is put back by i
 What can't be undone, or lets an app reach further, waits until the owner approves it.
 
 Everything goes through the command `trine`. "My server" is the one that it talks to, not the computer that
-your shell is on. Leave host services, VM files and the owner's configuration to Trine and the owner.
+your shell is on. Leave host services, VM files and the settings file to Trine and the owner.
 
 ## First, in a chat of the Claude, ChatGPT or Grok app
 
@@ -51,7 +51,8 @@ A code works once, for ten minutes. If the server or the download can't be reach
    `trine wait ID`. Never send a change twice. After a rollback, check that the app is as it was, report and stop.
 5. Verify what the owner asked for, not only the health: `trine status`, and the logs if something was wrong.
 6. Tell the owner plainly: what was wrong, what you did, whether it works, its address, and anything they must do.
-   An address with `localhost` opens only on the server, and on a computer that runs `trine connect`. Say so.
+   An address with `localhost` opens only on the server, and on a computer that runs `trine connect`. Say so. An
+   [address at home](references/networking.md#open-the-apps-on-everyones-phone-at-home) opens it on every device there.
 
 `trine --help` lists every command, and `trine NAME --help` explains one. `--json` gives an answer as data.
 
@@ -70,13 +71,13 @@ Read the one for the job before you start, here or with `trine guide NAME`, such
 - [projects](references/projects.md) — Install or repair an app from a project link
 - [verification](references/verification.md) — Verify the owner’s actual task
 - [migration](references/migration.md) — Migrate data and switch over safely
-- [networking](references/networking.md) — Diagnose reachability and sharing
+- [networking](references/networking.md) — Open the apps on everyone's phone at home, and diagnose what can't be reached
 - [secrets](references/secrets.md) — Handle logins and rotate credentials
-- [backups](references/backups.md) — Check independent backup coverage
+- [backups](references/backups.md) — Set up backups to a drive or another place, and check them
 - [recovery](references/recovery.md) — Recover after damage or disk loss
 - [operations](references/operations.md) — Check owner objectives, recovery readiness, recurring work, outage delivery and emergency access
 - [people](references/people.md) — Give people a sign-in and choose what they open
-- [gateway](references/gateway.md) — Protect requests, manage HTTPS, cache public files and automate temporary relief
+- [gateway](references/gateway.md) — Protect requests, cache public files and automate temporary relief
 - [protection](references/protection.md) — Inspect traffic, contain incidents and enforce owner policies
 - [security](references/security.md) — Review exposure and respond to suspicious activity
 - [monitoring](references/monitoring.md) — Monitor capacity and service quality
@@ -116,14 +117,16 @@ Opening a port alone leaves setup unfinished. See [references/app-files.md](refe
 files, command), the data goes back too, to right before it. Otherwise, as for memory or network, the data stays.
 `trine restore NAME COPY --why "…"` puts back a saved copy, listed by `trine app NAME`: the data, and the file of that time.
 Tell the owner what is lost since before you do either. The state you leave is copied first, so both can be undone.
+`undo` also takes back the newest change of the server's address, or of where backups go.
 Prefer going back to fixing forward when it worked before, the cause is a change or damaged data, and little was saved since.
 
-**Backups.** Trine backs up every night by itself. `trine status` says where to, when, and what was left out.
-To check what a backup included, read `trine recovery`. Only propose `trine restore-drill` if the owner asks to test reading back the data.
+**Backups.** Once it has a place for them, Trine backs up every night by itself. `trine status` says where to, when, and
+what was left out. When nothing is backed up, or the owner hasn't kept the backup password, say so in one sentence and
+offer to help with the [backups](references/backups.md) guide. A USB drive is enough.
 
-`trine backup` runs one now, once an hour at most: do that before something risky. `trine app NAME` lists the
-copies in the backup too, and `trine restore` takes one like any other. When status says nothing is backed up
-elsewhere, or the owner hasn't kept the backup password, tell them. Both are theirs to do, not yours.
+`trine backup` runs one now, once an hour at most: do that before something risky. `trine recovery` tells what is in it.
+`trine app NAME` lists those copies too, and `trine restore` takes one like any other. Only propose `trine restore-drill`
+if the owner asks to test reading back the data.
 
 **Remove.** `trine remove NAME --why "…"` keeps the data. `trine erase NAME --why "…"` then deletes it from the box
 for good, with `--backup` from the backup too, and needs the owner. Only erase when the owner asked for exactly that.
@@ -142,9 +145,9 @@ The end of the answer says how. Do only that, and don't look for a way around it
 
 Always:
 
-- Never ask for or relay a password, a code of an authenticator or a key in chat. Those are only ever for Trine's own
-  pages. For a password that the owner supplies, declare a secret with `about` and without `generate`. For a generated
-  one, point them to the app's private settings. The message that connects a chat is the one exception.
+- Never ask for or relay a password, a token, a key or a code of an authenticator in chat. Those are only ever for
+  Trine's own pages. For a password that the owner supplies, declare a secret with `about` and without `generate`.
+  For a generated one, point them to the app's private settings. The message that connects a chat is the one exception.
 - Never run `trine set-up`, `--owner` or `sudo`, edit the server directly or split work to avoid a review.
 - For related changes to several apps, `trine plan 'ACTIONS'` takes a list of up to eight, such as
   `[{"do": "stop", "app": "a"}, {"do": "undo", "id": 7}]`, and the owner decides once. Earlier successes remain on failure. `trine change ID`

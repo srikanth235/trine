@@ -161,7 +161,7 @@ impl Engine {
             "setup" if f.seed.is_none() => {
                 let seed = auth::random::<20>().map_err(internal)?;
                 let key = BASE32_NOPAD.encode(&seed);
-                let uri = enrollment_uri(&self.config.url, &key)?;
+                let uri = enrollment_uri(&self.config().url(), &key)?;
                 let rows = qr(&uri)?;
                 f.pending = Some((seed, now() + 600));
                 self.save_factor(&f)?;

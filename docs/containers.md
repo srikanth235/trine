@@ -41,11 +41,9 @@ sudo env TRINE_ISOLATION=docker trine serve --data-dir /srv/personal
 
 Use `TRINE_DATA_DIR=/srv/personal` on subsequent client and owner commands for this example.
 If you also supplied `--run-dir`, pass the same directory as `TRINE_RUN_DIR` on those commands.
-The default is `DATA/run`. Use `DATA/config.toml` for settings. Keep secrets outside that
-readable file. The web service and pairing door keep their private state in sibling directories
-`DATA-web` and `DATA-door`. When upgrading a custom directory from an earlier development
-build, preserve any existing HTTPS files under the old sibling `trine-web` and move
-them to the new web directory while the server is stopped. Check ownership before starting.
+The default is `DATA/run`. [The settings file](access.md#the-settings-file) is `DATA/config.toml`, which every
+user can read. The web service and pairing door keep their private state in sibling directories
+`DATA-web` and `DATA-door`.
 
 ## Ask an agent to verify the server
 
@@ -167,8 +165,8 @@ for an independently enforced remote repository quota.
    host space and `restore_formats`. Review the shared kernel with the owner before
    moving a VM workload to containers. Leave room for the fetched copy, temporary
    extracted data, conversion and the running app.
-3. Propose `restore-isolated` with the repository location. The owner enters the password
-   on the destination. Trine converts the downloaded copy as needed, leaving the source
+3. Propose `restore-isolated` with [where the backup is](operations.md#recover-to-a-clean-replacement). The owner types
+   the passwords on the destination. Trine converts the downloaded copy as needed, leaving the source
    repository unchanged. A VM uses ext4. Containers use an archive of kept folders.
    Trine maps the service and folder names from the backed-up manifest.
 4. Read `change` and `recovery-kit`. Check real records in the restored app before the

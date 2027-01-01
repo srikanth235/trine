@@ -11,8 +11,9 @@ use crate::{
     policy::{self, Past, Plan, Target, World},
     quotas::{Reading, VaultCache},
     record::{App, Saved, copy_id},
+    settings::{self, Kind, Settings},
     store::{Hidden, Origin, Store, place_of},
-    text::{Redactor, clean, quoted},
+    text::{Redactor, clean},
     wake::Memory,
     watch::Seen,
 };
@@ -27,7 +28,6 @@ use trine_core::{
         LogLine, Reply, Request, Signed, State, Status, Step,
     },
     config::Config,
-    config::is_address,
     host::{Host, Launch, Provided},
     manifest::PEOPLE,
     paths::Paths,
@@ -56,6 +56,8 @@ pub(crate) struct Timing {
     /// Before an app that is down is started again. It doubles each time, up to `retry_most`.
     pub retry: Duration,
     pub retry_most: Duration,
+    /// How long a new address has to work. A name can take minutes to get around.
+    pub served: Duration,
     /// After the engine started, before an overdue backup runs.
     pub catch_up: Duration,
     /// How long a backup waits for an app that is being changed.
@@ -76,6 +78,7 @@ impl Default for Timing {
             watch: Duration::from_secs(5),
             retry: Duration::from_secs(10),
             retry_most: Duration::from_secs(900),
+            served: Duration::from_secs(900),
             catch_up: Duration::from_secs(crate::backup::CATCH_UP_GRACE as u64),
             lock_wait: Duration::from_secs(1800),
             patience: Duration::from_secs(180),
@@ -93,6 +96,7 @@ impl Timing {
             watch: Duration::from_secs(1),
             retry: Duration::from_secs(4),
             retry_most: Duration::from_secs(60),
+            served: Duration::from_secs(900),
             // The demo asks for one itself.
             catch_up: Duration::from_secs(3600),
             lock_wait: Duration::from_secs(60),
@@ -106,7 +110,8 @@ impl Timing {
 pub(crate) struct Engine {
     pub(crate) store: Store,
     pub(crate) host: Arc<dyn Host>,
-    pub(crate) config: Config,
+    /// Read through [`Engine::config`].
+    pub(crate) settings: RwLock<Settings>,
     pub(crate) paths: Paths,
     pub(crate) started: Instant,
     pub(crate) simulated: bool,
@@ -126,9 +131,12 @@ pub(crate) struct Engine {
     pub(crate) storage_checks: crate::reports::StorageChecks,
     pub(crate) outside: Arc<dyn Outside>,
     pub(crate) people: People,
+    pub(crate) drive: Mutex<Option<FoundDrive>>,
     /// What `wake` remembers.
     pub(crate) memory: Mutex<Memory>,
 }
+/// When Trine looked for a drive last, which one, and where its folder for backups is.
+type FoundDrive = (Instant, String, Result<String, String>);
 #[derive(Default)]
 struct Work {
     /// Absent when Trine starts the app again by itself.
@@ -148,7 +156,7 @@ struct Ready {
     plan: Plan,
 }
 /// What the owner typed, by the names that the change asks for.
-type Typed = BTreeMap<String, String>;
+pub(crate) type Typed = BTreeMap<String, String>;
 
 struct Proof {
     allows: Option<String>,
@@ -216,13 +224,13 @@ impl Engine {
         outside: Arc<dyn Outside>,
         simulated: bool,
         timing: Timing,
-    ) -> Arc<Self> {
-        Arc::new(Self {
+    ) -> Result<Arc<Self>, String> {
+        Ok(Arc::new(Self {
+            settings: RwLock::new(Settings::load(&store, config)?),
             memory: Mutex::new(Memory::load(&store)),
             outside,
             store,
             host,
-            config: config.clone(),
             paths: paths.clone(),
             started: Instant::now(),
             simulated,
@@ -237,7 +245,8 @@ impl Engine {
             vault_status: VaultCache::default(),
             storage_checks: Default::default(),
             people: People::default(),
-        })
+            drive: Mutex::default(),
+        }))
     }
     /// Answers one request of the box's user `from`.
     pub fn handle(self: &Arc<Self>, envelope: Envelope, from: u32) -> Reply {
@@ -357,6 +366,9 @@ impl Engine {
             | Request::Recovery { .. }
             | Request::VerifyApp { .. }
             | Request::Maintenance => self.report(&you, &request),
+            Request::Drives => Ok(Reply::Drives {
+                drives: self.drives().map_err(internal)?,
+            }),
             Request::Submit {
                 action,
                 reason,
@@ -566,6 +578,7 @@ impl Engine {
         problems.extend(self.gateway_problems(&apps, &checks)?);
         problems.extend(self.objective_problems(&apps, &checks)?);
         problems.extend(self.people_problem());
+        problems.extend(self.address_problem());
         Ok(Reply::Status(Status {
             runs: self.runs()?,
             host: facts.name,
@@ -577,6 +590,7 @@ impl Engine {
             waiting: self.decorate(waiting, &apps)?,
             problems,
             apps: apps.values().map(|app| self.summary(app)).collect(),
+            address: self.address_state(),
             backup: self.backup_state()?,
         }))
     }
@@ -605,10 +619,10 @@ impl Engine {
                 .web
                 .as_ref()
                 .filter(|_| !app.removed)
-                .map(|_| self.config.app_url(&manifest.name)),
+                .map(|_| self.config().app_url(&manifest.name)),
             page_problem: match app.removed {
                 true => None,
-                false => self.config.page_problem(manifest),
+                false => self.config().page_problem(manifest),
             },
             version: app.version(),
             memory: vitals.as_ref().map(|v| api::Usage {
@@ -662,7 +676,7 @@ impl Engine {
     }
     /// What the backup has of this app, and not of one that had its name before.
     pub(crate) fn in_backup(&self, app: &App) -> Result<Vec<Saved>, Failure> {
-        if self.config.backup.is_none() {
+        if self.config().backup.is_none() {
             return Ok(vec![]);
         }
         let mut copies = self.store.remote(&app.manifest.name).map_err(internal)?;
@@ -706,7 +720,7 @@ impl Engine {
             .filter(|(manifest, _)| name.is_none_or(|name| manifest.name == name))
             .map(|(manifest, file)| CatalogEntry {
                 installed: installed.get(&manifest.name).is_some_and(|a| !a.removed),
-                page_problem: self.config.page_problem(&manifest),
+                page_problem: self.config().page_problem(&manifest),
                 manifest,
                 file,
             })
@@ -770,7 +784,7 @@ impl Engine {
                 change.finished = None;
             }
             let app = change.app.as_ref().and_then(|name| apps.get(name));
-            change.can_undo = can_undo(change, app);
+            change.can_undo = self.can_undo(change, app);
             let name = change.app.as_deref().or(change.action.app());
             let name = name.unwrap_or_default();
             change.title = match (apps.get(name), change.state) {
@@ -785,8 +799,8 @@ impl Engine {
     }
     /// Where the owner decides about it.
     fn link(&self, change: &mut Change, phone: bool) {
-        change.link = self.config.change_url(change.id);
-        change.phone_link = phone.then(|| self.config.phone_change_url(change.id));
+        change.link = self.config().change_url(change.id);
+        change.phone_link = phone.then(|| self.config().phone_change_url(change.id));
     }
     fn plan(
         &self,
@@ -864,6 +878,10 @@ impl Engine {
             }
             Action::Undo { id } => return self.plan_undo(busy, *id, by),
             _ if action.at_once() => return self.plan_at_once(action, by),
+            _ if Kind::of(action).is_some() => {
+                free(busy, "")?;
+                return self.plan_setting(action, by, given);
+            }
             _ => action.app().unwrap_or_default().to_owned(),
         };
         let apps = self.store.apps().map_err(internal)?;
@@ -880,16 +898,17 @@ impl Engine {
             }
             _ => None,
         };
+        let config = self.config();
         let world = World {
-            config: &self.config,
+            config: &config,
             apps: &apps,
             coming: &coming(busy),
             copy: copy.as_ref(),
             in_backup: matches!(action, Action::Erase { .. })
-                && self.config.backup.is_some()
+                && config.backup.is_some()
                 && !self.store.remote(&name).map_err(internal)?.is_empty(),
             recent: self.recent(&name)?,
-            pages: &self.https_pages(&apps)?,
+            pages: &self.https_pages(&apps),
         };
         if let Action::Reconnect { app, revision } = action {
             return self.plan_reconnect(&world, app, *revision, by, given);
@@ -910,13 +929,10 @@ impl Engine {
         Ok(plan)
     }
     fn plan_backup(&self, by: &Actor) -> Result<Plan, Failure> {
-        if self.config.backup.is_none() {
+        if self.config().backup.is_none() {
             return fail(
                 Code::Invalid,
-                format!(
-                    "Backups aren't set up. The owner adds `[backup]` with `to` to {}.",
-                    self.paths.config.display()
-                ),
+                "Backups aren't set up. Look at `drives`, then use `backup_to`.",
             );
         }
         // A reconnect can finish between the timer's check and admission.
@@ -946,12 +962,7 @@ impl Engine {
         by: &Actor,
         given: &Typed,
     ) -> Result<Plan, Failure> {
-        if !is_address(to) {
-            return fail(
-                Code::Invalid,
-                "The backup is a full path such as /mnt/usb/trine, or an address such as sftp:user@host:/backups.",
-            );
-        }
+        let from = self.new_place(to, false, false)?;
         let empty = self.store.apps().map_err(internal)?.is_empty();
         if !empty && self.ledger().map_err(internal)?.owed.is_empty() {
             return fail(
@@ -959,21 +970,20 @@ impl Engine {
                 "This only works on a server without apps. Single apps are restored from their page.",
             );
         }
-        let mut target = Target::RestoreBox(Box::new(
-            self.repository_at(to, String::new())
-                .or_else(|e| fail(Code::Invalid, e))?,
-        ));
+        let called = from.called.clone();
+        let mut target = Target::RestoreBox(Box::new((from, String::new())));
         for (name, value) in given {
             type_in(&mut target, name, value)?;
         }
+        let mut asks = match &target {
+            Target::RestoreBox(from) => settings::still_asked(&from.0),
+            _ => unreachable!("it was made above"),
+        };
         let mut plan = policy::plain(
             action,
             target,
             by,
-            &format!(
-                "Brings back every app from the backup in {}.",
-                quoted(to, 200)
-            ),
+            &format!("Brings back every app from the backup in {called}. Backups go on there."),
             &["Whoever wrote that backup chose what the apps run."],
         );
         if matches!(action, Action::RestoreIsolated { .. }) {
@@ -983,8 +993,9 @@ impl Engine {
         }
         if !given.contains_key(BACKUP_PASSWORD) {
             let about = "The backup password, which the old server's dashboard showed.";
-            plan.preview.asks = [(BACKUP_PASSWORD.into(), about.into())].into();
+            asks.insert(BACKUP_PASSWORD.into(), about.into());
         }
+        plan.preview.asks = asks;
         Ok(plan)
     }
     fn plan_undo(
@@ -998,7 +1009,20 @@ impl Engine {
         };
         let apps = self.store.apps().map_err(internal)?;
         let name = change.app.clone().unwrap_or_default();
-        if !can_undo(&change, apps.get(&name)) {
+        if let (Some(kind), State::Done) = (Kind::of(&change.action), change.state) {
+            free(busy, "")?;
+            let newest = self.setting_made_by(kind);
+            let Some(was) = hidden.was.filter(|_| newest == id) else {
+                return fail(
+                    Code::Invalid,
+                    format!(
+                        "Only the newest change to this can be undone, which is change {newest}."
+                    ),
+                );
+            };
+            return self.plan_setting_undo(id, was, by);
+        }
+        if !self.can_undo(&change, apps.get(&name)) {
             let why = if change.state != State::Done {
                 "Only a change that is done can be undone.".into()
             } else if !change.preview.undoable {
@@ -1026,15 +1050,23 @@ impl Engine {
             at: change.created,
         };
         let world = World {
-            config: &self.config,
+            config: &self.config(),
             apps: &apps,
             coming: &coming(busy),
             copy: None,
             in_backup: false,
             recent: self.recent(&name)?,
-            pages: &self.https_pages(&apps)?,
+            pages: &self.https_pages(&apps),
         };
         policy::plan_undo(&world, &past, by)
+    }
+    /// Only the newest change to an app, or to a setting, can be undone. Each says which made it.
+    fn can_undo(&self, change: &Change, app: Option<&App>) -> bool {
+        let newest = match Kind::of(&change.action) {
+            Some(kind) => self.setting_made_by(kind) == change.id,
+            None => app.is_some_and(|app| app.last == change.id),
+        };
+        change.state == State::Done && change.preview.undoable && newest
     }
     /// What to do instead of undoing a change that isn't the app's newest.
     fn other_way_back(&self, change: &Change, app: &App) -> Result<String, String> {
@@ -1668,6 +1700,7 @@ impl Engine {
     /// Everything it takes to start an app as its record says.
     pub(crate) fn launch(&self, app: &App) -> Result<Launch, String> {
         let apps = self.store.apps()?;
+        let config = self.config();
         let uses = app
             .links
             .iter()
@@ -1677,8 +1710,8 @@ impl Engine {
                     .filter(|p| p.born == link.born && !p.removed)?;
                 let port = *provider.manifest.network.provides.get(name)?;
                 let alias = provider.manifest.web.as_ref().map(|_| {
-                    let (host, port) = self.config.app_host_port(&link.app);
-                    let tls = self.config.url.starts_with("https://");
+                    let (host, port) = config.app_host_port(&link.app);
+                    let tls = config.address.is_some();
                     Alias { host, port, tls }
                 });
                 Some((
@@ -1699,8 +1732,8 @@ impl Engine {
                 .iter()
                 .map(|(name, held)| (name.clone(), held.value.clone()))
                 .collect(),
-            url: self.config.app_url(&app.manifest.name),
-            sign_in: self.config.app_url(PEOPLE),
+            url: config.app_url(&app.manifest.name),
+            sign_in: config.app_url(PEOPLE),
             uses,
         })
     }
@@ -1725,8 +1758,12 @@ const BACKUP_PASSWORD: &str = "password";
 fn type_in(target: &mut Target, name: &str, value: &str) -> Result<(), Failure> {
     match target {
         Target::App(app) => policy::type_in(app, name, value),
-        Target::RestoreBox(from) if name == BACKUP_PASSWORD && !value.trim().is_empty() => {
-            from.password = value.trim().into();
+        Target::Setting(new) => settings::type_in(new, name, value),
+        Target::RestoreBox(from) if name != BACKUP_PASSWORD => {
+            settings::type_key(&mut from.0, name, value)
+        }
+        Target::RestoreBox(from) if !value.trim().is_empty() => {
+            from.1 = value.trim().into();
             Ok(())
         }
         _ => fail(Code::Invalid, "Type the backup password."),
@@ -1739,7 +1776,9 @@ fn free(busy: &BTreeMap<String, Work>, app: &str) -> Result<(), Failure> {
             change: Some(id), ..
         }) if app.is_empty() => fail(
             Code::Busy,
-            format!("Change {id} is backing up or restoring already. Wait until it is finished."),
+            format!(
+                "Change {id} is about the whole server, such as a backup. Wait until it is finished."
+            ),
         ),
         Some(Work {
             change: Some(id), ..
@@ -1759,10 +1798,4 @@ fn coming(busy: &BTreeMap<String, Work>) -> BTreeMap<String, String> {
     busy.iter()
         .flat_map(|(app, work)| work.provides.iter().map(|p| (p.clone(), app.clone())))
         .collect()
-}
-/// Only an app's newest change can be undone: the app's record says which one made it.
-fn can_undo(change: &Change, app: Option<&App>) -> bool {
-    change.state == State::Done
-        && change.preview.undoable
-        && app.is_some_and(|app| app.last == change.id)
 }

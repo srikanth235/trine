@@ -115,6 +115,7 @@ export function lookOf(name: string): Look | { tile: string; letter: string } {
 export const glyphs = {
   home: "M3.5 9.2L10 3.5l6.5 5.7V16a.8.8 0 0 1-.8.8H4.3a.8.8 0 0 1-.8-.8zM8 16.6v-5h4v5",
   catalog: "M4 7h12l-.9 9.5H4.9zM7 9.2V6a3 3 0 0 1 6 0v3.2",
+  backups: "M3.5 4h13v3.4h-13zM4.7 7.4v8.4h10.6V7.4M8 10.6h4",
   activity: "M2.5 10.5H6L8.4 4l3.4 12 2.2-5.5h3.5",
   agents: "M10 2.8v2.4M5 5.2h10A1.8 1.8 0 0 1 16.8 7v7A1.8 1.8 0 0 1 15 15.8H5A1.8 1.8 0 0 1 3.2 14V7A1.8 1.8 0 0 1 5 5.2zM7.3 9.4v1.6M12.7 9.4v1.6",
   restart: "M16.5 10a6.5 6.5 0 1 1-2-4.7M16.5 2.5v4h-4",

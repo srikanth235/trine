@@ -38,7 +38,6 @@ fn start() -> TestBox {
         .port();
     let config = Config {
         listen: ([127, 0, 0, 1], port).into(),
-        url: format!("http://localhost:{port}"),
         ..Config::default()
     };
     each(UnixListener::bind(paths.engine()).unwrap(), engine);
@@ -73,7 +72,7 @@ fn engine(stream: UnixStream) {
     };
     let reply = match (&got.request, got.token.as_str()) {
         (Ask::WebSample { .. }, _) => Reply::Report {
-            data: serde_json::json!({"rules":{},"gateways":{"notes":{},"busy":{}},"https":{},"hosts":[]}),
+            data: serde_json::json!({"rules":{},"gateways":{"notes":{},"busy":{}}}),
         },
         (Ask::Status, "") => error(Code::SignIn),
         (Ask::Agents, _) => error(Code::OwnerOnly),

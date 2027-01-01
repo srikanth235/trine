@@ -19,7 +19,7 @@ Use `readiness.storage` before an update, backup or restore. Compare `available_
 Read `readiness` on the intended server. Simulations cannot enforce these quotas. Identify which store is full and confirm `enforced=true` before proposing a change. A larger shared limit leaves each app's `disk` unchanged.
 
 - For `--store images`, inspect `storage.image_quota`. On supported Linux hosts the ext4 filesystem holds VM images or Trine's private container runtime, layers and staging. Compare `free_mib` and `usable_mib` with the operation. The limit can only grow, in 128 MiB steps up to 1048576 MiB. The increase consumes host space permanently. Check `storage.available_mib` first. The separate per-app `storage.image_limit_mib` still applies.
-- For `--store vault`, inspect `storage.backup` and confirm `kind="vault"`. Use a whole MiB limit at least 5 MiB above `used_mib` and no higher than `maximum_mib`. A reduction keeps stored copies but can block later backups. Confirm the owner's retention goals and physical space on the vault host. The owner alone selects the destination and ceiling.
+- For `--store vault`, inspect `storage.backup` and confirm `kind="vault"`. Use a whole MiB limit at least 5 MiB above `used_mib` and no higher than `maximum_mib`. A reduction keeps stored copies but can block later backups. Confirm the owner's retention goals and physical space on the vault host. Only its operator can raise `maximum_mib`, there.
 
 1. Use the current `limit_mib` as `expected_mib`. For example, if the owner requested a vault increase from 64 to 96 MiB and the maximum permits it, run `trine storage-quota --store vault --expected-mib 64 --limit-mib 96 --preview`.
 2. Explain the affected store, current usage, proposed limit and impact on other apps. Run it again with a short `--why` and a fresh `--request-id` instead of `--preview`. Wait for private owner approval. Never supply a path, address or credential.
@@ -29,9 +29,9 @@ Read `readiness` on the intended server. Simulations cannot enforce these quotas
 
 1. Inspect `recovery` and `recovery-kit`. Propose `export-kit` for the owner to save privately offline. Keep an independent encrypted repository and its password separately. A successful `restore-drill` checks stored bytes only.
 2. Read `trine guide recovery`. Check `readiness` on the destination for architecture, storage capacity, quota support and `restore_formats`. Trine converts ext4 VM copies and `volume_tar` container archives on repository fetch. Obtain the owner's agreement before moving to a shared host kernel.
-3. Disconnect the old host. Install Trine on a clean replacement with loopback HTTP, no public forwarding and access to a copy of the repository. Pair a trusted device. Request `restore-isolated` with `to` set to the repository. The owner supplies the password privately. Avoid `restore-box` when isolation is needed.
-4. Inspect `recovery-kit`, `app` and logs. Apps have no outbound network or links to other apps. Rebuild gateway rules, identities, objectives and grants. Ask the owner to open a known original record privately. Never confirm success from health alone.
-5. Only after that check, propose `confirm-check` with `app`, current `revision` and `--check restored_data`. Confirm the old worker cannot send mail or repeat jobs. Review `reconnect` with that app and revision, providers first. Confirm the intended network, user access, data and a fresh backup.
+3. Disconnect the old host. Install Trine on a clean replacement, without an address or a web proxy yet. Pair a trusted device. Propose `restore-isolated` with `to` from `trine drives` or the recovery kit. The owner types what opens it. `restore-box` doesn't isolate.
+4. Inspect `recovery-kit`, `app` and logs. Apps have no outbound network or links to other apps. Check `people`, and rebuild gateway rules, objectives and grants. Ask the owner to open a known original record privately. Never confirm success from health alone.
+5. Only after that check, propose `confirm-check` with `app`, current `revision` and `--check restored_data`. Confirm the old worker cannot send mail or repeat jobs. Review `reconnect` with that app and revision, providers first. Then give the server its old address, as `networking` says. Confirm network, user access, data and a fresh backup.
 
 ## Work while agents are offline
 
