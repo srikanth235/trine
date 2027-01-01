@@ -125,7 +125,7 @@ const B2: [Key; 2] = [
         "The `keyID` of a Backblaze application key.",
     ),
     key(
-        "key",
+        "secret_key",
         "B2_ACCOUNT_KEY",
         "The `applicationKey` that belongs to it.",
     ),
@@ -917,7 +917,8 @@ mod tests {
             asked("s3:https://s3.example.org/x", false),
             "access_key secret_key"
         );
-        assert_eq!(asked("b2:x:trine", false), "key key_id");
+        // The owner reads them in this order, and the second one says "that belongs to it".
+        assert_eq!(asked("b2:x:trine", false), "key_id secret_key");
         assert_eq!(
             asked("rest:https://nas/", false),
             "server_password server_user"
