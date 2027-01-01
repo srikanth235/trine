@@ -14,6 +14,7 @@ use std::{
 };
 use trine_core::{
     api::{Action, Fault, Health, LogLine, Request, State},
+    home::Place,
     host::{Drive, Facts, Fetched, Host, Launch, Repository, Result, Room, Running, Snapshot},
     manifest::Image,
     paths::Paths,
@@ -81,7 +82,17 @@ impl Host for Mortal {
         self.act(|| self.machine.keep_images(keep))
     }
     fn start(&self, launch: &Launch) -> Result {
-        self.act(|| self.machine.start(launch))
+        self.act(|| {
+            let drives = self.drives()?;
+            for (folder, shared) in &launch.manifest.folders {
+                if let Place::Drive { id, .. } = shared.place(folder)
+                    && !drives.iter().any(|drive| drive.id == id)
+                {
+                    return Err("That drive isn't plugged in.".into());
+                }
+            }
+            self.machine.start(launch)
+        })
     }
     fn stop(&self, app: &str) -> Result {
         self.act(|| self.machine.stop(app))

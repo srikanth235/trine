@@ -27,6 +27,8 @@ pub struct Seen {
     tries: u32,
     /// When it may be started again.
     next: Instant,
+    /// Why it couldn't even be started the last time, such as a drive that isn't plugged in.
+    refused: Option<String>,
     /// Since when it runs without being healthy.
     unwell_since: Option<Instant>,
 }
@@ -38,6 +40,7 @@ impl Default for Seen {
             problem: None,
             tries: 0,
             next: Instant::now(),
+            refused: None,
             unwell_since: None,
         }
     }
@@ -137,9 +140,7 @@ impl Engine {
         seen.unwell_since = None;
         seen.health = Health::Down;
         // The first start after the box or Trine started isn't a problem.
-        if running.crashed || seen.tries > 0 {
-            seen.set_problem("It ended by itself. Trine starts it again.".into());
-        }
+        let ended = running.crashed || seen.tries > 0;
         if Instant::now() >= seen.next {
             let Some(_held) = self.try_hold(name, None) else {
                 return Ok(());
@@ -152,21 +153,30 @@ impl Engine {
                 return Ok(());
             }
             seen.tries += 1;
-            let wait = self.timing.retry * 2_u32.pow((seen.tries - 1).min(10));
-            seen.next = Instant::now() + wait.min(self.timing.retry_most);
-            match self
+            let started = self
                 .launch(&app)
-                .and_then(|launch| self.host.start(&launch))
-            {
-                Ok(()) => seen.health = Health::Starting,
-                Err(e) => seen.set_problem(format!("It doesn't start: {}", self.cut(&e))),
+                .and_then(|launch| self.host.start(&launch));
+            if started.is_ok() {
+                seen.health = Health::Starting;
             }
+            seen.refused = started.err().map(|e| self.cut(&e));
+            // What was in the way may be gone soon: someone plugs the drive in again.
+            let most = match seen.refused {
+                Some(_) => self.timing.retry_most.min(self.timing.retry * 6),
+                None => self.timing.retry_most,
+            };
+            let wait = self.timing.retry * 2_u32.pow((seen.tries - 1).min(10));
+            seen.next = Instant::now() + wait.min(most);
         }
-        if seen.tries > 3 {
+        if let Some(why) = &seen.refused {
+            seen.set_problem(format!("It doesn't start: {why}"));
+        } else if seen.tries > 3 {
             seen.set_problem(format!(
                 "It keeps ending by itself. Trine started it {} times. Its logs may say why.",
                 seen.tries
             ));
+        } else if ended {
+            seen.set_problem("It ended by itself. Trine starts it again.".into());
         }
         self.remember(name, seen)
     }

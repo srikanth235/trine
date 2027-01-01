@@ -95,6 +95,43 @@ fn a_shared_folder_outlives_its_apps_and_goes_when_none_has_it() {
 }
 
 #[test]
+fn an_app_says_that_its_drive_is_gone_until_it_is_plugged_in_again() {
+    let dir = new_dir();
+    let host = Mortal::new(&dir, i64::MAX, How::Fails);
+    let home = Home::with(dir, host.clone());
+    let drive = host.drives().unwrap()[0].id.clone();
+    let from = format!("{{ from = \"drive:{drive}/Music\" }}");
+    let player = swap(PLAYER, "{ size = \"20G\", write = true }", &from);
+    home.owner_does(apply(&player));
+    let gone = || {
+        let problems = home.status().problems;
+        problems
+            .iter()
+            .any(|p| p.text == "It doesn't start: That drive isn't plugged in.")
+    };
+
+    *host.plugged.lock().unwrap() = Some(vec![]);
+    home.fault("player", Fault::Crash);
+    let start = Instant::now();
+    while !gone() {
+        assert!(
+            start.elapsed() < Duration::from_secs(10),
+            "{:#?}",
+            home.status()
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    // Several more attempts.
+    for _ in 0..50 {
+        assert!(gone(), "{:#?}", home.status().problems);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    *host.plugged.lock().unwrap() = None;
+    home.wait_for("player", Health::Healthy);
+    assert_eq!(home.status().problems, []);
+}
+
+#[test]
 fn a_shared_folder_that_is_almost_full_is_a_problem_until_it_grows() {
     let home = Home::new();
     let sized = |size: &str| apply(&swap(PLAYER, "20G", size));
