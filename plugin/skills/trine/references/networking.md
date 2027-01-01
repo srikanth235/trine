@@ -8,7 +8,7 @@ Offer this when someone wants it. With a `localhost` address in `trine status`, 
 
 1. At [duckdns.org](https://www.duckdns.org) the owner signs in, adds a name of their own such as `ana`, and leaves the page open for the token at its top. They tell you only the name.
 2. Once you have the name, propose it. They decide in Trine, so don't ask here first: `trine address ana.duckdns.org --why "Open the apps on everyone's phone at home"`.
-3. Give them the link. They type the token there, never in the chat. Tell them which apps restart, which ones ask nobody who they are, and that everyone with a passkey needs a new link.
+3. Give them the link. They type the token there, never in the chat. Tell them which apps restart, which ones Trine opens without asking who someone is (an app can still have its own login), and that everyone with a passkey needs a new link.
 4. It takes some minutes. Repeat `trine wait ID` while it is still going. If it failed, its last step says why, and nothing has changed.
 5. In `status.address.served`, `ready` and `found` become true. Have the owner open an app on a phone in the home Wi-Fi. `trine app NAME` gives its address, such as `https://immich.ana.duckdns.org`.
 6. `invite` everyone with a passkey again, as the `people` guide says.
