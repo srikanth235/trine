@@ -88,6 +88,7 @@ install_app() {
     follow trine apply "$1" --why "For the test" >apply.out || code=$?
     if [ "$code" != 0 ]; then
         cat apply.out
+        steps "$(newest)"
         return "$code"
     fi
 }

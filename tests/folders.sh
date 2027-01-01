@@ -69,6 +69,7 @@ made = { size = "64M" }
 image = "$nginx"
 command = ["sh", "-c", "touch /usr/share/nginx/html/made/mine && echo WROTE; exec nginx -g 'daemon off;'"]
 ready = 80
+scratch = ["/var/cache/nginx"]
 folders = { "/usr/share/nginx/html/made" = "made" }
 T
 python3 - "$drive" <<'P'

@@ -406,7 +406,7 @@ impl Engine {
                 .volumes
                 .iter()
                 .filter(|v| {
-                    !wants.data.iter().any(|d| {
+                    !wants.data.iter().chain(wants.folders.keys()).any(|d| {
                         *v == d
                             || v.starts_with(&format!("{d}/"))
                             || d.starts_with(&format!("{v}/"))

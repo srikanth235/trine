@@ -58,12 +58,6 @@ pub fn before(paths: &Paths) -> (Vec<Check>, bool) {
                     }
                     Err(e) => bad("storage", e),
                 });
-                if !find("ip") {
-                    checks.push(warn(
-                        "tools",
-                        "Install iproute2 if the container runtime leaves loopback down.",
-                    ));
-                }
                 checks.push(if unsafe { libc::geteuid() } == 0 {
                     match trine_host::image_runtime::status(paths, runtime) {
                         Ok(limit) => good(

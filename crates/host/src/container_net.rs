@@ -336,17 +336,8 @@ fn bring_loopback() -> Result {
     {
         return Err("The app needs a separate network with only loopback.".into());
     }
-    // A runtime may already have brought lo up. Check the route without sending a packet.
-    let check =
-        || UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))?.connect((Ipv4Addr::new(127, 85, 0, 1), 53));
-    if check().is_err() {
-        crate::run::run("ip", &["link", "set", "lo", "up"])?;
-        check().map_err(|e| format!("The app's loopback is unavailable: {e}"))?;
-    }
-    // As in the microVMs, see `loopback` in the guest.
-    crate::run::run("ip", &["link", "set", "lo", "multicast", "on"])?;
-    crate::run::run("ip", &["route", "replace", "224.0.0.0/4", "dev", "lo"])?;
-    Ok(())
+    // A runtime may already have brought it up, but without multicast.
+    trine_core::inside::loopback().map_err(|e| format!("The app's loopback is unavailable: {e}"))
 }
 
 // The web user and the outbound proxy have different socket directories.

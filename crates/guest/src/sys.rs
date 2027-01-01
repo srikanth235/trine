@@ -146,41 +146,24 @@ pub fn serve(port: u32, answer: impl Fn(UnixStream) + Clone + Send + 'static) ->
     Ok(())
 }
 
-/// Brings up loopback, with `extra` as a second range of addresses on it. Programs that look around
-/// with multicast find no network to do that in, and some then give up. So they get to ask each other.
+/// Brings up loopback, with `extra` as a second range of addresses on it.
 pub fn loopback(extra: [u8; 4], mask: [u8; 4]) -> io::Result<()> {
+    trine_core::inside::loopback().during("loopback")?;
     let socket = socket(libc::AF_INET, libc::SOCK_DGRAM)?;
-    let set = |name: &str, call: libc::c_ulong, fill: &dyn Fn(&mut libc::ifreq)| {
+    for (call, bytes) in [(libc::SIOCSIFADDR, extra), (libc::SIOCSIFNETMASK, mask)] {
         let mut request: libc::ifreq = unsafe { std::mem::zeroed() };
-        for (to, from) in request.ifr_name.iter_mut().zip(name.bytes()) {
+        for (to, from) in request.ifr_name.iter_mut().zip(*b"lo:1") {
             *to = from as _;
         }
-        fill(&mut request);
-        check(unsafe { libc::ioctl(socket.as_raw_fd(), call as _, &request) }).during("loopback")
-    };
-    let inet = |bytes: [u8; 4]| {
         let mut addr: libc::sockaddr_in = unsafe { std::mem::zeroed() };
         addr.sin_family = libc::AF_INET as _;
         addr.sin_addr.s_addr = u32::from_ne_bytes(bytes);
-        unsafe { std::mem::transmute::<libc::sockaddr_in, libc::sockaddr>(addr) }
-    };
-    set("lo", libc::SIOCSIFFLAGS as _, &|r| {
-        r.ifr_ifru.ifru_flags = (libc::IFF_UP | libc::IFF_MULTICAST) as _
-    })?;
-    set("lo:1", libc::SIOCSIFADDR as _, &|r| {
-        r.ifr_ifru.ifru_addr = inet(extra)
-    })?;
-    set("lo:1", libc::SIOCSIFNETMASK as _, &|r| {
-        r.ifr_ifru.ifru_netmask = inet(mask)
-    })?;
-    let mut route: libc::rtentry = unsafe { std::mem::zeroed() };
-    route.rt_dst = inet([224, 0, 0, 0]);
-    route.rt_genmask = inet([240, 0, 0, 0]);
-    route.rt_flags = libc::RTF_UP as _;
-    route.rt_dev = c"lo".as_ptr().cast_mut();
-    check(unsafe { libc::ioctl(socket.as_raw_fd(), libc::SIOCADDRT as _, &route) })
-        .during("loopback")
-        .map(drop)
+        request.ifr_ifru.ifru_addr =
+            unsafe { std::mem::transmute::<libc::sockaddr_in, libc::sockaddr>(addr) };
+        check(unsafe { libc::ioctl(socket.as_raw_fd(), call as _, &request) })
+            .during("loopback")?;
+    }
+    Ok(())
 }
 /// Sets the clock when it is off by more than a question takes to get here.
 pub fn set_clock(now: i64) {

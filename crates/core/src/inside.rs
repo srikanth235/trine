@@ -301,6 +301,38 @@ fn connect_as(from: Ipv4Addr, port: u16) -> io::Result<TcpStream> {
     }
     Ok(stream)
 }
+/// Brings up loopback in a network that has nothing else. Programs that look around with multicast find
+/// no network to do that in, and some then give up. So here they ask each other.
+pub fn loopback() -> io::Result<()> {
+    let socket = socket(libc::AF_INET, libc::SOCK_DGRAM)?;
+    // SAFETY: these are plain numbers, for which zero is a value. They live through the calls, and an
+    // address of the internet has the size of any other.
+    unsafe {
+        let mut up: libc::ifreq = std::mem::zeroed();
+        up.ifr_name[..2].copy_from_slice(&[b'l' as _, b'o' as _]);
+        up.ifr_ifru.ifru_flags = (libc::IFF_UP | libc::IFF_MULTICAST) as _;
+        check(libc::ioctl(
+            socket.as_raw_fd(),
+            libc::SIOCSIFFLAGS as _,
+            &up,
+        ))?;
+        let to = |bytes: [u8; 4]| {
+            let mut address: libc::sockaddr_in = std::mem::zeroed();
+            address.sin_family = libc::AF_INET as _;
+            address.sin_addr.s_addr = u32::from_ne_bytes(bytes);
+            std::mem::transmute::<libc::sockaddr_in, libc::sockaddr>(address)
+        };
+        let mut all: libc::rtentry = std::mem::zeroed();
+        all.rt_dst = to([224, 0, 0, 0]);
+        all.rt_genmask = to([240, 0, 0, 0]);
+        all.rt_flags = libc::RTF_UP as _;
+        all.rt_dev = c"lo".as_ptr().cast_mut();
+        match check(libc::ioctl(socket.as_raw_fd(), libc::SIOCADDRT as _, &all)) {
+            Err(e) if e.kind() != io::ErrorKind::AlreadyExists => Err(e),
+            _ => Ok(()),
+        }
+    }
+}
 /// Has the kernel treat this address as one of its own, or no longer. Unlike an address on an
 /// interface, the app doesn't see it when it asks which ones it has. What the app sends there comes
 /// from 127.0.0.1, where its callers expect the answer from, and not from the address itself.
@@ -402,13 +434,28 @@ mod tests {
                 eprintln!("skipped: {}", io::Error::last_os_error());
                 return false;
             }
-            let any = socket(libc::AF_INET, libc::SOCK_DGRAM).unwrap();
-            let mut up: libc::ifreq = std::mem::zeroed();
-            up.ifr_name[..2].copy_from_slice(&[b'l' as _, b'o' as _]);
-            up.ifr_ifru.ifru_flags = libc::IFF_UP as _;
-            check(libc::ioctl(any.as_raw_fd(), libc::SIOCSIFFLAGS as _, &up)).unwrap();
         }
+        loopback().unwrap();
         true
+    }
+    #[test]
+    fn programs_in_an_app_find_each_other_with_multicast() {
+        if !alone() {
+            return;
+        }
+        // Once more changes nothing.
+        loopback().unwrap();
+        let group = Ipv4Addr::new(224, 0, 0, 251);
+        let listens = UdpSocket::bind((group, 5353)).unwrap();
+        listens.set_read_timeout(Some(PATIENCE)).unwrap();
+        listens
+            .join_multicast_v4(&group, &Ipv4Addr::UNSPECIFIED)
+            .unwrap();
+        let asks = UdpSocket::bind("0.0.0.0:0").unwrap();
+        asks.send_to(b"who is there?", (group, 5353)).unwrap();
+        let mut heard = [0; 32];
+        let (length, _) = listens.recv_from(&mut heard).unwrap();
+        assert_eq!(&heard[..length], b"who is there?");
     }
     /// A proxy that lets the app through to devices that say everything twice, apart from port 1.
     fn home() -> (Arc<Home>, Receiver<Dial>, Receiver<String>) {

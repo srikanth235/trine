@@ -18,7 +18,7 @@ first_is_admin = true
 # An app that takes files, such as Nextcloud, puts them in with the same folder and `write`. Or they come
 # from a drive: { from = "drive:ID/Music" }.
 [folders]
-music = { size = "100G" }
+music = { size = "20G" }
 
 # No network. It shows what is in your files. Pictures and texts about artists would need
 # api.deezer.com:443 and api.listenbrainz.org:443 here, and ND_ENABLEEXTERNALSERVICES set to "true".

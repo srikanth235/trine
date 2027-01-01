@@ -129,7 +129,9 @@ OIDC_CLIENT_SECRET = "{{secret.sign_in}}"
 - Have it make an account at the first sign-in, turn off its own login and registration, and start with Pocket ID right away.
 - `first_is_admin = true` is for an app that makes whoever comes first its administrator. Until an admin has signed in,
   Trine turns everyone else away.
-- A callback of its phone app works too, such as `"app.immich:///oauth-callback"`.
+- A callback of its phone or computer app works too, such as `"app.immich:///oauth-callback"` or `"http://127.0.0.1"`.
+- An app whose page signs in from the browser alone has nowhere to keep a secret. Its docs speak of a public client
+  or PKCE. Leave out the secret `sign_in` then.
 - Trine sets up Pocket ID for the app, and needs no `uses`.
 
 **It doesn't.** Leave out `callbacks`. Trine then asks people to sign in before they get to the page, and passes on

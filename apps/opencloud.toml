@@ -4,7 +4,7 @@ about = "Files and folders for everyone at home, in the browser and on the phone
 website = "https://opencloud.eu"
 first_use = "It only works at an https:// address. Sign in with Pocket ID. Your own files are under Personal. For a folder you share, an admin makes a space under Spaces and adds people. An admin in Trine is an admin here too."
 memory = "2G"
-disk = "100G"
+disk = "50G"
 cpus = 2
 
 [web]

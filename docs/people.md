@@ -45,14 +45,18 @@ An app's file says who it is for, under [`[sign_in]`](../plugin/skills/trine/ref
 `trine people` and the People page list everyone and what each role opens. A role is about the apps. It
 gives nobody the dashboard, and says nothing about agents or the owner's own phone.
 
-There are two ways in, and the app's file decides which one holds:
+There are three ways in, and the app's file decides which one holds:
 
-- **The app signs people in itself.** Immich, Forgejo, Miniflux, Mealie, Paperless-ngx, Actual and Vaultwarden
-  send people to Pocket ID and make them an account of their own.
-- **Trine asks at the door.** Uptime Kuma knows nothing of single sign-on. Trine's web server sends
+- **The app signs people in itself.** Immich, Forgejo, Miniflux, Mealie, Paperless-ngx, Actual, Vaultwarden,
+  Nextcloud, OpenCloud, Audiobookshelf and Navidrome send people to Pocket ID and make them an account of
+  their own.
+- **Trine asks at the door.** Uptime Kuma and AdGuard Home know nothing of single sign-on. Trine's web server sends
   people to Pocket ID before it passes anything on, and lets that browser in for a day. Only a browser can
   get through: a program that calls such an app gets 401. Opening `/_trine/out` at any of these apps signs out
   of all of them.
+- **The app has accounts of its own.** Jellyfin and Home Assistant can't ask Pocket ID, and TVs and their phone
+  apps would not get past a door. The owner signs in with the password on the app's page in Trine and adds the
+  others there. Whoever you remove here has to be removed there too.
 
 ## When something changes
 
