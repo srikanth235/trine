@@ -397,10 +397,9 @@ impl Drop for Answering {
 pub(crate) mod tests {
     use super::*;
     use crate::outbound::tests::place;
-    use std::{
-        os::unix::net::UnixListener,
-        sync::atomic::{AtomicU32, Ordering},
-    };
+    use std::os::unix::net::UnixListener;
+    #[cfg(target_os = "linux")]
+    use std::sync::atomic::{AtomicU32, Ordering};
     use trine_core::paths::Paths;
 
     /// A network with this server at 192.168.1.5, a device at 192.168.1.20 and a stranger at 8.8.8.8.

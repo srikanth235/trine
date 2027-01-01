@@ -1,13 +1,14 @@
 //! Standalone Linux supervisor. The proxy, web service and door each have
 //! their own user. App keepers outlive this process.
 use crate::client::peer_uid;
+#[cfg(target_os = "linux")]
+use std::os::unix::process::CommandExt;
 use std::{
     fs::{self, File, OpenOptions, Permissions},
     io::{self, ErrorKind, Read, Write},
     os::unix::{
         fs::{DirBuilderExt, FileTypeExt, MetadataExt, OpenOptionsExt, PermissionsExt, fchown},
         net::{UnixListener, UnixStream},
-        process::CommandExt,
     },
     path::{Component, Path, PathBuf},
     process::{Child, Command, Stdio},

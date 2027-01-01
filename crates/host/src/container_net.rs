@@ -315,6 +315,7 @@ impl Forwards {
     }
 }
 
+#[cfg(any(target_os = "linux", test))]
 fn loopback_only(devices: &str) -> bool {
     let mut interfaces = devices
         .lines()
@@ -327,6 +328,7 @@ fn loopback_only(devices: &str) -> bool {
         && interfaces.next().is_none()
 }
 
+#[cfg(target_os = "linux")]
 fn bring_loopback() -> Result {
     let net = Path::new("/proc/self/ns/net");
     let init = Path::new("/proc/1/ns/net");
@@ -483,6 +485,7 @@ fn home(dir: &Path, plan: &Plan, proxy: Option<u32>) -> Result {
 pub fn serve(app: &str) -> Result {
     let paths = Paths::default();
     let plan = read_plan(&paths, app)?;
+    #[cfg(target_os = "linux")]
     bring_loopback()?;
     let dns =
         UdpSocket::bind((Ipv4Addr::LOCALHOST, 53)).map_err(|e| format!("The name server: {e}"))?;
