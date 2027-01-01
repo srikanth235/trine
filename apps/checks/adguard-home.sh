@@ -14,9 +14,18 @@ print(*line.recv(512)[-4:], sep=".")
 P
 }
 seed() { web -H 'Content-Type: application/json' -d '{"rules":["||kept.example^"]}' /control/filtering/set_rules; }
+# A rule counts a moment after it's set, and after a start. Until then the name has no address.
+blocked() {
+    for _ in $(seq 10); do
+        if [ "$(ask kept.example)" = 0.0.0.0 ]; then return; fi
+        sleep 2
+    done
+    echo "kept.example isn't blocked"
+    return 1
+}
 verify() {
     has "$(web /control/filtering/status)" '"||kept.example^"'
-    has "$(ask kept.example)" 0.0.0.0
+    blocked
     has "$(web '/control/querylog?search=kept.example')" '"reason":"FilteredBlackList"'
     # Nobody else can set it up. After a start it doesn't even answer.
     has "403 404" "$(web -o /dev/null -w '%{http_code}' /control/install/get_addresses)"
