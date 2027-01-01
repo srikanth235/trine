@@ -2,7 +2,7 @@ name = "adguard-home"
 title = "AdGuard Home"
 about = "Blocks ads and trackers for every device at home, by answering their name lookups."
 website = "https://adguard.com/adguard-home/overview.html"
-first_use = "Open it as an admin. Then enter this server's address as the DNS server in your router. Keep the router's own DNS settings written down: if this server is off, names stop working until you put them back."
+first_use = "Open it as an admin. Then enter this server's address at home as the DNS server in your router, not the one under Setup guide, which only works inside. Keep the router's own DNS settings written down: if this server is off, names stop working until you put them back."
 memory = "256M"
 disk = "2G"
 
