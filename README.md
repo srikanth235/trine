@@ -17,7 +17,7 @@ you can't lose.
 - Ask your agent to [check the rules you set for each app](docs/operations.md). For example,
   “Keep a backup less than a day old, test a copy every week and ask before updating.”
 - [Schedule maintenance](docs/recurring.md), [monitor from a second computer](docs/alerts.md)
-  and [prepare for a lost phone](docs/emergency.md). A replacement server can boot recovered
+  and [prepare for a lost device](docs/emergency.md). A replacement server can boot recovered
   apps with external connections disabled while you check your data.
 - Everyone at home has [one sign-in for all apps](docs/people.md), with a passkey. You say who is an admin, a
   member or a viewer.
@@ -32,7 +32,8 @@ you can't lose.
 - Every change is on record, with who did it and why. An app that is unwell after a change is put
   back, data included.
 - Your agent asks you in the chat about routine changes. You decide privately on permanent deletion, new network
-  access, pairing and credentials, in the dashboard or [on your phone](docs/access.md#from-your-phone).
+  access, pairing and credentials, in the dashboard or [on your phone, tablet or
+  computer](docs/access.md#from-a-connected-device).
 - You talk to it from the Claude, ChatGPT or Grok app, wherever you are, after pasting one message. A
   [plugin](plugin/README.md) tells the app what Trine can do. Nothing on your network is opened for any of it.
 
@@ -59,8 +60,8 @@ It does not protect against:
   [set up backups](#the-first-five-minutes), a broken disk takes everything with it.
 - **Someone at a computer you paired.** What runs as you there can do what your agents can. If you lose
   it, disconnect it in the dashboard under Agents.
-- **Someone who can change Trine's page for your phone.** It is a file on GitHub Pages, and while it is open it
-  acts for you. [What that means](docs/access.md#from-your-phone), and how to use your own copy.
+- **Someone who can change Trine's page for your devices.** It is a file on GitHub Pages, and while it is open it
+  acts for you. [What that means](docs/access.md#from-a-connected-device), and how to use your own copy.
 - **Your home network.** At first only the server itself opens Trine. Once you give it an address, whoever is on
   your network can try the sign-in pages. [docs/access.md](docs/access.md) has the dangers of each way.
 
@@ -180,8 +181,10 @@ decide, then ask the agent to check the result. See [what agents can do](docs/ag
 **Review changes.** The agent asks you in the chat for what can be undone, and passes your answer on. For what
 can't be, it gives you a link to decide in Trine. For related work, ask your agent for one [reviewable plan](docs/design.md#one-review-for-several-apps).
 
-For sensitive actions, sign in privately. To confirm them from anywhere with your fingerprint or face,
-[connect your phone](docs/access.md#from-your-phone) once: `trine pair phone --phone --owner`.
+For sensitive actions, sign in privately. To confirm them from anywhere with your fingerprint, face or screen
+lock, [connect your phone, tablet or computer](docs/access.md#from-a-connected-device) once:
+`trine pair phone --phone --owner`, with any name. That is for you, in a browser. Without `--phone` it pairs a computer
+for the agents there.
 
 For an extra check in the dashboard, open **Agents → Also ask for an authenticator code**
 or run `trine owner totp setup` on the server. Use a desktop or mobile authenticator offline,

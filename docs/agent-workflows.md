@@ -79,7 +79,7 @@ the installed file before using the advice.
 | “Install an app and keep it private.” | `deployment` | Storage, network access, the private address, first sign-in and a way back. |
 | “The page loads. Will my phone actually sync?” | `verification` | Separate server health, device reachability, login and a real round trip of a disposable item. |
 | “Move my photos here.” | `migration` | Source versions, a supported export, a small rehearsal, counts and an agreed point to switch or go back. |
-| “Share recipes with my family.” | `people` | Who has a sign-in, what each role opens, and an address that works on their phones, or their phones connected. A role gives nobody the dashboard. |
+| “Share recipes with my family.” | `people` | Who has a sign-in, what each role opens, and an address that works on their phones, or their devices connected. A role gives nobody the dashboard. |
 | “I lost a device or password.” | `secrets` | Revoke lost access, use private recovery and rotate credentials at both ends of each integration. |
 | “Back it up and tell me if we miss a night.” | `backups` | A fresh repository copy per app, an age target, skipped apps and private custody of the recovery password. |
 | “I deleted something. Can I get it back?” | `recovery` | The right point in time, later writes at risk and whether to undo, restore an app or rebuild a server. |
@@ -172,9 +172,9 @@ session whenever possible.
 | “Recover on a new server.” | `recovery-kit`, `export-kit`, `restore-isolated`, `confirm-check`, `reconnect` | Have the owner open a known original before reconnecting that revision. See [replacement recovery](operations.md). |
 | “Maintain this app for a month.” | `maintenance`, `recurring`, `change` | Check actual child results and the next opening or stop reason. A permitted task still needs a [bounded plan](recurring.md). |
 | “Tell me when it breaks.” | `notifications`, `alerts`, `observe status`, `observe check` | Verify local receipt, acknowledgment and recovery. The observer runs on the paired second computer. |
-| “Let me approve from my phone.” | `agents`, `pair NAME --phone` | The owner approves this one in the dashboard, where Trine shows them a picture to scan. Check `agents` for the phone, then pass on `phone_link` when a private change waits. See [From your phone](access.md#from-your-phone). |
-| “Let my partner open our recipes on their phone when they're out.” | `people`, `invite` if they aren't there, `pair NAME --phone --person sam` | `phones` is true in `people`, or the owner has to [set up the second website](access.md#your-apps-on-the-phone) first. The role opens the app. Afterwards `agents` lists the phone as that person's. |
-| “I lost my phone.” | `agents`, then `shut-out` for that phone, or `emergency lockdown DEVICE` if someone may have used it | Give the owner the dashboard `link`, because `phone_link` opens on the phone they lost. Check that the phone is gone from `agents`, and what a lockdown cancelled. Keep [owner recovery](emergency.md) private. |
+| “Let me approve from my phone.” Or from a tablet, or from my computer at work. | `agents`, `pair NAME --phone` | `--phone` is for any device that the owner opens Trine on themselves. Without it, `pair NAME` lets in the agents on a computer. The owner approves this one in the dashboard, where Trine shows them a picture to scan and a code to type. Check `agents` for the device, then pass on `phone_link` when a private change waits. See [From a connected device](access.md#from-a-connected-device). |
+| “Let my partner open our recipes on their phone when they're out.” | `people`, `invite` if they aren't there, `pair NAME --phone --person sam` | `phones` is true in `people`, or the owner has to [set up the second website](access.md#your-apps-on-a-connected-device) first. The role opens the app. Afterwards `agents` lists the device as that person's. |
+| “I lost my phone.” | `agents`, then `shut-out` for that phone, or `emergency lockdown DEVICE` if someone may have used it | Give the owner the dashboard `link`, because `phone_link` opens on the phone they lost. Check that it is gone from `agents`, and what a lockdown cancelled. Keep [owner recovery](emergency.md) private. |
 
 ## Protection
 
@@ -255,12 +255,12 @@ signer or failed check is inconclusive. It starts no image.
 
 ## Where an agent still needs help
 
-- The owner installs the host software, pairs devices and enters private credentials.
+- The owner installs the host software, pairs computers, connects devices and enters private credentials.
 - App-specific sign-in, imports, exports and data checks may require the app's own client.
   Test a migration on a separate target before switching real users. A Compose file carries
   service configuration alone.
-- A connected phone opens the apps' own pages from anywhere once its page has [a second
-  website](access.md#your-apps-on-the-phone). The owner sets that up. An app's own phone app needs another
+- A connected device opens the apps' own pages from anywhere once its page has [a second
+  website](access.md#your-apps-on-a-connected-device). The owner sets that up. An app's own phone app needs another
   [working route](access.md) outside the home network.
 - Use an independent observer for whole-host outages and an external notification channel for alerts
   while the box is offline.

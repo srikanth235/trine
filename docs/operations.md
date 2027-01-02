@@ -1,7 +1,7 @@
 # Check an app and recover a server
 
 Ask your agent to read `guide` with topic `operations`. A new agent can read the same evidence
-on any paired device. It doesn't need your previous chats. You keep control of decisions,
+on any paired computer. It doesn't need your previous chats. You keep control of decisions,
 account credentials and checks that require opening private data.
 
 ## Example for a family album

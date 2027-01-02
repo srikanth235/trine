@@ -13,7 +13,7 @@ use ring::{
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use trine_core::{
-    api::{Actor, Joined, MyApp, Place, PlaceKind, RiskTier, Signed, Told, WebSample},
+    api::{self, Actor, Joined, MyApp, Place, PlaceKind, RiskTier, Signed, Told, WebSample},
     code,
     gateway::Dispatch,
     manifest::{PEOPLE, Role},
@@ -350,7 +350,7 @@ fn a_phone_is_for_the_owner_and_not_for_agents() {
     };
     let (code, why) = error(home.owner(propose(grant)));
     assert_eq!(code, Code::Invalid);
-    assert!(why.contains("own phone"), "{why}");
+    assert!(why.contains("own device"), "{why}");
     // An agent may ask for one. Only the owner gets the picture.
     let asked = home.agent_does(pair_phone("tablet"));
     assert_eq!((asked.state, asked.told.is_none()), (State::Waiting, true));
@@ -503,7 +503,7 @@ fn a_serious_change_takes_the_owners_finger_on_that_change() {
     assert!(
         done.steps[0]
             .text
-            .contains("on their phone pixel, with their fingerprint")
+            .contains("on their device pixel, with their fingerprint, face or screen lock")
     );
     // It counted once.
     let again = home.ask(&token, approving(&waiting, Some(key.agrees(&waiting))));
@@ -927,7 +927,10 @@ fn a_phone_of_the_household_opens_that_persons_apps_and_nothing_else() {
     // A code for the owner's own phone was there first, and was never used.
     home.told(pair_phone("tablet"));
     let told = change(home.owner(propose(phone_of("sam")))).told.unwrap();
-    assert!(told.steps[0].about.contains("Sam's phone"), "{told:?}");
+    assert!(
+        told.steps[0].about.contains("Sam's phone or tablet"),
+        "{told:?}"
+    );
     let token = home.joins(&told);
     assert_eq!(home.place("tablet").unwrap().person.unwrap(), "sam");
 
@@ -983,4 +986,16 @@ fn who_is_here_is_known_while_pocket_id_is_down() {
     home.owner_does(Action::Stop { app: PEOPLE.into() });
     assert_eq!(opens(&home, &token), there);
     assert_eq!(error(web(&home, &token, Request::Vouch)).0, Code::Invalid);
+}
+
+#[test]
+fn a_device_is_called_what_its_name_says() {
+    for (name, called) in [
+        ("device", "their device"),
+        ("device-2", "their device 2"),
+        ("tablet", "their tablet"),
+        ("pixel", "their device pixel"),
+    ] {
+        assert_eq!(api::their_phone(name), called);
+    }
 }

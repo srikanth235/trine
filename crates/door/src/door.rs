@@ -180,7 +180,10 @@ impl Door {
             match (&open, needed) {
                 (None, true) => match self.bind(key).await {
                     Ok(endpoint) => {
-                        tell(&mut told, "The door is open for paired devices.".into());
+                        tell(
+                            &mut told,
+                            "The door is open for connected devices and paired computers.".into(),
+                        );
                         tokio::spawn(self.clone().receive(endpoint.clone()));
                         open = Some(endpoint);
                     }
@@ -230,7 +233,7 @@ impl Door {
         }
         Ok(())
     }
-    /// Where the box is gives nobody anything. That it is said under this key is what the phone goes by.
+    /// Where the box is gives nobody anything. That it is said under this key is what the device goes by.
     async fn tell_where(self: Arc<Self>, room: Endpoint) {
         while let Some(incoming) = room.accept().await {
             let door = self.clone();

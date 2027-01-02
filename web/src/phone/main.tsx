@@ -1,4 +1,4 @@
-// The page for the owner's phone: the same dashboard, on a website instead of on their server. It finds
+// The page for a phone, tablet or computer of the owner's: the same dashboard, on a website instead of on their server. It finds
 // the server over iroh, so it works from anywhere and the website learns nothing.
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
@@ -19,7 +19,7 @@ Object.assign(way, onPhone);
 // An iPhone's icon should keep the address it was made from, which a manifest would replace.
 if (iPhone) document.querySelector("link[rel=manifest]")?.remove();
 
-/** The website has the newest page. A server can be older, or newer than what the phone still had. */
+/** The website has the newest page. A server can be older, or newer than what the device still had. */
 function Versions() {
   const theirs = useTrine().status.version;
   const [mine, server] = [VERSION, theirs].map((v) => v.split(".").slice(0, 2).map(Number));

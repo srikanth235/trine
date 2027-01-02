@@ -1,4 +1,4 @@
-//! Agents of the box's users, which have no token, and those on paired devices.
+//! Agents of the box's users, which have no token, and those on paired computers.
 use super::{Home, NOTES, apply, approve, change, error, online, propose, show, swap};
 use crate::{
     auth, now,
@@ -444,7 +444,7 @@ fn a_name_is_one_place() {
         request: Request::LetIn { owner_code: None },
     };
     let (_, why) = error(home.engine.handle(let_in, ROOT));
-    assert!(why.contains("paired device"), "{why}");
+    assert!(why.contains("connected as `root` already"), "{why}");
     // One that was taken after the code was made.
     let told = home.told(pair("ana", false));
     let ana = Known::User(12);

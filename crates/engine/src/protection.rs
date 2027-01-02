@@ -120,7 +120,7 @@ impl Engine {
                         "Freeze all agent writes except proposing a new agent guard. Agents can still read."
                     }
                     "revoke" => {
-                        "Disconnect all paired devices and local agent accounts, invalidate outstanding pairing codes and freeze agent writes. Reconnect devices individually."
+                        "Disconnect all paired computers, chat apps, cloud keys and local agent accounts, invalidate outstanding pairing codes and freeze agent writes. Reconnect them individually. Devices connected for a person stay."
                     }
                     _ => return fail(Code::Invalid, "Choose normal, review, frozen or revoke."),
                 };

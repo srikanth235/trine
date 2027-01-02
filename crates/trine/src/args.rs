@@ -101,7 +101,8 @@ fn own() -> impl Iterator<Item = Command> {
 With --digest an agent passes on what you answered in its chat, for a change that says so. It gives
 the digest of what you saw, and the words you typed if you had to.
 
-To decide from anywhere instead, connect your phone once: trine pair NAME --phone --owner",
+To decide from anywhere instead, connect your phone, tablet or computer once:
+trine pair NAME --phone --owner",
         ),
         command(
             Part::Connect,
@@ -128,7 +129,8 @@ read along.
 A chat in the Claude, ChatGPT or Grok app runs this too. The message that you copy in the dashboard
 under Agents, or get with `trine pair --owner`, has it all. There --as is what the app is called.
 
-Your phone scans a picture instead: trine pair NAME --phone --owner
+This is for a computer whose agents should use Trine. To open Trine yourself on a phone, tablet or
+computer, connect it with a picture or a short code instead: trine pair NAME --phone --owner
 
 To undo it: trine shut-out NAME",
         ),
@@ -139,11 +141,12 @@ To undo it: trine shut-out NAME",
             "On a paired computer: opens your server's dashboard and apps in the browser there.",
             "Runs until you stop it, and connects again when the connection drops.
 
-On your phone, changes open without this, once it is connected: trine pair NAME --phone --owner",
+To look around and decide in any browser, without this, connect the phone, tablet or computer it is on:
+trine pair NAME --phone --owner",
         ),
         command(Part::Here,"owner","totp setup|disable","Configure private offline owner authentication.","Use a trusted terminal. Save the recovery codes separately."),
         command(Part::Here,"recover-owner","[drill]","Use the emergency recovery key privately on this server.","Run as root. A drill verifies the key without resetting access."),
-        command(Part::Connect,"observe","[once|check|test|status|disable|acknowledge ID]","Watch a paired server from this computer.","A private 'trine observe test' arms this paired device and local receiver. Run independently of the server. Read guide operations first."),
+        command(Part::Connect,"observe","[once|check|test|status|disable|acknowledge ID]","Watch a paired server from this computer.","A private 'trine observe test' arms this paired computer and local receiver. Run independently of the server. Read guide operations first."),
         command(
             Part::Connect,
             "test-wake",

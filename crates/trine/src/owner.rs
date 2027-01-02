@@ -220,7 +220,7 @@ pub fn set_up(json: bool) -> Result {
         print_json(&Reply::Done);
     } else {
         print(
-            "The password is set. To connect your agents, as the user they run as: trine connect-agents\nTo approve from your phone, wherever you are: trine pair phone --phone --owner",
+            "The password is set. To connect your agents, as the user they run as: trine connect-agents\nTo approve from a phone, tablet or computer, wherever you are: trine pair NAME --phone --owner",
         );
     }
     Ok(ExitCode::SUCCESS)

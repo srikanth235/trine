@@ -28,7 +28,7 @@ export function People() {
   };
   const invite = (guest: Guest) => make({ do: "invite", ...guest });
   const connect = (person: string) => {
-    const names = Array.from({ length: places.length + 1 }, (_, i) => person.slice(0, 22) + "-phone" + (i ? "-" + (i + 1) : ""));
+    const names = Array.from({ length: places.length + 1 }, (_, i) => person.slice(0, 22) + "-device" + (i ? "-" + (i + 1) : ""));
     const name = names.find((name) => !places.some((place) => place.name === name))!;
     return make({ do: "pair", name, phone: true, person });
   };
@@ -97,11 +97,11 @@ function Line({ person, opens, invite, connect }: Inviting & { person: Person; c
         </Button>
         {connect && (
           <Button
-            aria-label={"Connect " + title + "’s phone"}
+            aria-label={"Connect a device for " + title}
             title="Then their apps open on it from anywhere, signed in"
             onClick={() => void connect(name).catch(says)}
           >
-            Connect phone
+            Connect a device
           </Button>
         )}
         <Button aria-label={"Change what " + title + " can do"} onClick={() => show(<Change person={person} opens={opens} />)}>

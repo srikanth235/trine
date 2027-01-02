@@ -17,7 +17,7 @@ export function Address() {
       <p className={"backup " + (wrong ? "warn" : "mute")}>
         <Glyph d={wrong ? glyphs.alert : glyphs.home} />
         <span>
-          {!home && "Only this server itself, and the phones and computers you connected, can open your apps."}
+          {!home && "Only this server itself, and the phones, tablets and computers you connected, can open your apps."}
           {home && (
             <>
               {proxy ? "Your own web proxy answers at " : "Everyone at home opens this server at "}
@@ -88,7 +88,7 @@ function TakeBack() {
   return (
     <Question
       title="Take the address back?"
-      body="Then only this server itself, and the phones and computers you connected, can open your apps. Apps that know their address restart."
+      body="Then only this server itself, and the phones, tablets and computers you connected, can open your apps. Apps that know their address restart."
       word="Take it back"
       danger
       run={() => change({ do: "address", name: HERE })}

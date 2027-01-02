@@ -1,4 +1,4 @@
-//! Whose phone it is, and so what opens on it. Nobody signs in there: Trine vouches for them.
+//! Whose connected device it is, and so what opens on it. Nobody signs in there: Trine vouches for them.
 use crate::{
     auth,
     engine::{Answer, Engine, fail, internal},
@@ -17,7 +17,7 @@ use trine_core::{
 const VOUCHED: &str = "1m";
 
 impl Engine {
-    /// The phones that are somebody's, by the hash of each one's token. The owner is who was an admin
+    /// The devices that are somebody's, by the hash of each one's token. The owner is who was an admin
     /// first, and has the apps that nobody signs in to with Trine's one sign-in besides.
     pub(crate) fn phones(
         &self,
@@ -29,7 +29,7 @@ impl Engine {
             let Known::Device { tokens, .. } = known else {
                 continue;
             };
-            // Whoever has only the code of the owner's phone isn't the owner yet.
+            // Whoever has only the code of the owner's device isn't the owner yet.
             let owners = place.person.is_none();
             if place.kind != PlaceKind::Phone
                 || owners && self.store.passkey(&place.name)?.is_none()
@@ -59,17 +59,17 @@ impl Engine {
         }
         Ok(phones)
     }
-    /// Whose phone is to be paired, unless it is the owner's.
+    /// Whose device is to be connected, unless it is the owner's.
     pub(crate) fn whose(&self, person: Option<&str>) -> Result<Option<Person>, Failure> {
         if person.is_some() && self.config().phone_window.is_none() {
             return fail(
                 Code::Invalid,
-                "Trine's page for phones can't show apps yet, so a phone of theirs would be of no use. It needs a second website, `phone_window` in the server's settings: docs/access.md tells how.",
+                "Trine's page for connected devices can't show apps yet, so a device of theirs would be of no use. It needs a second website, `phone_window` in the server's settings: docs/access.md tells how.",
             );
         }
         person.map(|person| self.person(person)).transpose()
     }
-    /// All that someone else's phone gets to know of this server.
+    /// All that someone else's device gets to know of this server.
     pub(crate) fn mine(&self, token: &str) -> Answer {
         let hash = auth::hash(token);
         let places = self.store.places().map_err(internal)?;
@@ -83,7 +83,7 @@ impl Engine {
         let Some(person) = person else {
             return fail(
                 Code::SignIn,
-                "This is for the phone of someone in the household.",
+                "This is for the device of someone in the household.",
             );
         };
         let apps = self.store.apps().map_err(internal)?;
@@ -98,19 +98,19 @@ impl Engine {
             apps: opens.into_iter().filter_map(shown).collect(),
         })
     }
-    /// For whoever has the phone with this token. A phone that could ask for it could make itself a
-    /// passkey with it, which would outlast the phone.
+    /// For whoever has the device with this token. A device that could ask for it could make itself a
+    /// passkey with it, which would outlast the pairing.
     pub(crate) fn vouch(&self, token: &str, from: u32) -> Answer {
         self.is_web(from)?;
         let apps = self.store.apps().map_err(internal)?;
         let mut phones = self.phones(&apps).map_err(internal)?;
         let Some(phone) = phones.remove(&auth::hash(token)) else {
-            return fail(Code::SignIn, "Your server doesn't know this phone.");
+            return fail(Code::SignIn, "Your server doesn't know this device.");
         };
         let Some(person) = phone.person else {
             return fail(
                 Code::NotFound,
-                "Whoever has this phone isn't among the people here.",
+                "Whoever has this device isn't among the people here.",
             );
         };
         let directory = self.directory().or_else(|e| fail(Code::Invalid, e))?;

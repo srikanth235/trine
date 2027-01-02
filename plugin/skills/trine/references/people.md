@@ -13,7 +13,7 @@ both in one plan. If someone has no passkey yet, `ready` is false and they need 
 
 Check that the address in `status` works for them. With `localhost` a link opens only on the server, or on a computer
 that runs `trine connect`. First [open the apps to everyone at home](networking.md#open-the-apps-on-everyones-phone-at-home),
-or connect their phones with the `connectivity` guide if `phones` is true.
+or connect their devices with the `connectivity` guide if `phones` is true.
 
 ## Let someone in
 
@@ -33,8 +33,8 @@ app's guide whether it knows them again.
 
 ## Change or take away
 
-Use `set-role` or `remove-person`. The last admin stays. Where Trine itself asks who comes, and on a phone of theirs that
-is connected, it holds at once and open pages end. `remove-person` disconnects their phones too. Anywhere else an app
+Use `set-role` or `remove-person`. The last admin stays. Where Trine itself asks who comes, and on a connected
+device of theirs, it holds at once and open pages end. `remove-person` disconnects their devices too. Anywhere else an app
 with its own sign-in keeps someone in until it next asks. Tell the owner, and how to end the sessions in that app. What the person has in the apps stays.
 
 ## When someone can't sign in

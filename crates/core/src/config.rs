@@ -14,14 +14,14 @@ pub struct Config {
     /// Where the dashboard and apps are served on the box itself, and to a web proxy.
     pub listen: SocketAddr,
     pub approve: Approve,
-    /// The page that a paired phone opens. It is a file on a website, which never learns what the
-    /// phone and this box say to each other. Whoever can change that file could, so it is Trine's own
+    /// The page that a connected device opens. It is a file on a website, which never learns what the
+    /// device and this box say to each other. Whoever can change that file could, so it is Trine's own
     /// unless the owner puts it somewhere else.
     pub phone_page: String,
     /// The website at which that page shows apps, if it was built with one. Whoever else lives here has a
-    /// use for their own phone only then.
+    /// use for their own devices only then.
     pub phone_window: Option<String>,
-    /// A relay of the owner's own, by which paired devices find this box. Otherwise iroh's public ones.
+    /// A relay of the owner's own, by which everything that is paired finds this box. Otherwise iroh's public ones.
     pub relay: Option<String>,
     /// The agent to start when something stays broken. None unless said.
     pub wake: Option<Wake>,
@@ -102,12 +102,12 @@ impl Config {
     fn check(&self) -> Result<(), &'static str> {
         if self.phone_page_parts().is_none() {
             return Err(
-                "`phone_page` must be the address of a folder, such as https://example.org/trine/. Browsers only keep a phone's key on an https:// page.",
+                "`phone_page` must be the address of a folder, such as https://example.org/trine/. Browsers only keep a device's key on an https:// page.",
             );
         }
         if !self.window_is_apart() {
             return Err(
-                "`phone_window` must be the address of a website of its own, such as https://apps.example.org, and not the one of `phone_page`: that is what keeps apps away from the phone's key.",
+                "`phone_window` must be the address of a website of its own, such as https://apps.example.org, and not the one of `phone_page`: that is what keeps apps away from the device's key.",
             );
         }
         if let Some(wake) = &self.wake {
@@ -153,11 +153,11 @@ impl Config {
     pub fn change_url(&self, id: u64) -> String {
         format!("{}/changes/{id}", self.url())
     }
-    /// The same on a paired phone. What comes after # isn't sent to that website.
+    /// The same on a connected device. What comes after # isn't sent to that website.
     pub fn phone_change_url(&self, id: u64) -> String {
         format!("{}#/changes/{id}", self.phone_page)
     }
-    /// What a new phone opens to pair.
+    /// What a new device opens to be connected.
     pub fn phone_pair_url(&self, code: &str) -> String {
         format!("{}#pair={code}", self.phone_page)
     }
@@ -171,7 +171,7 @@ impl Config {
     pub fn phone_page_reaches_box(&self) -> bool {
         self.relay.is_none() || self.phone_page != PHONE_PAGE
     }
-    /// The page's origin and host, as a browser on the phone writes them.
+    /// The page's origin and host, as a browser writes them.
     pub fn phone_page_parts(&self) -> Option<(&str, &str)> {
         let (scheme, rest) = self.phone_page.split_once("://")?;
         let (at, path) = rest.split_once('/')?;

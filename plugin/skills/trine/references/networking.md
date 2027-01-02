@@ -24,7 +24,7 @@ Offer this when someone wants it. With a `localhost` address in `trine status`, 
 
 If the owner runs a web proxy, any name works: `trine address home.example.org --proxy --why "…"`. docs/access.md says how to set the proxy up. Who gets in is then up to the proxy.
 
-An app's own phone app takes the same address. Trine neither brings nor sets up those. Away from home, connect the phones with the `connectivity` guide.
+An app's own phone app takes the same address. Trine neither brings nor sets up those. Away from home, connect their devices with the `connectivity` guide: then the apps open in a browser there.
 
 ## Let an app and a device at home reach each other
 
@@ -45,6 +45,6 @@ The server's own firewall has to let the ports in `answer` in, which the owner s
 
 ## When something can't be reached
 
-Tell apart the browser's way to Trine, what the app may reach outside, and the ports that apps share. Check `status`, `dependencies`, `verify-app` and the logs of the service. `localhost` on a phone is the phone itself. A connected phone opens apps from anywhere if `people` has `phones` true. Without that, the owner's shows only changes and status.
+Tell apart the browser's way to Trine, what the app may reach outside, and the ports that apps share. Check `status`, `dependencies`, `verify-app` and the logs of the service. `localhost` on a phone is the phone itself. A connected device opens apps from anywhere if `people` has `phones` true. Without that, the owner's shows only changes and status.
 
 Preview the narrowest host and port. Never give an app internet access because people can't open it. Check from the device in question, and that nothing else became reachable. Nobody needs an agent's key to open an app.

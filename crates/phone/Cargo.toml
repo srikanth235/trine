@@ -1,6 +1,6 @@
 [package]
 name = "trine-phone"
-description = "The door's other end on the owner's phone, for a web page"
+description = "The door's other end on a phone, tablet or computer, for a web page"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
