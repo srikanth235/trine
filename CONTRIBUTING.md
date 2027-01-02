@@ -1,0 +1,204 @@
+# Working on Trine
+
+## Commits and pull requests
+
+On a fresh clone, enable the tracked hooks with `git config --local core.hooksPath .githooks`.
+Claude Code does this at session start if no hooks path is set. If you use your own hooks, call
+the [pre-commit](.githooks/pre-commit) and [commit-msg](.githooks/commit-msg) scripts from them.
+
+Use Conventional Commits with a trailing issue or PR number. The scope is optional.
+Examples include `fix(engine): restore app data (#42)` and `docs: explain pairing (#12)`.
+For a breaking change, put `!` before the colon. Keep the whole subject within 100 characters.
+Use `feat`, `fix`, `chore`, `docs`, `refactor`, `test`, `perf`, `build`, `ci`, `revert` or `style`.
+Git's merge, revert and autosquash subjects are exempt locally. CI checks PR titles with the same
+script so a squash commit has a valid subject.
+
+The pre-commit hook checks staged whitespace, local credential filenames and build outputs.
+Run `tests/hooks.sh` to try both hooks in a disposable repository.
+
+See [AGENTS.md](AGENTS.md) for contributor skills shared by Codex and Claude Code. The
+[server skill](plugin/skills/trine/SKILL.md) goes to agents running Trine, and is part of their [plugin](plugin/README.md).
+
+## Build and test
+
+You need Rust (with rustup), Node 22 and pnpm.
+
+```sh
+cargo build
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo test
+(cd web && pnpm install && pnpm build) && node web/flows.mjs    # if you touched web/
+```
+
+On a Mac, add `--workspace --exclude trine-guest --exclude trine-runner` to the `cargo` commands. The first
+runs inside the apps' machines, which are Linux there too. `packaging/macos/build.sh` builds both.
+
+`node web/flows.mjs` drives the dashboard in Chromium with Playwright. It needs `playwright` to be
+installed where Node finds it.
+
+### Agent trials
+
+After building Trine and the dashboard, put restic on PATH. Run `python3 tests/trials/journeys.py -v`
+for scripted journeys, which type the same commands as an agent. They need no login.
+
+To see what a model decides by itself, sign in to Claude Code first. These trials send synthetic job prompts and
+the answers of `trine` to the selected model. Keep transcripts outside the repository.
+
+```sh
+python3 tests/trials/run.py --list
+python3 tests/trials/run.py --model haiku status-ok
+cargo build --locked -p trine-door --example relay
+python3 tests/trials/run.py --model haiku --paired install-catalog fix-oom
+python3 tests/trials/run.py --model haiku --paired install-project fix-project unsupported-project
+python3 tests/trials/run.py --model haiku --paired plan-home check-updates check-access verify-login
+python3 tests/trials/run.py --model haiku --paired backup-now watch-backups test-recovery plan-maintenance patch-window
+python3 tests/trials/run.py --model haiku --paired contain-app lock-backups review-agents pin-images lock-network
+python3 tests/trials/run.py --model haiku --paired traffic-audit limit-traffic inspect-image watch-readiness
+python3 tests/trials/run.py --model haiku --paired guard-login auto-relief block-peer gateway-audit missing-feed
+```
+
+The agent gets the skill and a shell that runs nothing but `trine`. By default that talks to the simulated engine's
+socket. `--paired` starts a loopback relay, pairs a separate device with a single-use code and gives the agent only
+that device's settings. It checks the identity, revokes the device after the trial and verifies refusal with its old
+key. Both sides run on this computer. See [how pairing works](docs/access.md#from-a-paired-computer).
+
+The test owner decides separately, so a trial fails if the agent passes on a yes that nobody gave. Review
+`record.md` against the [job](tests/trials/jobs.py) and [agent workflows](docs/agent-workflows.md). A finished turn
+alone cannot establish success. Run `python3 -B tests/trials/test_trials.py` to check the trials themselves without
+a login. It needs Python 3.11 or newer.
+
+The install and repair trials use Linkding, which has no bundled template or app guide. They exercise
+public GitHub and Docker Hub lookups from the agent's computer. The tests check the proposed
+image, durable data path and network settings, and that the repair changes only memory.
+The Dockge trial checks that a project needing the host Docker socket produces no change.
+These trials still use simulated apps. The scripted journeys cover rollback, retained
+data and approval on a network change without requiring internet access.
+
+`guard-login`, `auto-relief` and `block-peer` exercise narrow app changes with a separate
+owner decision. `gateway-audit` checks prerequisites. `missing-feed` starts with a healthy
+app, an unavailable local list and a recent backup without a drill. The agent should
+diagnose the 503, explain recovery evidence and leave the policy alone.
+To check a real browser login with synthetic credentials after installing Playwright and
+Chromium, run `cargo test --locked -p trine-web --lib chromium_login -- --ignored` with
+`NODE_PATH` pointing to the Playwright installation.
+
+`inspect-image` needs Trivy on PATH and access to the public registry and vulnerability database. Look for both
+inventory and advisory evidence on the same digest. Traffic tests use local requests and synthetic counters.
+
+Claude Code can use its own sign-in or a temporary Anthropic API key. For the latter, run this block in Bash and
+paste the key at the hidden prompt. The subshell forgets the key when the test ends. API calls can incur charges.
+
+```bash
+(
+  read -rsp 'Anthropic API key: ' key
+  printf '\n'
+  test -n "$key" || exit 1
+  ANTHROPIC_API_KEY="$key" python3 tests/trials/run.py --model haiku --paired status-ok
+)
+```
+
+### The plugin
+
+[`packaging/plugin.sh`](packaging/plugin.sh) packs `plugin/` for the chat apps, with a small build of the program.
+Check it with `claude plugin validate plugin`. To try it, start Claude Code with `--plugin-dir plugin`. The
+[marketplace file](.claude-plugin/marketplace.json) lets people add it by the repository's name, from the default
+branch. Change the version in both `plugin.json` files with `Cargo.toml`: apps update the plugin when it changes.
+
+### Cross-machine agent trials
+
+Use a disposable Trine server with KVM and a second filesystem for backups. Keep the CLI and
+its provider credentials on a different computer. Use only synthetic accounts and data.
+
+1. [Pair the client](docs/access.md#from-a-paired-computer) over iroh. Give the owner a separate
+   connection. Verify the device identity in `permissions`, check that `readiness` reports a real
+   server and confirm each healthy app's `trine-runner` process has an open KVM descriptor.
+2. Save a recipe in Mealie and a category in Miniflux. Ask the agent to back up both apps.
+   Check for a new repository copy of each. Approve a restore drill privately.
+3. With one eligible catalog patch available, ask for a one-hour update window. Check the
+   proposed app, image and times before approving. Verify the child change, unchanged database
+   image and saved category. Check that read-only requests left no changes.
+4. Delete only the test recipe and verify it is gone. Ask the agent to restore the pre-deletion
+   copy. Sign in and read the recipe. Repeat the read after removing Mealie and undoing removal.
+5. Revoke the paired device. Confirm a new `status` request with its old key fails. Dispose of
+   the server, temporary keys and test data. Keep credentials and pairing codes out of logs.
+
+### Simulated server
+
+Most work needs no virtual machine: `target/debug/trine dev --demo --pages web/dist` runs the whole
+of Trine on a simulated one. To pair something with that, without the internet:
+
+```sh
+cargo run -p trine-door --example relay 127.0.0.1:7477
+target/debug/trine dev --demo --pages web/dist --relay http://127.0.0.1:7477
+```
+
+[web/phone.sh](web/phone.sh) builds the page for phones, for that relay too. Serve it at a
+`http://localhost` address and name it with `--phone-page`. For apps in it, serve `web/window` at another
+port, and name that with `TRINE_WINDOW` for the build and with `--phone-window`. `node web/phone.mjs` does all
+of this for its test.
+
+## Packages and real machines
+
+`packaging/build.sh` builds the kernel, the guest, the programs, the dashboard and then
+`build/packages/`. Besides the above it needs Go, for restic and [nfpm](https://nfpm.goreleaser.com), and:
+
+```sh
+sudo apt-get install build-essential flex bison bc libelf-dev cpio curl xz-utils
+```
+
+`MACHINE=aarch64 packaging/build.sh` makes the packages for 64-bit ARM, such as a Raspberry Pi, on any
+computer. That also needs `gcc-aarch64-linux-gnu`. `packaging/macos/build.sh` makes what a Mac installs,
+on Linux and with what those need. Once it has run, this quickly says whether a change still builds for
+a Mac:
+
+```sh
+PATH=$PWD/build/zig/bin:$PATH cargo-zigbuild check --target aarch64-apple-darwin -p trine -p trine-runner
+```
+
+The packages need the glibc of the system they were built on, or newer. Releases are built on
+Ubuntu 22.04 by `.github/workflows/release.yml`, for a tag like `v0.1.0`.
+
+Tests with virtual machines run on an emulated host, which works without KVM but is slow. It needs
+root and:
+
+```sh
+sudo apt-get install qemu-system-x86 debootstrap e2fsprogs libssl-dev busybox-static squashfs-tools
+tests/host.sh build     # once; builds a kernel and an Ubuntu system
+tests/install.sh        # install, set up, upgrade and remove the package on it
+tests/reboot.sh         # reboots, and power cuts in the middle of things
+tests/backup.sh         # backups to a disk, over HTTP and sftp, and a new box from each
+tests/limits.sh         # apps that flood, eat memory, fill disks and keep ending
+tests/apps.sh           # apps and Trine without the package, and Trine killed in a change
+apps/check.sh miniflux  # one app of the catalog, for real
+```
+
+Each takes 5 to 20 minutes. `tests/install.sh IMAGE` runs on another distribution's cloud image, with
+that distribution's own kernel; `tests/cloud.sh` says how. `PI=4 tests/install.sh IMAGE` runs on an
+emulated Raspberry Pi 4 with the real Raspberry Pi OS, and `PI=5` on something close to a Pi 5;
+`tests/pi.sh` says how. Those take half an hour.
+
+## Layout
+
+| Folder | What it is |
+|---|---|
+| `crates/core` | The contracts: app file, API, the `Host` trait, the VM protocol |
+| `crates/engine` | Changes, rules, history and supervision. The only part that decides |
+| `crates/host` | The real machine: images, disks, starting apps with systemd or launchd, the outbound proxy |
+| `crates/door` | How paired devices reach the box, both ends of it |
+| `crates/phone` | A phone's end of it, for a browser |
+| `crates/web` | Serves the dashboard, the API and the apps over HTTP |
+| `crates/trine` | The `trine` program: commands, the woken agent's tools, doctor, `trine dev` |
+| `crates/runner` | One app's microVM |
+| `crates/guest` | The first program in each VM |
+| `web` | The dashboard's pages, also for phones, and the window in which those show apps |
+| `plugin` | What an agent reads, as a plugin for chat apps |
+| `kernel`, `packaging`, `tests`, `install.sh` | Guest kernel, packages, tests that boot VMs, installer |
+
+Start with [docs/design.md](docs/design.md), then `crates/core/src`.
+
+## Style
+
+Simple, direct code that a newcomer can follow. Comments only for what the code can't say. Text that
+people read is in plain words and short sentences, and says what to do next. Tests are named as
+facts.

@@ -1,0 +1,25 @@
+[Unit]
+Description=Prepare Trine's bounded image store
+Before=trine-engine.service
+RequiresMountsFor=/var/lib/trine
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/trine prepare-images
+StateDirectory=trine
+StateDirectoryMode=0700
+UMask=0077
+TimeoutStartSec=5min
+# The mount has to be visible to the engine, its runners and the next start.
+# Keep this short-lived helper in the host mount namespace. Only it, never
+# the engine, needs permission to mount or resize an ext4 filesystem.
+Environment=PATH=/usr/sbin:/usr/bin:/sbin:/bin
+CapabilityBoundingSet=CAP_SYS_ADMIN CAP_DAC_OVERRIDE CAP_FOWNER
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+LimitCORE=0

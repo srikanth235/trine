@@ -1,0 +1,26 @@
+--- !tapi-tbd
+tbd-version: 4
+targets: [ arm64-macos ]
+install-name: '/System/Library/Frameworks/Hypervisor.framework/Versions/A/Hypervisor'
+exports:
+  - targets: [ arm64-macos ]
+    symbols: [
+        _hv_vcpu_create,
+        _hv_vcpu_get_reg,
+        _hv_vcpu_get_sys_reg,
+        _hv_vcpu_run,
+        _hv_vcpu_set_pending_interrupt,
+        _hv_vcpu_set_reg,
+        _hv_vcpu_set_sys_reg,
+        _hv_vcpu_set_vtimer_mask,
+        _hv_vcpu_set_vtimer_offset,
+        _hv_vcpus_exit,
+        _hv_vm_config_create,
+        _hv_vm_config_get_default_ipa_size,
+        _hv_vm_config_get_max_ipa_size,
+        _hv_vm_config_set_ipa_size,
+        _hv_vm_create,
+        _hv_vm_map,
+        _hv_vm_unmap
+    ]
+...

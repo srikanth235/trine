@@ -1,0 +1,30 @@
+# What no agent may even ask for. All of it is optional. Trine keeps everything else itself: you choose
+# this server's address, and where backups go, in the dashboard or with your agent.
+# Everyone on the box can read this file, so keep secrets out of it.
+# After a change: sudo systemctl restart trine-engine trine-web trine-door
+# Then check it:  trine doctor
+
+# Where the dashboard and apps are served on this box itself.
+#listen = "127.0.0.1:7474"
+
+# Your agent's app asks you before a change that needs you. To decide only in the dashboard or on your
+# phone, so that not even a tricked agent can approve its own work:
+#approve = "dashboard"
+
+# Devices that you paired find this box through the public relays of the people who make iroh. A relay
+# sees who is connected and how much is sent, but can't read it. To use one of your own instead:
+#relay = "https://relay.example.org"
+
+# The page your phone opens to approve changes. Whoever can change that page could misuse your phone's
+# sign-in while it is open, so you can keep a copy of your own. Then pair your phones again.
+#phone_page = "https://srikanth235.github.io/trine/"
+
+# The second website of that page, at which it shows your apps. Give it one of its own, with nothing else
+# there, and build the page for it: see docs/access.md. Then the others at home can connect their phones too.
+#phone_window = "https://apps.example.org"
+
+# Start your agent when restarting doesn't cure a problem. Then try it:
+# trine test-wake. See `trine test-wake --help`.
+#[wake]
+#user = "ana"       # an ordinary user, signed in to the tool. Never root
+#run = "claude"     # or "opencode" or "pi"

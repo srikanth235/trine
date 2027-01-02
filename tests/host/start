@@ -1,0 +1,25 @@
+#!/bin/bash
+# The console is only for what is said here: no sign-in, and nothing from systemd.
+systemctl mask --quiet --now "serial-getty@$(sed 's/.* //' /sys/class/tty/console/active).service"
+kill -SIGRTMIN+21 1
+exec >/dev/console 2>&1
+# When the emulator is interrupted at the wrong moment, the kernel can't measure its clock. Every guest
+# would hang then, so `host.sh` starts over.
+if dmesg | grep -q 'Marking TSC unstable'; then
+    echo "test ended with again"
+    systemctl reboot --force --force
+    exit
+fi
+# The emulated processor's nested paging makes guests hang.
+if grep -qs '[1Y]' /sys/module/kvm_amd/parameters/npt; then
+    modprobe -r kvm_amd
+    modprobe kvm_amd npt=0
+fi
+mkdir -p /share
+mount LABEL=trine-share /share
+cd /share
+export HOME=/root
+./run
+echo "test ended with $?"
+sync
+systemctl reboot --force --force

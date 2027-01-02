@@ -1,0 +1,58 @@
+name = "miniflux"
+title = "Miniflux"
+about = "A quiet feed reader."
+website = "https://miniflux.app"
+first_use = "Sign in with Pocket ID."
+memory = "512M"
+disk = "4G"
+
+[web]
+port = 8080
+health = "/healthcheck"
+
+[sign_in]
+callbacks = ["/oauth2/oidc/callback"]
+
+# Feeds are fetched from any site. Only https: a feed with a plain http address won't load.
+[network]
+outbound = ["https"]
+
+[secrets]
+database = { generate = 32 }
+admin = { generate = 20, about = "Password for the user admin" }
+sign_in = { generate = 32, about = "What the app shows Pocket ID" }
+
+[services.app]
+image = "docker.io/miniflux/miniflux:2.3.7@sha256:7dee4a95e5b8a954f95568d5ac9dac4571e7ff41a4432cbe9d59d5f8e4b0a58a"
+after = ["db"]
+
+[services.app.env]
+DATABASE_URL = "postgres://miniflux:{{secret.database}}@db/miniflux?sslmode=disable"
+BASE_URL = "{{url}}"
+RUN_MIGRATIONS = "1"
+CREATE_ADMIN = "1"
+ADMIN_USERNAME = "admin"
+ADMIN_PASSWORD = "{{secret.admin}}"
+# People sign in with Pocket ID. Their account is made the first time they do.
+OAUTH2_PROVIDER = "oidc"
+OAUTH2_OIDC_PROVIDER_NAME = "Pocket ID"
+OAUTH2_OIDC_DISCOVERY_ENDPOINT = "{{sign_in.url}}"
+OAUTH2_REDIRECT_URL = "{{url}}/oauth2/oidc/callback"
+OAUTH2_CLIENT_ID = "miniflux"
+OAUTH2_CLIENT_SECRET = "{{secret.sign_in}}"
+OAUTH2_USER_CREATION = "1"
+OAUTH2_ADDITIONAL_SCOPES = "groups"
+OAUTH2_GROUP_CLAIM = "groups"
+OAUTH2_ADMIN_GROUP = "admins"
+# If Pocket ID is down, take this line out and sign in as admin.
+DISABLE_LOCAL_AUTH = "1"
+
+[services.db]
+image = "docker.io/library/postgres:18.7@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579"
+data = ["/var/lib/postgresql"]
+ready = 5432
+
+[services.db.env]
+POSTGRES_USER = "miniflux"
+POSTGRES_PASSWORD = "{{secret.database}}"
+POSTGRES_DB = "miniflux"

@@ -1,0 +1,28 @@
+# One folder that apps share, by its name. It is a disk of its own in a file. The engine makes that and
+# starts this before the apps, because it may not mount anything itself.
+[Unit]
+Description=Trine shared folder %i
+RequiresMountsFor=/var/lib/trine
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# It has to be visible to the engine and the apps, so this stays in the host's mount namespace.
+ExecStart=/usr/bin/trine prepare-folder %i
+# The same once more, for an app that asked for more room.
+ExecReload=/usr/bin/trine prepare-folder %i
+ExecStop=/usr/bin/trine prepare-folder %i --release
+# After a power cut the disk is checked first, and it can be a big one.
+TimeoutStartSec=30min
+Environment=PATH=/usr/sbin:/usr/bin:/sbin:/bin
+UMask=0077
+# The last one is for more room in a disk that is in use.
+CapabilityBoundingSet=CAP_SYS_ADMIN CAP_DAC_OVERRIDE CAP_FOWNER CAP_SYS_RESOURCE
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+LimitCORE=0

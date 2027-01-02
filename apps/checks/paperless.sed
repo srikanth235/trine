@@ -1,0 +1,1 @@
+/^PAPERLESS_DISABLE_REGULAR_LOGIN = /s/"true"/"false"/

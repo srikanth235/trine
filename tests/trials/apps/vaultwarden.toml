@@ -1,0 +1,17 @@
+name = "vaultwarden"
+title = "Vaultwarden"
+about = "Passwords for the whole family, in the Bitwarden apps."
+website = "https://www.vaultwarden.net"
+memory = "256M"
+disk = "2G"
+
+[web]
+port = 80
+health = "/alive"
+
+[services.vaultwarden]
+image = "docker.io/vaultwarden/server:1.35.0-alpine"
+data = ["/data"]
+
+[services.vaultwarden.env]
+DOMAIN = "{{url}}"

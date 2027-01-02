@@ -1,0 +1,146 @@
+name = "home-assistant"
+title = "Home Assistant"
+about = "Lights, heating, sensors and other devices at home, in one place."
+website = "https://www.home-assistant.io"
+first_use = "Sign in as owner. The password is under Secrets on the app's page. Set your home and time zone under Settings, System, General. Add a device under Settings, Devices & services, by its address at home. Most aren't found by themselves. Add people under Settings, People. In the phone app, type this page's address."
+memory = "2G"
+disk = "10G"
+cpus = 2
+
+# The program below answers here once the first account is there. Before, Home Assistant gives it to
+# whoever comes first.
+[web]
+port = 8124
+health = "/manifest.json"
+
+# No [sign_in]. Home Assistant has no single sign-on, and the add-ons for it are not made by its makers.
+# Trine can't ask at the door either: the phone app would not get past. So it has its own accounts.
+
+# The devices at home that it talks to. Only the owner knows their addresses. A bridge, a plug and a lamp
+# that speaks ESPHome would be:
+# [home]
+# reach = ["192.168.1.20:443", "192.168.1.21:80", "192.168.1.22:6053"]
+
+# Warnings about broken integrations, their logos, and the map. An integration that talks to its
+# maker's cloud needs that address here too.
+[network]
+outbound = ["alerts.home-assistant.io:443", "brands.home-assistant.io:443", "vector.openstreetmap.org:443"]
+
+[secrets]
+admin = { generate = 24, about = "Password for the user owner" }
+
+[services.app]
+image = "ghcr.io/home-assistant/home-assistant:2026.12.4@sha256:c3df3045f5b54ba0d889fe0f584284fb0c0feb249e2cfd93c1908e831d6cbfea"
+# Given a command, the image runs only that, and not its own start script.
+command = ["python3", "-P", "/trine/start.py"]
+data = ["/config"]
+
+[services.app.env]
+ADDRESS = "{{url}}"
+ADMIN_PASSWORD = "{{secret.admin}}"
+
+[services.app.files]
+"/trine/start.py" = '''
+"""Starts Home Assistant, makes the first account and only then lets anyone in."""
+import asyncio, json, os, pathlib, signal
+import aiohttp
+
+INSIDE = "http://127.0.0.1:8123"
+PASSWORD = os.environ.pop("ADMIN_PASSWORD")
+
+
+def trust_trine():
+    """Without this it refuses all requests that say who asked. It can be changed in Settings later."""
+    path = pathlib.Path("/config/.storage/http")
+    if not path.exists():
+        path.parent.mkdir(exist_ok=True)
+        settings = {"server_port": 8123, "ssl_peer_certificate_remote": False, "ssl_profile": "intermediate_v6",
+                    "cors_allowed_origins": ["https://cast.home-assistant.io"], "use_x_frame_options": True,
+                    "use_x_forwarded_for": True, "trusted_proxies": ["127.0.0.1"],
+                    "ip_ban_enabled": True, "login_attempts_threshold": -1,
+                    "created_at": "2026-01-01T00:00:00+00:00", "error": None, "error_message": None}
+        path.write_text(json.dumps({"version": 3, "minor_version": 2, "key": "http", "data": {
+            "stable": settings, "pending": None, "yaml_migration_done": True}}))
+
+
+async def make_owner(http):
+    async def ask(path, body=None, **more):
+        async with http.request("POST" if body or more else "GET", INSIDE + path, json=body, **more) as answer:
+            return answer.status, await answer.json(content_type=None) if answer.status < 300 else None
+
+    while True:
+        try:
+            if (await ask("/manifest.json"))[0] == 200:
+                break
+        except aiohttp.ClientError:
+            pass
+        await asyncio.sleep(1)
+    status, steps = await ask("/api/onboarding")
+    if status == 404:  # It says so once the first account and all else is there.
+        return
+    me = {"client_id": INSIDE + "/", "username": "owner", "password": PASSWORD}
+    done = {step["step"] for step in steps if step["done"]}
+    if "user" not in done:
+        code = (await ask("/api/onboarding/users", me | {"name": "Owner", "language": "en"}))[1]["auth_code"]
+    else:  # The last start was cut short.
+        flow = (await ask("/auth/login_flow", {"client_id": me["client_id"], "redirect_uri": me["client_id"],
+                                               "handler": ["homeassistant", None]}))[1]["flow_id"]
+        code = (await ask(f"/auth/login_flow/{flow}", me))[1]["result"]
+    form = {"grant_type": "authorization_code", "code": code, "client_id": me["client_id"]}
+    token = (await ask("/auth/token", data=form))[1]["access_token"]
+    async with http.ws_connect(INSIDE + "/api/websocket") as line:
+        await line.send_json({"type": "auth", "access_token": token})
+        await line.send_json({"id": 1, "type": "config/core/update", "external_url": os.environ["ADDRESS"]})
+        while not (answer := await line.receive_json()).get("id"):
+            pass
+        if not answer["success"]:
+            raise SystemExit(f"Home Assistant refused its address: {answer}")
+    # Statistics for its makers stay off. This only says that the question was answered.
+    for step in ("core_config", "analytics", "integration"):
+        if step not in done:
+            body = {"client_id": me["client_id"], "redirect_uri": me["client_id"]} if step == "integration" else {}
+            status, _ = await ask(f"/api/onboarding/{step}", body, headers={"Authorization": f"Bearer {token}"})
+            if status != 200:
+                raise SystemExit(f"Home Assistant refused the step {step}: {status}")
+
+
+async def pass_on(reader, writer):
+    async def copy(a, b):
+        try:
+            while data := await a.read(65536):
+                b.write(data)
+                await b.drain()
+        except OSError:
+            pass
+        finally:
+            b.close()
+
+    try:
+        inner_reader, inner_writer = await asyncio.open_connection("127.0.0.1", 8123)
+    except OSError:  # It is starting again.
+        return writer.close()
+    await asyncio.gather(copy(reader, inner_writer), copy(inner_reader, writer))
+
+
+async def open_the_page():
+    async with aiohttp.ClientSession() as http:
+        await make_owner(http)
+    return await asyncio.start_server(pass_on, "0.0.0.0", 8124)
+
+
+async def main():
+    trust_trine()
+    opening = asyncio.create_task(open_the_page())
+    opening.add_done_callback(lambda task: task.cancelled() or task.exception() and os.kill(os.getpid(), signal.SIGTERM))
+    while True:
+        home = await asyncio.create_subprocess_exec("python3", "-P", "-m", "homeassistant", "--config", "/config")
+        asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, home.terminate)
+        code = await home.wait()
+        if code != 100:  # With 100 it asks to be started again.
+            if opening.done():
+                opening.result()
+            return code
+
+
+raise SystemExit(asyncio.run(main()))
+'''

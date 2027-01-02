@@ -1,0 +1,77 @@
+name = "uptime-kuma"
+title = "Uptime Kuma"
+about = "Watches websites and services, and says when one is down."
+website = "https://uptimekuma.org"
+first_use = "Sign in with Pocket ID. Only admins get in. It can watch public https sites; ping and addresses in your home network don't work."
+memory = "512M"
+disk = "4G"
+
+[web]
+port = 3001
+health = "/"
+
+# Kuma has one account and no single sign-on. So Trine asks who comes, and Kuma's own login is off.
+[sign_in]
+who = ["admin"]
+
+# It watches sites and sends notifications over https. Other ports and your home network
+# stay closed.
+[network]
+outbound = ["https"]
+
+[secrets]
+admin = { generate = 24, about = "Password of Kuma's own account, which nobody needs" }
+
+[services.app]
+image = "ghcr.io/louislam/uptime-kuma:2.5.14-slim@sha256:6ac8eceb49528f1497052c4e019aa73723e0b2da45e4f56f67c7a68f94836a65"
+command = ["sh", "/trine/start.sh"]
+data = ["/app/data"]
+
+[services.app.env]
+UPTIME_KUMA_DB_TYPE = "sqlite"
+ADMIN_PASSWORD = "{{secret.admin}}"
+
+# Kuma gives the first account to whoever opens it. This makes it on a port that nothing
+# outside reaches, before the web page is up.
+[services.app.files]
+"/trine/start.sh" = """
+set -e
+if [ ! -e /app/data/.trine-admin ]; then
+    UPTIME_KUMA_PORT=3999 node server/server.js &
+    node /trine/admin.js
+    kill $!
+    wait $! || true
+    touch /app/data/.trine-admin
+fi
+node /trine/no-login.js
+exec node server/server.js
+"""
+"/trine/admin.js" = """
+const started = Date.now();
+function attempt() {
+  const socket = new WebSocket('ws://127.0.0.1:3999/socket.io/?EIO=4&transport=websocket');
+  const again = () => {
+    if (Date.now() - started > 600000) process.exit(1);
+    setTimeout(attempt, 1000);
+  };
+  socket.onerror = again;
+  socket.onmessage = ({ data }) => {
+    if (data === '2') socket.send('3');
+    else if (data.startsWith('0')) socket.send('40');
+    // Kuma listens to nothing until it has sent this.
+    else if (data.startsWith('42["loginRequired"')) socket.send('420["needSetup"]');
+    else if (data === '430[false]') process.exit(0);
+    else if (data === '430[true]') socket.send('421' + JSON.stringify(['setup', 'admin', process.env.ADMIN_PASSWORD]));
+    else if (data.startsWith('431')) process.exit(JSON.parse(data.slice(3))[0].ok ? 0 : 1);
+  };
+}
+attempt();
+"""
+"/trine/no-login.js" = """
+const sqlite3 = require('module').createRequire('/app/')('@louislam/sqlite3');
+const db = new sqlite3.Database('/app/data/kuma.db');
+db.run(
+  "INSERT INTO setting (key, value, type) VALUES ('disableAuth', 'true', 'general') ON CONFLICT (key) DO UPDATE SET value = 'true'",
+  (e) => { if (e) { console.error(e); process.exit(1); } db.close(); },
+);
+"""

@@ -1,0 +1,18 @@
+#!/bin/sh
+set -eu
+
+# Compare the whole index to the empty tree in CI.
+if [ "${1:-}" = --all ]; then
+    set -- "$(git hash-object -t tree /dev/null)"
+fi
+
+# A patch's context lines have significant leading and trailing spaces.
+git diff --cached --check "$@" -- . ':(exclude)*.patch'
+
+unwanted=$(git diff --cached --name-only --diff-filter=ACMRT "$@" -- \
+    ':(glob)**/.env' ':(glob)**/.env.*' '*.key' '*.pem' '*.p12' ':(exclude)*.example' \
+    ':(glob)**/target/**' ':(glob)**/node_modules/**' 'build/' 'web/dist/' 'web/src/types.ts')
+if [ -n "$unwanted" ]; then
+    printf 'pre-commit: unstage local credentials or generated files:\n%s\n' "$unwanted" >&2
+    exit 1
+fi

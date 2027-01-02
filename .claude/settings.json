@@ -1,0 +1,14 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "if ! git -C \"$CLAUDE_PROJECT_DIR\" config --get core.hooksPath >/dev/null; then git -C \"$CLAUDE_PROJECT_DIR\" config --local core.hooksPath .githooks; fi"
+          }
+        ]
+      }
+    ]
+  }
+}

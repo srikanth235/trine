@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Lets the owner's paired devices in, from anywhere. It has no rights, and calls nobody until something is paired. -->
+<plist version="1.0"><dict>
+<key>Label</key><string>trine.door</string>
+<key>ProgramArguments</key><array><string>/usr/local/bin/trine</string><string>door</string></array>
+<key>UserName</key><string>_trinedoor</string>
+<key>GroupName</key><string>_trinedoor</string>
+<key>RunAtLoad</key><true/>
+<key>KeepAlive</key><true/>
+<key>ThrottleInterval</key><integer>2</integer>
+<key>SoftResourceLimits</key><dict><key>NumberOfFiles</key><integer>4096</integer></dict>
+<key>HardResourceLimits</key><dict><key>NumberOfFiles</key><integer>4096</integer></dict>
+<key>ProcessType</key><string>Interactive</string>
+<key>StandardOutPath</key><string>/var/log/trine/door.log</string>
+<key>StandardErrorPath</key><string>/var/log/trine/door.log</string>
+</dict></plist>

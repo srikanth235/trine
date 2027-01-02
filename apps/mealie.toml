@@ -1,0 +1,65 @@
+name = "mealie"
+title = "Mealie"
+about = "Recipes, meal plans and shopping lists."
+website = "https://mealie.io"
+first_use = "Sign in with Pocket ID. Admins manage it."
+memory = "1G"
+disk = "5G"
+
+[web]
+port = 9000
+health = "/api/app/about"
+
+[sign_in]
+callbacks = ["/login"]
+
+# Recipes are imported from any recipe site.
+[network]
+outbound = ["https"]
+
+[secrets]
+admin = { generate = 24, about = "Password of the first account, changeme@example.com" }
+sign_in = { generate = 32, about = "What the app shows Pocket ID" }
+
+[services.app]
+image = "ghcr.io/mealie-recipes/mealie:v3.33.0@sha256:43e341f29ce3929e90ba3492e6f72046793bb18833d81138b0b0149903882392"
+data = ["/app/data"]
+
+[services.app.env]
+BASE_URL = "{{url}}"
+ALLOW_SIGNUP = "false"
+ADMIN_PASSWORD = "{{secret.admin}}"
+PYTHONPATH = "/trine"
+# People sign in with Pocket ID. Their account is made the first time they do.
+OIDC_AUTH_ENABLED = "true"
+OIDC_SIGNUP_ENABLED = "true"
+OIDC_PROVIDER_NAME = "Pocket ID"
+OIDC_CONFIGURATION_URL = "{{sign_in.url}}/.well-known/openid-configuration"
+OIDC_CLIENT_ID = "mealie"
+OIDC_CLIENT_SECRET = "{{secret.sign_in}}"
+OIDC_USER_GROUP = "members"
+OIDC_ADMIN_GROUP = "admins"
+# If Pocket ID is down, set this to "true" and sign in with the first account.
+ALLOW_PASSWORD_LOGIN = "false"
+# It goes straight there.
+OIDC_AUTO_REDIRECT = "true"
+
+# Mealie always makes its first account with the password "MyPassword" and has no setting for it.
+# Python loads this file first, and it puts the secret in that password's place.
+# If a new version moves it, Mealie doesn't start.
+[services.app.files]
+"/trine/sitecustomize.py" = """
+import os
+import sys
+
+if sys.prefix == "/opt/mealie":
+    try:
+        from mealie.core.settings.settings import AppSettings
+
+        password = AppSettings.__private_attributes__["_DEFAULT_PASSWORD"]
+        assert password.default == "MyPassword"
+        password.default = os.environ["ADMIN_PASSWORD"]
+    except BaseException as e:
+        print("Trine can't set the first password:", repr(e), flush=True)
+        os._exit(1)
+"""

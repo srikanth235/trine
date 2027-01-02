@@ -1,0 +1,17 @@
+name = "mealie"
+title = "Mealie"
+about = "Recipes, meal plans and shopping lists."
+website = "https://mealie.io"
+memory = "384M"
+disk = "4G"
+
+[web]
+port = 9000
+health = "/api/app/about"
+
+[services.mealie]
+image = "ghcr.io/mealie-recipes/mealie:v3.4.0"
+data = ["/app/data"]
+
+[services.mealie.env]
+BASE_URL = "{{url}}"

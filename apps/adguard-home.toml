@@ -1,0 +1,85 @@
+name = "adguard-home"
+title = "AdGuard Home"
+about = "Blocks ads and trackers for every device at home, by answering their name lookups."
+website = "https://adguard.com/adguard-home/overview.html"
+first_use = "Open it as an admin. Then enter this server's address at home as the DNS server in your router. Its page in Trine shows that address. The one under Setup guide only works inside. Keep the router's own DNS settings written down: if this server is off, names stop working until you put them back."
+memory = "256M"
+disk = "2G"
+
+[web]
+port = 3001
+health = "/"
+
+# AdGuard Home has one account and no single sign-on. So Trine asks who comes, and the service `door`
+# signs them in to that account.
+[sign_in]
+who = ["admin"]
+
+# Devices at home ask here for names. Inside, 53 is Trine's own.
+[home]
+answer = ["53:5300", "53:5300/udp"]
+
+# It asks Quad9 for names, encrypted, and fetches its block list from AdGuard's site. Another name
+# service or list needs its host here too.
+[network]
+outbound = ["dns.quad9.net:443", "adguardteam.github.io:443"]
+
+[secrets]
+admin = { generate = 24, about = "Password of AdGuard Home's own account, which nobody needs" }
+
+[services.app]
+image = "docker.io/adguard/adguardhome:v1.0.3@sha256:3b4649c9b1488ba0f4aca57c9a054bf70af1d712d34accd061c7d6fb7e450eb5"
+data = ["/opt/adguardhome/conf", "/opt/adguardhome/work"]
+ready = 3000
+
+# AdGuard Home's image can't run a script before the program. This one sets it up, which whoever comes
+# first could do otherwise, and then passes on what Trine's web server lets in.
+[services.door]
+image = "docker.io/library/nginx:1.30.9-alpine@sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce"
+command = ["sh", "/trine/start.sh"]
+scratch = ["/var/cache/nginx"]
+after = ["app"]
+
+[services.door.env]
+ADMIN_PASSWORD = "{{secret.admin}}"
+
+[services.door.files]
+"/trine/start.sh" = """
+set -e
+at=http://127.0.0.1:3000/control
+ask() { curl -fsS -o /dev/null -u "trine:$ADMIN_PASSWORD" -H 'Content-Type: application/json' "$@"; }
+until curl -s -o /dev/null $at/status; do sleep 1; done
+if curl -fsS -o /dev/null $at/install/get_addresses 2>/dev/null; then
+    ask -d '{"web":{"ip":"0.0.0.0","port":3000},"dns":{"ip":"0.0.0.0","port":5300},"username":"trine","password":"'"$ADMIN_PASSWORD"'"}' $at/install/configure
+    until ask $at/status 2>/dev/null; do sleep 1; done
+fi
+# Only while it has the settings it came with. Afterwards an admin may change them. Trine reaches
+# places by name, so AdGuard Home has to ask Trine where its name service and the site of its block
+# list are. Its limit of 20 questions a second is for the whole home together, which is too few.
+if curl -fsS -u "trine:$ADMIN_PASSWORD" $at/dns_info | grep -q '"1.0.0.1"'; then
+    ask -d '{"upstream_dns":["https://dns.quad9.net/dns-query","[/adguardteam.github.io/]127.0.0.1:53"],"bootstrap_dns":["127.0.0.1:53"],"fallback_dns":[],"ratelimit":0,"use_private_ptr_resolvers":false}' $at/dns_config
+    ask -d '{"whitelist":false}' $at/filtering/refresh
+fi
+sed "s|ACCOUNT|$(printf '%s' "trine:$ADMIN_PASSWORD" | base64 | tr -d '\\n')|" /trine/nginx.conf > /run/nginx.conf
+exec nginx -c /run/nginx.conf -g 'daemon off;'
+"""
+"/trine/nginx.conf" = """
+user root;
+worker_processes 1;
+error_log stderr warn;
+pid /run/nginx.pid;
+events { worker_connections 256; }
+http {
+  access_log off;
+  server {
+    listen 3001;
+    client_max_body_size 0;
+    location / {
+      proxy_pass http://127.0.0.1:3000;
+      proxy_http_version 1.1;
+      proxy_set_header Host $http_host;
+      proxy_set_header Authorization "Basic ACCOUNT";
+    }
+  }
+}
+"""

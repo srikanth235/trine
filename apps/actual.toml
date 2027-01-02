@@ -1,0 +1,64 @@
+name = "actual"
+title = "Actual"
+about = "Budgeting with envelopes, in the browser."
+website = "https://actualbudget.org"
+first_use = "An admin signs in first and becomes the owner. Share a budget from its menu, under User Access Management."
+memory = "512M"
+disk = "2G"
+
+[web]
+port = 5006
+health = "/health"
+# Its storage uses SharedArrayBuffer, which browsers keep for secure pages.
+needs_https = "except_localhost"
+
+[sign_in]
+callbacks = ["/openid/callback"]
+first_is_admin = true
+
+# No network. Bank sync would need the bank service's host here.
+[secrets]
+sign_in = { generate = 32, about = "What the app shows Pocket ID" }
+
+[services.app]
+image = "ghcr.io/actualbudget/actual:26.12.0@sha256:8d54b6672b0f006b24280899baa16feb84f68b4e79b14040aaaed4227ebe3316"
+command = ["sh", "/trine/start.sh"]
+data = ["/data"]
+
+[services.app.env]
+# Trine passes requests on from here. Without this, the whole family shares one limit on
+# requests, and pages stay empty when three people open Actual in the same minute.
+ACTUAL_TRUSTED_PROXIES = "127.0.0.1/32"
+# People sign in with Pocket ID. Their account is made the first time they do.
+ACTUAL_OPENID_DISCOVERY_URL = "{{sign_in.url}}/.well-known/openid-configuration"
+ACTUAL_OPENID_CLIENT_ID = "actual"
+ACTUAL_OPENID_CLIENT_SECRET = "{{secret.sign_in}}"
+ACTUAL_OPENID_SERVER_HOSTNAME = "{{url}}"
+ACTUAL_USER_CREATION_MODE = "login"
+# A changed role counts within a day. Signing in again takes one click.
+ACTUAL_TOKEN_EXPIRATION = "86400"
+
+# Until Actual knows Pocket ID, it lets the first visitor choose a password. So it gets to
+# know it on a port that nothing outside reaches, before the web page is up.
+[services.app.files]
+"/trine/start.sh" = """
+until [ -e /data/.trine-sign-in ]; do
+    ACTUAL_PORT=5007 node app.js &
+    node /trine/knows.mjs && touch /data/.trine-sign-in
+    kill $!
+    wait $!
+done
+exec node app.js
+"""
+"/trine/knows.mjs" = """
+for (let tries = 0; tries < 200; tries++) {
+  try {
+    const answer = await fetch('http://127.0.0.1:5007/account/needs-bootstrap');
+    const { data } = await answer.json();
+    process.exit(data.bootstrapped ? 0 : 1);
+  } catch {
+    await new Promise((wake) => setTimeout(wake, 300));
+  }
+}
+process.exit(1);
+"""

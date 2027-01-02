@@ -1,0 +1,59 @@
+For the folders that an app shares with others. The users in the guest mean nothing to the host, which
+tells of one owner for all files. So the guest leaves it to the host whether the app may open
+something, and what the app makes in there is open to other apps.
+
+--- a/fs/fuse/dir.c
++++ b/fs/fuse/dir.c
+@@ -660,6 +660,5 @@
+ 		goto out_put_forget_req;
+ 
+-	if (!fm->fc->dont_mask)
+-		mode &= ~current_umask();
++	mode |= 0666;
+ 
+ 	flags &= ~O_NOCTTY;
+@@ -668,5 +667,4 @@
+ 	inarg.flags = flags;
+ 	inarg.mode = mode;
+-	inarg.umask = current_umask();
+ 
+ 	if (fm->fc->handle_killpriv_v2 && trunc &&
+@@ -887,11 +885,9 @@
+ 	FUSE_ARGS(args);
+ 
+-	if (!fm->fc->dont_mask)
+-		mode &= ~current_umask();
++	mode |= 0666;
+ 
+ 	memset(&inarg, 0, sizeof(inarg));
+ 	inarg.mode = mode;
+ 	inarg.rdev = new_encode_dev(rdev);
+-	inarg.umask = current_umask();
+ 	args.opcode = FUSE_MKNOD;
+ 	args.in_numargs = 2;
+@@ -934,10 +930,8 @@
+ 	FUSE_ARGS(args);
+ 
+-	if (!fm->fc->dont_mask)
+-		mode &= ~current_umask();
++	mode |= 0777;
+ 
+ 	memset(&inarg, 0, sizeof(inarg));
+ 	inarg.mode = mode;
+-	inarg.umask = current_umask();
+ 	args.opcode = FUSE_MKDIR;
+ 	args.in_numargs = 2;
+--- a/fs/fuse/virtio_fs.c
++++ b/fs/fuse/virtio_fs.c
+@@ -1612,5 +1612,4 @@
+ {
+ 	ctx->rootmode = S_IFDIR;
+-	ctx->default_permissions = 1;
+ 	ctx->allow_other = 1;
+ 	ctx->max_read = UINT_MAX;
+@@ -1674,4 +1673,5 @@
+ 	}
+ 
++	fc->no_access = 1;
+ 	/* Previous unmount will stop all queues. Start these again */
+ 	virtio_fs_start_all_queues(fs);

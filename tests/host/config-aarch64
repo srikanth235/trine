@@ -1,0 +1,5 @@
+# What only the ARM one needs. It has the big pages of a Raspberry Pi 5's own kernel.
+CONFIG_ARM64_16K_PAGES=y
+# CONFIG_ARM64_4K_PAGES is not set
+CONFIG_ARM64_VA_BITS_47=y
+# CONFIG_ARM64_VA_BITS_48 is not set

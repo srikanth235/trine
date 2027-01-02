@@ -1,0 +1,130 @@
+name = "jellyfin"
+title = "Jellyfin"
+about = "Your films, series and music, on the TV, the phone and in the browser."
+website = "https://jellyfin.org"
+first_use = "Sign in as owner. The password is under Secrets on the app's page. Add everyone under Dashboard, Users. On a TV choose Quick Connect, and type its code in Jellyfin on your phone. Then nobody types a password there."
+memory = "2G"
+disk = "20G"
+cpus = 2
+
+# The service `door` answers here once the first account is there. Before, Jellyfin gives it to
+# whoever comes first.
+[web]
+port = 8097
+# It answers 503 until Jellyfin really is up. /health says 200 long before that.
+health = "/web/"
+
+# No [sign_in]. Jellyfin has no single sign-on, and the plugins for it are not made by its makers.
+# Trine can't ask at the door either: TVs and phone apps would not get past. So it has its own accounts.
+
+# An app that takes files, such as Nextcloud, puts them in with the same folders and `write`. Or they come
+# from a drive: films = { from = "drive:ID/Films" }. A folder can grow while it is in use, but not shrink.
+[folders]
+films = { size = "20G" }
+series = { size = "20G" }
+music = { size = "20G" }
+
+# Descriptions and posters. The titles of films and series are sent there.
+[network]
+outbound = ["api.themoviedb.org:443", "image.tmdb.org:443", "www.omdbapi.com:443"]
+
+[secrets]
+admin = { generate = 24, about = "Password for the user owner" }
+
+[services.app]
+image = "docker.io/jellyfin/jellyfin:12.4@sha256:fea863d0cd9ec445985d9c75fc6ed64e38a1d2766cf0c250a33d553f4fc1b771"
+# Films that are converted while they play need room in /cache. With less than 2 GiB free it doesn't start.
+data = ["/config", "/cache"]
+folders = { "/films" = "films", "/series" = "series", "/music" = "music" }
+ready = 8096
+
+[services.app.env]
+JELLYFIN_PublishedServerUrl = "{{url}}"
+
+[services.app.files]
+"/config/config/network.xml" = """
+<?xml version="1.0" encoding="utf-8"?>
+<NetworkConfiguration>
+  <InternalHttpPort>8096</InternalHttpPort>
+  <AutoDiscovery>false</AutoDiscovery>
+  <EnableIPv4>true</EnableIPv4>
+  <EnableIPv6>false</EnableIPv6>
+  <EnableRemoteAccess>true</EnableRemoteAccess>
+  <KnownProxies><string>127.0.0.1</string></KnownProxies>
+</NetworkConfiguration>
+"""
+
+# Jellyfin's image can't run a script before Jellyfin. This one makes the first account and the
+# libraries, and then passes everything on.
+[services.door]
+image = "docker.io/library/nginx:1.30.9-alpine@sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce"
+command = ["sh", "/trine/start.sh"]
+scratch = ["/var/cache/nginx"]
+after = ["app"]
+
+[services.door.env]
+ADMIN_PASSWORD = "{{secret.admin}}"
+
+[services.door.files]
+"/trine/start.sh" = """
+set -e
+at=http://127.0.0.1:8096
+me='Authorization: MediaBrowser Client="Trine", Device="Trine", DeviceId="trine", Version="1"'
+ask() { curl -fsS -H "$me" -H 'Content-Type: application/json' "$@"; }
+# Only its own word that the first account is there opens the page. While it starts, a stand-in
+# answers, which writes this word with a small s.
+made=''
+until [ "$made" = true ] || [ "$made" = false ]; do
+    sleep 1
+    made=$(ask $at/System/Info/Public 2>/dev/null | sed -n 's/.*"StartupWizardCompleted":\\([a-z]*\\).*/\\1/p')
+done
+if [ "$made" = false ]; then
+    # It makes an account without a name first, and then lets us name it.
+    ask -o /dev/null $at/Startup/User
+    ask -d '{"UICulture":"en-US","MetadataCountryCode":"US","PreferredMetadataLanguage":"en"}' $at/Startup/Configuration
+    ask -d "{\\"Name\\":\\"owner\\",\\"Password\\":\\"$ADMIN_PASSWORD\\"}" $at/Startup/User
+    token=$(ask -d "{\\"Username\\":\\"owner\\",\\"Pw\\":\\"$ADMIN_PASSWORD\\"}" $at/Users/AuthenticateByName |
+        sed 's/.*"AccessToken":"\\([^"]*\\)".*/\\1/')
+    me="$me, Token=\\"$token\\""
+    # Jellyfin refuses a library whose folder isn't there. An admin can add it later.
+    library() {
+        ask -d '{"LibraryOptions":{}}' "$at/Library/VirtualFolders?name=$1&collectionType=$2&paths=$3&refreshLibrary=false" ||
+            echo "No library $1, because $3 isn't shared."
+    }
+    library Films movies /films
+    library Series tvshows /series
+    library Music music /music
+    # Changes made outside this server don't wake it, so it looks every hour instead of twice a day.
+    task=$(ask $at/ScheduledTasks | sed 's/},{"Name"/}\\n{"Name"/g' | sed -n '/"Key":"RefreshLibrary"/s/.*"Id":"\\([^"]*\\)".*/\\1/p')
+    ask -d '[{"Type":"IntervalTrigger","IntervalTicks":36000000000}]' "$at/ScheduledTasks/$task/Triggers"
+    ask -X POST $at/Library/Refresh
+    # From here on the page is open. A start that was cut short begins again.
+    ask -X POST $at/Startup/Complete
+fi
+exec nginx -c /trine/nginx.conf -g 'daemon off;'
+"""
+"/trine/nginx.conf" = """
+user root;
+worker_processes 1;
+error_log stderr warn;
+pid /run/nginx.pid;
+events { worker_connections 1024; }
+http {
+  access_log off;
+  map $http_upgrade $connection_wanted { default upgrade; '' ''; }
+  server {
+    listen 8097;
+    client_max_body_size 0;
+    location / {
+      proxy_pass http://127.0.0.1:8096;
+      proxy_http_version 1.1;
+      proxy_set_header Host $http_host;
+      proxy_set_header Upgrade $http_upgrade;
+      proxy_set_header Connection $connection_wanted;
+      proxy_buffering off;
+      proxy_request_buffering off;
+      proxy_read_timeout 1h;
+    }
+  }
+}
+"""

@@ -1,0 +1,50 @@
+# The part that decides and does. It runs as root, because it makes disks and images and tells
+# systemd to start apps. It gets no more than that needs. Restarting it leaves apps running.
+[Unit]
+Description=Trine engine
+After=trine-proxy.service trine-images.service
+Requires=trine-images.service
+Wants=trine-proxy.service
+# However often it ends, keep trying.
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/trine engine
+# The restic that came with Trine goes first. Debian's and Ubuntu's may be too old.
+Environment=PATH=/usr/lib/trine:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+Restart=always
+RestartSec=2
+StateDirectory=trine
+StateDirectoryMode=0700
+
+# Root reads and writes the apps' disks, which belong to the apps' users.
+CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_FOWNER
+NoNewPrivileges=yes
+# The system is read-only to it, and so are homes: a backup over SSH reads root's key there. A
+# backup folder may be anywhere else.
+ProtectSystem=full
+ProtectHome=read-only
+PrivateTmp=yes
+DevicePolicy=closed
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+# It holds secrets in memory.
+LimitCORE=0
+LimitNOFILE=4096
+
+[Install]
+WantedBy=multi-user.target

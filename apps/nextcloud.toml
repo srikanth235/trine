@@ -1,0 +1,207 @@
+name = "nextcloud"
+title = "Nextcloud"
+about = "Files, photos and sharing for everyone at home, with apps for phone and computer."
+website = "https://nextcloud.com"
+first_use = "Sign in with Pocket ID. Your files are under Files. An admin in Trine is an admin here too. Add calendar, contacts and more under Apps. In the phone or computer app, type this page's address and sign in there. The first start takes a few minutes."
+memory = "3G"
+disk = "50G"
+cpus = 2
+
+[web]
+port = 80
+health = "/status.php"
+
+[sign_in]
+callbacks = ["/apps/user_oidc/code", "/index.php/apps/user_oidc/code"]
+who = ["admin", "member"]
+
+# Folders that other apps have too, such as Jellyfin's films. Each shows up in Files for everyone.
+# With these lines, and `folders = { "/shared/Films" = "films" }` below:
+# [folders]
+# films = { size = "50G", write = true }
+
+# Nextcloud's app store. All its apps lie on GitHub, and so does the one that signs people in, which the
+# image doesn't have. Nextcloud checks who signed them.
+[network]
+outbound = ["apps.nextcloud.com:443", "garm3.nextcloud.com:443", "github.com:443", "release-assets.githubusercontent.com:443"]
+
+[secrets]
+database = { generate = 32 }
+admin = { generate = 24, about = "Password for the user admin" }
+sign_in = { generate = 32, about = "What the app shows Pocket ID" }
+
+[services.app]
+image = "docker.io/library/nextcloud:35.0.4-apache@sha256:8c1f902eaa3790823facb734357a6697d606ef483a19a9db2b4999635085cfe1"
+command = ["sh", "/trine/start.sh"]
+# Nextcloud itself, its settings and everybody's files, below data.
+data = ["/var/www/html"]
+after = ["db", "cache"]
+
+[services.app.env]
+# Otherwise the image installs and updates only when it's started without a command.
+NEXTCLOUD_UPDATE = "1"
+ADDRESS = "{{url}}"
+SIGN_IN_ADDRESS = "{{sign_in.url}}"
+SIGN_IN_SECRET = "{{secret.sign_in}}"
+NEXTCLOUD_ADMIN_USER = "admin"
+NEXTCLOUD_ADMIN_PASSWORD = "{{secret.admin}}"
+POSTGRES_HOST = "db"
+POSTGRES_DB = "nextcloud"
+POSTGRES_USER = "nextcloud"
+POSTGRES_PASSWORD = "{{secret.database}}"
+
+[services.app.files]
+# The image has installed or updated Nextcloud when this starts.
+"/trine/start.sh" = """
+set -e
+cd /var/www/html
+as() { setpriv --reuid=33 --regid=33 --clear-groups "$@"; }
+occ() { as php occ --no-interaction "$@"; }
+as mkdir -p data/.uploads
+as cp /trine/config.php config/trine.config.php
+as mkdir -p custom_apps/trine/appinfo custom_apps/trine/lib/AppInfo
+as cp /trine/info.xml custom_apps/trine/appinfo/info.xml
+as cp /trine/Application.php custom_apps/trine/lib/AppInfo/Application.php
+occ maintenance:update:htaccess
+occ background:cron
+occ app:disable survey_client nextcloud_announcements firstrunwizard updatenotification app_api
+occ group:add admins 2>/dev/null || true
+occ app:enable trine
+
+fetch() { [ -d custom_apps/user_oidc ] || occ app:install user_oidc; }
+sign_in() {
+    occ app:enable user_oidc || { occ app:update user_oidc && occ app:enable user_oidc; } || return
+    # The groups come along at each sign-in.
+    occ user_oidc:provider trine --clientid=nextcloud --clientsecret="$SIGN_IN_SECRET" \\
+        --discoveryuri="$SIGN_IN_ADDRESS/.well-known/openid-configuration" \\
+        --scope="openid profile email groups" --mapping-uid=preferred_username --unique-uid=0 \\
+        --mapping-groups=groups --group-provisioning=1 --send-id-token-hint=0 || return
+    # Straight to Pocket ID. If that is down, `admin` signs in at /login?direct=1.
+    occ config:app:set user_oidc allow_multiple_user_backends --value=0
+}
+if fetch; then
+    sign_in
+else
+    echo "Only admin can sign in yet: user_oidc couldn't be fetched from Nextcloud's app store. It is tried again every 5 minutes."
+fi
+
+# Each folder the owner shares with Nextcloud shows up in Files under its own name.
+if [ -d /shared ]; then
+    occ app:enable files_external
+    there=$(occ files_external:list --output=json)
+    for folder in /shared/*/; do
+        name=$(basename "$folder")
+        case "$there" in *"/shared\\\\/$name\\""* | *"/shared/$name\\""*) continue ;; esac
+        id=$(occ files_external:create "$name" local null::null -c datadir="/shared/$name" --output=json | tr -dc 0-9)
+        # So files put there from outside show up when someone opens the folder.
+        occ files_external:option "$id" filesystem_check_changes 1
+    done
+fi
+
+(while true; do
+    as php -f cron.php || true
+    sleep 300
+    [ -d custom_apps/user_oidc ] || { fetch && sign_in; } || true
+done) &
+exec apache2-foreground
+"""
+# These win over what is set in Nextcloud, at each start.
+"/trine/config.php" = """
+<?php
+$url = parse_url(getenv('ADDRESS'));
+$CONFIG = [
+  'trusted_domains' => [$url['host'] . (isset($url['port']) ? ':' . $url['port'] : '')],
+  'trusted_proxies' => ['127.0.0.1'],
+  'overwrite.cli.url' => getenv('ADDRESS'),
+  'overwriteprotocol' => $url['scheme'],
+  'memcache.distributed' => '\\OC\\Memcache\\Redis',
+  'memcache.locking' => '\\OC\\Memcache\\Redis',
+  'redis' => ['host' => 'cache', 'port' => 6379],
+  // Pocket ID is inside this server.
+  'allow_local_remote_servers' => true,
+  'user_oidc' => ['use_pkce' => true],
+  'files_external_allow_create_new_local' => true,
+  'defaultapp' => 'files',
+  'maintenance_window_start' => 1,
+  'updatechecker' => false,
+  'simpleSignUpLink.shown' => false,
+  'log_type' => 'errorlog',
+];
+"""
+"/usr/local/etc/php/conf.d/zz-trine.ini" = """
+session.save_handler = redis
+session.save_path = "tcp://cache:6379"
+redis.session.locking_enabled = 1
+redis.session.lock_retries = -1
+redis.session.lock_wait_time = 10000
+; A file being uploaded waits here first. /tmp is too small for a film.
+upload_tmp_dir = /var/www/html/data/.uploads
+sys_temp_dir = /var/www/html/data/.uploads
+"""
+# Pocket ID calls them `admins`, Nextcloud `admin`. This keeps the two the same. And while the app that
+# signs people in is missing, the page says why there is only a password.
+"/trine/info.xml" = """
+<?xml version="1.0"?>
+<info>
+  <id>trine</id>
+  <name>Trine</name>
+  <summary>Whoever is an admin in Trine is one here</summary>
+  <description>Whoever is an admin in Trine is one here</description>
+  <version>1.0.0</version>
+  <licence>agpl</licence>
+  <author>Trine</author>
+  <namespace>Trine</namespace>
+  <category>integration</category>
+  <dependencies><nextcloud min-version="35" max-version="99"/></dependencies>
+</info>
+"""
+"/trine/Application.php" = """
+<?php
+namespace OCA\\Trine\\AppInfo;
+
+use OCP\\AppFramework\\App;
+use OCP\\AppFramework\\Bootstrap\\{IBootContext, IBootstrap, IRegistrationContext};
+use OCP\\EventDispatcher\\IEventDispatcher;
+use OCP\\Group\\Events\\{UserAddedEvent, UserRemovedEvent};
+use OCP\\{IGroupManager, IRequest, ISession};
+
+class Application extends App implements IBootstrap {
+  public function __construct() {
+    parent::__construct('trine');
+  }
+  public function register(IRegistrationContext $context): void {
+  }
+  public function boot(IBootContext $context): void {
+    $context->injectFn(function (IEventDispatcher $events, IGroupManager $groups) {
+      $events->addListener(UserAddedEvent::class, function (UserAddedEvent $event) use ($groups) {
+        if ($event->getGroup()->getGID() === 'admins') $groups->get('admin')?->addUser($event->getUser());
+      });
+      $events->addListener(UserRemovedEvent::class, function (UserRemovedEvent $event) use ($groups) {
+        if ($event->getGroup()->getGID() === 'admins') $groups->get('admin')?->removeUser($event->getUser());
+      });
+    });
+    $context->injectFn(function (IRequest $request, ISession $session) {
+      if (is_dir(__DIR__ . '/../../../user_oidc') || $request->getPathInfo() !== '/login') return;
+      [$errors, $notes] = $session->get('loginMessages') ?? [[], []];
+      $notes[] = "You can't sign in with Pocket ID yet. This server couldn't fetch the app for it, and tries again every 5 minutes. Until then only admin gets in, with the password from Trine.";
+      $session->set('loginMessages', [$errors, $notes]);
+    });
+  }
+}
+"""
+
+[services.db]
+image = "docker.io/library/postgres:18.7@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579"
+data = ["/var/lib/postgresql"]
+ready = 5432
+
+[services.db.env]
+POSTGRES_DB = "nextcloud"
+POSTGRES_USER = "nextcloud"
+POSTGRES_PASSWORD = "{{secret.database}}"
+
+# Who is signed in, and which file is being written.
+[services.cache]
+image = "docker.io/valkey/valkey:9.2.2-alpine@sha256:63acba13b60aa26caba528dd1db935fc635607daf043cd49f76162187059784c"
+data = ["/data"]
+ready = 6379

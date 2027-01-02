@@ -1,0 +1,107 @@
+name = "audiobookshelf"
+title = "Audiobookshelf"
+about = "Audiobooks and podcasts. It remembers where everyone stopped listening."
+website = "https://www.audiobookshelf.org"
+first_use = "Sign in with Pocket ID. Admins manage it, members and viewers listen. Books in the shared folder show up within the hour, or at once with Scan Library. For podcasts, an admin adds a library."
+memory = "1G"
+disk = "10G"
+
+[web]
+port = 8080
+health = "/healthcheck"
+
+[sign_in]
+callbacks = ["/audiobookshelf/auth/openid/callback", "/audiobookshelf/auth/openid/mobile-redirect"]
+who = ["admin", "member", "viewer"]
+
+# An app that takes files, such as Nextcloud, puts them in with the same folder and `write`. Or they come
+# from a drive: { from = "drive:ID/Audiobooks" }.
+[folders]
+audiobooks = { size = "20G" }
+
+# It looks up books at several book sites and fetches podcasts from wherever they are.
+[network]
+outbound = ["https"]
+
+[secrets]
+admin = { generate = 24, about = "Password for the user owner" }
+key = { generate = 64, about = "Signs sign-in sessions" }
+sign_in = { generate = 32, about = "What the app shows Pocket ID" }
+
+[services.app]
+image = "ghcr.io/advplyr/audiobookshelf:3.0.1@sha256:75bb72d40f0bc36791f24c3a1aef95cd4ddab3e1e39ad5eab9ea4fca91a9ef69"
+command = ["node", "-r", "/trine/prepare.js", "dist-server/index.js"]
+# Podcasts that it fetches are its own.
+data = ["/config", "/metadata", "/podcasts"]
+folders = { "/books" = "audiobooks" }
+
+[services.app.env]
+PORT = "8080"
+# Its pages are built for this path. Another one would be written into the image, which can't be.
+ROUTER_BASE_PATH = "/audiobookshelf"
+JWT_SECRET_KEY = "{{secret.key}}"
+ADMIN_PASSWORD = "{{secret.admin}}"
+OIDC_URL = "{{sign_in.url}}"
+OIDC_SECRET = "{{secret.sign_in}}"
+# If Pocket ID is down, set this to "local,openid" and sign in as owner.
+SIGN_IN_WITH = "openid"
+
+# Audiobookshelf gives the first account to whoever comes first, and has Pocket ID only on its settings
+# page. This does both once it has opened its database, before the web page is up. If a new version
+# moves something, Audiobookshelf doesn't start.
+[services.app.files]
+"/trine/prepare.js" = """
+const from = '/app/dist-server/server/';
+const { ADMIN_PASSWORD, OIDC_URL, OIDC_SECRET, SIGN_IN_WITH } = process.env;
+// It looks for groups with these names.
+const groups = { admins: 'admin', members: 'user', viewers: 'guest' };
+function prepare() {
+  const Database = require(from + 'Database');
+  const Local = require(from + 'auth/LocalAuthStrategy');
+  const oidc = require(from + 'auth/OidcAuthStrategy').prototype;
+  const { init } = Database;
+  const { setUserGroup } = oidc;
+  if (!init || !setUserGroup || !Database.createRootUser) throw new Error('Audiobookshelf has changed');
+  oidc.setUserGroup = function (user, info) {
+    return setUserGroup.call(this, user, { ...info, groups: (info.groups || []).map((group) => groups[group] || 'none') });
+  };
+  Database.init = async function (...how) {
+    await init.apply(this, how);
+    if (!this.hasRootUser) {
+      const made = await this.createRootUser('owner', await new Local().hashPassword(ADMIN_PASSWORD));
+      if (!made) throw new Error('The first account was not made');
+      // Changes made outside this server don't wake it, so it looks every hour.
+      await this.libraryModel.create({
+        name: 'Books', mediaType: 'book', icon: 'audiobookshelf', provider: 'google', displayOrder: 1,
+        settings: { ...this.libraryModel.getDefaultLibrarySettingsForMediaType('book'), autoScanCronExpression: '23 * * * *' },
+        libraryFolders: [{ path: '/books' }],
+      }, { include: this.libraryFolderModel });
+    }
+    Object.assign(this.serverSettings, {
+      authOpenIDIssuerURL: OIDC_URL,
+      authOpenIDAuthorizationURL: OIDC_URL + '/authorize',
+      authOpenIDTokenURL: OIDC_URL + '/api/oidc/token',
+      authOpenIDUserInfoURL: OIDC_URL + '/api/oidc/userinfo',
+      authOpenIDJwksURL: OIDC_URL + '/.well-known/jwks.json',
+      authOpenIDClientID: 'audiobookshelf',
+      authOpenIDClientSecret: OIDC_SECRET,
+      authOpenIDButtonText: 'Sign in with Pocket ID',
+      authOpenIDAutoLaunch: true,
+      authOpenIDAutoRegister: true,
+      authOpenIDGroupClaim: 'groups',
+      authOpenIDSubfolderForRedirectURLs: '/audiobookshelf',
+      authActiveAuthMethods: SIGN_IN_WITH.split(','),
+    });
+    await this.updateServerSettings();
+  };
+}
+// Its own files are loaded by then, and it has not opened the database yet.
+const { _load } = require('module');
+require('module')._load = function (what, parent, main) {
+  const loaded = _load.call(this, what, parent, main);
+  if (what === './server/Server') {
+    try { prepare(); } catch (e) { console.error("Trine can't set up Audiobookshelf:", e); process.exit(1); }
+  }
+  return loaded;
+};
+"""

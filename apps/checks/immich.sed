@@ -1,0 +1,1 @@
+/^IMMICH_CONFIG_PASSWORD_LOGIN_ENABLED = /s/"false"/"true"/

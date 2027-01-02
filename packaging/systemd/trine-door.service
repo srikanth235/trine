@@ -1,0 +1,46 @@
+# Lets the owner's paired devices in, from anywhere. It listens on no port of its own: both ends call
+# out, and find each other through a relay. It calls nobody until the owner has paired something. It has
+# no rights, and what comes from a device has the device's token on it, so the engine decides.
+[Unit]
+Description=Trine door for paired devices
+After=network-online.target nss-lookup.target trine-engine.service
+Wants=network-online.target
+
+[Service]
+Type=exec
+User=trine-door
+ExecStart=/usr/bin/trine door
+Restart=always
+RestartSec=2
+# What makes this box this box to its devices.
+StateDirectory=trine-door
+StateDirectoryMode=0700
+
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+InaccessiblePaths=-/var/lib/trine -/run/trine/machines -/run/trine/proxy -/run/trine/web -/run/trine/apps
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources @obsolete
+SystemCallErrorNumber=EPERM
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectProc=invisible
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target

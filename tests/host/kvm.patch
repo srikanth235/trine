@@ -1,0 +1,13 @@
+KVM asks here whether an event was being delivered, but looks at the event's type, not at whether
+there is one. QEMU leaves the last type in place, so a guest is sometimes stopped for no reason.
+--- a/arch/x86/kvm/svm/svm.c
++++ b/arch/x86/kvm/svm/svm.c
+@@ -4943,7 +4943,7 @@
+ 	u64 error_code;
+ 
+ 	/* Check that emulation is possible during event vectoring */
+-	if ((svm->vmcb->control.exit_int_info & SVM_EXITINTINFO_TYPE_MASK) &&
++	if ((svm->vmcb->control.exit_int_info & SVM_EXITINTINFO_VALID) &&
+ 	    !kvm_can_emulate_event_vectoring(emul_type))
+ 		return X86EMUL_UNHANDLEABLE_VECTORING;
+ 

@@ -1,0 +1,45 @@
+/* One thing at a time, before the dashboard */
+.step { min-height: 100dvh; max-width: 480px; margin: auto; padding: calc(20px + env(safe-area-inset-top)) 24px calc(24px + env(safe-area-inset-bottom)); display: flex; flex-direction: column; }
+.step form { flex: 1; display: flex; flex-direction: column; justify-content: flex-end; gap: 14px; }
+.step .art { flex: 1; min-height: 190px; display: grid; place-items: center; }
+.step h1 { line-height: 1.12; }
+.step h1:focus { outline: none; }
+.step .says { display: flex; flex-direction: column; gap: 14px; color: var(--mute); font-size: 17px; line-height: 1.45; }
+.step .field input { height: 50px; }
+.step .acts { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
+.step .acts .btn { min-height: 52px; padding: 10px 16px; font-size: 16.5px; white-space: normal; }
+.step .round { width: 148px; height: 148px; border-radius: 50%; display: grid; place-items: center; background: var(--goodbg); color: var(--acct); }
+.step .joined { display: flex; align-items: center; gap: 8px; }
+.step .joined svg { width: 84px; height: 84px; padding: 22px; border-radius: 26px; background: var(--soft); }
+.step .joined svg:last-child { background: var(--goodbg); color: var(--acct); }
+.step .joined i { width: 7px; height: 7px; border-radius: 50%; background: var(--acc); }
+.step .icons { display: grid; grid-template-columns: repeat(3, 46px); gap: 16px; padding: 28px; border-radius: 32px; background: var(--goodbg); }
+.step .icons i { width: 46px; height: 46px; border-radius: 12px; display: grid; place-items: center; background: var(--bg); }
+.step .icons i:has(.logo) { background: #0B6B49; }
+.step .icons .logo { fill: #fff; }
+.step .icons .logo circle:first-child { fill: #85B5A4; }
+.step .keep { counter-reset: step; display: flex; flex-direction: column; gap: 14px; color: var(--ink); }
+.step .keep li { counter-increment: step; display: flex; align-items: center; gap: 13px; }
+.step .keep li::before { content: counter(step); flex: none; width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; background: var(--soft); font-size: 14px; font-weight: 600; }
+.step .scan { width: 100%; max-height: 46dvh; border-radius: 22px; object-fit: cover; background: #000; }
+
+:is(.shell, .family) .offer { display: flex; flex-flow: row wrap; align-items: center; gap: 12px 24px; padding: 16px 18px; border: 1px solid var(--field); border-radius: 16px; }
+.offer p { flex: 1 1 220px; }
+
+/* An app, on the whole screen. */
+.window { height: 100dvh; display: grid; grid-template-rows: auto 1fr; }
+.window > header { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; padding: env(safe-area-inset-top) 6px 0; border-bottom: 1px solid var(--line); }
+.window > header a { justify-self: start; display: flex; align-items: center; gap: 4px; min-height: 44px; padding: 0 10px; color: inherit; text-decoration: none; }
+.window > header .btn { justify-self: end; }
+.window > header h1 { font: inherit; font-weight: 600; letter-spacing: 0; }
+.window > main { display: grid; }
+.window > main > * { grid-area: 1 / 1; }
+.window iframe { width: 100%; height: 100%; border: 0; background: #fff; }
+.window main div { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 24px 24px 12vh; background: var(--bg); text-align: center; }
+.window h2 { font-size: 26px; text-wrap: balance; }
+.window main p { max-width: 34ch; color: var(--mute); }
+
+/* The apps of someone in the household. */
+.family { max-width: 480px; margin: auto; padding: calc(20px + env(safe-area-inset-top)) 24px calc(24px + env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 28px; }
+.family ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(88px, 1fr)); gap: 24px 12px; padding: 0; list-style: none; }
+.family li a { display: flex; flex-direction: column; align-items: center; gap: 8px; color: inherit; font-size: 14px; text-align: center; text-decoration: none; overflow-wrap: anywhere; }
