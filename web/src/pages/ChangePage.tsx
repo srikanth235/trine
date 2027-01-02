@@ -4,10 +4,11 @@ import { glyphs } from "../art";
 import { link } from "../route";
 import { Told, type ToldText } from "../secret";
 import { refresh, useAsk, useTrine } from "../state";
-import { AppIcon, Back, Button, By, Field, FileText, Glyph, Input, Logo, Problem, Question, Quote, appLink, Says } from "../ui";
+import { AppIcon, Back, Button, By, Field, FileText, Glyph, Input, Logo, Password, Problem, Question, Quote, appLink, Says } from "../ui";
 import { way } from "../way";
 import { capital, folderName, stateWord, titleOf, when, who } from "../words";
 import { stateGlyph } from "./Activity";
+import { ChooseAddress, opensAtHome } from "./Address";
 
 export function ChangePage({ id }: { id: number }) {
   const { status } = useTrine();
@@ -23,6 +24,10 @@ export function ChangePage({ id }: { id: number }) {
     );
   const waiting = c.state === "waiting";
   const app = status.apps.find((a) => a.name === c.app);
+  const approved = ({ told }: Change) => {
+    setTold(told ?? null);
+    if (told) scrollTo(0, 0);
+  };
   return (
     <>
       <Back to={waiting ? "/" : "/activity"}>{waiting ? "Home" : "Activity"}</Back>
@@ -53,7 +58,7 @@ export function ChangePage({ id }: { id: number }) {
         )}
       </section>
       {told && <Told action={c.action} told={told} done={() => setTold(null)} />}
-      {waiting ? <Decide key={c.id} change={c} approved={(now) => setTold(now.told ?? null)} /> : <Record change={c} />}
+      {waiting ? <Decide key={c.id} change={c} approved={approved} /> : <Record change={c} />}
       <TheFile change={c} />
     </>
   );
@@ -62,8 +67,9 @@ export function ChangePage({ id }: { id: number }) {
 /** What Trine worked out comes first. What the agent says comes after it and looks different. */
 type Deciding = { change: Change; approved: (now: Change) => void };
 function Decide({ change: c, approved }: Deciding) {
+  const { status } = useTrine();
   const [firstDigest] = useState(c.preview.review?.digest);
-  const { needs_approval: why, effects, undoable } = c.preview;
+  const { needs_approval: why, effects, undoable, warning } = c.preview;
   return (
     <div className="two decide">
       <div className="stack">
@@ -71,8 +77,21 @@ function Decide({ change: c, approved }: Deciding) {
           <h2>If you approve</h2>
           {firstDigest !== c.preview.review?.digest && <Problem>The app changed in the meantime, so this does something else now. Look at it again.</Problem>}
           <Effects effects={effects} />
+          {c.action.do === "invite" && !opensAtHome(status.address) && (
+            <div>
+              <ChooseAddress>Open it to everyone at home</ChooseAddress>
+            </div>
+          )}
           <p className={undoable ? "mute" : "problem"}>{undoable ? "You can undo it afterwards." : "This can’t be undone."}</p>
         </section>
+        {warning && (
+          <section className="needs-you">
+            <h3>Before you approve</h3>
+            <p>
+              <Says>{warning}</Says>
+            </p>
+          </section>
+        )}
         {why.length > 0 && (
           <section className="needs-you">
             <h3>Why it’s up to you</h3>
@@ -122,7 +141,7 @@ function Decision({ change: c, approved }: Deciding) {
   const phrase = review?.confirm_text;
   const [confirmation, type] = useState("");
   const [code, enter] = useState("");
-  // On a phone the owner's finger says it, on this very description. Elsewhere it takes their authenticator.
+  // On a connected device the owner's finger says it, on this very description. Elsewhere it takes their authenticator.
   const byFinger = !!way.signer && review?.risk_tier === "t3";
   const byCode = !byFinger && !!review?.requires_totp;
   const [sign, setSign] = useState<(() => Promise<Signed>) | null>(null);
@@ -145,7 +164,7 @@ function Decision({ change: c, approved }: Deciding) {
         setKept(false);
         try {
           enter("");
-          // First, because a phone only asks for the finger straight from the owner's tap.
+          // First, because a browser only asks for the finger straight from the owner's tap.
           const signed = byFinger ? await sign!() : undefined;
           const now = await ask("change", {
             op: "approve",
@@ -195,22 +214,22 @@ function Decision({ change: c, approved }: Deciding) {
       {asks.map(([name, about]) => (
         <div key={name} className="asked">
           {c.app && <Quote from="The app’s file asks for">{about || name}</Quote>}
-          <Field label={c.app ? <code>{name}</code> : capital(name.replaceAll("_", " "))} hint={!c.app && <Says>{about}</Says>}>
-            <Input
-              type="password"
-              autoComplete="new-password"
-              required
-              value={values[name] ?? ""}
-              onChange={(e) => setValues({ ...values, [name]: e.target.value })}
-            />
-          </Field>
+          <Password
+            label={c.app ? <code>{name}</code> : capital(name.replaceAll("_", " "))}
+            hint={!c.app && <Says>{about}</Says>}
+            autoComplete="new-password"
+            required
+            value={values[name] ?? ""}
+            onChange={(e) => setValues({ ...values, [name]: e.target.value })}
+          />
         </div>
       ))}
+      {byFinger && <p className="mute">This device then asks for your fingerprint, face or screen lock.</p>}
       <Problem>{error}</Problem>
       <div role="status">{kept && <p>Nothing was approved. The change still waits for you.</p>}</div>
       <div className="actions">
         <Button type="submit" kind="primary" className={c.preview.undoable ? "" : "destructive"} disabled={sending || !ready}>
-          {sending ? "Approving…" : byFinger ? "Approve with fingerprint" : "Approve"}
+          {sending ? "Approving…" : "Approve"}
         </Button>
         <Button kind="outline" disabled={sending} onClick={() => show(<Reject change={c} said={() => say("Rejected. Nothing was changed.")} />)}>
           Reject

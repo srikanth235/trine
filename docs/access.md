@@ -8,11 +8,15 @@ and you can use several.
 |---|---|---|
 | [A chat app](#from-the-claude-chatgpt-or-grok-app) | asking your agent, anywhere. Not the dashboard or the apps | nobody |
 | [An address for your home](#an-address-for-your-home) | the dashboard and your apps, in any browser at home | everyone on your home network |
-| [Your phone](#from-your-phone) | seeing how things are and approving changes, anywhere, and [your apps](#your-apps-on-the-phone) with a second website | only the phones you connected |
-| [Paired computer](#from-a-paired-computer) | a laptop or desktop, anywhere | only the computers you paired |
+| [Connected device](#from-a-connected-device) | you, in the browser of a phone, tablet or computer, anywhere: seeing how things are, approving changes, and [your apps](#your-apps-on-a-connected-device) with a second website | only the devices you connected |
+| [Paired computer](#from-a-paired-computer) | the agents on a laptop or desktop, anywhere, and the browser there | only the computers you paired |
 | [Your own web proxy](#your-own-web-proxy) | any browser, if you already run one | everyone your proxy lets in |
 
 All of them are encrypted.
+
+**Connected or paired?** A connected device is for a person. You open Trine in its browser, and nothing is installed.
+A paired computer is for agents. It has the `trine` program, and agents there use your server with it. One computer
+can be both.
 
 ## An address for your home
 
@@ -80,8 +84,8 @@ under Agents, and Disconnect there ends them all. Trine keeps the 20 newest of e
 
 **When you have to decide**, the agent asks you in the chat for what can be undone, such as removing an app
 with its data kept. What can't be, or what lets an app reach further, only you can decide, in Trine itself.
-For that the agent gives you a link. It opens anywhere once you have [connected your phone](#from-your-phone),
-and until then only on the server.
+For that the agent gives you a link. It opens anywhere once you have [connected a device](#from-a-connected-device),
+such as your phone, and until then only on the server.
 
 **How it gets here.** The app runs the `trine` command on its maker's computer. That calls out to your server
 like a [paired computer](#from-a-paired-computer) does, through a relay that can't read along.
@@ -95,6 +99,9 @@ like a [paired computer](#from-a-paired-computer) does, through a relay that can
 - Whoever uses a message first is let in with it. Paste it only in a chat of your own.
 
 ## From a paired computer
+
+This lets the agents on another computer use your server. To only open Trine there yourself, without installing
+anything, [connect it](#from-a-connected-device) instead.
 
 Run `trine pair laptop --owner` on the server, or ask a connected agent to pair a laptop and approve it. Trine
 gives you a command for the laptop. With Trine already installed, that is `trine join CODE`. A code works once,
@@ -140,8 +147,8 @@ if your environment uses an HTTP proxy. For example, a test relay on `127.0.0.1`
 `127.0.0.1` in that list. Trine keeps using the proxy for remote relays.
 
 **Dangers.** Whatever runs as you on the laptop can use its key, `~/.config/trine/key`, and do what your
-agents may. It still needs your password for the dashboard. If you lose the laptop, disconnect it: on your
-phone or in the dashboard under Agents, or with `trine shut-out laptop --owner`.
+agents may. It still needs your password for the dashboard. If you lose the laptop, disconnect it: on a
+connected device or in the dashboard under Agents, or with `trine shut-out laptop --owner`.
 
 **With SSH instead**, if you have that set up:
 
@@ -149,47 +156,70 @@ phone or in the dashboard under Agents, or with `trine shut-out laptop --owner`.
 ssh -N -L 7474:127.0.0.1:7474 you@box
 ```
 
-## From your phone
+## From a connected device
 
 Your agent asks you before it does something serious, such as erasing an app or opening it to the internet.
-Connect your phone once, and the agent's link opens that change on it wherever you are. You read what would
-happen and confirm with your fingerprint, your face or the phone's screen lock. Then the agent carries on.
+Connect your phone, tablet or computer once, and the agent's link opens that change on it wherever you are. You read
+what would happen and confirm with your fingerprint, face or screen lock. Then the agent carries on.
 It takes no open port, no domain, no VPN and no app to install.
 
-**To connect it**, you need a screen besides the phone, because the phone scans a picture there.
+**To connect one**, you need the dashboard or a terminal of the server on another screen, because Trine shows a picture
+and a short code there.
 
-1. In the dashboard under Agents, choose Connect your phone. Or run `trine pair phone --phone --owner` on the
-   server. Or ask your agent to connect your phone and approve that in the dashboard.
-2. Point the phone's camera at the picture and open the link. It works once, for ten minutes.
-3. On an iPhone, add the page to the home screen first, then open it from there. Safari and the home screen
-   don't share what they keep, and Safari forgets it after a while.
-4. Connect with your fingerprint, face or screen lock. The phone makes a passkey for Trine, which locks what it
+1. In the dashboard under Agents, choose Connect a device. Or run `trine pair phone --phone --owner` on the
+   server, with any name for the device: `--phone` is for a tablet or computer too. Or ask your agent to connect it
+   and approve that in the dashboard.
+2. On a phone or tablet, point the camera at the picture and open the link. On a computer, open the page that Trine
+   names beside the code and type the code there. It works once, for ten minutes. If the code finds nobody, check that
+   the clocks of both are right, or use the picture: it doesn't need them.
+3. On an iPhone or iPad, add the page to the home screen first, then open it from there. On a Mac with Safari, choose
+   File, Add to Dock, open it from the Dock and type the code there. Safari and such an icon don't share what
+   they keep, and Safari forgets it after a while.
+4. Connect with your fingerprint, face or screen lock. The device makes a passkey for Trine, which locks what it
    keeps. Then sign in with your Trine password, and with a code if you use an
    [authenticator](design.md#approving-in-the-chat).
 
-You need a current Chrome or Safari and a phone with a screen lock. The page is Trine's own, at
-`https://srikanth235.github.io/trine/`.
+The page is Trine's own, at `https://srikanth235.github.io/trine/`.
+
+**What it needs.** A current browser, and a way to unlock the device that the browser can use for passkeys:
+
+| Device | What confirms it's you | From which version on |
+|---|---|---|
+| iPhone or iPad | Face ID, Touch ID or the code | iOS or iPadOS 18 |
+| Android | Fingerprint, face or screen lock | A current Chrome |
+| Mac | Touch ID or the Mac's password | macOS 15. In Chrome, save the passkey in iCloud Keychain, not in the Chrome profile |
+| Windows | Windows Hello: fingerprint, face or PIN | Windows 11 24H2 with the updates since February 2026, in Chrome or Edge 147 or Firefox 148 |
+| Linux | Mostly nothing that a browser can use | Approve on another device, or [pair the computer](#from-a-paired-computer) and run `trine connect` |
+
+Where the browser can't do it, the page says so and the code stays unused. These versions are what
+[others found](https://www.corbado.com/blog/passkeys-prf-webauthn). Trine itself was tried in Chromium with a made-up
+fingerprint sensor so far, and not yet on a real iPhone, Mac or computer with Windows.
 
 **From then on** you see there what the dashboard shows and can approve any change. Your agent gives you the
-phone's link first. On an iPhone a link in a chat opens in Safari. Open Trine from the home screen instead:
-the change waits there too.
+link for your connected devices first. On an iPhone a link in a chat opens in Safari. Open Trine from the home screen
+instead: the change waits there too.
 
-Trine opens on the phone with your fingerprint, face or screen lock. It asks for your password again only
-after you sign out there, change it or [lock Trine down](emergency.md). The phone stays connected until you
+Trine opens there with your fingerprint, face or screen lock. It asks for your password again only
+after you sign out there, change it or [lock Trine down](emergency.md). The device stays connected until you
 disconnect it.
 
 **What others see.** The page is a file on GitHub Pages. GitHub sees that a browser loaded it, and from where.
-What follows the `#` in a link stays on the phone. What the page and your server say to each other goes
+What follows the `#` in a link stays on the device. What the page and your server say to each other goes
 through [relays](#from-a-paired-computer), like a paired computer's, but always, because a browser has no
 direct way. They see who is connected and how much is sent, but can't read it. Your server takes nothing
-from that website. It believes only your phone's own keys.
+from that website. It believes only the keys of your own devices.
+
+Whoever runs the relay could also try to guess a code that waits there. There are 512 billion, each try is slow on
+purpose, and after ten minutes it starts from nothing. A right guess uses the code up, so yours stops working. They still
+need your password. If a code that you typed correctly doesn't work, look under Agents for a device you don't know and disconnect it.
 
 **Dangers.**
 
-- While Trine is open on the phone, whoever holds it can look around and make ordinary changes. What needs
-  your private review needs your finger, face or screen lock each time. If you lose the phone,
+- While Trine is open there, whoever holds the device can look around and make ordinary changes. What needs
+  your private review needs your fingerprint, face or screen lock each time. Whoever knows the PIN or password of
+  the device can give that too, so connect only a device and an account on it that are yours alone. If you lose it,
   [disconnect it](emergency.md#if-you-can-still-sign-in).
-- **Whoever can change that page could misuse it while it is open on your phone.** It could read what you see,
+- **Whoever can change that page could misuse it while it is open on your device.** It could read what you see,
   make ordinary changes, and show you one thing while you confirm another. The same goes for any other page at
   `srikanth235.github.io`. That is why it is Trine's own and not some other service's. You still rely on
   Trine's GitHub account and on GitHub. To rely on neither, [build a copy](../web/phone.sh), put it on an
@@ -199,18 +229,18 @@ from that website. It believes only your phone's own keys.
 phone_page = "https://trine-phone.example.org/"
 ```
 
-It is the address of a folder and ends in `/`. Restart Trine and pair your phones again: a passkey belongs to one website. With a [`relay` of your own](#from-a-paired-computer)
+It is the address of a folder and ends in `/`. Restart Trine and connect your devices again: a passkey belongs to one website. With a [`relay` of your own](#from-a-paired-computer)
 you need a copy too, built for that relay. Trine's page may only call the public ones, so the server refuses
-to pair a phone until `phone_page` names yours.
+to connect a device until `phone_page` names yours.
 
-### Your apps on the phone
+### Your apps on a connected device
 
-Choose **Open** at an app, and it fills the screen of the phone, at home or away. You needn't sign in to the
-apps that use [the one sign-in](people.md): your server knows whose phone it is. The owner's phone opens them
+Choose **Open** at an app, and it fills the page, at home or away. You needn't sign in to the
+apps that use [the one sign-in](people.md): your server knows whose device it is. The owner's devices open them
 as the first admin. **Trine** at the top leads back.
 
 **Trine's own page can't do this yet.** It takes a second website, and so far you have to provide both. An app
-is somebody else's program. On a website of its own, the browser keeps it away from your phone's key and from
+is somebody else's program. On a website of its own, the browser keeps it away from your device's key and from
 what Trine shows. So the second one needs an https address that differs from the page's in more than the folder,
 with nothing else there. Then [build the page](../web/phone.sh) for it:
 
@@ -226,11 +256,11 @@ phone_page = "https://trine-phone.example.org/"
 phone_window = "https://apps.example.org"
 ```
 
-From then on the others at home can [connect their phones](people.md#on-their-own-phones) too.
+From then on the others at home can [connect their devices](people.md#on-their-own-devices) too.
 
 It is for looking something up or adding an entry, not for films or a first upload of all your photos: the
 public relays pass on about 50 KB a second. So the first time a large app such as Immich or Actual takes a
-minute or more to open. Its programs stay on the phone after that, and it opens in a few seconds. What you see
+minute or more to open. Its programs stay on the device after that, and it opens in a few seconds. What you see
 in it doesn't stay there. Besides that:
 
 - One app is open at a time in each browser. What you typed and didn't save is gone when you leave it.
@@ -255,8 +285,8 @@ Setup can run before the variable is there. Start a new session and ask for `tri
 report `claude@cloud`, or `shell@cloud` for another agent. If it says that the computer isn't paired, check
 that the variable reaches the session. Never paste the key in a chat, a command or a file.
 
-A cloud key does what an agent may. It cannot open the dashboard or the apps in a browser. To decide from the phone
-you chat on, connect [the phone itself](#from-your-phone) too.
+A cloud key does what an agent may. It cannot open the dashboard or the apps in a browser. To decide on the device
+you chat on, connect [the device itself](#from-a-connected-device) too.
 
 **Dangers.** Everyone who can see the settings of that environment has the key, and so has everything
 that runs in its sessions. So make an environment of its own for this if you share yours. The key grants

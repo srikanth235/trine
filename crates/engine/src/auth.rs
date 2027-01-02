@@ -24,7 +24,7 @@ pub fn random<const N: usize>() -> Result<[u8; N], String> {
     getrandom::fill(&mut bytes).map_err(|e| format!("No random numbers: {e}"))?;
     Ok(bytes)
 }
-fn hex(bytes: &[u8]) -> String {
+pub fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 pub fn new_token() -> Result<String, String> {
@@ -32,15 +32,23 @@ pub fn new_token() -> Result<String, String> {
 }
 /// Letters and digits, each as likely as the others.
 pub fn random_text(length: usize) -> Result<String, String> {
-    const LETTERS: &[u8; 62] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+    random_of(
+        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789",
+        length,
+    )
+}
+/// Each of the `letters` is as likely.
+pub fn random_of(letters: &[u8], length: usize) -> Result<String, String> {
+    let even = 256 - 256 % letters.len();
     let mut text = String::new();
     while text.len() < length {
         text.extend(
             random::<64>()?
                 .into_iter()
-                .filter(|b| *b < 248)
+                .map(usize::from)
+                .filter(|b| *b < even)
                 .take(length - text.len())
-                .map(|b| char::from(LETTERS[usize::from(b % 62)])),
+                .map(|b| char::from(letters[b % letters.len()])),
         );
     }
     Ok(text)
@@ -55,7 +63,7 @@ pub fn same(a: &str, b: &str) -> bool {
 }
 
 /// `agent` is what the caller calls itself, if it is on the engine's socket itself, as the box's
-/// user `uid`, or comes from a paired device.
+/// user `uid`, or comes through the door.
 pub fn who(
     store: &Store,
     token: &str,
@@ -131,10 +139,15 @@ fn stretch(password: &str, salt: &str) -> Result<String, String> {
         .map_err(|e| format!("The password can't be hashed: {e}"))?;
     Ok(hex(&out))
 }
+/// A phone's keyboard or autofill adds white space at the ends, and nobody sees it. So it is never part of
+/// the password.
+pub(crate) fn is_long_enough(password: &str) -> bool {
+    (10..=1024).contains(&password.trim().chars().count())
+}
 /// Build the same verifier for setup and for the atomic recovery transaction.
 pub(crate) fn password_record(password: &str) -> Result<String, String> {
     let salt = hex(&random::<16>()?);
-    let hash = stretch(password, &salt)?;
+    let hash = stretch(password.trim(), &salt)?;
     Ok(format!("{salt} {hash}"))
 }
 pub fn set_password(store: &Store, password: &str) -> Result<(), String> {
@@ -144,7 +157,10 @@ pub fn set_password(store: &Store, password: &str) -> Result<(), String> {
 pub fn is_password(store: &Store, password: &str) -> Result<bool, String> {
     let saved = store.get(PASSWORD)?.unwrap_or_default();
     let (salt, hash) = saved.split_once(' ').unwrap_or(("no password yet", "none"));
-    Ok(same(&stretch(password, salt)?, hash))
+    let bare = password.trim();
+    // Up to 0.4.1 the white space counted, so a password saved then can still need it.
+    Ok(same(&stretch(bare, salt)?, hash)
+        || bare != password && same(&stretch(password, salt)?, hash))
 }
 pub fn has_password(store: &Store) -> Result<bool, String> {
     Ok(store.get(PASSWORD)?.is_some())

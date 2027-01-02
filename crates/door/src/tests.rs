@@ -324,6 +324,68 @@ fn an_owners_phone_browses_and_lets_no_agent_ask() {
     let (port, _ended) = let_browsers_in(link);
     assert_eq!(browse(port).unwrap(), "HELLO");
 }
+/// What the page for phones does with a code that someone typed.
+async fn look(relay: &str, code: &str, made: i64) -> Option<String> {
+    let relay = relay.parse().unwrap();
+    let meeting = trine_core::code::meeting(code, made);
+    let end = super::unlisted(Some(&relay)).bind().await.unwrap();
+    let room = iroh::SecretKey::from_bytes(&meeting.room).public();
+    let at = iroh::EndpointAddr::new(room).with_relay_url(relay);
+    let found = async {
+        let connection = end.connect(at, ALPN).await.ok()?;
+        let mut told = connection.accept_uni().await.ok()?;
+        let place = told.read_to_end(1024).await.ok()?;
+        Some(meeting.secret + &String::from_utf8(place).unwrap())
+    };
+    found.await
+}
+#[test]
+fn a_typed_code_leads_to_the_box_until_it_is_used() {
+    let home = Home::new("typed");
+    let mut told = None;
+    until(|| {
+        let request = Request::Propose {
+            action: Action::Pair {
+                name: Some("pixel".into()),
+                cloud: false,
+                phone: true,
+                person: None,
+            },
+            reason: "A test".into(),
+            secrets: BTreeMap::new(),
+        };
+        if let Reply::Change(change) = home.ask(request) {
+            told = change.told;
+        }
+        told.is_some()
+    });
+    let made = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64;
+    let told = told.unwrap();
+    let code = trine_core::code::read(&told.steps[0].copy).unwrap();
+    let runtime = Runtime::new().unwrap();
+    let find = |code: &str| {
+        // The ten minutes may have turned in between.
+        let [now, before] =
+            [0, -trine_core::code::SECONDS].map(|off| look(relay(), code, made + off));
+        runtime.block_on(async {
+            tokio::select! {
+                Some(found) = now => Some(found),
+                Some(found) = before => Some(found),
+                () = tokio::time::sleep(Duration::from_secs(3)) => None,
+            }
+        })
+    };
+    // It comes to the same as the picture.
+    assert_eq!(find(&code), Some(told.text.clone()));
+    let other = if code.starts_with('B') { "C" } else { "B" };
+    assert_eq!(find(&(other.to_owned() + &code[1..])), None);
+
+    Link::join(&told.text.parse().ok().unwrap(), None).unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(find(&code), None, "A used code still leads somewhere");
+}
 #[test]
 fn a_connection_that_broke_is_made_again() {
     let home = Home::new("again");

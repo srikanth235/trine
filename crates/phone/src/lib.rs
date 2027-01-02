@@ -7,19 +7,21 @@
 mod talk;
 
 use iroh::{
-    Endpoint, EndpointAddr, EndpointId, RelayMode, RelayUrl, TransportAddr,
+    Endpoint, EndpointAddr, EndpointId, RelayMode, RelayUrl, SecretKey, TransportAddr,
     endpoint::{Connection, ConnectionError, presets},
 };
 use serde_json::{Value, json};
 use std::sync::Arc;
 use talk::Talk;
 use tokio::sync::Semaphore;
+use trine_core::code::{self, Meeting};
 use url::Url;
 use wasm_bindgen::prelude::*;
 
 const ALPN: &[u8] = b"trine/0";
 const ID_LETTERS: usize = 64;
 const GREETING_BYTES: usize = 64 * 1024;
+const PLACE_BYTES: usize = 1024;
 const REPLY_BYTES: usize = 32 * 1024 * 1024;
 /// Why the door ends a connection to a phone that the owner shut out.
 const SHUT_OUT: u32 = 1;
@@ -80,7 +82,10 @@ fn public() -> Vec<RelayUrl> {
 
 /// This page's own end. It is made before the owner opens the key, so that its relay is ready by then.
 #[wasm_bindgen]
-pub struct Phone(Endpoint);
+pub struct Phone {
+    end: Endpoint,
+    relays: Vec<RelayUrl>,
+}
 #[wasm_bindgen]
 impl Phone {
     /// `relay` is the owner's own, if the server has one.
@@ -91,8 +96,25 @@ impl Phone {
             None => public(),
         };
         // It looks nobody up and tells nobody where it is: `dial` knocks at the relays.
-        let end = Endpoint::builder(presets::Minimal).relay_mode(RelayMode::custom(relays));
-        Ok(Self(end.bind().await.map_err(failed)?))
+        let end = Endpoint::builder(presets::Minimal).relay_mode(RelayMode::custom(relays.clone()));
+        let end = end.bind().await.map_err(failed)?;
+        Ok(Self { end, relays })
+    }
+    /// Once it has its relay.
+    pub async fn online(&self) {
+        self.end.online().await;
+    }
+    /// Where a typed code leads, if the server made it in the same ten minutes as `made`: what the
+    /// picture there has. Working that out takes a moment in which the page stands still.
+    pub async fn find(&self, typed: String, made: f64) -> Result<String, JsValue> {
+        let code = code::read(&typed).ok_or_else(|| failed("That isn’t a code from Trine."))?;
+        let Meeting { room, secret } = code::meeting(&code, made as i64);
+        let at = knock(SecretKey::from_bytes(&room).public(), self.relays.clone());
+        let connection = self.end.connect(at, ALPN).await.map_err(failed)?;
+        let mut told = connection.accept_uni().await.map_err(failed)?;
+        let place = told.read_to_end(PLACE_BYTES).await.map_err(failed)?;
+        connection.close(0u32.into(), b"");
+        Ok(secret + &String::from_utf8(place).map_err(failed)?)
     }
     /// With a code it pairs, and `Home.key` is what this phone keeps from then on. `last` is the relay
     /// that the server was at. Without it, it knocks at all of them.
@@ -109,8 +131,11 @@ impl Phone {
             (None, Some(url)) => vec![url.parse().map_err(failed)?],
             (None, None) => public(),
         };
-        let at = EndpointAddr::new(id).with_addrs(relays.into_iter().map(TransportAddr::Relay));
-        let connection = self.0.connect(at, ALPN).await.map_err(failed)?;
+        let connection = self
+            .end
+            .connect(knock(id, relays), ALPN)
+            .await
+            .map_err(failed)?;
         let hello = json!({ if code { "Code" } else { "Token" }: secret }).to_string();
         let greeting = exchange(&connection, hello.as_bytes(), GREETING_BYTES).await?;
         let greeting: Value = serde_json::from_slice(&greeting).map_err(failed)?;
@@ -128,6 +153,9 @@ impl Phone {
             connection,
         })
     }
+}
+fn knock(id: EndpointId, relays: Vec<RelayUrl>) -> EndpointAddr {
+    EndpointAddr::new(id).with_addrs(relays.into_iter().map(TransportAddr::Relay))
 }
 /// One stream: all of what this end says, and all of the answer.
 async fn exchange(connection: &Connection, say: &[u8], most: usize) -> Result<Vec<u8>, JsValue> {

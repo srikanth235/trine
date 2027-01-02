@@ -10,6 +10,7 @@ use std::{
     os::unix::fs::PermissionsExt,
     path::PathBuf,
     process::{Child, Command, Stdio},
+    sync::atomic::{AtomicU16, Ordering},
     time::{Duration, Instant},
 };
 use tokio::runtime::Runtime;
@@ -26,6 +27,16 @@ fn direct(command: &mut Command) -> &mut Command {
         command.env_remove(name);
     }
     command.env_remove("CLAUDECODE").env_remove("AI_AGENT")
+}
+/// The system hands out higher ports than these, so no test beside this one gets it in the meantime.
+fn free_port() -> u16 {
+    static NEXT: AtomicU16 = AtomicU16::new(23_000);
+    loop {
+        let port = NEXT.fetch_add(1, Ordering::Relaxed);
+        if TcpListener::bind((Ipv4Addr::LOCALHOST, port)).is_ok() {
+            return port;
+        }
+    }
 }
 struct Server {
     folder: Folder,
@@ -46,10 +57,7 @@ impl Server {
         config.relay = Some(RelayConfig::new((Ipv4Addr::LOCALHOST, 0)));
         let relay = runtime.block_on(Relay::spawn(config)).unwrap();
         let url = format!("http://{}", relay.http_addr().unwrap());
-        let free = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-        let port = free.local_addr().unwrap().port();
-        drop(free);
-
+        let port = free_port();
         let folder = Folder::new();
         let mut command = Command::new(env!("CARGO_BIN_EXE_trine"));
         let mut program = direct(&mut command)
@@ -187,12 +195,57 @@ fn a_computer_joins_with_a_code_and_its_agents_reach_the_server() {
     let (exit, _, err) = laptop.run(&["join", &other]);
     assert!(exit == 1 && err.contains("already, as `laptop`"), "{err}");
     let out = server.owner(&["agents"]);
-    assert!(out.contains("laptop  a paired device"), "{out}");
+    assert!(
+        out.contains("laptop  a paired computer, for its agents"),
+        "{out}"
+    );
     server.owner(&["shut-out", "laptop"]);
     let (exit, _, err) = laptop.run(&["status"]);
     assert!(exit == 1 && err.contains("trine join CODE"), "{err}");
     let (exit, out, err) = laptop.run(&["join", &other]);
     assert!(exit == 0 && out.contains("as other."), "{out}{err}");
+}
+#[test]
+fn setting_a_server_up_in_its_terminal_ends_with_what_connects_a_phone() {
+    let server = Server::start();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_trine"));
+    command.env("TRINE_DATA_DIR", server.folder.0.join("state"));
+    let (exit, out, err) = said(command.arg("setup-code").output().unwrap());
+    assert_eq!(exit, 0, "{err}");
+    let code = out.split_whitespace().next().unwrap();
+    let mut command = trine(&server.socket(), "");
+    command.arg("set-up");
+    let (exit, screen) = in_terminal(
+        command,
+        &[
+            ("installer: ", code),
+            ("dashboard: ", "lamp 697848"),
+            ("again: ", "lamp 697484"),
+            (
+                "different. Try again.\r\nNew password for the dashboard: ",
+                "lamp",
+            ),
+            ("again: ", "lamp"),
+            (
+                "10 characters.\r\nNew password for the dashboard: ",
+                "lamp 697848",
+            ),
+            ("again: ", "lamp 697848"),
+        ],
+    );
+    assert_eq!(exit, 0, "{screen}");
+    assert!(!screen.contains("lamp"), "{screen}");
+    // The picture, the code to type and the link, as from `trine pair`.
+    assert!(screen.contains('▀') || screen.contains('█'), "{screen}");
+    assert!(
+        screen.contains("Or open phone.example on the device, such as a computer, and type this."),
+        "{screen}"
+    );
+    let (_, code) = screen.split_once(&format!("{PHONE_PAGE}#pair=")).unwrap();
+    let phone = Laptop::new();
+    phone.run(&["join", code.split_whitespace().next().unwrap()]);
+    let who = server.answers(&["agents"], &[("password: ", "lamp 697848")]);
+    assert!(who.contains("a device of the owner"), "{who}");
 }
 #[test]
 fn only_the_owner_lets_a_computer_in_or_out() {
@@ -270,7 +323,10 @@ fn an_agent_hands_the_owner_their_phones_link_once_they_are_signed_in_there() {
     // Without a phone both tell how to get one.
     for (exit, out, err) in [laptop.run(&restrict), in_cloud(&restrict)] {
         assert_eq!(exit, 3, "{err}");
-        assert!(out.contains("they connect their phone once"), "{out}");
+        assert!(
+            out.contains("they connect a phone, tablet or computer once"),
+            "{out}"
+        );
     }
     // Only the owner sees what lets the phone in.
     let link = format!("{PHONE_PAGE}#pair=");
@@ -306,7 +362,7 @@ fn an_agent_hands_the_owner_their_phones_link_once_they_are_signed_in_there() {
     let token = token.split('@').next().unwrap();
     let token = &token[..token.len() - 64];
     let who = server.owner(&["agents"]);
-    assert!(who.contains("phone   the owner's phone"), "{who}");
+    assert!(who.contains("phone   a device of the owner"), "{who}");
     let sign_in = json!({"op": "sign_in_phone", "password": "trine", "passkey": PASSKEY});
     assert_eq!(
         server.phone_asks(token, &json!({"op": "status"}))["code"],
@@ -325,7 +381,7 @@ fn an_agent_hands_the_owner_their_phones_link_once_they_are_signed_in_there() {
         next.contains(&format!("[Decide in Trine]({link})")),
         "{next}"
     );
-    assert!(!next.contains("trine connect") && !next.contains("phone once"));
+    assert!(!next.contains("trine connect") && !next.contains("computer once"));
     let id = asked["id"].to_string();
     for (exit, out, _) in [laptop.run(&["wait", &id]), in_cloud(&["wait", &id])] {
         assert!(exit == 3 && out.contains(&link), "{out}");

@@ -23,8 +23,8 @@ const USAGE: &str = "Usage: trine dev [--port N] [--dir FOLDER] [--pages FOLDER]
   --pages  the built dashboard, web/dist unless said
   --demo   begins with some apps, a change to decide on, a problem and a backup
   --wake   wakes a pretend agent when something stays broken, which proposes a memory increase
-  --relay  the address of a relay for paired devices, instead of iroh's public ones
-  --phone-page  where the page for the owner's phone is, instead of Trine's own
+  --relay  the address of a relay for what is paired, instead of iroh's public ones
+  --phone-page  where the page for connected devices is, instead of Trine's own
   --phone-window  the website at which that page shows apps
 
 Backups go to a folder inside, with the real restic.";
@@ -89,7 +89,8 @@ pub fn run(args: &[String]) -> Result<(), String> {
     let dir = options
         .dir
         .clone()
-        .unwrap_or_else(|| std::env::temp_dir().join(format!("trine-dev-{}", process::id())));
+        // A Mac's folder for these is long already, and see [`SOCKET_PATH`].
+        .unwrap_or_else(|| std::env::temp_dir().join(format!("trine-{}", process::id())));
     let result = serve(&dir, options);
     if throwaway {
         let _ = fs::remove_dir_all(&dir);

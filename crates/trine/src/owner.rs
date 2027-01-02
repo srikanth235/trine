@@ -13,7 +13,7 @@ use std::{
     process::ExitCode,
 };
 use trine_core::{
-    api::{Change, Reply, Request, State},
+    api::{Action, Change, Code, Reply, Request, State},
     config::Config,
     paths::{Paths, log_of},
 };
@@ -187,7 +187,7 @@ pub fn setup_code() -> Result {
         .map_err(|e| internal(format!("{e} Run this as root: sudo trine setup-code")))?;
     let url = Config::load(&paths.config).unwrap_or_default().url();
     print(&format!(
-        "{code}\n\nOpen {url}/set-up#{code} and choose your password.\nOr run `trine set-up` and type the code. It works once."
+        "{code}\n\nOpen {url}/set-up#{code} on this server and choose your password.\nWithout a screen here, run `sudo trine set-up` instead. The code works once."
     ));
     Ok(ExitCode::SUCCESS)
 }
@@ -206,23 +206,60 @@ pub fn test_wake(json: bool) -> Result {
 pub fn set_up(json: bool) -> Result {
     let nobody = Client::here()?;
     let mut terminal = Terminal::open()?;
-    let code = terminal.ask("Code from the installer: ")?;
-    let password = terminal.ask_hidden("New password for the dashboard: ")?;
-    if terminal.ask_hidden("The same again: ")? != password {
-        return Err(internal("Those two were different. Nothing was set.".into()).into());
-    }
-    let reply = nobody.send(Request::SetUp { code, password })?;
-    if let Reply::Token { token } = &reply {
-        // It signs in too, which isn't needed here.
-        let _ = nobody.with(token.clone()).send(Request::SignOut);
-    }
+    // SAFETY: it can't fail.
+    let root = unsafe { libc::geteuid() } == 0 && std::env::var_os("TRINE_SOCKET").is_none();
+    // Root could make itself a code, as with `trine setup-code`, so there is nothing to ask.
+    let code = match root.then(|| trine_engine::setup_code(&Paths::default())) {
+        Some(Ok(code)) => code,
+        _ => terminal.ask("Code from the installer: ")?,
+    };
+    // The installer ends here, so a slip doesn't.
+    let token = loop {
+        let password = terminal.ask_hidden("New password for the dashboard: ")?;
+        if terminal.ask_hidden("The same again: ")?.trim() != password.trim() {
+            terminal.say("Those two were different. Try again.\n");
+            continue;
+        }
+        let code = code.clone();
+        match nobody.send(Request::SetUp { code, password }) {
+            Ok(Reply::Token { token }) => break token,
+            Ok(_) => return Err(unexpected().into()),
+            Err(e) if e.code == Code::Invalid => terminal.say(&format!("{}\n", e.message)),
+            Err(e) => return Err(e.into()),
+        }
+    };
+    let owner = Owner {
+        client: nobody.with(token),
+        terminal,
+    };
     if json {
         print_json(&Reply::Done);
-    } else {
-        print(
-            "The password is set. To connect your agents, as the user they run as: trine connect-agents\nTo approve from your phone, wherever you are: trine pair phone --phone --owner",
-        );
+        return Ok(ExitCode::SUCCESS);
     }
+    // A server often has no screen of its own, so this is where the owner's first device gets in.
+    let pair = Request::Propose {
+        action: Action::Pair {
+            name: Some("device".into()),
+            cloud: false,
+            phone: true,
+            person: None,
+        },
+        reason: "The owner sets this server up.".into(),
+        secrets: BTreeMap::new(),
+    };
+    let next = match owner.client.expect_change(pair) {
+        Ok(Change {
+            told: Some(told), ..
+        }) => format!(
+            "Now connect your phone, tablet or computer to it.\n{}\nFor another one, or later:",
+            show::told(&told, std::io::stdout().is_terminal())
+        ),
+        Ok(_) => "To connect your phone, tablet or computer:".into(),
+        Err(e) => format!("{}\nTo connect your phone, tablet or computer:", e.message),
+    };
+    print(&format!(
+        "\nThe password is set. {next} trine pair NAME --phone --owner\nFor the agents on this server, as the user they run as: trine connect-agents"
+    ));
     Ok(ExitCode::SUCCESS)
 }
 

@@ -74,8 +74,13 @@ input, select { height: 44px; padding: 0 14px; }
 ::placeholder { color: var(--mute); }
 textarea { padding: 12px 14px; resize: vertical; }
 .pick { flex: 0 1 220px; }
-.field { display: flex; flex-direction: column; gap: 6px; font-weight: 600; }
+.field, .field label { display: flex; flex-direction: column; gap: 6px; font-weight: 600; }
 .field small { margin-top: -4px; font-weight: 400; }
+.password { position: relative; }
+.password input { padding-right: 72px; }
+.password input::-ms-reveal { display: none; }
+.password button { position: absolute; inset: 0 0 0 auto; min-width: 64px; border: 0; border-radius: 10px; background: none; color: var(--acct); font-size: 14.5px; font-weight: 580; cursor: pointer; }
+.password button:focus-visible { outline-offset: -3px; }
 .problem { color: var(--bad); font-weight: 600; }
 summary { width: fit-content; min-height: 32px; font-weight: 600; cursor: pointer; }
 details { min-width: 0; }
@@ -197,6 +202,7 @@ main .needs-you { gap: 8px; }
 .tell small { display: block; }
 .command { display: flex; align-items: flex-start; gap: 10px; padding: 8px 8px 8px 16px; border-radius: 12px; background: #121516; color: #CFD6D3; }
 .command pre { flex: 1; min-width: 0; padding: 8px 0; overflow-x: auto; line-height: 1.6; }
+.command.read pre { padding: 2px 0; color: #fff; font-size: 28px; font-weight: 600; letter-spacing: .06em; }
 .command .btn { background: #262C2F; color: #fff; }
 
 /* One change */

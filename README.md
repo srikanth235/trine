@@ -17,7 +17,7 @@ you can't lose.
 - Ask your agent to [check the rules you set for each app](docs/operations.md). For example,
   “Keep a backup less than a day old, test a copy every week and ask before updating.”
 - [Schedule maintenance](docs/recurring.md), [monitor from a second computer](docs/alerts.md)
-  and [prepare for a lost phone](docs/emergency.md). A replacement server can boot recovered
+  and [prepare for a lost device](docs/emergency.md). A replacement server can boot recovered
   apps with external connections disabled while you check your data.
 - Everyone at home has [one sign-in for all apps](docs/people.md), with a passkey. You say who is an admin, a
   member or a viewer.
@@ -32,7 +32,8 @@ you can't lose.
 - Every change is on record, with who did it and why. An app that is unwell after a change is put
   back, data included.
 - Your agent asks you in the chat about routine changes. You decide privately on permanent deletion, new network
-  access, pairing and credentials, in the dashboard or [on your phone](docs/access.md#from-your-phone).
+  access, pairing and credentials, in the dashboard or [on your phone, tablet or
+  computer](docs/access.md#from-a-connected-device).
 - You talk to it from the Claude, ChatGPT or Grok app, wherever you are, after pasting one message. A
   [plugin](plugin/README.md) tells the app what Trine can do. Nothing on your network is opened for any of it.
 
@@ -59,8 +60,8 @@ It does not protect against:
   [set up backups](#the-first-five-minutes), a broken disk takes everything with it.
 - **Someone at a computer you paired.** What runs as you there can do what your agents can. If you lose
   it, disconnect it in the dashboard under Agents.
-- **Someone who can change Trine's page for your phone.** It is a file on GitHub Pages, and while it is open it
-  acts for you. [What that means](docs/access.md#from-your-phone), and how to use your own copy.
+- **Someone who can change Trine's page for your devices.** It is a file on GitHub Pages, and while it is open it
+  acts for you. [What that means](docs/access.md#from-a-connected-device), and how to use your own copy.
 - **Your home network.** At first only the server itself opens Trine. Once you give it an address, whoever is on
   your network can try the sign-in pages. [docs/access.md](docs/access.md) has the dangers of each way.
 
@@ -95,15 +96,22 @@ The same line brings a newer version later. It keeps your apps and settings, unl
 
 To remove Trine from a Mac: `sudo /usr/local/lib/trine/uninstall`, with `--all` for the apps' data too.
 
-The installer checks the box, installs, and prints a link to set your password.
+**On a rented server,** let your agent do it: install the [skills](#connect-an-agent) and say "Set up Trine on my AWS", or on any
+other provider. It says what it would make and what that costs, and waits for your yes. Nothing can connect to the
+server from outside. You choose the password in the terminal on the provider's website. "I don't need that server any
+more" takes it all away again. The [guide](plugin/skills/trine-setup/references/cloud.md) has the steps. No provider has been
+tried from start to end yet.
+
+The installer checks the box, installs, has you choose a password and shows what connects your phone.
 The [few settings that no agent may ask for](docs/access.md#the-settings-file) are in `/etc/trine/config.toml`. The
 standalone container install has them in its data folder instead, by default `/var/lib/trine/config.toml`. See the
 [container guide](docs/containers.md) for setup, storage requirements and recovery.
 
 ## The first five minutes
 
-1. Open the link from the installer and choose a password. On a box without a screen, run `trine set-up`
-   there instead. Lost the code? `sudo trine setup-code`.
+1. Choose a password where the installer asks for it. Then scan the picture it shows with your phone, or open
+   [Trine's page](https://srikanth235.github.io/trine/) on any device and type the code beneath it. So the server
+   needs no screen of its own, and can be a rented one. Later: `sudo trine set-up`.
 2. Connect your agents, as below.
 3. Ask one: "How is my Trine server doing?" Then: "Install Miniflux."
 4. Apps are at `http://NAME.localhost:7474`, on the box and on every computer that runs `trine connect`.
@@ -158,7 +166,9 @@ trine connect-agents
 
 This asks your Trine password once and lets that user in. It also teaches Trine to Claude Code, Codex, Grok Build,
 OpenCode and Pi, whichever it finds. They all use the `trine` command, and so can any other agent with a shell.
-There is no token to keep: Trine knows who asks by the user they run as.
+There is no token to keep: Trine knows who asks by the user they run as. To teach Trine to another coding agent,
+such as Cursor, use [skills.sh](https://www.skills.sh): `npx skills add srikanth235/trine --global`. That only
+adds instructions, the newest ones. `trine connect-agents` is still what lets the user in.
 
 **On another computer**, wherever it is. Run `trine pair laptop --owner` on the server. It says what to run on the
 other computer, which does the same there. Afterwards `trine connect` opens the dashboard and your apps on it.
@@ -178,8 +188,10 @@ decide, then ask the agent to check the result. See [what agents can do](docs/ag
 **Review changes.** The agent asks you in the chat for what can be undone, and passes your answer on. For what
 can't be, it gives you a link to decide in Trine. For related work, ask your agent for one [reviewable plan](docs/design.md#one-review-for-several-apps).
 
-For sensitive actions, sign in privately. To confirm them from anywhere with your fingerprint or face,
-[connect your phone](docs/access.md#from-your-phone) once: `trine pair phone --phone --owner`.
+For sensitive actions, sign in privately. To confirm them from anywhere with your fingerprint, face or screen
+lock, [connect your phone, tablet or computer](docs/access.md#from-a-connected-device) once:
+`trine pair phone --phone --owner`, with any name. That is for you, in a browser. Without `--phone` it pairs a computer
+for the agents there.
 
 For an extra check in the dashboard, open **Agents → Also ask for an authenticator code**
 or run `trine owner totp setup` on the server. Use a desktop or mobile authenticator offline,

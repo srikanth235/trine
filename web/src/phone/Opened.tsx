@@ -14,7 +14,7 @@ const says: Record<Exclude<Shown, "open" | "opening">, { title: string; text: st
     text: "Trine signs you in to it as one of the people of your server. Either you aren’t among them yet, or Pocket ID isn’t running.",
     link: ["See who is there", "/people"],
   },
-  away: { title: "Your server isn’t answering", text: "It may be off, or your phone may be offline.", again: true },
+  away: { title: "Your server isn’t answering", text: "It may be off, or this device may be offline.", again: true },
   elsewhere: { title: "Another tab shows an app", text: "This browser has Trine open twice, and shows one app at a time. Go back to Trine in the other tab first.", again: true },
   never: { title: "This browser can’t show apps here", text: "The page that shows them didn’t load. It needs an up-to-date browser, and the internet the first time.", again: true },
 };

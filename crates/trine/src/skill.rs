@@ -5,7 +5,8 @@ use std::{env, fs, path::PathBuf};
 macro_rules! files {
     ($($path:literal),+ $(,)?) => {
         &[$(($path, include_str!(concat!("../../../plugin/skills/trine/", $path)))),+,
-          ("references/setup.md", include_str!("../../../plugin/skills/trine-setup/SKILL.md"))]
+          ("references/setup.md", include_str!("../../../plugin/skills/trine-setup/SKILL.md")),
+          ("references/cloud.md", include_str!("../../../plugin/skills/trine-setup/references/cloud.md"))]
     };
 }
 const FILES: &[(&str, &str)] = files![
@@ -123,10 +124,11 @@ pub fn install(agent: &str) -> Result<PathBuf, String> {
     };
     let dir = skills(agent, set)?.join("trine");
     for (name, text) in FILES {
-        let path = if *name == "references/setup.md" {
-            dir.with_file_name("trine-setup").join("SKILL.md")
-        } else {
-            dir.join(name)
+        let setup = dir.with_file_name("trine-setup");
+        let path = match *name {
+            "references/setup.md" => setup.join("SKILL.md"),
+            "references/cloud.md" => setup.join(name),
+            _ => dir.join(name),
         };
         fs::create_dir_all(path.parent().expect("it has a folder"))
             .and_then(|()| fs::write(&path, text))
@@ -159,6 +161,9 @@ mod tests {
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugin/skills/trine");
         let there = fs::read_dir(dir.join("references")).unwrap().count()
             + fs::read_dir(dir.join("apps")).unwrap().count()
+            + fs::read_dir(dir.join("../trine-setup/references"))
+                .unwrap()
+                .count()
             + 2;
         for entry in fs::read_dir(dir.join("../../../apps")).unwrap() {
             let file = entry.unwrap().path();

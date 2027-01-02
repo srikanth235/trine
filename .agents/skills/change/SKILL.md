@@ -1,6 +1,8 @@
 ---
 name: change
 description: Use when adding or reviewing a request, action, policy check, stored change, host operation or microVM boundary in Trine.
+metadata:
+  internal: true
 ---
 
 # Change

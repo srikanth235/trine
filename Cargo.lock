@@ -4401,7 +4401,7 @@ dependencies = [
 
 [[package]]
 name = "trine"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "getrandom 0.4.4",
  "iroh-relay",
@@ -4423,8 +4423,9 @@ dependencies = [
 
 [[package]]
 name = "trine-core"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
+ "argon2",
  "libc",
  "schemars",
  "serde",
@@ -4434,7 +4435,7 @@ dependencies = [
 
 [[package]]
 name = "trine-door"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "getrandom 0.4.4",
  "iroh",
@@ -4451,7 +4452,7 @@ dependencies = [
 
 [[package]]
 name = "trine-engine"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "argon2",
  "data-encoding",
@@ -4473,7 +4474,7 @@ dependencies = [
 
 [[package]]
 name = "trine-guest"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "libc",
  "serde",
@@ -4483,7 +4484,7 @@ dependencies = [
 
 [[package]]
 name = "trine-host"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "data-encoding",
  "ext4-view",
@@ -4505,7 +4506,7 @@ dependencies = [
 
 [[package]]
 name = "trine-phone"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "console_error_panic_hook",
  "getrandom 0.4.4",
@@ -4514,6 +4515,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+ "trine-core",
  "url",
  "wasm-bindgen",
  "wasm-bindgen-futures",
@@ -4521,7 +4523,7 @@ dependencies = [
 
 [[package]]
 name = "trine-runner"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "env_logger",
  "libkrun",
@@ -4531,7 +4533,7 @@ dependencies = [
 
 [[package]]
 name = "trine-web"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "data-encoding",
  "flate2",

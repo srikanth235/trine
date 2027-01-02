@@ -45,12 +45,12 @@ create table if not exists agent (name text primary key, token text not null);
 create table if not exists place (
     name text primary key, kind text not null, uid integer unique, token text unique,
     added integer not null, last_seen integer);
--- The phones that the owner is signed in on, each with the public key of its passkey.
+-- The connected devices that the owner is signed in on, each with the public key of its passkey.
 create table if not exists phone (place text primary key, passkey text not null);
 create trigger if not exists forget_phone after delete on place begin
     delete from phone where place = old.name;
 end;
--- The phones that are someone else's, and whose, from the moment there is a code for them.
+-- The connected devices that are someone else's, and whose, from the moment there is a code for them.
 create table if not exists family (place text primary key, person text not null);
 create trigger if not exists forget_family after delete on place begin
     delete from family where place = old.name;
@@ -58,6 +58,11 @@ end;
 -- Who may still come, by the hash of the code they bring.
 create table if not exists invite (
     name text primary key, kind text not null, code text not null, expires integer not null);
+-- Where someone who types a code hears where this box is, for as long as there is an invite: see the core's `code`.
+create table if not exists room (name text primary key, key text not null);
+create trigger if not exists close_room after delete on invite begin
+    delete from room where name = old.name;
+end;
 create table if not exists session (token text primary key, expires integer not null);
 create table if not exists app (name text primary key, record text not null);
 create table if not exists copy (
@@ -472,7 +477,7 @@ impl Store {
     pub fn remove_place(&self, name: &str) -> Result<bool> {
         Ok(self.run("delete from place where name = ?1", [name])? > 0)
     }
-    /// The owner is signed in on that phone from now on, if it is still let in.
+    /// The owner is signed in on that device from now on, if it is still let in.
     pub fn own_phone(&self, name: &str, passkey: &str) -> Result<bool> {
         let done = self.run(
             "insert or replace into phone select name, ?2 from place where name = ?1 and kind = 'phone'",
@@ -480,7 +485,7 @@ impl Store {
         );
         Ok(done? > 0)
     }
-    /// The phone stays paired, but the owner has to sign in there again.
+    /// The device stays connected, but the owner has to sign in there again.
     pub fn disown_phone(&self, name: &str) -> Result {
         self.run("delete from phone where place = ?1", [name])
             .map(drop)
@@ -501,7 +506,7 @@ impl Store {
             .query_row([], |r| r.get(0))
             .map_err(fail)
     }
-    /// Whose phone the next code with this name is for, unless it is the owner's.
+    /// Whose device the next code with this name is for, unless it is the owner's.
     pub fn belongs(&self, name: &str, person: Option<&str>) -> Result {
         match person {
             Some(person) => self.run(
@@ -512,13 +517,29 @@ impl Store {
         }
         .map(drop)
     }
-    /// The code replaces an older one for that name.
-    pub fn invite(&self, name: &str, kind: PlaceKind, code: &str, expires: i64) -> Result {
-        self.run(
-            "insert or replace into invite values (?1, ?2, ?3, ?4)",
+    /// The code replaces an older one for that name. A code that can be typed has a `room`.
+    pub fn invite(
+        &self,
+        name: &str,
+        kind: PlaceKind,
+        code: &str,
+        room: Option<&str>,
+        expires: i64,
+    ) -> Result {
+        let mut db = self.db();
+        let tx = db.transaction().map_err(fail)?;
+        tx.execute("delete from invite where name = ?1", [name])
+            .map_err(fail)?;
+        tx.execute(
+            "insert into invite values (?1, ?2, ?3, ?4)",
             params![name, kind_word(kind), code, expires],
         )
-        .map(drop)
+        .map_err(fail)?;
+        if let Some(room) = room {
+            tx.execute("insert into room values (?1, ?2)", [name, room])
+                .map_err(fail)?;
+        }
+        tx.commit().map_err(fail)
     }
     /// Read both under the same lock. Otherwise a join between the reads can hide
     /// both the last code and the first device and close the door mid-handshake.
@@ -536,9 +557,17 @@ impl Store {
             .collect();
         let codes = "select exists (select 1 from invite where expires > ?1)";
         let expects = db.query_row(codes, [now], |r| r.get(0)).map_err(fail)?;
+        let rooms = db
+            .prepare_cached("select key from room join invite using (name) where expires > ?1")
+            .map_err(fail)?
+            .query_map([now], |r| r.get(0))
+            .map_err(fail)?
+            .collect::<rusqlite::Result<_>>()
+            .map_err(fail)?;
         Ok(Door {
             devices,
             expects,
+            rooms,
             since,
         })
     }
@@ -603,7 +632,7 @@ impl Store {
         self.run("delete from session where token = ?1", [token])
             .map(drop)
     }
-    /// On every phone too.
+    /// On every connected device too.
     pub fn end_sessions(&self) -> Result {
         let mut db = self.db();
         let tx = db.transaction().map_err(fail)?;
@@ -1153,7 +1182,7 @@ impl Store {
                 }
                 Action::AgentGuard { mode } => {
                     if mode == "revoke" {
-                        // The owner may be doing this from their phone.
+                        // The owner may be doing this from a connected device.
                         tx.execute_batch("delete from invite; delete from place where kind != 'phone'; delete from agent; delete from setting where name glob 'grant:*';").map_err(fail)?;
                         setting("agent_guard", "frozen")?;
                     } else {

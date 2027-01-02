@@ -1,6 +1,6 @@
 #!/bin/sh
 # Installs Trine on this box: checks that it can run here, downloads the package of the newest
-# release, checks it against the release's checksums, installs it and prints the link to set it up.
+# release, checks it against the release's checksums, installs it, and has you choose a password and connect your phone.
 #
 #   curl -fsSL https://github.com/srikanth235/trine/releases/latest/download/install.sh | sudo sh
 #   sudo sh install.sh build/packages/trine-amd64.deb    # a package you built yourself
@@ -333,7 +333,8 @@ UNIT
     fi
 elif command -v apt-get >/dev/null; then
     apt-get update -q || echo "Couldn't refresh the package lists. Trying with the ones there are." >&2
-    apt-get install -y "$package"
+    # Their own settings file stays. Else dpkg asks about it, and the script itself may be on the input.
+    DEBIAN_FRONTEND=noninteractive apt-get install -y -o Dpkg::Options::=--force-confold "$package" </dev/null
 else
     dnf install -y "$package"
 fi
@@ -370,11 +371,8 @@ echo
 if [ -n "$before" ]; then
     echo "Trine is installed again, with your apps and settings as they were."
     echo "If you forgot the password, or never set one: sudo trine setup-code"
-else
-    trine setup-code
-fi
-if [ -z "$before" ]; then
+# The script itself may be on the input. What comes out may also go to a file, which is no place for a code.
+elif [ ! -t 1 ] || ! (: </dev/tty) 2>/dev/null || ! trine set-up </dev/tty; then
     echo
-    echo "To use it from another computer, run \`trine set-up\` here and then \`trine pair laptop --owner\`."
-    echo "That says what to do there."
+    trine setup-code
 fi

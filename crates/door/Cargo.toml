@@ -19,5 +19,6 @@ noq-proto = { version = "1.7", default-features = false }
 rustls-native-certs = "0.8.5"
 
 [dev-dependencies]
+trine-core = { workspace = true, features = ["code"] }
 iroh-relay = { version = "1.7", default-features = false, features = ["server", "tls-ring"] }
 trine-engine.workspace = true

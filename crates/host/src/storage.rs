@@ -1,6 +1,6 @@
 //! Admission for work on a shared filesystem. App writes can race the engine,
 //! so count the unallocated part of every sparse disk as already spoken for.
-use crate::{disks::failed, room};
+use crate::{disks::failed, room, sizes::Space};
 use std::{
     collections::BTreeMap,
     fs, io,
@@ -407,6 +407,32 @@ pub(crate) fn verify_images(state: &Path) -> Result<u64> {
     let limit = crate::image_store::limit(state)?;
     crate::image_store::verify(state, limit)?;
     Ok(limit)
+}
+
+/// What new images of these apps have. `None` when it can't be measured.
+pub(crate) fn for_images(state: &Path, apps: &[&Manifest], containers: bool) -> Option<Space> {
+    let dir = image_dir(state);
+    let inventory = crate::images::inventory(&dir).ok()?;
+    #[cfg(target_os = "linux")]
+    let (limit, most) = {
+        let limit = verify_images(state).ok()?;
+        // The disks of the apps come out of the same space as a larger limit.
+        let apps = apps.iter().filter_map(|app| growth_mib(state, app).ok());
+        let free = budget(state).ok()?.available_mib;
+        (limit, limit + free.saturating_sub(apps.sum()))
+    };
+    #[cfg(not(target_os = "linux"))]
+    let (limit, most) = {
+        let _ = apps;
+        (IMAGE_CACHE_MIB, IMAGE_CACHE_MIB)
+    };
+    Some(Space {
+        left: budget_at(state, &dir).ok()?.available_mib,
+        limit,
+        taken: inventory.values().sum(),
+        most,
+        containers,
+    })
 }
 
 #[derive(Clone, Debug)]

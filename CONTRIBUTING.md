@@ -133,7 +133,7 @@ cargo run -p trine-door --example relay 127.0.0.1:7477
 target/debug/trine dev --demo --pages web/dist --relay http://127.0.0.1:7477
 ```
 
-[web/phone.sh](web/phone.sh) builds the page for phones, for that relay too. Serve it at a
+[web/phone.sh](web/phone.sh) builds the page for connected devices, for that relay too. Serve it at a
 `http://localhost` address and name it with `--phone-page`. For apps in it, serve `web/window` at another
 port, and name that with `TRINE_WINDOW` for the build and with `--phone-window`. `node web/phone.mjs` does all
 of this for its test.
@@ -158,7 +158,7 @@ PATH=$PWD/build/zig/bin:$PATH cargo-zigbuild check --target aarch64-apple-darwin
 
 The packages need the glibc of the system they were built on, or newer. Releases are built on
 Ubuntu 22.04 by `.github/workflows/release.yml`, for a tag like `v0.1.0`. It also puts that version's
-page for phones on the branch `gh-pages`, which is the website that phones open.
+page for connected devices on the branch `gh-pages`, which is the website that they open.
 
 Tests with virtual machines run on an emulated host, which works without KVM but is slow. It needs
 root and:
@@ -174,7 +174,9 @@ tests/apps.sh           # apps and Trine without the package, and Trine killed i
 apps/check.sh miniflux  # one app of the catalog, for real
 ```
 
-Each takes 5 to 20 minutes. `tests/install.sh IMAGE` runs on another distribution's cloud image, with
+Each takes 5 to 20 minutes. Before a release, set `UPGRADE_FROM` for `tests/install.sh` to a folder with the
+packages and the `install.sh` of the last one. It starts with those and installs the new ones over them.
+`tests/install.sh IMAGE` runs on another distribution's cloud image, with
 that distribution's own kernel; `tests/cloud.sh` says how. `PI=4 tests/install.sh IMAGE` runs on an
 emulated Raspberry Pi 4 with the real Raspberry Pi OS, and `PI=5` on something close to a Pi 5;
 `tests/pi.sh` says how. Those take half an hour.
@@ -187,12 +189,12 @@ emulated Raspberry Pi 4 with the real Raspberry Pi OS, and `PI=5` on something c
 | `crates/engine` | Changes, rules, history and supervision. The only part that decides |
 | `crates/host` | The real machine: images, disks, starting apps with systemd or launchd, the outbound proxy |
 | `crates/door` | How paired devices reach the box, both ends of it |
-| `crates/phone` | A phone's end of it, for a browser |
+| `crates/phone` | The end of it on a connected device, for a browser |
 | `crates/web` | Serves the dashboard, the API and the apps over HTTP |
 | `crates/trine` | The `trine` program: commands, the woken agent's tools, doctor, `trine dev` |
 | `crates/runner` | One app's microVM |
 | `crates/guest` | The first program in each VM |
-| `web` | The dashboard's pages, also for phones, and the window in which those show apps |
+| `web` | The dashboard's pages, also for connected devices, and the window in which those show apps |
 | `plugin` | What an agent reads, as a plugin for chat apps |
 | `kernel`, `packaging`, `tests`, `install.sh` | Guest kernel, packages, tests that boot VMs, installer |
 

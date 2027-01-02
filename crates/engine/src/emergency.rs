@@ -38,7 +38,7 @@ fn effect(db: &Connection, action: &Action, simulated: bool) -> Result<String, F
         }
         ("lockdown", device) => {
             let revoke = if let Some(name) = device {
-                let invalid = "Choose a paired device, phone or cloud key from agents.";
+                let invalid = "Choose a connected device, paired computer, chat app or cloud key from agents.";
                 if !is_name(name) {
                     return fail(Code::Invalid, invalid);
                 }
@@ -47,7 +47,7 @@ fn effect(db: &Connection, action: &Action, simulated: bool) -> Result<String, F
                 };
                 format!("Revoke {label}. Other agents can still read.")
             } else {
-                "Disconnect all devices, phones, cloud keys and local agents.".into()
+                "Disconnect all connected devices, paired computers, chat apps, cloud keys and local agents.".into()
             };
             Ok(format!(
                 "{revoke} Freeze agent writes, sign you out everywhere, invalidate \
@@ -174,9 +174,7 @@ impl Engine {
                 "Use sudo trine recover-owner at a private server terminal.",
             );
         }
-        if drill && !password.is_empty()
-            || !drill && (password.trim().chars().count() < 10 || password.chars().count() > 1024)
-        {
+        if drill && !password.is_empty() || !drill && !auth::is_long_enough(&password) {
             return fail(
                 Code::Invalid,
                 "For recovery, choose a new password of 10 to 1024 characters. A drill takes no password.",

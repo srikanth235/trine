@@ -52,8 +52,10 @@ export const plainly = (text: string) =>
     (c) => "⟨U+" + c.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0") + "⟩",
   );
 
-/** Trine calls them `phone` and `phone-2` itself, where the owner chose no name. */
-export const yourPhone = (name: string) => (name === "phone" ? "your phone" : "your phone " + name.replace(/^phone-/, ""));
+/** A connected device of the owner's. Trine calls them `device` and `device-2` itself, where the owner chose no name.
+    A name that says what it is stands for itself, as in the engine's own sentences. */
+export const yourPhone = (name: string) =>
+  /^(device|phone|tablet|laptop|desktop|computer)[-\d]*$/.test(name) ? "your " + name.replaceAll("-", " ") : "your device " + name;
 export const who = (by: Actor) => (by.is === "agent" ? by.name : by.is === "owner" ? "You" : "Trine");
 
 const FOLDER = "folder:";

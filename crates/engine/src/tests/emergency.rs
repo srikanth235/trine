@@ -177,6 +177,7 @@ fn offline_recovery_freezes_writes_cancels_outstanding_work_and_allows_fresh_acc
             "tablet",
             PlaceKind::Device,
             &auth::hash("synthetic pair code"),
+            Some("synthetic room"),
             now() + 600,
         )
         .unwrap();
@@ -354,11 +355,13 @@ fn racing_owner_writes_cannot_reopen_access_after_recovery() {
 fn invalid_recovery_requests_leave_the_offline_key_usable() {
     let home = Home::new();
     let key = issue(&home);
-    let mut request = recover(&key, false);
-    if let Request::RecoverOwner { password, .. } = &mut request {
-        *password = "weak".into();
+    for weak in ["weak", "  nine char  "] {
+        let mut request = recover(&key, false);
+        if let Request::RecoverOwner { password, .. } = &mut request {
+            *password = weak.into();
+        }
+        assert_eq!(error(console(&home, request)).0, Code::Invalid);
     }
-    assert_eq!(error(console(&home, request)).0, Code::Invalid);
     let envelope = Envelope {
         token: String::new(),
         agent: None,

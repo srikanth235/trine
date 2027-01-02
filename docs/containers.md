@@ -154,6 +154,14 @@ limit, and a larger `limit_mib` in 128 MiB steps. The owner approves privately.
 Growth is permanent and reserves additional host space. Follow the change and confirm the new limit and
 free space in `readiness`. This leaves each app's kept-data limit unchanged.
 
+Trine checks the images of an app in every preview, before the owner is asked. It asks the image's registry for
+the packed size of each layer and compares what setting them up takes with the space that is left. If even
+the least they can take is too much, the preview is refused. If they probably unpack to more than is left, it has
+a `warning`. Both name the limit to ask for, or say that the disk has no room for one. Only Docker Hub, GHCR, Quay
+and GitLab.com are asked, for five seconds at most. Without an answer the preview says nothing about size, and
+the download checks again. An app's images together still have a limit of 8192 MiB unpacked, which only the
+download can measure.
+
 When space is low, compare host capacity, `storage.runtime_available_mib` and
 `storage.backup`. Look at each app's `images_mib`, `log_mib` (Trine files only) and
 `local_copies_mib`. A missing reading means unknown. Check skipped backups in

@@ -1,6 +1,6 @@
 {
   "name": "trine",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "description": "Look after your own home server from a chat: install apps, keep them running, fix them and get data back.",
   "author": { "name": "Trine" },
   "homepage": "https://github.com/srikanth235/trine",

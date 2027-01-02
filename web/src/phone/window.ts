@@ -3,10 +3,10 @@
 // there are in src/window.
 //
 // Why two addresses: a browser keeps pages of different origins apart. An app is anyone's code, and so it
-// can't get at this page, with the phone's key, the finger and all that the owner may do. It can only ask
-// for something, and which app and which phone that is for is written down here. All apps have the
+// can't get at this page, with the device's key, the finger and all that the owner may do. It can only ask
+// for something, and which app and which device that is for is written down here. All apps have the
 // window's address, so only one is ever open, and what it left in the browser is gone before the next one
-// comes. Its cookies never get here: the server keeps them, for each phone and app.
+// comes. Its cookies never get here: the server keeps them, for each device and app.
 import { type Asked, find, type Head, keeper, sweep, tidy } from "./kept";
 import type { Talk } from "./link/link.js";
 import { later, shows, talk, within } from "./way";

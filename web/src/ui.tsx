@@ -1,4 +1,4 @@
-import { useId, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode } from "react";
 import { Dialog } from "@base-ui/react/dialog";
 import { SignedOut, type Actor, type App, type Usage } from "./api";
 import { glyphs, lookOf, type Look } from "./art";
@@ -12,8 +12,8 @@ export const Glyph = ({ d, size = 18 }: { d: string; size?: number }) => (
     <path d={d} />
   </svg>
 );
-/** Three points in easy harmony: the server on top, the owner's phone and their chat app.
-    The same dots are in `public/icon.svg` and the phone's icons. */
+/** Three points in easy harmony: the server on top, a device of the owner's and their chat app.
+    The same dots are in `public/icon.svg` and the icons of the page for connected devices. */
 export const Logo = ({ size = 26 }: { size?: number }) => {
   // Small, the dots need more of the room, and whole pixels.
   const [r, top, base, side] = size < 24 ? [12, 14, 50, 20] : [9.21, 14.24, 44.68, 17.57];
@@ -70,6 +70,36 @@ export const Field = ({ label, children, hint }: { label: ReactNode; children: R
   </label>
 );
 export const Input = (p: InputHTMLAttributes<HTMLInputElement>) => <input autoComplete="off" autoCapitalize="none" spellCheck={false} {...p} />;
+/** A field for a password or another secret, with a button that shows what was typed. It is its own `Field`:
+    inside one, the button's name would be part of the field's. */
+export function Password({ label, hint, ...rest }: InputHTMLAttributes<HTMLInputElement> & { label: ReactNode; hint?: ReactNode }) {
+  const id = useId();
+  const input = useRef<HTMLInputElement>(null);
+  const [shown, setShown] = useState(false);
+  // A browser only offers to keep a password that is hidden when it is sent.
+  useEffect(() => {
+    const form = input.current?.form;
+    const hide = () => setShown(false);
+    form?.addEventListener("submit", hide);
+    return () => form?.removeEventListener("submit", hide);
+  }, []);
+  return (
+    <div className="field">
+      <label htmlFor={id}>
+        <span>{label}</span>
+        {hint && <small>{hint}</small>}
+      </label>
+      <div className="password">
+        <input ref={input} autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false} {...rest} id={id} type={shown ? "text" : "password"} />
+        {/* The keyboard of a phone stays open as long as the field has the focus. */}
+        <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => setShown(!shown)}>
+          {shown ? "Hide" : "Show"}
+          <span className="sr"> {label}</span>
+        </button>
+      </div>
+    </div>
+  );
+}
 export const Facts = ({ rows }: { rows: [string, ReactNode][] }) => (
   <dl className="facts">
     {rows.map(([k, v]) => (
@@ -129,7 +159,7 @@ export const HealthWord = ({ app }: { app: App }) => {
     </span>
   );
 };
-/** An app has an address on the owner's network only, which a phone may not be on. So there it opens inside
+/** An app has an address on the owner's network only, which a connected device may not be on. So there it opens inside
     Trine, where nobody needs Pocket ID's own page. */
 export function OpenApp({ app, kind = "outline" }: { app: App; kind?: Kind }) {
   if (!way.opens || !app.url || app.health !== "healthy") return null;
@@ -249,8 +279,9 @@ export const Tell = ({ children, label = "Ask your agent" }: { children: string;
   </div>
 );
 /** Commands to paste into a terminal. */
-export const Command = ({ children }: { children: string }) => (
-  <div className="command">
+/** `read` is for what someone reads off one screen and types on another. */
+export const Command = ({ children, read = false }: { children: string; read?: boolean }) => (
+  <div className={read ? "command read" : "command"}>
     <pre tabIndex={0}>{children}</pre>
     <CopyButton text={children} label="Copy the command" />
   </div>

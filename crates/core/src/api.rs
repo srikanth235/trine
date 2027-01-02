@@ -163,7 +163,7 @@ pub enum Request {
         /// The change's number
         id: u64,
     },
-    /// From where agents are let in: the owner's Claude, ChatGPT and Grok apps, users of this server, paired devices and cloud sessions. The phones that the owner decides on are there too. `chat@claude` is a chat in the Claude app, and `claude@laptop` the agent `claude` on the device `laptop`.
+    /// From where agents are let in: the owner's Claude, ChatGPT and Grok apps, users of this server, paired computers and cloud sessions. Connected devices, of kind `phone`, are there too: a phone, tablet or computer on which a person opens Trine in a browser. No agent runs there. `chat@claude` is a chat in the Claude app, and `claude@laptop` the agent `claude` on the paired computer `laptop`.
     Agents,
     /// Who has a sign-in for the apps here, with their role and whether they made a passkey yet, and which roles open which app.
     People,
@@ -196,7 +196,7 @@ pub enum Request {
         /// Private owner confirmation only.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         owner_code: Option<String>,
-        /// On a paired phone, for what needs a private review. Only the owner's finger gives it.
+        /// On a connected device, for what needs a private review. Only the owner's finger gives it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         signed: Option<Signed>,
         /// Values that the owner types. Nobody else may send any.
@@ -238,7 +238,7 @@ pub enum Request {
     /// comes in from a paired device always has its token.
     #[schemars(extend("private" = "a password never goes through a chat"))]
     SignIn { password: String },
-    /// From a phone that was paired, with its token: whoever holds it is the owner from now on. It
+    /// From a connected device, with its token: whoever holds it is the owner from now on. It
     /// stays signed in until it signs out, is shut out, or the password changes.
     #[schemars(extend("private" = "a password never goes through a chat"))]
     SignInPhone {
@@ -249,13 +249,13 @@ pub enum Request {
         /// The public key of the passkey it made, as the browser gives it, in base64url.
         passkey: String,
     },
-    /// Only the web server, with a phone's token: whoever has that phone is known, so they needn't
+    /// Only the web server, with a connected device's token: whoever has it is known, so they needn't
     /// sign in at Pocket ID. Replies the [`Reply::Token`] that signs them in there, once and soon.
     #[schemars(extend("private" = "only Trine's web server asks this"))]
     Vouch,
-    /// From the phone of someone in the household, which may ask nothing else: which apps they open.
+    /// From the device of someone in the household, which may ask nothing else: which apps they open.
     /// Replies [`Reply::Mine`].
-    #[schemars(extend("private" = "only the phone of someone in the household asks this"))]
+    #[schemars(extend("private" = "only the device of someone in the household asks this"))]
     Mine,
     /// Sets the owner's password. Works once, with the code the installer prints.
     #[schemars(extend("private" = "a password never goes through a chat"))]
@@ -368,7 +368,7 @@ pub enum Action {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         incident: Option<u64>,
     },
-    /// Emergency access. prepare a private offline key, drill or lockdown a lost device or all agents. Private owner approval.
+    /// Emergency access. prepare a private offline key, drill or lockdown a lost device or all agents. `device` is a connected device, paired computer, chat app or cloud key from agents. Private owner approval.
     #[schemars(extend("destructive"=true))]
     Emergency {
         mode: String,
@@ -449,7 +449,7 @@ pub enum Action {
     /// Choose standard, pinned (digest required for new or changed images) or review (also require private owner review of image changes).
     #[schemars(extend("destructive" = true))]
     ImagePolicy { mode: String },
-    /// Set a paired device or local account to read_only, restart or operate (one app until expiry), or normal. The owner decides privately.
+    /// Set a paired computer or local account to read_only, restart or operate (one app until expiry), or normal. The owner decides privately.
     #[schemars(extend("destructive" = true))]
     Delegate {
         /// Place from agents
@@ -571,18 +571,18 @@ pub enum Action {
     ShowBackupPassword,
     /// Notes that the owner keeps the backup password somewhere other than this server. Only when they say so.
     KeptBackupPassword,
-    /// Lets the owner use this server from the Claude, ChatGPT or Grok app: without a name, they get a message to paste in a chat there. With a name, it lets in the agents on another computer, the owner on their phone, or someone of the household on theirs. Each holds a code, which works once and for ten minutes and which only the owner sees. On a computer they run `trine join CODE` privately. Never ask for the code in this chat.
+    /// Lets the owner use this server from the Claude, ChatGPT or Grok app: without a name, they get a message to paste in a chat there. With a name, it pairs another computer, for the agents there. With a name and `phone`, it connects a phone, tablet or computer for a person, who opens Trine in its browser. Each holds a code, which works once and for ten minutes and which only the owner sees. On a computer for agents they run `trine join CODE` privately. Never ask for the code in this chat.
     Pair {
-        /// What to call the computer or phone, such as `laptop`: lowercase letters, digits and dashes. Leave it out for a chat app, which brings its own
+        /// What to call the computer or device, such as `laptop`: lowercase letters, digits and dashes. Leave it out for a chat app, which brings its own
         #[serde(default, skip_serializing_if = "Option::is_none")]
         name: Option<String>,
         /// For cloud sessions, which begin anew each time: a lasting key instead, for the variable TRINE_KEY in the settings of their environment. It can't have anything erased or see a password
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         cloud: bool,
-        /// The owner's own phone instead, so that they can approve from anywhere. No agent uses it. The owner scans a picture with it
+        /// A device for a person instead: a phone, tablet or computer with a browser. There the owner looks around and approves from anywhere. No agent uses it, and it takes no `trine join`. The owner scans a picture with it, or types a short code
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         phone: bool,
-        /// With `phone`, when it is someone else's: who, as in `people`. It opens the apps that their role opens, and shows nothing of the server
+        /// With `phone`, when the device is someone else's: who, as in `people`. It opens the apps that their role opens, and shows nothing of the server
         #[serde(default, skip_serializing_if = "Option::is_none")]
         person: Option<String>,
     },
@@ -616,7 +616,7 @@ pub enum Action {
         /// As in `people`
         person: String,
     },
-    /// Disconnects a chat app, with every chat there, a paired device or phone, or a user of this server with all agents there.
+    /// Disconnects a chat app, with every chat there, a paired computer, a connected device, or a user of this server with all agents there.
     #[schemars(extend("destructive" = true))]
     ShutOut {
         /// As in `agents`
@@ -859,9 +859,9 @@ impl Action {
                 match (name, cloud, phone, person) {
                     (None, ..) => "a chat in your Claude, ChatGPT or Grok app".into(),
                     (Some(name), true, ..) => format!("cloud sessions as {name}"),
-                    (Some(name), _, true, Some(person)) => format!("{person}'s phone as {name}"),
-                    (Some(name), _, true, None) => format!("your phone as {name}"),
-                    (Some(name), ..) => format!("the device {name}"),
+                    (Some(name), _, true, Some(person)) => format!("{person}'s device as {name}"),
+                    (Some(name), _, true, None) => format!("your device as {name}"),
+                    (Some(name), ..) => format!("agents on the computer {name}"),
                 },
             ),
             Self::Invite { person, .. } => (["Invite", "Inviting", "Invited"], person.clone()),
@@ -913,11 +913,11 @@ pub enum Reply {
         there: bool,
         /// By app that people sign in to.
         opens: BTreeMap<String, Vec<Role>>,
-        /// Their own phones can open their apps, with `pair` and `person`.
+        /// Their own devices can open their apps, with `pair`, `phone` and `person`.
         phones: bool,
     },
     Mine {
-        /// What to call whoever has the phone.
+        /// What to call whoever has the device.
         called: String,
         apps: Vec<MyApp>,
     },
@@ -1153,7 +1153,7 @@ pub struct Place {
     /// Of a chat app, when its newest chat connected.
     pub added: i64,
     pub last_seen: Option<i64>,
-    /// Whose phone it is, as in `people`, when it isn't the owner's. It only opens their apps.
+    /// Whose device it is, as in `people`, when it isn't the owner's. It only opens their apps.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub person: Option<String>,
 }
@@ -1162,13 +1162,14 @@ pub struct Place {
 pub enum PlaceKind {
     /// A user of this server. Their programs are known by it, without a key.
     User,
-    /// A computer that was paired.
+    /// A paired computer, for the agents there.
     Device,
     /// Every cloud session with the key in its settings.
     Cloud,
     /// Every chat in one of the owner's apps, such as Claude, where they pasted Trine's message.
     Chat,
-    /// The owner's, or that of someone in the household. No agent uses it.
+    /// A connected device: a phone, tablet or computer, for a person in its browser. It is the owner's, or
+    /// that of someone in the household, and no agent uses it. It was made for phones, so the code calls it one.
     Phone,
 }
 /// What a device needs from now on.
@@ -1184,13 +1185,15 @@ pub struct Door {
     pub devices: BTreeMap<String, Place>,
     /// Somebody may come with a code.
     pub expects: bool,
+    /// The keys under which someone who typed a code looks for this box.
+    pub rooms: Vec<String>,
     pub since: u64,
 }
 #[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq, Eq)]
 #[serde(tag = "is", rename_all = "snake_case")]
 pub enum Actor {
     Owner {
-        /// The paired phone they are on. Else they are in the dashboard, or at the server.
+        /// The connected device they are on. Else they are in the dashboard, or at the server.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         phone: Option<String>,
     },
@@ -1206,7 +1209,7 @@ impl Actor {
     pub fn is_owner(&self) -> bool {
         matches!(self, Self::Owner { .. })
     }
-    /// The phone that the owner is on.
+    /// The connected device that the owner is on.
     pub fn phone(&self) -> Option<&str> {
         match self {
             Self::Owner { phone } => phone.as_deref(),
@@ -1214,14 +1217,17 @@ impl Actor {
         }
     }
 }
-/// Trine calls them `phone` and `phone-2` itself, where the owner chose no name.
+/// A connected device of the owner's. Trine calls them `device` and `device-2` itself, where the owner chose
+/// no name. A name that says what it is stands for itself. The dashboard says it in the same way.
 pub fn their_phone(name: &str) -> String {
-    match name.strip_prefix("phone-").unwrap_or(name) {
-        "phone" => "their phone".into(),
-        name => format!("their phone {name}"),
+    match name.trim_end_matches(|c: char| c == '-' || c.is_ascii_digit()) {
+        "device" | "phone" | "tablet" | "laptop" | "desktop" | "computer" => {
+            format!("their {}", name.replace('-', " "))
+        }
+        _ => format!("their device {name}"),
     }
 }
-/// That the owner saw one change and agreed to it with their finger: what the phone's passkey signed,
+/// That the owner saw one change and agreed to it with their finger: what the device's passkey signed,
 /// each part as the browser gives it, in base64url.
 #[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 pub struct Signed {
@@ -1264,6 +1270,10 @@ pub struct Preview {
     pub undoable: bool,
     /// Secrets the owner has to type in.
     pub asks: BTreeMap<String, String>,
+    /// What may make it fail, by what is known now. It isn't part of what the owner agrees to, as free
+    /// space changes all the time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub warning: Option<String>,
 }
 #[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 pub struct Change {
@@ -1276,7 +1286,7 @@ pub struct Change {
     /// Its page in the dashboard, where the owner decides.
     #[serde(default)]
     pub link: String,
-    /// The same on the owner's phone, from anywhere. Absent until one is paired.
+    /// The same on the owner's connected devices, from anywhere. Absent until the owner is signed in on one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub phone_link: Option<String>,
     pub by: Actor,
@@ -1307,7 +1317,7 @@ pub struct Change {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub told: Option<Told>,
 }
-/// An app that someone opens on their phone.
+/// An app that someone opens on a device of theirs.
 #[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 pub struct MyApp {
     pub name: String,
@@ -1329,7 +1339,7 @@ pub struct Told {
     /// What to do with it, unless that goes without saying.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub steps: Vec<ToDo>,
-    /// The first step as a picture for a phone's camera: rows of `1` for dark and `0` for light.
+    /// Its link as a picture for a camera: rows of `1` for dark and `0` for light.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub qr: Vec<String>,
 }
@@ -1342,7 +1352,10 @@ impl Change {
     /// For an agent to pass on to the owner.
     pub fn where_to_decide(&self) -> String {
         match &self.phone_link {
-            Some(phone) => format!("{phone} on their phone, or {} in the dashboard", self.link),
+            Some(phone) => format!(
+                "{phone} on a device they connected, or {} in the dashboard",
+                self.link
+            ),
             None => self.link.clone(),
         }
     }

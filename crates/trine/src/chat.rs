@@ -94,13 +94,13 @@ fn opens(client: &Client, link: &str) -> &'static str {
     }
     match client.runs_at() {
         At::Server => {
-            " It opens on this server. For a link that opens anywhere, they connect their phone once: in Trine, under Agents."
+            " It opens on this server. For a link that opens anywhere, they connect a phone, tablet or computer once: in Trine, under Agents."
         }
         At::PairedComputer => {
-            " It opens on the server, and on this computer while they run `trine connect`. For a link that opens anywhere, they connect their phone once: in Trine, under Agents."
+            " It opens on the server, and on this computer while they run `trine connect`. For a link that opens anywhere, they connect a phone, tablet or computer once: in Trine, under Agents."
         }
         At::Elsewhere => {
-            " It opens only on the server itself. For a link that opens anywhere, they connect their phone once: in Trine, under Agents."
+            " It opens only on the server itself. For a link that opens anywhere, they connect a phone, tablet or computer once: in Trine, under Agents."
         }
     }
 }

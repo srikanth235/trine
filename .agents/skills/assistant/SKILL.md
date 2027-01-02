@@ -1,6 +1,8 @@
 ---
 name: assistant
 description: Use when changing agent onboarding, commands that agents run, the shipped server skill or its plugin, pairing, chat approvals, secrets or wake runs.
+metadata:
+  internal: true
 ---
 
 # Assistant
@@ -12,13 +14,13 @@ The engine must still enforce the rule for every caller.
 ## Who is asking?
 
 - For a local agent, check the OS user on the engine socket. The displayed client name grants no
-  rights. For a paired device, check the [door](../../../crates/door/src/door.rs) and
+  rights. For a paired computer, check the [door](../../../crates/door/src/door.rs) and
   [device records](../../../crates/engine/src/places.rs). Exercise revocation while connected.
-- A paired phone is a person, never an agent's device. The owner's counts as a sign-in once they have
-  signed in on it, so keep its token away from agent requests. Someone else's opens
-  [their apps](../../../docs/design.md#apps-on-a-phone) and decides nothing. A serious change also needs the phone's [signature on that change](../../../crates/engine/src/passkey.rs).
+- A connected device, which the code calls a phone, is a person's phone, tablet or computer and never an agent's. The
+  owner's counts as a sign-in once they have signed in on it, so keep its token away from agent requests. Someone else's opens
+  [their apps](../../../docs/design.md#apps-on-a-connected-device) and decides nothing. A serious change also needs the device's [signature on that change](../../../crates/engine/src/passkey.rs).
   Try the [refusals](../../../crates/engine/src/tests/phone.rs) as well as the approval. Read
-  [why](../../../docs/design.md#the-owners-phone) before changing either.
+  [why](../../../docs/design.md#the-owners-devices) before changing either.
 - For chat approval, use the engine's [description of the change](../../../crates/engine/src/chat.rs).
   Test a stale approval and the mode without chat approval. An agent can make up an answer of the
   owner. Keep that limitation clear.
@@ -40,8 +42,8 @@ each command [print there](../../../crates/trine/src/chat.rs) is all that the ag
 Trine. The message has a published installer in it, so what it says works only from the next release on.
 
 Exercise the [owner's workflow](../../../docs/agent-workflows.md) with commands. Compare their options
-and effects with the dashboard. Check that the agent hands over the phone's link once there is a phone, and never a code
-or picture for pairing. After a disconnect, resume by change ID and check the effect without resubmitting.
+and effects with the dashboard. Check that the agent hands over `phone_link` once the owner has connected a device, and never a code
+or picture for it. Check that it tells connecting a device for a person from pairing a computer for agents. After a disconnect, resume by change ID and check the effect without resubmitting.
 
 Check [command tests](../../../crates/trine/tests/command.rs), [pairing](../../../crates/trine/tests/paired.rs),
 [chat](../../../crates/engine/src/tests/chat.rs) and [wake](../../../crates/engine/src/tests/wake.rs) as relevant.

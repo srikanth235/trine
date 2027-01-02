@@ -52,7 +52,7 @@ Prefer reversible limits with an expiry over indefinite outages.
   mode with the owner and set it before any separate restore or start. `manifest` lifts the ceiling.
 - Use `delegate` or `shut-out` for one device. For all agents, `agent-guard` can require private
   `review`, freeze writes with `frozen`, or disconnect all agents and invalidate pairing codes
-  with `revoke`, which keeps the owner's phone. Explain loss of access before proposing revocation.
+  with `revoke`, which keeps the devices that people connected. Explain loss of access before proposing revocation.
   A freeze preserves reads and proposals to change the guard. The owner can restore `normal` with
   a separate decision.
 - `image-policy` can require a digest with `pinned`. `review` additionally requires private owner

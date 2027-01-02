@@ -73,7 +73,7 @@ impl Engine {
                 match (kind, self.whose(person.as_deref())?) {
                     (_, Some(person)) => (
                         format!(
-                            "Shows you a picture to scan with {}'s phone, which becomes `{name}`. It opens the apps for {}, from anywhere, and shows nothing else of this server.",
+                            "Shows you a picture and a short code, for {}'s phone, tablet or computer. It becomes `{name}` and opens the apps for {}, from anywhere. It shows nothing else of this server.",
                             person.title,
                             person.role.group()
                         ),
@@ -86,9 +86,9 @@ impl Engine {
                     ),
                     (PlaceKind::Phone, _) => (
                         format!(
-                            "Shows you a picture to scan with your phone, which becomes `{name}`. There you can see how things are and approve changes from anywhere, after you sign in with your password."
+                            "Shows you a picture and a short code, for a phone, tablet or computer of yours. It becomes `{name}`. In its browser you can see how things are and approve changes from anywhere, after you sign in with your password."
                         ),
-                        "Your phone can then approve anything, each time with your fingerprint or face.",
+                        "You can then approve anything there, each time with your fingerprint, face or screen lock.",
                     ),
                     (PlaceKind::Device | PlaceKind::User, _) => (
                         format!(

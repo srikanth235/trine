@@ -10,7 +10,7 @@ use std::{
 use trine_core::{
     api::{
         self, Actor, AddressState, AppDetail, BackupState, CatalogEntry, Change, Health, Kept,
-        LogLine, Person, Place, PlaceKind, Preview, Reply, SharedFolder, State, Status, Step,
+        LogLine, Person, Place, PlaceKind, Preview, Reply, SharedFolder, State, Status, Step, Told,
         Usage, their_phone,
     },
     host::Drive,
@@ -557,7 +557,13 @@ pub fn preview(p: &Preview) -> String {
     if !p.undoable {
         out.push_str("It can't be undone.\n");
     }
+    warning(&mut out, p);
     out
+}
+fn warning(out: &mut String, p: &Preview) {
+    if let Some(warning) = &p.warning {
+        let _ = writeln!(out, "{} {}", paint("33", "Warning:".into()), clean(warning));
+    }
 }
 fn approval(out: &mut String, p: &Preview) {
     if let Some(review) = &p.review {
@@ -599,6 +605,9 @@ pub fn change(c: &Change) -> String {
     );
     list(&mut out, "Effects", c.preview.effects.iter().cloned());
     approval(&mut out, &c.preview);
+    if matches!(c.state, State::Waiting) {
+        warning(&mut out, &c.preview);
+    }
     if !c.steps.is_empty() {
         out.push_str("Steps\n");
         for s in &c.steps {
@@ -617,7 +626,21 @@ pub fn change(c: &Change) -> String {
     }
     out
 }
-/// For a phone's camera, from rows of `1` for dark and `0` for light. Two rows are one line of text, so
+/// What only the owner gets to see, and only once.
+pub fn told(told: &Told, terminal: bool) -> String {
+    let mut out = String::new();
+    if !told.qr.is_empty() {
+        out.push_str(&picture(&told.qr, terminal));
+    }
+    if told.steps.is_empty() {
+        let _ = writeln!(out, "\n{}", told.text);
+    }
+    for step in &told.steps {
+        let _ = writeln!(out, "\n{}\n\n  {}", step.about, step.copy);
+    }
+    out
+}
+/// For a camera, from rows of `1` for dark and `0` for light. Two rows are one line of text, so
 /// that it fits in a window of 80 columns. A camera needs dark on light, whatever the window looks like,
 /// so a `terminal` is told both colours, by numbers that no theme changes. Elsewhere it is drawn for
 /// light text on a dark page.
@@ -676,11 +699,11 @@ fn places(places: &[Place]) -> String {
     let row = |place: &Place| {
         let kind = match (place.kind, &place.person) {
             (PlaceKind::User, _) => "a user of this server".into(),
-            (PlaceKind::Device, _) => "a paired device".into(),
+            (PlaceKind::Device, _) => "a paired computer, for its agents".into(),
             (PlaceKind::Cloud, _) => "cloud sessions".into(),
             (PlaceKind::Chat, _) => "chats in the owner's app".into(),
-            (PlaceKind::Phone, None) => "the owner's phone".into(),
-            (PlaceKind::Phone, Some(person)) => format!("{person}'s phone, for their apps"),
+            (PlaceKind::Phone, None) => "a device of the owner".into(),
+            (PlaceKind::Phone, Some(person)) => format!("a device of {person}, for their apps"),
         };
         vec![
             place.name.clone(),

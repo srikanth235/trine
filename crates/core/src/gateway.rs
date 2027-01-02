@@ -66,7 +66,7 @@ pub struct Dispatch {
     #[serde(default)]
     pub phones: BTreeMap<String, Phone>,
 }
-/// A phone that opens apps in Trine's own page, wherever it is.
+/// A connected device that opens apps in Trine's own page, wherever it is.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 pub struct Phone {
     /// Whose it is. When that changes, all that was open there ends.

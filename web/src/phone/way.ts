@@ -1,5 +1,5 @@
 // The way to the owner's server, over iroh. It stays open for as long as the page is used, and is found
-// again after the phone slept or changed networks.
+// again after the device slept or changed networks.
 import type { Way } from "../way";
 import init, { Phone, type Home } from "./link/link.js";
 import wasm from "./link/link_bg.wasm?url";
@@ -14,6 +14,10 @@ const PONG = 2500;
 /** How long to look for the server where it was last, and how long everywhere. */
 const HINT = 6000;
 const DIAL = 20000;
+/** How long someone who mistyped a code waits to hear it. */
+const FIND = 10000;
+/** How long a code works, in seconds. It comes to something else in each ten minutes of the clock. */
+const CODE = 600;
 export const later = (ms: number) => new Promise<void>((go) => setTimeout(go, ms));
 export const within = <T>(ms: number, what: Promise<T>) => Promise.race([what, later(ms).then(() => Promise.reject(Error("no answer in time")))]);
 const named = (e: unknown, name: string) => e instanceof Error && e.name === name;
@@ -34,7 +38,7 @@ function start(relay: string | null) {
 /** While the owner still looks at the first screen, the page already gets to its relay. */
 export const warmUp = (code: string) => void start(code ? relayIn(code) : ownRelay()).catch(() => {});
 
-/** Called when the owner shut this phone out. Only a new code lets it in again. */
+/** Called when the owner shut this device out. Only a new code lets it in again. */
 export const on = { shutOut: () => {} };
 function shutOut() {
   forget();
@@ -94,10 +98,30 @@ async function there<T>(at: Home, answer: Promise<T>): Promise<T> {
   return Promise.race([answer, gone()]).finally(() => (done = true));
 }
 
+/** No server has this code. */
+export class Nobody extends Error {}
+/** What the picture beside this code has in it. */
+export async function find(typed: string): Promise<string> {
+  const end = await start(RELAY || null);
+  await within(DIAL, end.online());
+  const now = Date.now() / 1000;
+  // The server made it in these ten minutes or the ones before, or in the next if a clock is off. Working each
+  // one out stops a slow phone for a second. So the likely one gets its answer before the next begins.
+  let over = false;
+  const looks = [0, -CODE, CODE].map(async (off, i) => {
+    await later(50 + i * 1500);
+    if (over) throw Error("found already");
+    return end.find(typed, now + off);
+  });
+  return within(FIND, Promise.any(looks))
+    .catch(() => Promise.reject(new Nobody()))
+    .finally(() => (over = true));
+}
+
 /** This page may only call the relays that it was built for. */
 export class OwnRelay extends Error {}
 /**
- * Makes this phone the owner's. The code works once. So the lock comes first, and what the code brings is
+ * Makes this device the owner's. The code works once. So the lock comes first, and what the code brings is
  * locked away as soon as it is here: nobody can read it, and loading the page again loses nothing.
  */
 export async function connect(code: string) {
@@ -135,7 +159,7 @@ export async function talk(app: string, asked: string) {
 export const onPhone: Way = {
   onPhone: true,
   opens: !!shows,
-  // The server knows this phone by its token, which goes with everything it asks. The page only remembers
+  // The server knows this device by its token, which goes with everything it asks. The page only remembers
   // whether that is enough by now.
   session: {
     get: () => (held()?.signedIn ? "phone" : null),
@@ -148,7 +172,7 @@ export const onPhone: Way = {
       const { status, text } = await within(ms, there(at, at.ask(request)));
       used = Date.now();
       if (status === 401 && held()?.signedIn) {
-        // The server forgets a phone a moment before it hangs up on it.
+        // The server forgets a device a moment before it hangs up on it.
         await later(1000);
         if (at.is_shut_out()) throw Error("shut out");
       }
@@ -158,7 +182,7 @@ export const onPhone: Way = {
       throw e;
     }
   },
-  lost: "Your server didn’t answer. It may be off, or your phone may be offline.",
+  lost: "Your server didn’t answer. It may be off, or this device may be offline.",
   // This page is one file, so its place in the dashboard comes after #. The website isn't told.
   here: () => (location.hash.startsWith("#/") ? location.hash.slice(1) : "/"),
   address: (path) => "#" + path,

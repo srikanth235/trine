@@ -1,5 +1,6 @@
-//! From where agents are let in: the box's users, known by their number, and paired devices and chat
-//! apps, known by a token. They get it for a code that works once, and bring both through the door.
+//! From where agents are let in: the box's users, known by their number, and paired computers and chat
+//! apps, known by a token. They get it for a code that works once, and bring both through the door. A
+//! device that is connected for a person gets in the same way. No agent uses it.
 use crate::{
     auth,
     engine::{Answer, Engine, NEWS, fail, internal, lock},
@@ -14,11 +15,11 @@ use std::{
 };
 use trine_core::{
     api::{Actor, Code, Failure, Joined, Place, PlaceKind, Reply, ToDo, Told},
+    code,
     manifest::is_name,
     paths::DOOR,
 };
 
-const CODE_SECONDS: i64 = 600;
 /// Nobody guesses either.
 const CODE_LETTERS: usize = 24;
 const TOKEN_LETTERS: usize = 48;
@@ -48,11 +49,11 @@ pub(crate) fn kind(
     match (cloud, phone) {
         (true, true) => fail(
             Code::Invalid,
-            "Choose `cloud` for cloud sessions or `phone` for a phone, not both.",
+            "Choose `cloud` for cloud sessions or `phone` for a person's device, not both.",
         ),
         (_, false) if person.is_some() => fail(
             Code::Invalid,
-            "`person` says whose phone it is, so it needs `phone`.",
+            "`person` says whose device it is, so it needs `phone`.",
         ),
         (true, _) => Ok(PlaceKind::Cloud),
         (_, true) => Ok(PlaceKind::Phone),
@@ -77,7 +78,7 @@ impl Engine {
             return fail(
                 Code::Invalid,
                 format!(
-                    "A paired device is called `{user}` already. Disconnect it first, and pair it again under another name."
+                    "Something else is connected as `{user}` already. Disconnect it first, and connect it again under another name."
                 ),
             );
         }
@@ -105,7 +106,7 @@ impl Engine {
         if kind == PlaceKind::Phone && !self.config().phone_page_reaches_box() {
             return fail(
                 Code::Invalid,
-                "Trine's page for phones can't use a relay of your own. Put a copy of the page somewhere and name it as `phone_page` in the server's settings: docs/access.md tells how.",
+                "Trine's page for connected devices can't use a relay of your own. Put a copy of the page somewhere and name it as `phone_page` in the server's settings: docs/access.md tells how.",
             );
         }
         // It asks again all the time. Just after a start it may not have asked yet.
@@ -141,13 +142,33 @@ impl Engine {
             copy,
         };
         if kind != PlaceKind::Cloud {
-            let code = secret(CODE_LETTERS)?;
+            let made = now();
+            // The page for connected devices takes a code that is typed. The others are copied.
+            let typed = match kind {
+                PlaceKind::Phone => {
+                    Some(auth::random_of(code::LETTERS, code::LENGTH).map_err(internal)?)
+                }
+                _ => None,
+            };
+            let (secret, room) = match &typed {
+                Some(typed) => {
+                    let meeting = code::meeting(typed, made);
+                    (meeting.secret, Some(auth::hex(&meeting.room)))
+                }
+                None => (secret(CODE_LETTERS)?, None),
+            };
             let whose = person.as_ref().map(|person| person.name.as_str());
             self.store.belongs(name, whose).map_err(internal)?;
             self.store
-                .invite(name, kind, &auth::hash(&code), now() + CODE_SECONDS)
+                .invite(
+                    name,
+                    kind,
+                    &auth::hash(&secret),
+                    room.as_deref(),
+                    made + code::SECONDS,
+                )
                 .map_err(internal)?;
-            let text = code + &at;
+            let text = secret + &at;
             if kind == PlaceKind::Chat {
                 // The chat has to do it with what is in here: apps take what a web page tells them to
                 // do for somebody else's words.
@@ -161,14 +182,27 @@ impl Engine {
                     qr: vec![],
                 });
             }
-            if kind == PlaceKind::Phone {
-                let link = self.config().phone_pair_url(&text);
+            if let Some(typed) = typed {
+                let config = self.config();
+                let link = config.phone_pair_url(&text);
                 let qr = qr(&link)?;
-                let about = match person {
-                    None => "Point your phone's camera at the picture, or open this link there. It works once, for ten minutes.".into(),
-                    Some(person) => format!("Point the camera of {}'s phone at the picture, or send them this link. Give it to nobody else. It works once, for ten minutes.", person.title),
+                let page = config.phone_page_typed();
+                let (about, other) = match person {
+                    None => (
+                        format!(
+                            "Point the camera of your phone or tablet at the picture. Or open {page} on the device, such as a computer, and type this. It works once, for ten minutes."
+                        ),
+                        "Or open this link there.",
+                    ),
+                    Some(person) => (
+                        format!(
+                            "Point the camera of {}'s phone or tablet at the picture. Or open {page} on the device, such as a computer, and type this. It works once, for ten minutes.",
+                            person.title
+                        ),
+                        "Or send them this link. Give it to nobody else.",
+                    ),
                 };
-                let steps = vec![step(&about, link)];
+                let steps = vec![step(&about, code::shown(&typed)), step(other, link)];
                 return Ok(Told { text, steps, qr });
             }
             let steps = vec![
@@ -239,7 +273,7 @@ impl Engine {
         }
     }
 
-    /// The phone with this token is the one the owner signs in on from now on. What it signs with its passkey stands
+    /// The device with this token is one the owner is signed in on from now on. What it signs with its passkey stands
     /// for their finger, so this takes all that they sign in with.
     pub(crate) fn sign_in_phone(
         &self,
@@ -257,12 +291,12 @@ impl Engine {
         };
         let places = self.store.places().map_err(internal)?;
         let Some((phone, _)) = places.into_iter().find(shown) else {
-            return fail(Code::SignIn, "Your server doesn't know this phone.");
+            return fail(Code::SignIn, "Your server doesn't know this device.");
         };
-        if passkey::point(passkey).is_none() {
+        if passkey::key(passkey).is_none() {
             return fail(
                 Code::Invalid,
-                "This phone's passkey is of a kind that Trine doesn't know.",
+                "This device's passkey is of a kind that Trine doesn't know.",
             );
         }
         let right = self
@@ -277,7 +311,7 @@ impl Engine {
         }
         match self.store.own_phone(&phone.name, passkey) {
             Ok(true) => Ok(Reply::Done),
-            Ok(false) => fail(Code::SignIn, "Your server doesn't know this phone."),
+            Ok(false) => fail(Code::SignIn, "Your server doesn't know this device."),
             Err(e) => Err(internal(e)),
         }
     }

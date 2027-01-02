@@ -7,7 +7,7 @@ import { AtTheGate, Offer } from "./Arrive";
 import { Opened } from "./Opened";
 import { onPhone } from "./way";
 
-/** The phone of someone in the household: their apps, and nothing of the server. */
+/** The device of someone in the household: their apps, and nothing of the server. */
 export function Family() {
   const { data } = useAsk("mine", {}, 15000);
   const [lost, setLost] = useState(false);

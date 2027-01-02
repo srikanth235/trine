@@ -206,10 +206,10 @@ pub fn next(client: &Client, change: &Change, way: Way) -> String {
                 Way::Shell if client.is_agent => chat::asks(client, change),
                 Way::Shell => format!("Decide it at {}. Then: {wait}.", change.where_to_decide()),
             };
-            // A phone can't scan its own screen.
+            // A device can't scan its own screen.
             let screen = match &change.action {
                 Action::Pair { phone: true, .. } => {
-                    " Trine shows them a picture there, which they scan with the new phone. So they open the link on another screen."
+                    " Trine shows them a picture and a short code there, for the new device. So they open the link on another screen."
                 }
                 Action::Pair { name: None, .. } => {
                     " Trine shows them a message there, which they paste in a new chat of that app."
@@ -266,16 +266,7 @@ fn done(client: &Client, change: &Change) -> String {
         if client.is_agent {
             return out;
         }
-        out.clear();
-        if !told.qr.is_empty() {
-            out.push_str(&show::picture(&told.qr, std::io::stdout().is_terminal()));
-        }
-        if told.steps.is_empty() {
-            out.push_str(&format!("\n{}\n", told.text));
-        }
-        for step in &told.steps {
-            out.push_str(&format!("\n{}\n\n  {}\n", step.about, step.copy));
-        }
+        out = show::told(told, std::io::stdout().is_terminal());
     }
     if matches!(change.action, Action::Plan { .. }) {
         for id in &change.children {

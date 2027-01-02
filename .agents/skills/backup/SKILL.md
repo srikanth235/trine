@@ -1,6 +1,8 @@
 ---
 name: backup
 description: Use when changing local copies, rollback, restore, restic backups, retention, permanent erasure or recovery status.
+metadata:
+  internal: true
 ---
 
 # Backup and recovery
