@@ -6,7 +6,8 @@ macro_rules! files {
     ($($path:literal),+ $(,)?) => {
         &[$(($path, include_str!(concat!("../../../plugin/skills/trine/", $path)))),+,
           ("references/setup.md", include_str!("../../../plugin/skills/trine-setup/SKILL.md")),
-          ("references/cloud.md", include_str!("../../../plugin/skills/trine-setup/references/cloud.md"))]
+          ("references/cloud.md", include_str!("../../../plugin/skills/trine-setup/references/cloud.md")),
+          ("references/try.md", include_str!("../../../plugin/skills/trine-setup/references/try.md"))]
     };
 }
 const FILES: &[(&str, &str)] = files![
@@ -127,7 +128,7 @@ pub fn install(agent: &str) -> Result<PathBuf, String> {
         let setup = dir.with_file_name("trine-setup");
         let path = match *name {
             "references/setup.md" => setup.join("SKILL.md"),
-            "references/cloud.md" => setup.join(name),
+            "references/cloud.md" | "references/try.md" => setup.join(name),
             _ => dir.join(name),
         };
         fs::create_dir_all(path.parent().expect("it has a folder"))

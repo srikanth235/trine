@@ -139,6 +139,15 @@ pub fn prepare_dev(paths: &Paths) -> Result<DevAccess, String> {
     if !auth::is_password(&store, &password)? {
         auth::set_password(&store, &password)?;
     }
+    drop(store);
+    Ok(DevAccess {
+        password,
+        agent_token: dev_agent(paths)?,
+    })
+}
+/// Its token. Without a password the server is as new as after installing.
+pub fn dev_agent(paths: &Paths) -> Result<String, String> {
+    let store = store::Store::open(paths)?;
     let file = paths.state.join("dev-agent-token");
     let problem = |e| format!("{}: {e}", file.display());
     let mut key = File::options()
@@ -168,10 +177,7 @@ pub fn prepare_dev(paths: &Paths) -> Result<DevAccess, String> {
         key.write_all(agent_token.as_bytes()).map_err(problem)?;
     }
     store.put_agent("dev", &auth::hash(&agent_token))?;
-    Ok(DevAccess {
-        password,
-        agent_token,
-    })
+    Ok(agent_token)
 }
 
 /// Unix seconds.

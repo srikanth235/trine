@@ -121,6 +121,14 @@ impl Server {
             .unwrap();
         serde_json::from_str(&answer.body_mut().read_to_string().unwrap()).unwrap()
     }
+    /// The phone's page uses a link's code up, without what says where the server is, and gets a token for it.
+    fn phone_joins(&self, code: &str) -> String {
+        let code = code.split('@').next().unwrap();
+        let join = json!({"op": "join", "code": code[..code.len() - 64], "passkey": PASSKEY});
+        let joined = self.phone_asks("", &join);
+        let token = joined["token"].as_str();
+        token.unwrap_or_else(|| panic!("{joined}")).into()
+    }
     /// What comes after `before` when the owner pairs something.
     fn pairs(&self, args: &[&str], before: &str) -> String {
         let screen = self.owner(&[&["pair"][..], args].concat());
@@ -242,8 +250,7 @@ fn setting_a_server_up_in_its_terminal_ends_with_what_connects_a_phone() {
         "{screen}"
     );
     let (_, code) = screen.split_once(&format!("{PHONE_PAGE}#pair=")).unwrap();
-    let phone = Laptop::new();
-    phone.run(&["join", code.split_whitespace().next().unwrap()]);
+    server.phone_joins(code.split_whitespace().next().unwrap());
     let who = server.answers(&["agents"], &[("password: ", "lamp 697848")]);
     assert!(who.contains("a device of the owner"), "{who}");
 }
@@ -305,7 +312,7 @@ const PASSKEY: &str = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEaxfR8uEsQkf4vOblY6RA8
 const PICTURE: &str = "\x1b[38;5;16;48;5;231m";
 
 #[test]
-fn an_agent_hands_the_owner_their_phones_link_once_they_are_signed_in_there() {
+fn an_agent_hands_the_owner_their_phones_link_once_it_is_connected() {
     let (server, laptop, cloud) = (Server::start(), Laptop::new(), Laptop::new());
     let code = server.pairs(&["laptop"], "trine join ");
     assert_eq!(laptop.run(&["join", &code]).0, 0);
@@ -355,21 +362,13 @@ fn an_agent_hands_the_owner_their_phones_link_once_they_are_signed_in_there() {
         "{screen}"
     );
 
-    // The program stands in for the page: it joins with the code, and keeps the same token.
-    let phone = Laptop::new();
-    phone.run(&["join", code]);
-    let token = fs::read_to_string(phone.key()).unwrap();
-    let token = token.split('@').next().unwrap();
-    let token = &token[..token.len() - 64];
+    // An agent that got hold of it can't use it, and it still works for the owner.
+    let (exit, _, err) = Laptop::new().run(&["join", code]);
+    assert!(exit != 0 && err.contains("isn't for an agent"), "{err}");
+    let token = server.phone_joins(code);
     let who = server.owner(&["agents"]);
     assert!(who.contains("phone   a device of the owner"), "{who}");
-    let sign_in = json!({"op": "sign_in_phone", "password": "trine", "passkey": PASSKEY});
-    assert_eq!(
-        server.phone_asks(token, &json!({"op": "status"}))["code"],
-        "sign_in"
-    );
-    assert_eq!(server.phone_asks(token, &sign_in)["reply"], "done");
-    let status = server.phone_asks(token, &json!({"op": "status"}));
+    let status = server.phone_asks(&token, &json!({"op": "status"}));
     assert_eq!(status["you"], json!({"is": "owner", "phone": "phone"}));
 
     // Now the link opens anywhere, so nothing else has to be said about it.

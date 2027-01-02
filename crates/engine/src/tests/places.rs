@@ -167,8 +167,12 @@ impl Home {
         self.join_as(code, None)
     }
     fn join_as(&self, code: &str, app: Option<&str>) -> Reply {
-        let (code, name) = (code.into(), app.map(Into::into));
-        self.as_nobody(Request::Join { code, name }, 1000)
+        let request = Request::Join {
+            code: code.into(),
+            name: app.map(Into::into),
+            passkey: None,
+        };
+        self.as_nobody(request, 1000)
     }
     /// The code in the message that the owner pastes.
     fn message(&self) -> String {
@@ -244,6 +248,7 @@ fn a_code_pairs_one_device_once() {
         Request::Join {
             code: code.clone(),
             name: None,
+            passkey: None,
         },
         Request::SignIn {
             password: password.clone(),
@@ -288,7 +293,10 @@ fn the_door_stays_open_while_the_last_code_becomes_a_device() {
         let writer = scope.spawn(|| {
             for _ in 0..32 {
                 assert_eq!(
-                    store.join("code", "", "token", now).unwrap().as_deref(),
+                    store
+                        .join("code", "", "token", None, now)
+                        .unwrap()
+                        .as_deref(),
                     Some("laptop")
                 );
                 store

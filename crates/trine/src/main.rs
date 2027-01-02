@@ -62,9 +62,12 @@ fn main() -> ExitCode {
             )
         }
         #[cfg(target_os = "linux")]
-        "container-net" => Some(trine_host::container_net(
-            rest.first().map_or("", String::as_str),
-        )),
+        "container-net" => {
+            let word = |i: usize| rest.get(i).map_or("", String::as_str);
+            Some(trine_host::container_net(word(0), word(1)))
+        }
+        #[cfg(target_os = "linux")]
+        "end-apps" => Some(trine_host::image_runtime::end_apps()),
         "woken" => Some(woken::run(rest)),
         "woken-tools" => Some(woken::tools::serve()),
         "pretend-agent" => Some(pretend::run(rest)),
@@ -129,6 +132,7 @@ fn run(command: &'static Command, rest: &[String]) -> ExitCode {
                         "Use recover-owner or recover-owner drill.".into(),
                     )),
                 },
+                "set-up" if args.has("try") => owner::try_out(json),
                 "set-up" => owner::set_up(json),
                 "setup-code" => owner::setup_code(),
                 "test-wake" => owner::test_wake(json),
@@ -179,7 +183,10 @@ fn prepare_images(args: &[String]) -> Result<(), String> {
     match args {
         [] => image_store::prepare(&state, image_store::limit(&state)?),
         [arg] if arg == "--apply" => trine_host::storage::apply_pending(&state),
-        [arg] if arg == "--release" => image_store::release(&state),
+        [arg] if arg == "--release" => {
+            image_store::release(&state)?;
+            trine_host::close_disks(&state)
+        }
         _ => Err("Usage: trine prepare-images [--apply | --release]".into()),
     }
 }

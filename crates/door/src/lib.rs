@@ -32,8 +32,10 @@ const ALPN: &[u8] = b"trine/0";
 enum Hello {
     /// A device's token.
     Token(String),
-    /// A new device, with the code from the owner.
+    /// A new computer for agents, with the code from the owner.
     Code(String),
+    /// A person's new device, with the code from the owner and the public half of the passkey it made.
+    Person { code: String, passkey: String },
     /// A new chat, with the code from the owner and what its app calls itself.
     Chat { code: String, app: String },
 }

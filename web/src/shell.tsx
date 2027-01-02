@@ -4,6 +4,7 @@ import { glyphs } from "./art";
 import { useRoute } from "./route";
 import { refresh, useTrine } from "./state";
 import { AppIcon, Button, Glyph, Mark, Says, appLink } from "./ui";
+import { way } from "./way";
 import { healthWord, when } from "./words";
 
 const pages = [
@@ -48,14 +49,16 @@ function Menu({ phone }: { phone?: boolean }) {
         </span>
       </Popover.Trigger>
       <Popover.Portal>
-        <Popover.Positioner className="over" side={phone ? "bottom" : "top"} align={phone ? "end" : "start"} sideOffset={8}>
+        {/* Fixed, so that it doesn't keep the page wide when someone turns their phone. */}
+        <Popover.Positioner className="over" positionMethod="fixed" side={phone ? "bottom" : "top"} align={phone ? "end" : "start"} sideOffset={8}>
           <Popover.Popup className="menu" aria-label="Server">
             <p>
               Trine {status.version}
               {status.simulated && ". This server is pretend, so nothing here is real."}
             </p>
             <Button onClick={flip}>{theme === "dark" ? "Light theme" : "Dark theme"}</Button>
-            <Button onClick={signOut}>Sign out</Button>
+            {/* A connected device opens with its owner's finger, so there is nothing to sign out of. */}
+            {way.leave ? <Button onClick={way.leave}>Forget this server</Button> : <Button onClick={signOut}>Sign out</Button>}
           </Popover.Popup>
         </Popover.Positioner>
       </Popover.Portal>

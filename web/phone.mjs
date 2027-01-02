@@ -8,6 +8,7 @@ import { createHash, createHmac } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer, request as ask } from "node:http";
 import { createRequire } from "node:module";
+import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { extname, join } from "node:path";
 
@@ -165,6 +166,13 @@ const signIn = async (p) => {
   await p.getByLabel("Your Trine password").fill(password);
   await button("Sign in", p).click();
 };
+/** The owner chooses another password. Wherever they were signed in, they have to do it again. */
+const chooses = async (words) => {
+  const { stdout } = spawnSync(program("trine"), ["setup-code"], { env: { ...env, TRINE_DATA_DIR: join(folder, "box/state") }, encoding: "utf8" });
+  const done = await send("", { op: "set_up", code: stdout.split("\n")[0], password: words });
+  assert.equal(done.reply, "token", JSON.stringify(done));
+  [password, ownerToken] = [words, done.token];
+};
 /** As from a chat or an icon: not a page that was open already. */
 const afresh = async (p, address) => {
   await p.goto("about:blank");
@@ -242,6 +250,7 @@ try {
   const fake = ["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream", "--use-file-for-fake-video-capture=" + camera];
   browser = await chromium.launch({ args: fake });
   await flows();
+  await aNewServer();
   assert.deepEqual([...errors, ...wrong], []);
   console.log("All passed.");
 } finally {
@@ -417,12 +426,10 @@ async function flows() {
     await heading("Connect this device to your server", p);
     await looks(p, "computer-connect", wide);
     await button("Connect", p).click();
-    await heading("Sign in", p);
-    await looks(p, "computer-sign-in", wide);
-    await signIn(p);
-    await p.getByRole("navigation").first().waitFor();
-    await p.getByRole("link", { name: "Agents" }).first().waitFor();
-    await looks(p, "computer-home", wide);
+    // Nobody asks for a password.
+    await p.getByRole("link", { name: "Agents" }).first().click();
+    await p.getByText("The device you’re on.").waitFor();
+    await looks(p, "computer-agents", wide);
     await does({ do: "shut_out", name: "laptop" });
     await heading("This device was disconnected", p);
     await other.context.close();
@@ -495,7 +502,7 @@ async function flows() {
     assert(!(await kept(pixel)).includes("sealed"));
     await pixel.newSensor();
     await button("Connect", pixel).click();
-    await heading("Sign in", pixel);
+    await heading(/One thing needs a look/, pixel);
     await button("Disconnect your device", desk).waitFor();
     await button("Done", desk).click();
   });
@@ -511,23 +518,11 @@ async function flows() {
     await heading("Connect to your server", other.first);
     await other.context.close();
   });
-  await step("what the phone keeps can't be read, also before its owner signed in", async () => {
+  await step("what the phone keeps can't be read, and opens with a finger", async () => {
     const { "trine-lock": text, ...rest } = JSON.parse(await kept(pixel));
     assert.deepEqual(Object.keys(JSON.parse(text)).sort(), ["credential", "own", "passkey", "salt", "sealed"]);
     assert(!JSON.stringify(rest).includes(server) && !text.includes(server) && !text.includes("signedIn"));
     // Loading the page again loses nothing, although the code is used up.
-    await pixel.reload();
-    await open(pixel);
-    await heading("Sign in", pixel);
-    assert.equal(await pixel.getByText("You were signed out").count(), 0);
-    await looks(pixel, "sign-in");
-  });
-  await step("the owner signs in with their password, and from then on with their finger", async () => {
-    await pixel.getByLabel("Your Trine password").fill("wrong");
-    await button("Sign in", pixel).click();
-    await pixel.getByRole("alert").getByText("That isn't the password").waitFor();
-    await signIn(pixel);
-    await heading(/One thing needs a look/, pixel);
     await pixel.reload();
     await heading("Welcome back", pixel);
     await looks(pixel, "locked");
@@ -588,12 +583,70 @@ async function flows() {
     await button("Restart", pixel.getByRole("dialog")).click();
     await pixel.getByRole("status").getByText("Restarted Forgejo.").waitFor({ timeout: 25000 });
   });
-  await step("after signing out the phone is still connected, and asks for the password", async () => {
-    await pixel.locator(".connection").click();
-    await button("Sign out", pixel).click();
+  await step("a chat connects with two taps: its app, and send", async () => {
+    // No chat's own website is asked for anything. The browser caches nothing while this is on.
+    const claude = "https://claude.ai/**";
+    await pixel.context().route(claude, (route) => route.fulfill({ contentType: "text/html", body: "<title>A chat</title>" }));
+    await pixel.evaluate(() => (location.hash = "/"));
+    for (const app of ["Claude", "ChatGPT", "Grok"]) await button(app, pixel).waitFor();
+    await looks(pixel, "chats");
+    const [chat] = await Promise.all([pixel.context().waitForEvent("page"), button("Claude", pixel).click()]);
+    await chat.waitForURL("https://claude.ai/new?q=*");
+    const message = new URL(chat.url()).searchParams.get("q");
+    assert.match(message, /home server/);
+    assert(await chat.evaluate(() => !opener && !document.referrer));
+    await chat.close();
+    await pixel.context().unroute(claude);
+    // What the chat then does.
+    const code = / join (\w{24})\w{64}@/.exec(message)[1];
+    await pixel.getByText(/^Send the message in Claude\./).waitFor();
+    // From now on they are links, which every browser opens.
+    await pixel.getByRole("link", { name: "ChatGPT", exact: true }).waitFor();
+    await looks(pixel, "chat-sent");
+    const joined = await new Promise((answer, fail) => {
+      const line = connect(join(folder, "box/run/engine.sock"), () => line.write(JSON.stringify({ token: "", agent: "claude", request: { op: "join", code, name: "claude" } }) + "\n"));
+      line.on("data", (part) => line.end(() => answer(JSON.parse(part)))).on("error", fail);
+    });
+    assert.equal(joined.name, "claude", JSON.stringify(joined));
+    await pixel.getByText("Claude is connected. Ask it anything about your server.").waitFor();
+    await looks(pixel, "chat-connected");
+    await does({ do: "shut_out", name: "claude" });
+  });
+  await step("with another password the phone is still connected, and asks for it once", async () => {
+    await chooses("one that only I know");
     await heading("Sign in", pixel);
+    await looks(pixel, "sign-in");
+    await pixel.getByLabel("Your Trine password").fill("wrong");
+    await button("Sign in", pixel).click();
+    await pixel.getByRole("alert").getByText("That isn't the password").waitFor();
     await signIn(pixel);
     await pixel.locator(".shell main h1").waitFor();
+    await afresh(pixel, site);
+    await open(pixel);
+    await pixel.locator(".shell main h1").waitFor();
+    await desk.goto(box);
+    await desk.getByLabel("Password").fill(password);
+    await button("Sign in", desk).click();
+    await desk.locator(".shell main h1").waitFor();
+  });
+  await step("forgetting the server takes the device off its list", async () => {
+    const other = await phone();
+    const p = other.first;
+    await p.goto((await pairs("tablet"))[1]);
+    await button("Connect", p).click();
+    await p.locator(".connection").click();
+    await button("Forget this server", p).click();
+    await heading("Forget this server?", p);
+    await button("Keep it", p).click();
+    await p.locator(".shell main h1").waitFor();
+    await p.locator(".connection").click();
+    await looks(p, "server-menu");
+    await button("Forget this server", p).click();
+    await button("Forget it", p).click();
+    await heading("Connect to your server", p);
+    assert(!(await kept(p)).includes("trine-lock"));
+    assert(!typed("agents").places.some(({ name }) => name === "tablet"));
+    await other.context.close();
   });
   await step("the page opens without its website, and a new one is taken at once", async () => {
     await pixel.waitForFunction(() => navigator.serviceWorker.controller);
@@ -611,7 +664,7 @@ async function flows() {
   const second = await phone();
   const { version } = JSON.parse(readFileSync(join(import.meta.dirname, "package.json"), "utf8"));
   await step("a phone that isn't connected gets to the change after it is", async () => {
-    // With an authenticator too, the owner needs both to sign in. It isn't asked for on the phone after that.
+    // With an authenticator too, it takes a code of that to make the phone's code. Then it isn't asked for there.
     const { data } = await asOwner({ op: "owner_factor", mode: "setup", password, code: "" });
     const code = () => {
       const bits = Array.from(data.key, (c) => "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567".indexOf(c).toString(2).padStart(5, "0")).join("");
@@ -632,6 +685,9 @@ async function flows() {
     const tab = await second.page();
     await tab.goto((await pairs("tablet", enabled.recovery[0]))[1]);
     await button("Connect", tab).click();
+    await heading(change.title + "?", tab);
+    // After a new password they need both, once.
+    await chooses("another that only I know");
     await heading("Sign in", tab);
     await signIn(tab);
     const field = tab.getByLabel("Authenticator or recovery code");
@@ -656,6 +712,14 @@ async function flows() {
     await p.evaluate(() => (location.hash = "/agents"));
     await p.getByText("The device you’re on.").waitFor();
     await looks(p, "agents");
+    // The next device gets its code here as well, for a finger.
+    await button("Connect another device", p).click();
+    await button("Approve", p).click();
+    const shown = p.getByRole("region", { name: "Only shown now" });
+    await shown.getByRole("img", { name: "Code that connects your device" }).waitFor();
+    await shown.getByText("gets in as you, so give it to nobody else").waitFor();
+    await looks(p, "next-device");
+    await p.evaluate(() => (location.hash = "/agents"));
     await button("Disconnect your tablet", p).click();
     await button("Disconnect", p.getByRole("dialog")).click();
     await button("Approve", p).click();
@@ -664,9 +728,12 @@ async function flows() {
     await second.context.close();
   });
   await step("disconnecting the phone from the dashboard ends it", async () => {
-    // Someone else has the phone in their hand, open.
     const change = await asks();
     await pixel.goto(change.phone_link);
+    await heading("Sign in", pixel);
+    await signIn(pixel);
+    // Someone else has the phone in their hand, open.
+    await button("Approve", pixel).waitFor();
     await pixel.stranger();
     await button("Approve", pixel).click();
     await pixel.getByText("Nothing was approved. The change still waits for you.").waitFor();
@@ -675,6 +742,8 @@ async function flows() {
     await pixel.frameLocator("iframe[title=Reader]").getByText("It said 40000é").waitFor();
     assert.equal(live.size, 1);
     await desk.goto(box + "/agents");
+    await desk.getByLabel("Password", { exact: true }).fill(password);
+    await button("Sign in", desk).click();
     await button("Disconnect your device", desk).click();
     await button("Disconnect", desk.getByRole("dialog")).click();
     await heading("This device was disconnected", pixel);
@@ -850,6 +919,50 @@ async function opens(p, desk) {
     await p.locator(".shell main h1").waitFor();
   });
   return live;
+}
+/** A server that somebody tries out: the command says what connects the first device. */
+async function aNewServer() {
+  const dir = join(folder, "new");
+  await start("trine", ["dev", "--new", "--port", String(PORT + 1), "--dir", dir, "--pages", join(import.meta.dirname, "dist"), "--relay", relay, "--phone-page", site], "trine set-up --try");
+  const server = running.at(-1);
+  const trine = (...words) => spawnSync(program("trine"), words, { env: { ...env, HOME: folder, TRINE_SOCKET: join(dir, "run/engine.sock") }, encoding: "utf8" });
+  let { context, first: p } = await phone();
+  await step("on a new server the first device needs the code and no password", async () => {
+    const connects = async () => {
+      const said = trine("set-up", "--try");
+      assert.equal(said.status, 0, said.stderr);
+      const [typed] = /\b[B-Z]{3}-[B-Z]{3}-[B-Z]{3}\b/.exec(said.stdout);
+      await p.goto(site);
+      await p.getByLabel("Or type the code").fill(typed);
+      await button("Find my server", p).click();
+      await button("Connect", p).click();
+      await p.locator(".shell main h1").waitFor();
+    };
+    await connects();
+    await looks(p, "new-home");
+    // Whoever lost that device gets in with a new code, which puts the lost one out.
+    const other = await phone();
+    const lost = p;
+    p = other.first;
+    await connects();
+    await heading("This device was disconnected", lost);
+    await context.close();
+    context = other.context;
+  });
+  await step("a device can forget a server that is gone", async () => {
+    server.kill("SIGSTOP");
+    await p.reload();
+    await open(p);
+    // It is looked for where it was last and then everywhere.
+    await p.getByRole("heading", { name: "Your server isn’t answering" }).waitFor({ timeout: 40000 });
+    await looks(p, "server-gone");
+    await button("Forget this server", p).click();
+    await button("Forget it", p).click();
+    await heading("Connect to your server", p);
+    assert(!(await kept(p)).includes("trine-lock"));
+    server.kill("SIGCONT");
+    await context.close();
+  });
 }
 /** What connects a device: the letters to type and the link. With an authenticator, it waits for a code of that. */
 async function pairs(name, ownerCode) {

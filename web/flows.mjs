@@ -661,15 +661,22 @@ folders = { "/films" = "films" }
     await sam.waitFor({ state: "detached" });
     await page.getByText("Zoë Lee").waitFor();
   });
-  await step("a message pasted in a chat connects it, until it is disconnected", async () => {
+  await step("an app opens with a message that connects its chat, until it is disconnected", async () => {
     await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    // No chat's own website is asked for anything.
+    await context.route(/^https:\/\/(claude\.ai|chatgpt\.com|grok\.com)\//, (route) => route.fulfill({ contentType: "text/html", body: "<title>A chat</title>" }));
     await open("/agents");
     const message = page.getByRole("group", { name: "The message" });
     /** What a chat does with the message, under the name it has for itself. */
-    const paste = async (name) => {
-      await button("Copy message").click();
-      await button("Copied. Now paste it in a chat").waitFor();
-      const copied = await page.evaluate(() => navigator.clipboard.readText());
+    const sends = async (name) => {
+      const [chat] = await Promise.all([context.waitForEvent("page"), button("ChatGPT").click()]);
+      await chat.waitForURL("https://chatgpt.com/?q=*");
+      const copied = new URL(chat.url()).searchParams.get("q");
+      await chat.close();
+      // Whose app opens without the message can paste it.
+      await page.getByText(/^Send the message in ChatGPT\. Nothing there\? .* it’s copied\./).waitFor();
+      assert.equal(await page.evaluate(() => navigator.clipboard.readText()), copied);
+      await page.getByText("What it says").click();
       const shown = await message.innerText();
       assert(
         copied.split("\n\n").every((part) => shown.includes(part)),
@@ -680,16 +687,16 @@ folders = { "/films" = "films" }
       const joined = await direct({ op: "join", code, name });
       assert.equal((await direct({ op: "join", code, name })).code, "sign_in");
       // The next message needs a code of its own.
-      await button("Copy message").waitFor();
+      await button("ChatGPT").waitFor();
       assert(!(await page.content()).includes(code));
       return joined;
     };
-    const first = await paste("chatgpt");
+    const first = await sends("chatgpt");
     assert.equal(first.name, "chatgpt");
     await page.getByText("ChatGPT is connected. Ask it anything about your server.").waitFor();
     // Trine counts in seconds, and no owner is this fast.
     await page.waitForTimeout(1100);
-    const second = await paste("chatgpt");
+    const second = await sends("chatgpt");
     await page.getByText("ChatGPT is connected. Ask it anything about your server.").waitFor();
     for (const { token } of [first, second]) assert.equal((await direct({ op: "status" }, token)).you.name, "chat@chatgpt");
     await button("Disconnect ChatGPT").click();

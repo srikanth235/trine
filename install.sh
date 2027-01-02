@@ -13,6 +13,13 @@
 #   curl -fsSL … | sh -s -- join CODE --as claude
 #   curl -fsSL … | sh -s -- connect-agents    # in the setup script of a cloud environment
 #
+# To try Trine out, where an agent installs it and nobody has a terminal, such as in a cloud session. It asks for no
+# password and shows the code for the owner's first device. And to take Trine off this machine again, with --all for
+# the apps' data too:
+#
+#   curl -fsSL … | sudo sh -s -- try
+#   curl -fsSL … | sudo sh -s -- remove --all
+#
 # TRINE_VERSION=v0.1.0 picks a release other than the newest, and TRINE_FROM=URL another place that has
 # the same files, such as file:///home/ana/trine/build/packages.
 set -eu
@@ -89,6 +96,66 @@ case ${1:-} in
 esac
 
 [ "$(id -u)" = 0 ] || die "Run this as root, with sudo."
+
+# The apps' data stays, unless it is asked to go.
+remove() {
+    case ${1:-} in
+        "" | --all) ;;
+        *) die "Say \`remove\`, or \`remove --all\` to delete the apps' data too." ;;
+    esac
+    if [ "$(uname -s)" = Darwin ]; then
+        [ -x /usr/local/lib/trine/uninstall ] || die "Trine isn't installed here."
+        /usr/local/lib/trine/uninstall "$@"
+        return
+    fi
+    data=/var/lib/trine
+    if [ -f /etc/trine/standalone-data ]; then
+        data=$(cat /etc/trine/standalone-data)
+        case $data in /?*) ;; *) die "/etc/trine/standalone-data doesn't say where the apps' data is." ;; esac
+        unit=/etc/systemd/system/trine-standalone.service
+        if [ -d /run/systemd/system ] && [ -f "$unit" ]; then
+            systemctl disable --now trine-standalone.service
+        fi
+        if [ -x /usr/local/bin/trine ]; then
+            # Apps outlive the server, and what still runs has its files open.
+            TRINE_DATA_DIR=$data TRINE_STANDALONE=1 TRINE_ISOLATION=$(cat /etc/trine/standalone-runtime) \
+                /usr/local/bin/trine serve --stop --apps || die "Something of Trine still runs, so nothing was deleted."
+        fi
+        rm -f "$unit" /usr/local/bin/trine /var/log/trine-serve.log
+        rm -rf /usr/local/lib/trine /usr/local/share/trine
+        [ ! -d /run/systemd/system ] || systemctl daemon-reload
+    elif command -v dpkg >/dev/null && dpkg -s trine >/dev/null 2>&1; then
+        if [ -n "${1:-}" ]; then apt-get purge -y trine; else apt-get remove -y trine; fi </dev/null
+    elif command -v rpm >/dev/null && rpm -q trine >/dev/null 2>&1; then
+        dnf remove -y trine </dev/null
+    elif [ ! -d "$data" ]; then
+        die "Trine isn't installed here."
+    fi
+    if [ -z "${1:-}" ]; then
+        echo "Trine is gone. The apps' data is still in $data. Install Trine again, and it goes on with them."
+        return
+    fi
+    if grep -qF " $data/" /proc/mounts; then
+        die "A disk of Trine is still in use, so the data in $data was not deleted. Restart this machine, then run this again."
+    fi
+    rm -rf --one-file-system "$data" "$data-door" "$data-web" /run/trine /etc/trine
+    for user in trine-web trine-proxy trine-door; do
+        userdel "$user" 2>/dev/null || :
+    done
+    echo "Trine and all its data are gone. Backups on a drive or somewhere else are still there."
+}
+try=
+case ${1:-} in
+    remove)
+        shift
+        remove "$@"
+        exit
+        ;;
+    try)
+        shift
+        try=yes
+        ;;
+esac
 
 # Each says that Trine can run here, or why not, and which `file` it needs.
 check_mac() {
@@ -191,14 +258,14 @@ Raspberry Pi OS (64-bit)."
     command -v bash >/dev/null || die "Install bash for container network setup."
     disk_tool_package() {
         case $1 in
-            nsenter | losetup) echo util-linux ;;
+            setsid | nsenter | losetup) echo util-linux ;;
             mount | umount)
                 if command -v apt-get >/dev/null; then echo mount; else echo util-linux; fi ;;
             mkfs.ext4 | resize2fs | e2fsck) echo e2fsprogs ;;
         esac
     }
     missing_packages=
-    for tool in nsenter losetup mount umount mkfs.ext4 resize2fs e2fsck; do
+    for tool in setsid nsenter losetup mount umount mkfs.ext4 resize2fs e2fsck; do
         if ! command -v "$tool" >/dev/null; then
             package=$(disk_tool_package "$tool")
             case " $missing_packages " in
@@ -218,7 +285,7 @@ Raspberry Pi OS (64-bit)."
             dnf install -y $missing_packages || :
         fi
     fi
-    for tool in nsenter losetup mount umount mkfs.ext4 resize2fs e2fsck; do
+    for tool in setsid nsenter losetup mount umount mkfs.ext4 resize2fs e2fsck; do
         command -v "$tool" >/dev/null || die "Missing $tool. Install util-linux, mount and e2fsprogs for container disk limits."
     done
     if [ ! -c /dev/loop-control ] && command -v modprobe >/dev/null; then
@@ -281,6 +348,10 @@ elif [ -n "$standalone" ]; then
     if [ -f /etc/trine/standalone-data ]; then
         [ "$(cat /etc/trine/standalone-data)" = "$data" ] ||
             die "This installation already uses another data folder. Keep its original TRINE_DATA_DIR."
+    elif [ ! -f "$data/trine.db" ] && [ -d "$data" ]; then
+        # Removing Trine deletes the whole folder. An owner may have put these there before.
+        others=$(find "$data" -mindepth 1 -maxdepth 1 ! -name config.toml ! -name image-limit-mib ! -name lost+found)
+        [ -z "$others" ] || die "There are other files in $data. Choose a new folder as TRINE_DATA_DIR."
     fi
     if [ ! -e "$data/image-store.ext4" ]; then
         for marker in "$data"/apps/*/container-runtime; do
@@ -328,7 +399,8 @@ UNIT
         if [ -S "$data/run/serve.sock" ]; then
             trine serve --stop || die "Couldn't stop the existing supervisor for $data."
         fi
-        nohup trine serve </dev/null >/var/log/trine-serve.log 2>&1 &
+        # An agent's shell may end everything it started, once the command is over.
+        setsid nohup trine serve </dev/null >/var/log/trine-serve.log 2>&1 &
         supervisor=$!
     fi
 elif command -v apt-get >/dev/null; then
@@ -368,7 +440,9 @@ else
     trine doctor | grep -v '^ok ' || :
 fi
 echo
-if [ -n "$before" ]; then
+if [ -n "$try" ]; then
+    trine set-up --try
+elif [ -n "$before" ]; then
     echo "Trine is installed again, with your apps and settings as they were."
     echo "If you forgot the password, or never set one: sudo trine setup-code"
 # The script itself may be on the input. What comes out may also go to a file, which is no place for a code.

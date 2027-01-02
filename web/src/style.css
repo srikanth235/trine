@@ -264,6 +264,9 @@ main .needs-you { gap: 8px; }
 .agents { max-width: 560px; }
 .message { display: flex; flex-direction: column; gap: 14px; }
 .message .words { padding: 16px 18px; border-radius: 16px; background: var(--soft); font-size: 17px; user-select: text; }
+.chats { display: flex; flex-wrap: wrap; gap: 10px; }
+/* Side by side, until large text needs the room. */
+.chats > .wide { flex: 1 0 auto; width: auto; min-width: 92px; }
 .message pre { margin-top: 10px; color: var(--mute); font-size: 12px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
 .btn.wide { width: 100%; min-height: 52px; background: #0B6B49; color: #fff; font-size: 16.5px; }
 .message .btn.link { min-height: 32px; padding: 0 2px; color: var(--acct); text-decoration: underline; }

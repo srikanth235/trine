@@ -328,12 +328,18 @@ fn loopback_only(devices: &str) -> bool {
         && interfaces.next().is_none()
 }
 
-#[cfg(target_os = "linux")]
-fn bring_loopback() -> Result {
+/// The network that this program is in, for its helper to see that it is in another.
+pub(crate) fn network() -> Result<String> {
     let net = Path::new("/proc/self/ns/net");
-    let init = Path::new("/proc/1/ns/net");
+    let link = fs::read_link(net).map_err(failed(net))?;
+    Ok(link.to_string_lossy().into_owned())
+}
+/// `outside` is the network of whoever started this. Process 1 can't be asked everywhere, as in a cloud session.
+#[cfg(target_os = "linux")]
+fn bring_loopback(outside: &str) -> Result {
     let devices = Path::new("/proc/self/net/dev");
-    if fs::read_link(net).map_err(failed(net))? == fs::read_link(init).map_err(failed(init))?
+    if outside.is_empty()
+        || network()? == outside
         || !loopback_only(&fs::read_to_string(devices).map_err(failed(devices))?)
     {
         return Err("The app needs a separate network with only loopback.".into());
@@ -481,12 +487,14 @@ fn home(dir: &Path, plan: &Plan, proxy: Option<u32>) -> Result {
     Ok(())
 }
 
-/// Runs in the app's network namespace, with the host's filesystem.
-pub fn serve(app: &str) -> Result {
+/// Runs in the app's network namespace, with the host's filesystem. `outside` is the one it was started from.
+pub fn serve(app: &str, outside: &str) -> Result {
     let paths = Paths::default();
     let plan = read_plan(&paths, app)?;
     #[cfg(target_os = "linux")]
-    bring_loopback()?;
+    bring_loopback(outside)?;
+    #[cfg(not(target_os = "linux"))]
+    let _ = outside;
     let dns =
         UdpSocket::bind((Ipv4Addr::LOCALHOST, 53)).map_err(|e| format!("The name server: {e}"))?;
     let dir = paths.run.join("apps").join(app);

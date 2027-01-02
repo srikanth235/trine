@@ -3,8 +3,8 @@ import { Refused, ask } from "../api";
 import { refresh, type Gate } from "../state";
 import { Button, Field, Input, Password, Problem, copyText } from "../ui";
 import { Step } from "./Step";
-import { CantLock, canLock, forget, passkey, standing, startOver, unlock } from "./lock";
-import { Nobody, OwnRelay, connect, find, on, warmUp } from "./way";
+import { CantLock, canLock, passkey, standing, startOver, unlock } from "./lock";
+import { Nobody, OwnRelay, connect, find, leave, on, warmUp } from "./way";
 
 export const iPhone = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Mac/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
 /** A computer rarely sees the screen of another. So there the code is typed, and the camera is the other way. */
@@ -61,6 +61,7 @@ export function Arrive({ children }: { children: ReactNode }) {
       setCode("");
       setGone(true);
     };
+    on.leave = () => setLeaving(true);
     const moved = () => {
       const code = newCode();
       clean();
@@ -72,15 +73,14 @@ export function Arrive({ children }: { children: ReactNode }) {
     return () => removeEventListener("hashchange", moved);
   }, []);
   const at = standing();
-  if (at === "open") return children;
-  if (at === "locked" && leaving)
+  if (at !== "new" && leaving)
     return (
       <Step
         title="Forget this server?"
         scene="asleep"
         act="Forget it"
         run={async () => {
-          forget();
+          await leave();
           setLeaving(false);
         }}
         other={["Keep it", () => setLeaving(false)]}
@@ -88,6 +88,7 @@ export function Arrive({ children }: { children: ReactNode }) {
         This device can’t open Trine any more then, until you connect it again with a new code.
       </Step>
     );
+  if (at === "open") return children;
   if (at === "locked")
     return (
       <Step
@@ -299,14 +300,14 @@ export function AtTheGate({ gate }: { gate: Gate }) {
     );
   if (gate.is === "unreachable")
     return (
-      <Step title="Your server isn’t answering" scene="asleep" act="Try again" run={refresh}>
+      <Step title="Your server isn’t answering" scene="asleep" act="Try again" run={refresh} other={["Forget this server", on.leave]}>
         It may be off, or this device may be offline. This page keeps trying.
       </Step>
     );
   return (
     <Step
       title="Sign in"
-      scene={gate.expired ? "asleep" : "home"}
+      scene="asleep"
       act="Sign in"
       run={async () => {
         try {
@@ -330,10 +331,9 @@ export function AtTheGate({ gate }: { gate: Gate }) {
           )}
         </>
       }
+      other={["Forget this server", on.leave]}
     >
-      <p>
-        {gate.expired ? "You were signed out. Sign in to carry on." : "This device is connected. Sign in once with your password. From then on your fingerprint, face or screen lock is enough."}
-      </p>
+      <p>Your server’s password was changed, or the server was locked down. Sign in once. After that your fingerprint, face or screen lock is enough again.</p>
     </Step>
   );
 }

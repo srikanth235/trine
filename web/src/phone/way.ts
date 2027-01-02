@@ -3,7 +3,7 @@
 import type { Way } from "../way";
 import init, { Phone, type Home } from "./link/link.js";
 import wasm from "./link/link_bg.wasm?url";
-import { forget, held, keep, makeLock, ownRelay, signer } from "./lock";
+import { forget, held, keep, makeLock, ownRelay, passkey, signer } from "./lock";
 
 /** The website that apps are shown at. An app that shared this page's address could do all that this page can. */
 export const shows = WINDOW === location.origin ? "" : WINDOW;
@@ -39,11 +39,19 @@ function start(relay: string | null) {
 export const warmUp = (code: string) => void start(code ? relayIn(code) : ownRelay()).catch(() => {});
 
 /** Called when the owner shut this device out. Only a new code lets it in again. */
-export const on = { shutOut: () => {} };
+export const on = { shutOut: () => {}, leave: () => {} };
 function shutOut() {
   forget();
   home = null;
   on.shutOut();
+}
+/** Nothing of the server stays here. It takes this device off its list too, unless it can't be told now. */
+export async function leave() {
+  const at = home;
+  home = null;
+  if (at && held()?.signedIn) await within(PONG, at.ask(JSON.stringify({ op: "sign_out" }))).catch(() => {});
+  forget();
+  at?.end();
 }
 /** The server answers, or at least something else of it comes. On a slow line an answer can wait long. */
 async function ping(at: Home) {
@@ -70,8 +78,8 @@ async function reach(): Promise<Home> {
   try {
     const end = await start(relayIn(kept.key));
     const stranger = (e: unknown) => (named(e, "Stranger") ? Promise.reject(e) : null);
-    if (kept.relay) home = await within(HINT, end.dial(kept.key, false, kept.relay)).catch(stranger);
-    home ??= await within(DIAL, end.dial(kept.key, false));
+    if (kept.relay) home = await within(HINT, end.dial(kept.key, undefined, kept.relay)).catch(stranger);
+    home ??= await within(DIAL, end.dial(kept.key));
   } catch (e) {
     if (named(e, "Stranger")) shutOut();
     throw e;
@@ -121,8 +129,9 @@ export async function find(typed: string): Promise<string> {
 /** This page may only call the relays that it was built for. */
 export class OwnRelay extends Error {}
 /**
- * Makes this device the owner's. The code works once. So the lock comes first, and what the code brings is
- * locked away as soon as it is here: nobody can read it, and loading the page again loses nothing.
+ * Makes this device its person's. Whoever has the code is them: it is only shown to the owner, and works
+ * once. So the lock comes first, and what the code brings is locked away as soon as it is here: nobody can
+ * read it, and loading the page again loses nothing.
  */
 export async function connect(code: string) {
   const relay = relayIn(code);
@@ -132,15 +141,14 @@ export async function connect(code: string) {
   // The server opens its door only when it makes the code, and may take a moment to be found.
   for (const until = Date.now() + DIAL; ; await later(1000)) {
     try {
-      home = await within(DIAL, end.dial(code, true));
+      home = await within(DIAL, end.dial(code, passkey()));
       break;
     } catch (e) {
       if (named(e, "Stranger") || named(e, "Refused") || Date.now() > until) throw e;
     }
   }
   used = Date.now();
-  const family = home.is_family();
-  await keep({ key: home.key(), relay: home.relay() ?? null, signedIn: family, family });
+  await keep({ key: home.key(), relay: home.relay() ?? null, signedIn: true, family: home.is_family() });
 }
 
 /** Opens the way when it isn't, once for all who wait for it. */
@@ -186,5 +194,6 @@ export const onPhone: Way = {
   // This page is one file, so its place in the dashboard comes after #. The website isn't told.
   here: () => (location.hash.startsWith("#/") ? location.hash.slice(1) : "/"),
   address: (path) => "#" + path,
+  leave: () => on.leave(),
   signer,
 };

@@ -179,7 +179,7 @@ function Decision({ change: c, approved }: Deciding) {
           void refresh();
           if (now.state === "waiting") {
             setSending(false);
-          } else follow(c.id);
+          } else if (!now.told) follow(c.id);
         } catch (e) {
           if ((e as Error).name === "NotAllowedError") setKept(true);
           else setError((e as Error).message);

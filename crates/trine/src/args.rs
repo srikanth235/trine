@@ -171,9 +171,14 @@ It asks for your Trine password.",
         command(
             Part::Here,
             "set-up",
-            "",
+            "[--try]",
             "Sets your password, then shows a picture and a code to connect your phone, tablet or computer.",
-            "Without root it asks for the code from the installer. Also for a forgotten password.",
+            "Without root it asks for the code from the installer. Also for a forgotten password.
+
+`--try` is for a test drive where nobody has a terminal, such as in a cloud session. It needs root and a server without
+a password. It shows the code for the owner's first device and asks for no password. What runs as root may use Trine as
+an agent then. Root can get past every approval, so keep nothing on such a server that matters. Run it again for a new
+code. That disconnects the device that used the one before.",
         ),
         command(
             Part::Here,
@@ -185,9 +190,9 @@ It asks for your Trine password.",
         command(
             Part::Here,
             "serve",
-            "[--data-dir FOLDER] [--run-dir FOLDER] [--stop]",
+            "[--data-dir FOLDER] [--run-dir FOLDER] [--stop] [--apps]",
             "Runs Trine without systemd, in the foreground.",
-            "Use this on a box that systemd doesn't run. `--data-dir` is where the database and apps are kept, `/var/lib/trine` unless said. `--stop` ends a daemon that is already running.",
+            "Use this on a box that systemd doesn't run. `--data-dir` is where the database and apps are kept, `/var/lib/trine` unless said. `--stop` ends a daemon that is already running, and leaves its apps running. `--apps` ends those too.",
         ),
     ]
     .into_iter()

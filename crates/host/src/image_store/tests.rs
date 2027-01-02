@@ -66,13 +66,16 @@ fn a_limit_that_a_shortage_names_makes_the_images_fit() {
     fs::create_dir(storage::image_dir(&state)).unwrap();
     let image = [Layers::from([("sha256:a".into(), 130 << 20)])];
     let missing = || shortage(&image, &for_images(&state, &[], true).unwrap());
-    let before = missing();
-    // Some containers may not grow one that is in use.
-    release(&state).unwrap();
-    let before = before.unwrap();
+    let before = missing().unwrap();
     assert!(before.least > before.left, "{before:?}");
     let (now, next) = before.grow.unwrap();
     assert_eq!(now, 1024);
+    // Some containers may not grow one that is in use. What that leaves can be used, and grows without its mount.
+    let file = File::options().write(true).open(state.join(DISK)).unwrap();
+    file.set_len(next * MIB).unwrap();
+    usable(&state).unwrap();
+    assert!(verify(&state, now).is_err() && verify(&state, next).is_err());
+    release(&state).unwrap();
     set_limit(&state, next).unwrap();
     prepare(&state, next).unwrap();
     let after = missing();

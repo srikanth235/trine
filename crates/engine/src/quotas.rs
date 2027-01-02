@@ -251,6 +251,8 @@ impl Engine {
                         "Insufficient host space after committed growth and reserves.",
                     );
                 }
+                #[cfg(target_os = "linux")]
+                storage::may_grow_images(&self.paths).map_err(problem)?;
                 format!(
                     "Grow the image filesystem from {current} to {next} MiB. This reserves another {} MiB on this host and cannot be undone.",
                     next - current
@@ -289,7 +291,7 @@ impl Engine {
     pub(crate) fn resize_quota(&self, store: &str, current: u64, next: u64) -> Result<(), String> {
         match store {
             #[cfg(target_os = "linux")]
-            "images" => storage::grow_images(&self.paths.state, current, next),
+            "images" => storage::grow_images(&self.paths, current, next),
             "vault" => {
                 let result = vault::resize(&self.quota_vault()?, current, next);
                 self.vault_status.invalidate();

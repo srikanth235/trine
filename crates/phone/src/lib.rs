@@ -116,12 +116,12 @@ impl Phone {
         connection.close(0u32.into(), b"");
         Ok(secret + &String::from_utf8(place).map_err(failed)?)
     }
-    /// With a code it pairs, and `Home.key` is what this phone keeps from then on. `last` is the relay
-    /// that the server was at. Without it, it knocks at all of them.
+    /// With a code and the `passkey` that this device made, it pairs, and `Home.key` is what it keeps from
+    /// then on. `last` is the relay that the server was at. Without it, it knocks at all of them.
     pub async fn dial(
         &self,
         key: String,
-        code: bool,
+        passkey: Option<String>,
         last: Option<String>,
     ) -> Result<Home, JsValue> {
         let Key { secret, id, relay } =
@@ -136,7 +136,11 @@ impl Phone {
             .connect(knock(id, relays), ALPN)
             .await
             .map_err(failed)?;
-        let hello = json!({ if code { "Code" } else { "Token" }: secret }).to_string();
+        let hello = match passkey {
+            Some(passkey) => json!({ "Person": { "code": secret, "passkey": passkey } }),
+            None => json!({ "Token": secret }),
+        };
+        let hello = hello.to_string();
         let greeting = exchange(&connection, hello.as_bytes(), GREETING_BYTES).await?;
         let greeting: Value = serde_json::from_slice(&greeting).map_err(failed)?;
         let welcome = &greeting["Ok"];

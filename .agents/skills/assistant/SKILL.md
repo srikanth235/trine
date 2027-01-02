@@ -17,7 +17,7 @@ The engine must still enforce the rule for every caller.
   rights. For a paired computer, check the [door](../../../crates/door/src/door.rs) and
   [device records](../../../crates/engine/src/places.rs). Exercise revocation while connected.
 - A connected device, which the code calls a phone, is a person's phone, tablet or computer and never an agent's. The
-  owner's counts as a sign-in once they have signed in on it, so keep its token away from agent requests. Someone else's opens
+  owner's counts as a sign-in from its code on, without a password, so keep code and token away from agent requests. Someone else's opens
   [their apps](../../../docs/design.md#apps-on-a-connected-device) and decides nothing. A serious change also needs the device's [signature on that change](../../../crates/engine/src/passkey.rs).
   Try the [refusals](../../../crates/engine/src/tests/phone.rs) as well as the approval. Read
   [why](../../../docs/design.md#the-owners-devices) before changing either.

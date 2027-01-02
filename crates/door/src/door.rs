@@ -343,8 +343,11 @@ impl Door {
     async fn greet(&self, hello: &[u8]) -> (Greeting, String) {
         let (token, new) = match serde_json::from_slice(hello) {
             Ok(Hello::Token(token)) => (Ok(token), false),
-            Ok(Hello::Code(code)) => (self.join(code, None).await, true),
-            Ok(Hello::Chat { code, app }) => (self.join(code, Some(app)).await, true),
+            Ok(Hello::Code(code)) => (self.join(code, None, None).await, true),
+            Ok(Hello::Chat { code, app }) => (self.join(code, Some(app), None).await, true),
+            Ok(Hello::Person { code, passkey }) => {
+                (self.join(code, None, Some(passkey)).await, true)
+            }
             Err(_) => {
                 let versions = "The server and this device speak different versions of Trine. Bring both to the newest one.";
                 return (Err(failure(Code::Invalid, versions)), String::new());
@@ -367,11 +370,20 @@ impl Door {
         };
         (greeting, token)
     }
-    async fn join(&self, code: String, name: Option<String>) -> Result<String, Failure> {
+    async fn join(
+        &self,
+        code: String,
+        name: Option<String>,
+        passkey: Option<String>,
+    ) -> Result<String, Failure> {
         let envelope = Envelope {
             token: String::new(),
             agent: None,
-            request: Request::Join { code, name },
+            request: Request::Join {
+                code,
+                name,
+                passkey,
+            },
         };
         let away = |_| failure(Code::Internal, "Trine's engine isn't answering.");
         let reply = self.ask(&envelope).await.map_err(away)?;

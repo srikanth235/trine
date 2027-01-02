@@ -4,8 +4,9 @@
 //! everything is as with the picture, which has all of it in it.
 //!
 //! - **A relay sees the public half of that key** and could try every code against it. There are 512 billion,
-//!   each try is slow on purpose, and it counts for one ten minutes of the clock only. A right guess uses
-//!   the code up, which its owner then sees, and on the owner's own device it still takes the password.
+//!   each try is slow on purpose, and it counts for one ten minutes of the clock only. Half of them in that
+//!   time takes hundreds of thousands of graphics cards. That is all that guards it: a right guess gets in as
+//!   the owner, and uses the code up, which the owner then sees.
 //! - **A wrong code leads to no server at all**, so no server has guesses to count.
 use argon2::{Algorithm, Argon2, Params, Version};
 

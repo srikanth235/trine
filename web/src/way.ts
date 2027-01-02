@@ -39,6 +39,8 @@ export type Way = {
   /** Where in the dashboard this page is, as a path, and a path as its address. */
   here: () => string;
   address: (path: string) => string;
+  /** Asks whether this device should stay connected at all. Only a connected one can leave. */
+  leave?: () => void;
   /** Gets ready to have the owner agree to one change with their finger. Only a connected device has that. */
   signer?: (id: number, digest: string) => Promise<() => Promise<Signed>>;
 };

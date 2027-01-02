@@ -203,6 +203,22 @@ pub fn test_wake(json: bool) -> Result {
     }
     Ok(ExitCode::SUCCESS)
 }
+/// For who has no terminal. So nobody types a password here: the owner's first device needs only the code.
+pub fn try_out(json: bool) -> Result {
+    let reply = Client::here()?.send(Request::TryOut)?;
+    let Reply::Told(told) = &reply else {
+        return Err(unexpected().into());
+    };
+    if json {
+        print_json(&reply);
+        return Ok(ExitCode::SUCCESS);
+    }
+    print(&format!(
+        "{}\nFor a new code: trine set-up --try\nIt takes the place of this one, and of the device that connected with it.\n\nWhat runs as root here may use Trine as an agent now. Root can get past every approval, so this is for a test drive: keep nothing here that matters.",
+        show::told(told, std::io::stdout().is_terminal())
+    ));
+    Ok(ExitCode::SUCCESS)
+}
 pub fn set_up(json: bool) -> Result {
     let nobody = Client::here()?;
     let mut terminal = Terminal::open()?;

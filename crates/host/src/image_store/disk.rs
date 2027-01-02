@@ -139,6 +139,13 @@ fn progress(old: u64, backing: u64, device: u64, fs: u64, wanted: u64) -> Result
     Ok(())
 }
 
+/// `device` is the size of the loop device that it is mounted from.
+pub(super) fn whole(image: &Path, device: u64) -> Result {
+    let file = open(image, false)?.ok_or("Missing image store backing file.")?;
+    let length = size(&file)?;
+    progress(marked(&file)?, length, device, formatted(image)?, length)
+}
+
 pub(super) fn grow(
     store: &Store<'_>,
     file: &File,

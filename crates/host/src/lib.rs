@@ -11,7 +11,7 @@ mod drives;
 mod folders;
 pub use folders::fill as fill_folder;
 #[cfg(target_os = "linux")]
-pub use folders::prepare as prepare_folder;
+pub use folders::{close_all as close_disks, prepare as prepare_folder};
 mod home;
 #[cfg(target_os = "linux")]
 pub mod image_runtime;

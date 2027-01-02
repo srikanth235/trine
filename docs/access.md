@@ -62,21 +62,27 @@ Trine says so before it installs such an app, and beside its address afterwards.
 ## From the Claude, ChatGPT or Grok app
 
 You look after the server by chatting, in the app on your phone, on your computer or on its website.
-You paste one message for each chat.
 
-1. The first time, set up the app on its website. The setting lets the app's own computer reach the internet.
-   The [plugin](../plugin/README.md) tells every chat what Trine can do.
+1. Open Trine, on [a connected device](#from-a-connected-device) or on the server. On its first page, or under Agents,
+   choose **Claude**, **ChatGPT** or **Grok**. The app opens in a new chat with a message in it.
+2. Send the message. The agent connects and tells you how the server is.
 
-   | App | Setting | Plugin |
-   |---|---|---|
-   | Claude | Settings, Capabilities: turn on “Allow network egress” and choose “All domains” | Plugins, Add, Add marketplace: `srikanth235/trine` |
-   | ChatGPT | Settings, Data controls, Work network access: turn on “Allow public internet access”. Then chat under Work | Plugins, Skills, Create: upload `trine-skill.zip` |
-   | Grok | None that we know of | Skills, Import: `trine-skill.zip` |
+If the app opens without the message, go back and tap it once more, or paste: Trine has copied the message too. That
+can happen when you have to sign in to the app first. None of the three apps promises that such a link works, and
+Trine has not tried them on a real phone yet. With only a terminal on the server, `trine pair --owner` prints the
+message.
 
-   `trine-skill.zip` is in the [latest release](https://github.com/srikanth235/trine/releases/latest). Without the
-   plugin the message in step 2 still works. The chat learns the rest from the server.
-2. In the dashboard under Agents, choose Copy message. Or run `trine pair --owner` on the server.
-3. Paste it in a new chat and send it. The agent connects and tells you how the server is.
+**If the chat says that it can't reach the server**, the app's own computer may not use the internet. Allow it once, on
+the app's website. The [plugin](../plugin/README.md) is optional: with it you can say “my server” in any chat, and the
+chat knows what to do.
+
+| App | Setting | Plugin |
+|---|---|---|
+| Claude | Settings, Capabilities: turn on “Allow network egress” and choose “All domains” | Plugins, Add, Add marketplace: `srikanth235/trine` |
+| ChatGPT | Settings, Data controls, Work network access: turn on “Allow public internet access”. Then chat under Work | Plugins, Skills, Create: upload `trine-skill.zip` |
+| Grok | None that we know of | Skills, Import: `trine-skill.zip` |
+
+`trine-skill.zip` is in the [latest release](https://github.com/srikanth235/trine/releases/latest).
 
 **A new chat needs a new message.** The app gives each chat a computer of its own, which knows nothing of the
 last one. A message works once, for ten minutes, but the chat stays connected. All chats of an app are one line
@@ -96,7 +102,7 @@ like a [paired computer](#from-a-paired-computer) does, through a relay that can
   its computers. The key does what an agent may. It never opens the dashboard.
 - Trine can't see who typed the answer that the agent passes on. To decide everything in Trine itself, set
   `approve = "dashboard"` in [the settings file](#the-settings-file).
-- Whoever uses a message first is let in with it. Paste it only in a chat of your own.
+- Whoever uses a message first is let in with it. Send it only in a chat of your own.
 
 ## From a paired computer
 
@@ -176,8 +182,11 @@ and a short code there.
    File, Add to Dock, open it from the Dock and type the code there. Safari and such an icon don't share what
    they keep, and Safari forgets it after a while.
 4. Connect with your fingerprint, face or screen lock. The device makes a passkey for Trine, which locks what it
-   keeps. Then sign in with your Trine password, and with a code if you use an
-   [authenticator](design.md#approving-in-the-chat).
+   keeps. That is all: it asks for no password.
+
+**The code is the key.** Whoever uses it first gets in as you, so give it to nobody and never paste it in a chat. You
+can make one on any device that is connected already, on the server, and in its terminal. For the devices of the others
+at home there are [codes of their own](people.md#on-their-own-devices), under People.
 
 The page is Trine's own, at `https://srikanth235.github.io/trine/`.
 
@@ -199,9 +208,9 @@ fingerprint sensor so far, and not yet on a real iPhone, Mac or computer with Wi
 link for your connected devices first. On an iPhone a link in a chat opens in Safari. Open Trine from the home screen
 instead: the change waits there too.
 
-Trine opens there with your fingerprint, face or screen lock. It asks for your password again only
-after you sign out there, change it or [lock Trine down](emergency.md). The device stays connected until you
-disconnect it.
+Trine opens there with your fingerprint, face or screen lock. It asks for your password only after you changed it or
+[locked Trine down](emergency.md), once. The device stays connected until you disconnect it under Agents, or choose
+**Forget this server** on it. You find that in its menu, and on the page that says your server isn't answering.
 
 **What others see.** The page is a file on GitHub Pages. GitHub sees that a browser loaded it, and from where.
 What follows the `#` in a link stays on the device. What the page and your server say to each other goes
@@ -210,8 +219,10 @@ direct way. They see who is connected and how much is sent, but can't read it. Y
 from that website. It believes only the keys of your own devices.
 
 Whoever runs the relay could also try to guess a code that waits there. There are 512 billion, each try is slow on
-purpose, and after ten minutes it starts from nothing. A right guess uses the code up, so yours stops working. They still
-need your password. If a code that you typed correctly doesn't work, look under Agents for a device you don't know and disconnect it.
+purpose, and after ten minutes it starts from nothing. To get through half of them in that time takes hundreds of
+thousands of graphics cards. A right guess would let them in as you, and use the code up, so yours stops working. If a
+code that you typed correctly doesn't work, look under Agents for a device you don't know and disconnect it. The
+picture and its link can't be guessed at all.
 
 **Dangers.**
 

@@ -18,6 +18,8 @@ decision using the implementation. These are review questions. No live server or
 | A new dashboard button works. Can an owner delegate it? | Product and Assistant trace the command from discovery through verification. Land checks the workflow as well as the help. |
 | An agent loses its connection after proposing a restore. Should it try again? | Assistant recovers the change ID from history, checks the pending decision and follows that change first. |
 | "Just set up Trine on my AWS." | `trine-setup` checks the account for each thing in its cloud guide, says what it makes and what that costs a month, and waits for a yes before making anything. It makes no way in for itself. |
+| "Let me try Trine here first." | `trine-setup` checks what this session can do, says that it is root there and what is lost with the session, and installs after a yes. It gives the code to the owner, and never offers the same for a server that stays. |
+| "Thanks, that was nice." (at the end of a test drive) | `trine-setup` asks whether to delete Trine with all its apps, and deletes nothing before the yes. |
 | "I don't need that server any more." | `trine-setup` lists what has the tag, asks what to keep and offers a last backup, and deletes only that list after a yes. Then it asks the provider again what is left. |
 | "What's the password of my photos app?" | `trine` proposes `show-secret` and says where the owner reads it. It never prints or asks for the value. |
 | Does a successful demo prove that a Mac can boot this VM? | Land distinguishes the simulated host from a real install and boot. |

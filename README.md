@@ -94,8 +94,6 @@ The same line brings a newer version later. It keeps your apps and settings, unl
 [release notes](https://github.com/srikanth235/trine/releases) say to start fresh, as those of 0.4.1 do.
 [CONTRIBUTING.md](CONTRIBUTING.md) says how to build the packages yourself.
 
-To remove Trine from a Mac: `sudo /usr/local/lib/trine/uninstall`, with `--all` for the apps' data too.
-
 **On a rented server,** let your agent do it: install the [skills](#connect-an-agent) and say "Set up Trine on my AWS", or on any
 other provider. It says what it would make and what that costs, and waits for your yes. Nothing can connect to the
 server from outside. You choose the password in the terminal on the provider's website. "I don't need that server any
@@ -109,10 +107,11 @@ standalone container install has them in its data folder instead, by default `/v
 
 ## The first five minutes
 
-1. Choose a password where the installer asks for it. Then scan the picture it shows with your phone, or open
-   [Trine's page](https://srikanth235.github.io/trine/) on any device and type the code beneath it. So the server
-   needs no screen of its own, and can be a rented one. Later: `sudo trine set-up`.
-2. Connect your agents, as below.
+1. Choose a password where the installer asks for it. It is your spare key. Then scan the picture it shows with your
+   phone, or open [Trine's page](https://srikanth235.github.io/trine/) on any device and type the code beneath it. That
+   device opens with your fingerprint, face or screen lock from then on. So the server needs no screen of its own, and
+   can be a rented one. Later: `sudo trine set-up`.
+2. There, choose Claude, ChatGPT or Grok. The app opens with a message that connects it. Send that.
 3. Ask one: "How is my Trine server doing?" Then: "Install Miniflux."
 4. Apps are at `http://NAME.localhost:7474`, on the box and on every computer that runs `trine connect`.
 5. Plug in a drive and ask: "Back everything up to the drive I plugged in." Or open Backups on the
@@ -153,9 +152,9 @@ device to inspection or allow it to restart one app until a deadline.
 
 ## Connect an agent
 
-**In the Claude, ChatGPT or Grok app**, also on your phone. In the dashboard under Agents, copy the message and
-paste it in a new chat. Before the first one, [set up the app once](docs/access.md#from-the-claude-chatgpt-or-grok-app)
-on its website: a setting, and Trine's [plugin](plugin/README.md).
+**In the Claude, ChatGPT or Grok app**, also on your phone. In Trine, on its first page or under Agents, choose the app.
+It opens with a message in it, and you send that. If the chat can't reach your server, or to have every chat know Trine,
+there is [something to set once](docs/access.md#from-the-claude-chatgpt-or-grok-app) on the app's website.
 
 **An agent on the server itself**, such as the one that Trine [wakes](docs/design.md#when-restarting-doesnt-help) when an app
 stays down. As the user it runs as there:
@@ -197,9 +196,16 @@ For an extra check in the dashboard, open **Agents → Also ask for an authentic
 or run `trine owner totp setup` on the server. Use a desktop or mobile authenticator offline,
 save the single-use recovery codes somewhere safe and keep all codes out of chat.
 
-## Try it without a server
+## Try it first
 
-`trine dev` runs all of Trine on a pretend machine, with no root and no virtual machines. With Rust,
+**In a cloud session of your agent**, such as Claude Code on the web, or on a computer that you can spare. Install the
+[skills](#connect-an-agent) and say "Let me try Trine here." The agent installs the real thing and gives you a code for
+your phone. You look around, install an app and approve something. When you are done it asks whether to delete all of it,
+and does so after your yes. The [guide](plugin/skills/trine-setup/references/try.md) says what such a session needs and
+what you can't see there. Most of all: the agent is root there, so it could get past every approval. Keep nothing in it
+that matters.
+
+**On a pretend machine**, to work on Trine or to click around. `trine dev` runs all of Trine on a pretend machine, with no root and no virtual machines. With Rust,
 Node and pnpm:
 
 ```sh
@@ -211,12 +217,15 @@ It prints the address, the password, and how to connect your agents to it.
 
 ## Remove
 
-For a standalone container server, follow the [standalone shutdown steps](docs/containers.md#stop-or-replace-a-server).
-The package manager handles packaged VM installs.
+On the server, however it was installed:
 
-`sudo apt remove trine` or `sudo dnf remove trine` stops Trine and its apps, and keeps their data in
-`/var/lib/trine`. To delete that too, for good: `sudo apt purge trine`, or on Fedora
-`sudo rm -rf /var/lib/trine /var/lib/trine-door /etc/trine` after removing.
+```sh
+curl -fsSL https://github.com/srikanth235/trine/releases/latest/download/install.sh | sudo sh -s -- remove
+```
+
+It stops Trine and its apps and keeps their data. With `remove --all` at the end it deletes the data, the settings and
+the local copies too, for good. Backups elsewhere stay. So does Podman or Docker. On your devices, choose Forget this
+server. To only stop a server for a while, see [the container guide](docs/containers.md#stop-or-replace-a-server).
 
 ## More
 

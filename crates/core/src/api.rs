@@ -238,8 +238,8 @@ pub enum Request {
     /// comes in from a paired device always has its token.
     #[schemars(extend("private" = "a password never goes through a chat"))]
     SignIn { password: String },
-    /// From a connected device, with its token: whoever holds it is the owner from now on. It
-    /// stays signed in until it signs out, is shut out, or the password changes.
+    /// From a connected device of the owner, with its token, after the password changed or the server was
+    /// locked down. Before that its code was enough: see [`Request::Join`].
     #[schemars(extend("private" = "a password never goes through a chat"))]
     SignInPhone {
         password: String,
@@ -257,6 +257,11 @@ pub enum Request {
     /// Replies [`Reply::Mine`].
     #[schemars(extend("private" = "only the device of someone in the household asks this"))]
     Mine,
+    /// Only root on the server itself, and only while it has no password: to try Trine where the owner has no
+    /// terminal, such as a cloud session. What runs as root is let in as an agent. Replies [`Reply::Told`] with
+    /// what connects the owner's first device.
+    #[schemars(extend("private" = "`trine set-up --try` does this, as root"))]
+    TryOut,
     /// Sets the owner's password. Works once, with the code the installer prints.
     #[schemars(extend("private" = "a password never goes through a chat"))]
     SetUp { code: String, password: String },
@@ -273,11 +278,17 @@ pub enum Request {
         /// What the app calls itself that a chat runs in, for a code that brings no name.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         name: Option<String>,
+        /// From a person's device, for a code that is for one: the public key of the passkey it made, as the
+        /// browser gives it, in base64url. Without a person the device is the owner's from now on, and what
+        /// it signs stands for their finger. Only they could make the code.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        passkey: Option<String>,
     },
     /// Only `trine door`, which lets paired devices in. `id` is where they find it. Like `News`, it
     /// is answered as soon as anything is different.
     #[schemars(extend("private" = "only `trine door` asks this"))]
     Door { id: String, since: u64 },
+    /// A connected device of the owner isn't connected any more then.
     #[schemars(extend("private" = "an agent has no session"))]
     SignOut,
     /// Lets in whatever runs as the box's user who sends this. Only on the engine's own socket, and
@@ -925,6 +936,7 @@ pub enum Reply {
         token: String,
     },
     Joined(Joined),
+    Told(Told),
     Door(Door),
     News {
         since: u64,

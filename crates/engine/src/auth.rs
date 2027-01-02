@@ -150,9 +150,11 @@ pub(crate) fn password_record(password: &str) -> Result<String, String> {
     let hash = stretch(password.trim(), &salt)?;
     Ok(format!("{salt} {hash}"))
 }
+/// Whoever got in with the one before is out. The first one leaves the owner's devices, which needed none.
 pub fn set_password(store: &Store, password: &str) -> Result<(), String> {
+    let first = !has_password(store)?;
     store.set(PASSWORD, Some(&password_record(password)?))?;
-    store.end_sessions()
+    if first { Ok(()) } else { store.end_sessions() }
 }
 pub fn is_password(store: &Store, password: &str) -> Result<bool, String> {
     let saved = store.get(PASSWORD)?.unwrap_or_default();

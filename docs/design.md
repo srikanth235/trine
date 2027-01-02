@@ -219,7 +219,7 @@ on their laptop, or in a cloud session. The box has no address there, and nothin
 and from then on directly where their networks allow it. The relay sees who is connected and how much is
 sent. All of it is encrypted between the two ends.
 
-1. For a [chat app](access.md#from-the-claude-chatgpt-or-grok-app), the dashboard has a message to paste, and
+1. For a [chat app](access.md#from-the-claude-chatgpt-or-grok-app), the dashboard opens it with a message, and
    `trine pair --owner` gives the same one. It holds the command that installs `trine` where the chat runs and
    joins with a single-use code valid for ten minutes. An agent can propose `pair`, but only the owner sees
    what comes of it.
@@ -233,7 +233,7 @@ agent run commands and learn from a plugin. So there it uses the `trine` command
 command prints says how to go on.
 
 - **The message carries the command itself.** An agent takes a page that a message points to for somebody
-  else's words, and what its owner pasted for theirs.
+  else's words, and what its owner sent for theirs.
 - **One place for each app.** The owner thinks of “my Claude app”, not of chats. The app says what it is called,
   which earns it nothing, and every chat has a key of its own under that name. The record says `chat@claude`.
 - **A key for each chat, because the app forgets.** Nothing on the chat's computer has to last, and a message
@@ -279,16 +279,19 @@ owner's. This one is for a person, and no agent can ask from it.
 - **The page is a file on a website**, `phone_page`. The box has no address that the device could open, and a
   browser keeps a passkey only for an https page. The page reaches `trine door` over a relay. The engine
   believes nothing because it came from that website.
-- **The device's token is its sign-in.** Pairing alone earns nothing. The owner signs in there with the password,
-  and the authenticator code if they use one. From then on what comes with that token is the owner's.
-  Signing out and a new password end that, and the device stays connected.
+- **The code is the sign-in.** Only the owner gets to see one: in the dashboard, on a device they have connected, or in
+  the server's terminal. Making one is a T3 change, with the authenticator code if they use one. So asking for the
+  password as well would prove nothing new, and a first device needs none at all. The device sends the public half of
+  its passkey along with the code, and from then on what comes with its token is the owner's. A code for a person
+  doesn't work without a passkey, so an agent that got hold of one can't use it up. A new password and a lockdown
+  end all that. The device stays connected, and then it does take the password and the authenticator code.
 - **T3 takes the owner's finger on that change.** That is a fingerprint, a face or the screen lock, such as the PIN of
   Windows Hello. The device's passkey signs `sha256("Trine change ID DIGEST")`, and only when the device has just
   recognised its owner. The number names the change. The digest covers
   what Trine said about it, so a yes to an earlier review doesn't count for a later one. A change begins
   once, so a signature works once.
 - **The kept key says how it signs.** Most passkeys are ES256. Many computers with Windows only make RS256 ones, so
-  Trine checks both. At sign-in it refuses a key of any other kind. Later it checks a signature in the one way
+  Trine checks both. When the device connects it refuses a key of any other kind. Later it checks a signature in the one way
   that fits the key, whatever the page says about it.
 - **That stands in for the authenticator code.** Both prove that the owner has the thing in hand. The
   signature also proves which change it was for, which a code can't. T1 and T2 take no signature, just as

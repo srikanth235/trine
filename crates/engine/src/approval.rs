@@ -385,7 +385,10 @@ impl Engine {
             }
         }
         let requires_totp = tier == T3 && self.factor_enabled()?;
-        if let Some(check) = self.own_check(by, tier)? {
+        // A chat that the owner connects from a device of theirs gets what an agent may, and they can
+        // disconnect it. So opening Trine there with their finger is enough.
+        let chat = by.phone().is_some() && matches!(plan.action, Action::Pair { name: None, .. });
+        if !chat && let Some(check) = self.own_check(by, tier)? {
             if let Action::SetSecret { secret, .. } = &plan.action {
                 plan.preview
                     .asks

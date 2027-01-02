@@ -25,6 +25,9 @@ const CODE_LETTERS: usize = 24;
 const TOKEN_LETTERS: usize = 48;
 /// More can go behind what a chat's app calls itself.
 const LONGEST_APP: usize = 24;
+const UNKNOWN_PASSKEY: &str = "This device's passkey is of a kind that Trine doesn't know.";
+/// What the owner's first device is called, as it can't be asked.
+const FIRST: &str = "device";
 /// On a computer without Trine. It takes a command of `trine` to run there.
 const INSTALL: &str = "curl -fsSL https://github.com/srikanth235/trine/releases/latest/download/install.sh | sh -s --";
 
@@ -70,6 +73,9 @@ impl Engine {
                 "Agents don't run as root. Do this as the user yours run as, without sudo.",
             );
         }
+        self.let_user_in(uid)
+    }
+    fn let_user_in(&self, uid: u32) -> Answer {
         let Some(user) = auth::user_name(uid) else {
             return fail(Code::Invalid, "The user you run as has no name here.");
         };
@@ -86,6 +92,27 @@ impl Engine {
             .put_place(&user, &Known::User(uid), now())
             .map_err(internal)?;
         Ok(Reply::Done)
+    }
+
+    /// Root has everything here already, so it needs no code. Once there is a password, only its owner lets
+    /// anyone in.
+    pub(crate) fn try_out(&self, from: u32) -> Answer {
+        // SAFETY: it can't fail.
+        let itself = self.simulated && from == unsafe { libc::geteuid() };
+        if from != 0 && !itself {
+            return fail(Code::Invalid, "Run this as root on the server.");
+        }
+        if auth::has_password(&self.store).map_err(internal)? {
+            return fail(
+                Code::Invalid,
+                "This server is set up already. Its owner connects another device in the dashboard under Agents, or with `trine pair NAME --phone --owner`.",
+            );
+        }
+        // From an earlier try. Root could take the server over anyway, and that device may be gone.
+        self.store.remove_place(FIRST).map_err(internal)?;
+        let told = self.pair(FIRST, PlaceKind::Phone, None)?;
+        self.let_user_in(from)?;
+        Ok(Reply::Told(told))
     }
 
     pub(crate) fn may_pair(&self, name: &str, kind: PlaceKind) -> Result<String, Failure> {
@@ -190,7 +217,7 @@ impl Engine {
                 let (about, other) = match person {
                     None => (
                         format!(
-                            "Point the camera of your phone or tablet at the picture. Or open {page} on the device, such as a computer, and type this. It works once, for ten minutes."
+                            "Point the camera of your phone or tablet at the picture. Or open {page} on the device, such as a computer, and type this. It works once, for ten minutes. Whoever uses it gets in as you, so give it to nobody else."
                         ),
                         "Or open this link there.",
                     ),
@@ -255,13 +282,31 @@ impl Engine {
             qr: vec![],
         })
     }
-    pub(crate) fn join(&self, code: &str, app: Option<&str>) -> Answer {
+    pub(crate) fn join(&self, code: &str, app: Option<&str>, passkey: Option<&str>) -> Answer {
+        let code = auth::hash(code);
+        if let Some(device) = self.store.invited(&code, now()).map_err(internal)?
+            && device != passkey.is_some()
+        {
+            // It still works for whom it is meant.
+            return fail(
+                Code::Invalid,
+                if device {
+                    "That code connects a person's own phone, tablet or computer, in its browser. It isn't for an agent. To connect a chat, the owner opens Trine and chooses the chat's app under Agents."
+                } else {
+                    "That code is for agents. To connect this device, get one in Trine under Agents, with Connect a device."
+                },
+            );
+        }
+        if passkey.is_some_and(|passkey| passkey::key(passkey).is_none()) {
+            return fail(Code::Invalid, UNKNOWN_PASSKEY);
+        }
         let token = auth::random_text(TOKEN_LETTERS).map_err(internal)?;
         let app = app.filter(|app| is_name(app) && app.len() <= LONGEST_APP);
         let joined = self.store.join(
-            &auth::hash(code),
+            &code,
             app.unwrap_or("chat"),
             &auth::hash(&token),
+            passkey,
             now(),
         );
         match joined.map_err(internal)? {
@@ -273,8 +318,8 @@ impl Engine {
         }
     }
 
-    /// The device with this token is one the owner is signed in on from now on. What it signs with its passkey stands
-    /// for their finger, so this takes all that they sign in with.
+    /// The device with this token is the owner's again, after the password changed or a lockdown. What it signs
+    /// with its passkey stands for their finger, so this takes all that they sign in with.
     pub(crate) fn sign_in_phone(
         &self,
         token: &str,
@@ -294,10 +339,7 @@ impl Engine {
             return fail(Code::SignIn, "Your server doesn't know this device.");
         };
         if passkey::key(passkey).is_none() {
-            return fail(
-                Code::Invalid,
-                "This device's passkey is of a kind that Trine doesn't know.",
-            );
+            return fail(Code::Invalid, UNKNOWN_PASSKEY);
         }
         let right = self
             .attempts

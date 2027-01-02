@@ -266,14 +266,30 @@ pub(crate) fn list(state: &Path) -> Result<BTreeMap<String, Room>> {
     Ok(out)
 }
 fn names(state: &Path) -> Result<Vec<String>> {
-    let folders = state.join("folders");
-    let entries = match fs::read_dir(&folders) {
+    let names = within(&state.join("folders"))?.into_iter();
+    Ok(names.filter(|name| named(name).is_ok()).collect())
+}
+fn within(dir: &Path) -> Result<Vec<String>> {
+    let entries = match fs::read_dir(dir) {
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(vec![]),
-        entries => entries.map_err(failed(&folders))?,
+        entries => entries.map_err(failed(dir))?,
     };
     let names = entries.flatten().map(|entry| entry.file_name());
-    let names = names.filter_map(|name| name.into_string().ok());
-    Ok(names.filter(|name| named(name).is_ok()).collect())
+    Ok(names.filter_map(|name| name.into_string().ok()).collect())
+}
+/// Closes every disk and drive that Trine opened below its own folder, once no app runs. What stays
+/// mounted there outlives deleting that folder, and keeps its space.
+#[cfg(target_os = "linux")]
+pub fn close_all(state: &Path) -> Result {
+    let apps = state.join("apps");
+    for app in within(&apps)?.iter().filter(|app| named(app).is_ok()) {
+        crate::quota::release(&apps.join(app))?;
+    }
+    for name in names(state)? {
+        disk::close(&base(state, &name))?;
+    }
+    let drives = within(&state.join("drives"))?;
+    drives.iter().try_for_each(|id| drives::close(state, id))
 }
 /// The caller knows that no app has it. Fine when there is none.
 pub(crate) fn erase(state: &Path, name: &str) -> Result {

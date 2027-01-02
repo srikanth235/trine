@@ -1,6 +1,7 @@
 import { useAsk, useTrine } from "../state";
 import type { App, Change } from "../api";
 import { glyphs } from "../art";
+import { AskInChat } from "../chats";
 import { AppIcon, By, Glyph, HealthWord, Meter, OpenApp, Tell, appLink, Says } from "../ui";
 import { capital, count, titleOf, when } from "../words";
 import { link } from "../route";
@@ -65,6 +66,7 @@ export function Home() {
           ))}
         </section>
       )}
+      <AskInChat />
       {woken.length > 0 && (
         <section>
           <h2>Your agent</h2>
@@ -85,8 +87,7 @@ export function Home() {
         ) : (
           <>
             <p className="mute">
-              Tell your chat what you’d like to host, or pick something from <a href="/catalog">the catalog</a>. If it isn’t connected yet,{" "}
-              <a href="/agents">connect your Claude, ChatGPT or Grok app</a> first.
+              Tell your chat what you’d like to host, or pick something from <a href="/catalog">the catalog</a>.
             </p>
             <Tell label="For example">Install a feed reader on my Trine server.</Tell>
           </>

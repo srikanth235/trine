@@ -44,7 +44,7 @@ fn find(drives: Vec<Drive>, id: &str) -> Result<Drive> {
 }
 
 #[cfg(target_os = "linux")]
-pub use linux::{list, open};
+pub use linux::{close, list, open};
 #[cfg(target_os = "macos")]
 pub use mac::{list, open};
 
@@ -225,6 +225,18 @@ mod linux {
             ));
         }
         Ok(at)
+    }
+
+    /// Fails while something still uses it, so what was written is on it afterwards.
+    #[cfg(target_os = "linux")]
+    pub fn close(state: &Path, id: &str) -> Result {
+        checked(id)?;
+        let at = state.join("drives").join(id);
+        let dev = |path: &Path| fs::metadata(path).map(|meta| meta.dev()).ok();
+        if dev(&at).is_none() || dev(&at) == dev(state) {
+            return Ok(());
+        }
+        crate::run::run("umount", &[&at.to_string_lossy()]).map(drop)
     }
 }
 

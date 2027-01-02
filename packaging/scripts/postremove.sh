@@ -8,8 +8,8 @@ if [ "$1" = 0 ] && command -v semanage >/dev/null; then
     semanage fcontext -d '/usr/lib/trine/(trine-runner|prepare-app)' 2>/dev/null || :
 fi
 if [ "$1" = purge ]; then
-    if mountpoint -q /var/lib/trine/image-store; then
-        echo "Trine's image store is still mounted. Refusing to purge it." >&2
+    if grep -qF " /var/lib/trine/" /proc/mounts; then
+        echo "A disk below /var/lib/trine is still mounted. Refusing to purge it." >&2
         exit 1
     fi
     rm -rf --one-file-system /var/lib/trine /var/lib/trine-door /var/lib/trine-web /run/trine

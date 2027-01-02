@@ -205,6 +205,7 @@ pub fn reply(reply: &Reply) -> Option<String> {
             opens,
             ..
         } => self::people(people, *there, opens),
+        Reply::Told(t) => told(t, false),
         Reply::Token { .. }
         | Reply::Mine { .. }
         | Reply::Joined(_)

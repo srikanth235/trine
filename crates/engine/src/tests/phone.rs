@@ -213,13 +213,21 @@ impl Home {
         let reply = self.engine.handle(envelope, unsafe { libc::geteuid() });
         assert!(matches!(reply, Reply::Door(_)));
     }
-    fn joins(&self, told: &Told) -> String {
-        let code = told.text.strip_suffix("BOX").unwrap().into();
-        match self.ask("", Request::Join { code, name: None }) {
+    fn tries(&self, told: &Told, passkey: Option<&str>) -> Reply {
+        let request = Request::Join {
+            code: told.text.strip_suffix("BOX").unwrap().into(),
+            name: None,
+            passkey: passkey.map(Into::into),
+        };
+        self.ask("", request)
+    }
+    fn joins(&self, told: &Told, passkey: Option<&str>) -> String {
+        match self.tries(told, passkey) {
             Reply::Joined(Joined { token, .. }) => token,
             other => panic!("{other:?}"),
         }
     }
+    /// After a new password. Before that the code was enough.
     fn sign_in_phone(&self, token: &str, password: &str, code: &str, key: &str) -> Reply {
         let request = Request::SignInPhone {
             password: password.into(),
@@ -236,10 +244,7 @@ impl Home {
     }
     fn phone_with(&self, name: &str, key: &str) -> String {
         let told = change(self.owner(propose(pair_phone(name)))).told;
-        let token = self.joins(&told.unwrap());
-        let done = self.sign_in_phone(&token, PASSWORD, "", key);
-        assert_eq!(done, Reply::Done);
-        token
+        self.joins(&told.unwrap(), Some(key))
     }
     fn place(&self, name: &str) -> Option<Place> {
         self.engine.store.place(name).unwrap()
@@ -258,7 +263,55 @@ impl Home {
 }
 
 #[test]
-fn a_phone_is_the_owners_once_they_sign_in_there() {
+fn the_first_device_is_the_owners_when_root_tries_trine_out() {
+    let home = Home::new();
+    home.knock();
+    let root = |home: &Home| home.as_user(0, "claude", Request::Status);
+    let try_out = |from| {
+        let envelope = Envelope {
+            token: String::new(),
+            agent: Some("claude".into()),
+            request: Request::TryOut,
+        };
+        home.engine.handle(envelope, from)
+    };
+    let told = || match try_out(0) {
+        Reply::Told(told) => told,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(error(try_out(65534)).1, "Run this as root on the server.");
+    assert_eq!(error(root(&home)).0, Code::SignIn);
+    // Nobody was quick enough, so there is a second code.
+    let (late, first) = (told(), told());
+    assert!(!first.qr.is_empty() && first.steps[0].copy.len() == "KWM-TRQ-XPD".len());
+    let key = Passkey::new().public();
+    assert_eq!(error(home.tries(&late, Some(&key))).0, Code::SignIn);
+    let is_owner = |token: &str| match home.ask(token, Request::Status) {
+        Reply::Status(seen) => seen.you.is_owner(),
+        _ => false,
+    };
+    let lost = home.joins(&first, Some(&key));
+    assert!(is_owner(&lost));
+    // Root is an agent here.
+    let Reply::Status(seen) = root(&home) else {
+        panic!("root isn't let in")
+    };
+    assert!(!seen.you.is_owner());
+
+    // That device is gone, and another takes its place.
+    let token = home.joins(&told(), Some(&key));
+    assert!(is_owner(&token) && !is_owner(&lost));
+
+    // A first password shuts out nobody. From then on it takes the owner to let anyone in.
+    let code = crate::setup_code(&Paths::inside(&home.dir)).unwrap();
+    let password = PASSWORD.into();
+    let set = home.ask("", Request::SetUp { code, password });
+    assert!(matches!(set, Reply::Token { .. }), "{set:?}");
+    assert!(is_owner(&token));
+    assert!(error(try_out(0)).1.contains("set up already"));
+}
+#[test]
+fn whoever_uses_a_phones_code_is_the_owner_there() {
     let home = Home::with_password();
     let told = change(home.owner(propose(pair_phone("pixel"))))
         .told
@@ -271,11 +324,9 @@ fn a_phone_is_the_owners_once_they_sign_in_there() {
     assert!(told.qr.len() > 20 && told.qr.iter().all(|row| row.len() == told.qr.len()));
 
     // What is typed comes to the same, and leads here only until it is used.
-    assert!(
-        told.steps[0]
-            .about
-            .contains(" srikanth235.github.io/trine ")
-    );
+    let about = &told.steps[0].about;
+    assert!(about.contains(" srikanth235.github.io/trine "));
+    assert!(about.contains("gets in as you"));
     let code = code::read(&told.steps[0].copy).unwrap();
     let rooms = |at: i64| home.engine.store.door(at, 0).unwrap().rooms;
     let meeting = [0, code::SECONDS]
@@ -286,20 +337,19 @@ fn a_phone_is_the_owners_once_they_sign_in_there() {
     assert_eq!(rooms(now()), [auth::hex(&meeting.room)]);
     assert!(rooms(now() + code::SECONDS).is_empty());
 
-    let token = home.joins(&told);
+    // An agent that got hold of it can't use it, and doesn't use it up.
+    let (_, why) = error(home.tries(&told, None));
+    assert!(why.contains("isn't for an agent"), "{why}");
+    let unknown = home.tries(&told, Some("MIIBIjANBgkqhkiG"));
+    assert_eq!(error(unknown).0, Code::Invalid);
+    assert!(home.place("pixel").is_none());
+
+    let key = Passkey::new().public();
+    let token = home.joins(&told, Some(&key));
     assert!(rooms(now()).is_empty());
     assert_eq!(home.place("pixel").unwrap().kind, PlaceKind::Phone);
-    let key = Passkey::new().public();
-    let status = |token: &str| home.ask(token, Request::Status);
-    // Paired is not signed in, and nothing but the owner's password changes that.
-    assert_eq!(error(status(&token)).0, Code::SignIn);
-    let wrong = home.sign_in_phone(&token, "a guess", "", &key);
-    assert_eq!(error(wrong).0, Code::SignIn);
-    let unknown = home.sign_in_phone(&token, PASSWORD, "", "MIIBIjANBgkqhkiG");
-    assert_eq!(error(unknown).0, Code::Invalid);
-    assert_eq!(error(status(&token)).0, Code::SignIn);
-    assert_eq!(home.sign_in_phone(&token, PASSWORD, "", &key), Reply::Done);
-    let Reply::Status(seen) = status(&token) else {
+    assert_eq!(error(home.tries(&told, Some(&key))).0, Code::SignIn);
+    let Reply::Status(seen) = home.ask(&token, Request::Status) else {
         panic!("not signed in");
     };
     assert_eq!(
@@ -308,14 +358,18 @@ fn a_phone_is_the_owners_once_they_sign_in_there() {
     );
     assert!(home.place("pixel").unwrap().last_seen.is_some());
 
-    // No agent passes for the owner with it.
+    // No agent passes for the owner with what it got.
     let agent = Envelope {
         token: token.clone(),
         agent: Some("claude".into()),
         request: Request::Status,
     };
     assert_eq!(error(home.engine.handle(agent, 1000)).0, Code::SignIn);
-    // A computer that is paired doesn't become a phone, whatever it knows.
+}
+#[test]
+fn a_code_for_agents_makes_nobody_the_owner() {
+    let home = Home::with_password();
+    let key = Passkey::new().public();
     let told = change(home.owner(propose(Action::Pair {
         name: Some("laptop".into()),
         cloud: false,
@@ -325,10 +379,32 @@ fn a_phone_is_the_owners_once_they_sign_in_there() {
     .told
     .unwrap();
     assert!(told.qr.is_empty());
-    let laptop = home.joins(&told);
+    let (_, why) = error(home.tries(&told, Some(&key)));
+    assert!(why.contains("Connect a device"), "{why}");
+    let laptop = home.joins(&told, None);
+    // Nor does what it gives, even with the password.
     for token in [laptop.as_str(), home.agent.as_str(), "", "wrong"] {
         let refused = home.sign_in_phone(token, PASSWORD, "", &key);
         assert_eq!(error(refused).0, Code::SignIn, "{token}");
+    }
+}
+#[test]
+fn a_chat_that_the_owner_connects_on_their_phone_waits_for_nothing() {
+    let home = Home::with_password();
+    let (_, token) = home.phone("pixel");
+    let pair = |name: Option<&str>| Action::Pair {
+        name: name.map(Into::into),
+        cloud: false,
+        phone: false,
+        person: None,
+    };
+    let told = change(home.ask(&token, propose(pair(None)))).told.unwrap();
+    assert!(told.text.contains(" join "), "{}", told.text);
+    // A computer waits for the finger there, and a chat that an agent asks for waits for the owner.
+    let computer = change(home.ask(&token, propose(pair(Some("laptop")))));
+    let agents = home.agent_does(pair(None));
+    for waiting in [computer, agents] {
+        assert_eq!((waiting.state, waiting.told), (State::Waiting, None));
     }
 }
 #[test]
@@ -390,20 +466,17 @@ fn a_new_phone_needs_the_authenticator_too() {
     let home = Home::with_password();
     home.enroll();
     let pair = home.agent_does(pair_phone("pixel"));
-    let mut request = approve(&pair, &[]);
-    if let Request::Approve { owner_code, .. } = &mut request {
-        *owner_code = Some(RECOVERY[0].into());
-    }
-    let token = home.joins(&change(home.owner(request)).told.unwrap());
+    let with = |code: &str| {
+        let mut request = approve(&pair, &[]);
+        if let Request::Approve { owner_code, .. } = &mut request {
+            *owner_code = Some(code.into());
+        }
+        home.owner(request)
+    };
+    assert_eq!(error(with("wrong")).0, Code::Invalid);
+    let told = change(with(RECOVERY[0])).told.unwrap();
     let key = Passkey::new();
-    let sign_in = |code| home.sign_in_phone(&token, PASSWORD, code, &key.public());
-    // The page tells by this that it has to ask for a code, and that the password was right.
-    for code in ["", "wrong"] {
-        assert_eq!(error(sign_in(code)).0, Code::Invalid);
-    }
-    assert_eq!(error(home.ask(&token, Request::Status)).0, Code::SignIn);
-    assert_eq!(sign_in(RECOVERY[1]), Reply::Done);
-
+    let token = home.joins(&told, Some(&key.public()));
     // From then on the finger stands for the code there, and only there.
     let waiting = home.agent_does(guarded());
     let review = waiting.preview.review.as_ref().unwrap();
@@ -700,6 +773,17 @@ fn a_secret_typed_on_the_phone_counts_with_the_finger() {
 }
 
 #[test]
+fn a_phone_whose_owner_signs_out_is_off_the_list() {
+    let home = Home::with_password();
+    let (_, token) = home.phone("pixel");
+    let browser = auth::new_session(&home.engine.store).unwrap();
+    assert_eq!(home.ask(&browser, Request::SignOut), Reply::Done);
+    assert!(home.place("pixel").is_some());
+    assert_eq!(home.ask(&token, Request::SignOut), Reply::Done);
+    assert!(home.place("pixel").is_none());
+    assert_eq!(error(home.ask(&token, Request::Status)).0, Code::SignIn);
+}
+#[test]
 fn a_phone_that_is_shut_out_decides_nothing_more() {
     let home = Home::with_password();
     let (key, token) = home.phone("pixel");
@@ -712,13 +796,11 @@ fn a_phone_that_is_shut_out_decides_nothing_more() {
     assert_eq!(error(late).0, Code::SignIn);
     assert_eq!(home.change(own.id).state, State::Rejected);
     assert_eq!(home.change(agents.id).state, State::Waiting);
-    // Another phone of that name begins from nothing.
-    let told = change(home.owner(propose(pair_phone("pixel")))).told;
-    let new = home.joins(&told.unwrap());
-    assert_eq!(home.engine.store.passkey("pixel").unwrap(), None);
-    for token in [&token, &new] {
-        assert_eq!(error(home.ask(token, Request::Status)).0, Code::SignIn);
-    }
+    // Another phone of that name changes nothing for this one.
+    let (new, _) = home.phone("pixel");
+    let passkey = home.engine.store.passkey("pixel").unwrap();
+    assert_eq!(passkey, Some(new.public()));
+    assert_eq!(error(home.ask(&token, Request::Status)).0, Code::SignIn);
 }
 #[test]
 fn a_phone_can_shut_itself_out() {
@@ -730,12 +812,11 @@ fn a_phone_can_shut_itself_out() {
     assert!(home.place("pixel").is_none());
 }
 #[test]
-fn signing_out_and_a_new_password_leave_the_phone_paired() {
+fn a_new_password_asks_for_it_on_the_phone_which_stays_connected() {
     let home = Home::with_password();
     let (key, token) = home.phone("pixel");
     let is_in = || matches!(home.ask(&token, Request::Status), Reply::Status(_));
-    let ends: [&dyn Fn(); 3] = [
-        &|| assert_eq!(home.ask(&token, Request::SignOut), Reply::Done),
+    let ends: [&dyn Fn(); 2] = [
         &|| auth::set_password(&home.engine.store, PASSWORD).unwrap(),
         // Another device is lost, so the owner signs in again everywhere.
         &|| {
@@ -760,10 +841,10 @@ fn signing_out_and_a_new_password_leave_the_phone_paired() {
         end();
         assert!(!is_in());
         assert!(home.place("pixel").is_some());
-        assert_eq!(
-            home.sign_in_phone(&token, PASSWORD, "", &key.public()),
-            Reply::Done
-        );
+        let sign_in = |password| home.sign_in_phone(&token, password, "", &key.public());
+        assert_eq!(error(sign_in("a guess")).0, Code::SignIn);
+        assert!(!is_in());
+        assert_eq!(sign_in(PASSWORD), Reply::Done);
     }
 }
 #[test]
@@ -809,6 +890,10 @@ fn an_agent_gets_the_phones_link_while_there_is_a_phone() {
     assert!(why.contains(&link) && why.contains(&asked.link), "{why}");
     home.owner_does(shut_out("pixel"));
     assert_eq!(home.change(asked.id).phone_link, None);
+    // The page there asks for the new password, and then shows the change.
+    home.phone("tablet");
+    auth::set_password(&home.engine.store, PASSWORD).unwrap();
+    assert_eq!(home.change(asked.id).phone_link, Some(link));
 }
 #[test]
 fn a_code_makes_only_what_it_was_made_for() {
@@ -816,6 +901,7 @@ fn a_code_makes_only_what_it_was_made_for() {
     assert!(places::kind(None, false, true, None).is_err());
     assert!(places::kind(Some("pixel"), false, false, Some("sam")).is_err());
     let home = Home::with_password();
+    let key = Passkey::new().public();
     for (name, phone, kind) in [
         ("pixel", true, PlaceKind::Phone),
         ("laptop", false, PlaceKind::Device),
@@ -827,7 +913,7 @@ fn a_code_makes_only_what_it_was_made_for() {
             person: None,
         };
         let told = change(home.owner(propose(action))).told.unwrap();
-        home.joins(&told);
+        home.joins(&told, phone.then_some(key.as_str()));
         assert_eq!(home.place(name).unwrap().kind, kind);
     }
 }
@@ -856,13 +942,7 @@ fn the_owners_phone_opens_what_the_first_admin_opens() {
     let home = Home::with_password();
     home.owner_does(apply(&swap(NOTES, "\"notes\"", "\"diary\"")));
     people::install(&home, &people::asking("[\"admin\"]"));
-    let told = change(home.owner(propose(pair_phone("pixel")))).told;
-    let token = home.joins(&told.unwrap());
-    // The code alone opens nothing.
-    assert_eq!(opens(&home, &token), None);
-    assert_eq!(error(web(&home, &token, Request::Vouch)).0, Code::SignIn);
-    let key = Passkey::new().public();
-    home.sign_in_phone(&token, PASSWORD, "", &key);
+    let (_, token) = home.phone("pixel");
     // Nobody signs in with Trine's one sign-in yet.
     assert_eq!(opens(&home, &token), Some((None, vec!["diary".into()])));
     assert_eq!(error(web(&home, &token, Request::Vouch)).0, Code::NotFound);
@@ -894,7 +974,8 @@ fn the_owners_phone_opens_what_the_first_admin_opens() {
     home.owner_does(Action::SetRole { person, role });
     let (alex, _) = opens(&home, &token).unwrap();
     assert!(alex.is_some() && alex != zoe);
-    assert_eq!(home.ask(&token, Request::SignOut), Reply::Done);
+    // With a new password the phone opens nothing until the owner signs in there.
+    auth::set_password(&home.engine.store, PASSWORD).unwrap();
     assert_eq!(opens(&home, &token), None);
     assert_eq!(error(web(&home, &token, Request::Vouch)).0, Code::SignIn);
 }
@@ -931,8 +1012,10 @@ fn a_phone_of_the_household_opens_that_persons_apps_and_nothing_else() {
         told.steps[0].about.contains("Sam's phone or tablet"),
         "{told:?}"
     );
-    let token = home.joins(&told);
+    let key = Passkey::new().public();
+    let token = home.joins(&told, Some(&key));
     assert_eq!(home.place("tablet").unwrap().person.unwrap(), "sam");
+    assert!(!home.engine.store.has_phone().unwrap());
 
     let (sam, apps) = opens(&home, &token).unwrap();
     assert_eq!(apps, ["notes"]);
@@ -953,7 +1036,6 @@ fn a_phone_of_the_household_opens_that_persons_apps_and_nothing_else() {
     assert!(said.starts_with("HTTP/1.1 204"), "{said}");
 
     // It is nobody to the rest of Trine, and the owner's password makes no difference.
-    let key = Passkey::new().public();
     for reply in [
         home.sign_in_phone(&token, PASSWORD, "", &key),
         home.ask(&token, Request::Status),

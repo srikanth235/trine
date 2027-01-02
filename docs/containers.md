@@ -151,7 +151,8 @@ admission checks only and has no hard image filesystem quota.
 For growth, read `image_quota.limit_mib` and check the increase fits `storage.available_mib`.
 Preview `storage-quota` with `store` set to `images`, `expected_mib` set to the current
 limit, and a larger `limit_mib` in 128 MiB steps. The owner approves privately.
-Growth is permanent and reserves additional host space. Follow the change and confirm the new limit and
+Growth is permanent and reserves additional host space. Where Trine itself is in a container that may
+not enlarge a disk in use, such as a cloud session, it works only while no app runs. Follow the change and confirm the new limit and
 free space in `readiness`. This leaves each app's kept-data limit unchanged.
 
 Trine checks the images of an app in every preview, before the owner is asked. It asks the image's registry for
@@ -193,12 +194,20 @@ not migrate live disks.
 
 ## Stop or replace a server
 
-Stop apps with `trine stop` first. Verify the last backup and save its password off the server.
-A manual supervisor stop can leave app keepers running. Use `sudo systemctl stop trine-standalone`
-on a managed install, or `sudo trine serve --stop` with the same directory options as startup.
-To retire a managed instance, disable its standalone unit before removing the files installed
-under `/usr/local`. Keep the data, configuration, sibling directories and backup repository
-until recovery has been verified.
+To stop it for a while, use `sudo systemctl stop trine-standalone` on a managed install, or
+`sudo trine serve --stop` with the same directory options as startup. The apps keep running then,
+and the next start takes them over. `--stop --apps` ends them too.
+
+Before you retire a server, verify the last backup and save its password elsewhere. Keep the
+data until recovery has been verified on the new one. Then take it away:
+
+```sh
+curl -fsSL https://github.com/srikanth235/trine/releases/latest/download/install.sh | sudo sh -s -- remove --all
+```
+
+It ends the server and its apps, and deletes the program, the service users, the data folder and its
+two siblings. It deletes nothing while something of Trine still runs. Without `--all` the data stays.
+Podman or Docker, and packages that the installer added for disks, stay in any case.
 
 ## Integration check
 

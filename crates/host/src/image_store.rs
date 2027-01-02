@@ -269,12 +269,19 @@ pub fn prepare(state: &Path, limit_mib: u64) -> Result {
     verify(state, limit_mib)
 }
 
+pub(crate) fn is_mounted(state: &Path) -> Result<bool> {
+    Ok(mount::lookup(state)?.is_some())
+}
+/// Mounted, and whole. Growth that stopped halfway leaves it so too: the filesystem is then smaller than the disk.
+pub(crate) fn usable(state: &Path) -> Result {
+    let live = mount::lookup(state)?.ok_or("The image store is not mounted.")?;
+    disk::whole(&state.join(DISK), live.inspect(state)?)
+}
 /// Used only after all runtime processes and their mounts have stopped.
 pub fn release(state: &Path) -> Result {
     let store = Store::lock(state)?;
     if let Some(live) = mount::lookup(state)? {
-        let file = open(&store.image, false)?.ok_or("Missing image store backing file.")?;
-        verify(state, disk::size(&file)?)?;
+        disk::whole(&store.image, live.inspect(state)?)?;
         live.detach(&store)?;
     }
     Ok(())

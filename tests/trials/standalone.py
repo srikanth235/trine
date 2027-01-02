@@ -523,8 +523,7 @@ def restart_with_active_app(child, data, runtime, env):
             assert q["enforced"] and q["limit_mib"] == quota
             assert "Family records" in {c["title"] for c in categories()}
             assert inspect_field(runtime, db, "State.Pid") == pid
-            change("stop", app=name)
-            subprocess.run([*argv, "--stop"], check=True, timeout=35)
+            subprocess.run([*argv, "--stop", "--apps"], check=True, timeout=90)
             assert replacement.wait(timeout=10) == 0
         finally:
             if replacement.poll() is None:
@@ -548,7 +547,10 @@ def verify(child, data, with_apps):
         apps()
         if os.environ.get("TRINE_TEST_IMAGE_PRESSURE") == "1":
             return restart_with_active_app(child, data, ready["runtime"], env)
-    subprocess.run([trine, "serve", "--data-dir", str(data), "--stop"], check=True, timeout=35)
+        # Nothing may stay mounted after this, or deleting the folder leaves the disk behind.
+        change("start", app="miniflux")
+    ends = ["--apps"] if with_apps else []
+    subprocess.run([trine, "serve", "--data-dir", str(data), "--stop", *ends], check=True, timeout=90)
     assert child.wait(timeout=10) == 0
 
 

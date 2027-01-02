@@ -10,7 +10,7 @@ if [ -d /run/systemd/system ]; then
 fi
 # Only the privileged helper can establish which loop belongs to Trine.
 # Leave a busy or unfamiliar mount and its backing file intact.
-if [ -d /var/lib/trine/image-store ]; then
+if [ -d /var/lib/trine/image-store ] || [ -d /var/lib/trine/apps ]; then
     /usr/bin/trine prepare-images --release || exit 1
 fi
 systemctl disable --quiet trine-engine.service trine-web.service trine-door.service \

@@ -180,7 +180,8 @@ impl Engine {
     }
 
     fn secret(&self, app: &str, secret: &str, by: &Actor) -> Result<String, Failure> {
-        match self.present(app)?.secrets.get(secret) {
+        let secrets = self.present(app)?.secrets;
+        match secrets.get(secret) {
             Some(held) if held.typed && !by.is_owner() => fail(
                 Code::OwnerOnly,
                 "The owner typed this secret, so they have it. Agents can't ask to see it.",
@@ -189,8 +190,9 @@ impl Engine {
             None => fail(
                 Code::NotFound,
                 format!(
-                    "`{app}` has no value for a secret called \"{}\".",
-                    clean(secret, 48)
+                    "`{app}` has no value for a secret called \"{}\". It has: {}.",
+                    clean(secret, 48),
+                    secrets.keys().cloned().collect::<Vec<_>>().join(", ")
                 ),
             ),
         }

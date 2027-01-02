@@ -283,6 +283,8 @@ impl Engine {
                 | Request::LetIn { .. }
                 | Request::Join { .. }
                 | Request::SignInPhone { .. }
+                | Request::SetUp { .. }
+                | Request::TryOut
                 | Request::SignOut
         )
         .then(|| lock(&self.access_changes));
@@ -296,7 +298,12 @@ impl Engine {
                 } if agent.is_none() => return self.recover_owner(code, password, drill, from),
                 Request::SignIn { password } => return self.sign_in(&password, from),
                 Request::SetUp { code, password } => return self.set_up(&code, &password, from),
-                Request::Join { code, name } => return self.join(&code, name.as_deref()),
+                Request::TryOut => return self.try_out(from),
+                Request::Join {
+                    code,
+                    name,
+                    passkey,
+                } => return self.join(&code, name.as_deref(), passkey.as_deref()),
                 Request::WebSample { sample } if agent.is_none() => {
                     return self.web_sample(sample, from);
                 }
@@ -460,10 +467,12 @@ impl Engine {
             }
             Request::SignOut => {
                 match you.phone() {
-                    Some(phone) => self.store.disown_phone(phone),
-                    None => self.store.end_session(&auth::hash(&token)),
+                    Some(phone) => self.shut_out(phone)?,
+                    None => self
+                        .store
+                        .end_session(&auth::hash(&token))
+                        .map_err(internal)?,
                 }
-                .map_err(internal)?;
                 Ok(Reply::Done)
             }
             Request::WakeTest => match self.wake_test().map_err(internal)? {
@@ -498,6 +507,7 @@ impl Engine {
             | Request::Vouch
             | Request::Mine
             | Request::SetUp { .. }
+            | Request::TryOut
             | Request::Join { .. }
             | Request::WebSample { .. }
             | Request::Door { .. } => fail(Code::Invalid, "This is for who has no token yet."),

@@ -1,7 +1,7 @@
 # Trine's plugin
 
 It teaches Claude, ChatGPT and Grok to look after your [home server](https://github.com/srikanth235/trine).
-Each chat still needs the message that you copy in Trine under Agents. The plugin alone lets nobody in.
+Each chat still needs the message that Trine opens the app with. The plugin alone lets nobody in.
 
 ## Add it once
 

@@ -28,8 +28,9 @@ const IMAGE: &str = "volume.ext4";
 const NEW: &str = "volume.new";
 const ARCHIVE: &str = "volume.adopting.tar";
 
-/// Check prerequisites without mounting anything or changing app data.
-pub fn ready() -> Result {
+const CAP_SYS_ADMIN: u32 = 21;
+const CAP_SYS_RESOURCE: u32 = 24;
+fn may(capability: u32) -> Result<bool> {
     let status =
         fs::read_to_string("/proc/self/status").map_err(|e| format!("Linux capabilities: {e}"))?;
     let caps = status
@@ -37,8 +38,18 @@ pub fn ready() -> Result {
         .find_map(|s| s.strip_prefix("CapEff:"))
         .and_then(|s| u64::from_str_radix(s.trim(), 16).ok())
         .unwrap_or(0);
-    // SAFETY: geteuid has no preconditions. Linux CAP_SYS_ADMIN is bit 21.
-    if unsafe { libc::geteuid() } != 0 || caps & (1 << 21) == 0 {
+    Ok(caps & (1 << capability) != 0)
+}
+/// Whether a filesystem can grow while it is mounted. Some containers, such as sessions in the cloud, may mount
+/// one and not do that.
+pub(crate) fn grows_mounted() -> Result<bool> {
+    may(CAP_SYS_RESOURCE)
+}
+
+/// Check prerequisites without mounting anything or changing app data.
+pub fn ready() -> Result {
+    // SAFETY: geteuid has no preconditions.
+    if unsafe { libc::geteuid() } != 0 || !may(CAP_SYS_ADMIN)? {
         return Err(
             "Container disks require a root Trine service with CAP_SYS_ADMIN on the host.".into(),
         );

@@ -1,5 +1,5 @@
 //! The engine, the door, a relay and a device, all on this computer.
-use super::{ALPN, Key, Link, builder};
+use super::{ALPN, Key, Link, Welcome, builder};
 use iroh_relay::server::{ClientRateLimit, RelayConfig, Server, ServerConfig};
 use std::{
     collections::BTreeMap,
@@ -303,6 +303,11 @@ fn a_chat_goes_by_its_apps_name_and_opens_no_pages() {
     let (port, _ended) = let_browsers_in(link);
     assert_eq!(browse(port), None);
 }
+fn joins_as_person(code: &Key) -> (Key, Welcome) {
+    // Any point will do, as nothing is signed here.
+    let passkey = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE".to_owned() + &"A".repeat(86);
+    Link::join_as_person(code, passkey).unwrap_or_else(|e| panic!("{e:?}"))
+}
 #[test]
 fn an_owners_phone_browses_and_lets_no_agent_ask() {
     let home = Home::new("phone");
@@ -316,8 +321,10 @@ fn an_owners_phone_browses_and_lets_no_agent_ask() {
         });
         code.is_some()
     });
-    let (key, _) =
-        Link::join(&code.unwrap().parse().ok().unwrap(), None).unwrap_or_else(|e| panic!("{e:?}"));
+    let code = code.unwrap().parse().ok().unwrap();
+    let refused = Link::join(&code, None).map(drop).unwrap_err();
+    assert_eq!(refused.code, Code::Invalid, "{}", refused.message);
+    let (key, _) = joins_as_person(&code);
     let link = Link::new(key).unwrap();
     assert_eq!(link.welcome().unwrap().port, Some(home.web.port()));
     assert!(matches!(ask(&link, Request::Status), Reply::Error(e) if e.code == Code::SignIn));
@@ -383,7 +390,7 @@ fn a_typed_code_leads_to_the_box_until_it_is_used() {
     let other = if code.starts_with('B') { "C" } else { "B" };
     assert_eq!(find(&(other.to_owned() + &code[1..])), None);
 
-    Link::join(&told.text.parse().ok().unwrap(), None).unwrap_or_else(|e| panic!("{e:?}"));
+    joins_as_person(&told.text.parse().ok().unwrap());
     assert_eq!(find(&code), None, "A used code still leads somewhere");
 }
 #[test]

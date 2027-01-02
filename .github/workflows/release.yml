@@ -86,8 +86,12 @@ jobs:
           notes="docs/releases/$GITHUB_REF_NAME.md"
           args=(--generate-notes)
           if [ -f "$notes" ]; then args=(--notes-file "$notes"); fi
-          gh release view "$GITHUB_REF_NAME" >/dev/null ||
+          if ! said=$(gh release view "$GITHUB_REF_NAME" --json body --jq .body); then
             gh release create "$GITHUB_REF_NAME" --verify-tag "${args[@]}"
+          # It was made by hand on the website, which also made the tag. What they wrote there stays.
+          elif [ -z "$said" ] && [ -f "$notes" ]; then
+            gh release edit "$GITHUB_REF_NAME" --notes-file "$notes"
+          fi
           gh release upload "$GITHUB_REF_NAME" --clobber install.sh build/packages/*
 
   # The page that owners open on their phone goes with the release. It takes the finished file from there, so

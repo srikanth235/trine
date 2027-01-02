@@ -14,18 +14,18 @@ For a new computer whose agents should use this server, run `trine pair laptop -
 
 ## Connect a chat
 
-The owner can look after the server from a chat in the Claude, ChatGPT or Grok app, wherever they are. In Trine under Agents they copy a message and paste it in a new chat. It works once, for ten minutes, and each new chat needs its own. When they ask you for it, run `trine pair --why "…"` without a name and give them the link. Only they see the message there. It belongs in the new chat, not in this one.
+The owner can look after the server from a chat in the Claude, ChatGPT or Grok app, wherever they are. In Trine, on its first page or under Agents, they choose the app. It opens with a message in it, which they send. The message works once, for ten minutes, and each new chat needs its own. They don't need you for that. When they ask you all the same, run `trine pair --why "…"` without a name and give them the link. Only they see the message there. It belongs in the new chat, not in this one.
 
-If you are that chat, connect it as [the skill says first](../SKILL.md#first-in-a-chat-of-the-claude-chatgpt-or-grok-app). If the download or the connection is refused, the app keeps you off the internet: tell the owner to turn on “Allow network egress” with “All domains” under Settings, Capabilities in Claude, or “Allow public internet access” under Settings, Data controls, Work network access in ChatGPT. Then they copy a new message for a new chat. Don't look for another way in.
+If you are that chat, connect it as [the skill says first](../SKILL.md#first-in-a-chat-of-the-claude-chatgpt-or-grok-app). If the download or the connection is refused, the app keeps you off the internet: tell the owner to turn on “Allow network egress” with “All domains” under Settings, Capabilities in Claude, or “Allow public internet access” under Settings, Data controls, Work network access in ChatGPT. Then they choose the app in Trine again, for a new chat. Don't look for another way in.
 
 ## Connect a device for the owner
 
 Offer this when the owner wants to approve from anywhere, or once when a private decision waits and they can't open the dashboard. In the browser of their phone, tablet or computer they then see the server and approve any change. If `people` has `phones` true, **Open** at an app shows it there too, signed in.
 
 1. Run `trine pair phone --phone --why "…"`, with a name that says what it is, such as `tablet`. `--phone` is right for every kind of device.
-2. Give the owner the link. Approving shows a picture to scan and a short code to type on the new device, so they open the link on another screen: on the server, or on a computer running `trine connect`. On the server they can run `trine pair NAME --phone --owner` instead.
-3. Within ten minutes they scan the picture with the phone or tablet, or open the page that Trine names on a computer and type the code. They follow the page and sign in there with their Trine password. It locks itself with their fingerprint, face or screen lock. On an iPhone or iPad they add the page to the home screen first and open it from there. Many computers with Linux have nothing that the page can lock itself with: then another device has to do.
-4. Check `agents` for the device. From the next change on, `phone_link` in an answer says that the owner is signed in on one. Without it, they haven't finished or have signed out.
+2. Give the owner the link. Approving shows a picture to scan and a short code to type on the new device, so they open the link on another screen: a device that is connected already, the server, or a computer running `trine connect`. On the server they can run `trine pair NAME --phone --owner` instead.
+3. Within ten minutes they scan the picture with the phone or tablet, or open the page that Trine names on a computer and type the code. They follow the page, which locks itself with their fingerprint, face or screen lock. It asks for no password: whoever uses the code is the owner there. On an iPhone or iPad they add the page to the home screen first and open it from there. Many computers with Linux have nothing that the page can lock itself with: then another device has to do.
+4. Check `agents` for the device. From the next change on, `phone_link` in an answer says that the owner can decide on one. Without it, they haven't finished, or have to enter their password there once because they changed it.
 
 The picture, its link, the password, codes and fingerprints stay between the owner and Trine. Never ask for one in chat, and never open that page yourself.
 

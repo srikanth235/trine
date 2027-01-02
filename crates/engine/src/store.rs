@@ -485,11 +485,6 @@ impl Store {
         );
         Ok(done? > 0)
     }
-    /// The device stays connected, but the owner has to sign in there again.
-    pub fn disown_phone(&self, name: &str) -> Result {
-        self.run("delete from phone where place = ?1", [name])
-            .map(drop)
-    }
     /// Only while the owner is signed in there.
     pub fn passkey(&self, phone: &str) -> Result<Option<String>> {
         self.db()
@@ -499,9 +494,13 @@ impl Store {
             .optional()
             .map_err(fail)
     }
+    /// Also one that asks for the new password first.
     pub fn has_phone(&self) -> Result<bool> {
         self.db()
-            .prepare_cached("select exists (select 1 from phone)")
+            .prepare_cached(
+                "select exists (select 1 from place where kind = 'phone'
+                 and name not in (select place from family))",
+            )
             .map_err(fail)?
             .query_row([], |r| r.get(0))
             .map_err(fail)
@@ -516,6 +515,15 @@ impl Store {
             None => self.run("delete from family where place = ?1", [name]),
         }
         .map(drop)
+    }
+    /// Whether a person's device may join with this code, or else agents. `None` when nobody may.
+    pub fn invited(&self, code: &str, now: i64) -> Result<Option<bool>> {
+        self.db()
+            .prepare_cached("select kind = 'phone' from invite where code = ?1 and expires > ?2")
+            .map_err(fail)?
+            .query_row(params![code, now], |r| r.get(0))
+            .optional()
+            .map_err(fail)
     }
     /// The code replaces an older one for that name. A code that can be typed has a `room`.
     pub fn invite(
@@ -574,7 +582,14 @@ impl Store {
     /// Lets in whatever came with the code, unless its name was taken meanwhile. The code is used
     /// up. Both at once: the door may close when it sees neither a code nor a device.
     /// A chat goes with the others of its `app`.
-    pub fn join(&self, code: &str, app: &str, token: &str, now: i64) -> Result<Option<String>> {
+    pub fn join(
+        &self,
+        code: &str,
+        app: &str,
+        token: &str,
+        passkey: Option<&str>,
+        now: i64,
+    ) -> Result<Option<String>> {
         let mut db = self.db();
         let tx = db.transaction().map_err(fail)?;
         tx.execute("delete from invite where expires <= ?1", [now])
@@ -589,6 +604,7 @@ impl Store {
             .map_err(fail)?;
         let mut joined = None;
         if let Some((name, kind)) = invited {
+            let owners = passkey.filter(|_| kind == kind_word(PlaceKind::Phone));
             let names = match name.as_str() {
                 // Something else may have the app's name already.
                 CHAT => vec![app.into(), format!("{app}-chat")],
@@ -607,6 +623,14 @@ impl Store {
                     )
                     .map_err(fail)?;
                 if added > 0 {
+                    if let Some(passkey) = owners {
+                        tx.execute(
+                            "insert into phone select ?1, ?2
+                             where not exists (select 1 from family where place = ?1)",
+                            [&name, passkey],
+                        )
+                        .map_err(fail)?;
+                    }
                     joined = Some(name);
                     break;
                 }

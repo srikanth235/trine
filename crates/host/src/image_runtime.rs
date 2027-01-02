@@ -450,9 +450,14 @@ pub fn verify_keeper(app: &str) -> Result {
 }
 
 fn in_use(paths: &Paths) -> Result<bool> {
+    Ok(!running(paths)?.is_empty())
+}
+/// The apps that have a keeper, or something left of one that was killed.
+fn running(paths: &Paths) -> Result<Vec<String>> {
     let apps = paths.state.join("apps");
+    let mut running = vec![];
     let entries = match fs::read_dir(&apps) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(running),
         other => other.map_err(failed(&apps))?,
     };
     for item in entries {
@@ -468,10 +473,37 @@ fn in_use(paths: &Paths) -> Result<bool> {
             return Err("Expected a private app directory.".into());
         }
         if crate::containers::pending(paths, app)? || crate::keeper::state(paths, app)?.active {
-            return Ok(true);
+            running.push(app.into());
         }
     }
-    Ok(false)
+    Ok(running)
+}
+
+/// Whether no app runs from the image store.
+pub(crate) fn is_unused(paths: &Paths) -> Result<bool> {
+    Ok(!in_use(paths)?)
+}
+/// Whether nothing of a standalone server is left to end: no app, and no image store that is still mounted.
+pub fn is_idle(paths: &Paths) -> Result<bool> {
+    Ok(is_unused(paths)? && !image_store::is_mounted(&paths.state)?)
+}
+/// Ends all apps at once, each in its own order. Only when no engine is there to start them again, and
+/// with the environment that [`configure`] gives.
+pub fn end_apps() -> Result {
+    let paths = Paths::default();
+    selected(&paths, crate::keep_linux::runtime()?)?;
+    let apps = running(&paths)?;
+    thread::scope(|scope| {
+        let ends: Vec<_> = apps
+            .iter()
+            .map(|app| scope.spawn(|| crate::unit::stop(app)))
+            .collect();
+        // The scope waits for the others, also after one has failed.
+        ends.into_iter().try_for_each(|end| {
+            end.join()
+                .unwrap_or_else(|_| Err("Ending an app failed.".into()))
+        })
+    })
 }
 
 struct Daemon {
@@ -731,8 +763,27 @@ fn last_error(path: &Path) -> String {
 /// Owned by the standalone supervisor, outside its child-service guard.
 pub struct Private {
     paths: Paths,
+    runtime: Runtime,
     daemons: Vec<Daemon>,
     closed: bool,
+}
+
+/// More room that wasn't finished is no reason not to start.
+fn mount_store(paths: &Paths, busy: bool) -> Result {
+    let state = &paths.state;
+    let prepare = || image_store::prepare(state, image_store::limit(state)?);
+    let mut ready = prepare();
+    // Without its mount it can grow anywhere.
+    if ready.is_err() && !busy && image_store::release(state).is_ok() {
+        ready = prepare();
+    }
+    ready.or_else(|e| {
+        image_store::usable(state).map_err(|_| e.clone())?;
+        eprintln!(
+            "{e}\nThe space for app images stays as it is until Trine starts while no app runs."
+        );
+        Ok(())
+    })
 }
 
 pub fn start(paths: &Paths, runtime: Runtime) -> Result<Private> {
@@ -745,7 +796,7 @@ pub fn start(paths: &Paths, runtime: Runtime) -> Result<Private> {
                 .into(),
         );
     }
-    image_store::prepare(&paths.state, image_store::limit(&paths.state)?)?;
+    mount_store(paths, busy)?;
     let marker = layout.store.join("session");
     let identity = layout.identity(runtime);
     let session = stored(&marker)?;
@@ -770,6 +821,7 @@ pub fn start(paths: &Paths, runtime: Runtime) -> Result<Private> {
     layout.refresh_boot()?;
     let mut service = Private {
         paths: paths.clone(),
+        runtime,
         daemons: Vec::new(),
         closed: false,
     };
@@ -788,7 +840,24 @@ pub fn start(paths: &Paths, runtime: Runtime) -> Result<Private> {
 }
 
 impl Private {
+    /// Makes the room for images that the engine asked for.
+    pub fn grow(&mut self) -> Result {
+        let paths = self.paths.clone();
+        crate::storage::grow_pending(&paths.state, |next| {
+            crate::storage::may_grow_images(&paths)?;
+            image_store::set_limit(&paths.state, next)?;
+            if crate::quota::grows_mounted()? {
+                return image_store::prepare(&paths.state, next);
+            }
+            self.shutdown()?;
+            *self = start(&paths, self.runtime)?;
+            Ok(())
+        })
+    }
     pub fn check(&mut self) -> Result {
+        if self.closed {
+            return Err("The private container runtime ended. Restart trine serve.".into());
+        }
         for daemon in &mut self.daemons {
             if daemon.exited()? {
                 return Err(format!(
@@ -979,6 +1048,7 @@ mod tests {
         );
         assert!(!paths.state.join("image-store.ext4").exists());
         let mut service = Private {
+            runtime: Runtime::Docker,
             paths,
             daemons: Vec::new(),
             closed: false,

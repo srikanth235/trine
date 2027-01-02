@@ -93,20 +93,23 @@ impl Link {
     /// Uses up the code. What it gives is this device's key from now on, and who it is there. A chat
     /// says what its `app` calls itself.
     pub fn join(code: &Key, app: Option<&str>) -> Result<(Key, Welcome), Failure> {
+        let secret = code.secret.clone();
+        let hello = match app {
+            Some(app) => Hello::Chat {
+                code: secret,
+                app: app.into(),
+            },
+            None => Hello::Code(secret),
+        };
+        Self::join_with(code, &hello)
+    }
+    fn join_with(code: &Key, hello: &Hello) -> Result<(Key, Welcome), Failure> {
         runtime()?.block_on(async {
-            let secret = code.secret.clone();
-            let hello = match app {
-                Some(app) => Hello::Chat {
-                    code: secret,
-                    app: app.into(),
-                },
-                None => Hello::Code(secret),
-            };
             let Open {
                 endpoint,
                 mut welcome,
                 ..
-            } = dial(code, &hello).await?;
+            } = dial(code, hello).await?;
             let _ = timeout(PONG, endpoint.close()).await;
             let secret = welcome
                 .token
@@ -325,6 +328,14 @@ async fn dial(key: &Key, hello: &Hello) -> Result<Open, Failure> {
 
 #[cfg(test)]
 impl Link {
+    /// What a person's device does, in its browser.
+    pub(crate) fn join_as_person(code: &Key, passkey: String) -> Result<(Key, Welcome), Failure> {
+        let hello = Hello::Person {
+            code: code.secret.clone(),
+            passkey,
+        };
+        Self::join_with(code, &hello)
+    }
     pub(crate) fn breaks(&self) {
         let open = self.way.open.blocking_lock();
         let connection = &open.as_ref().expect("connected").connection;

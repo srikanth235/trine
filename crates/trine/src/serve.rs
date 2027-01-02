@@ -22,16 +22,19 @@ use trine_host::{
     logging::{Capture, Log},
 };
 
-const USAGE: &str = "Usage: sudo trine serve [--data-dir FOLDER] [--run-dir FOLDER] [--stop]
+const USAGE: &str =
+    "Usage: sudo trine serve [--data-dir FOLDER] [--run-dir FOLDER] [--stop] [--apps]
   --data-dir  absolute path to the database, apps and copies
   --run-dir   sockets and pid file (defaults to DATA/run with --data-dir)
-  --stop      stop the supervisor for the same folders";
+  --stop      stop the supervisor for the same folders. Apps keep running
+  --apps      with --stop, end the apps too, and release their disks";
 
 #[derive(Default)]
 struct Options {
     data: Option<PathBuf>,
     run: Option<PathBuf>,
     stop: bool,
+    apps: bool,
 }
 fn options(args: &[String]) -> Result<Options, String> {
     let mut options = Options::default();
@@ -53,6 +56,7 @@ fn options(args: &[String]) -> Result<Options, String> {
                 *slot = Some(folder.into());
             }
             "--stop" => options.stop = true,
+            "--apps" => options.apps = true,
             other => return Err(format!("Unknown option {other}.\n{USAGE}")),
         }
     }
@@ -348,7 +352,11 @@ fn stop(paths: &Paths) -> io::Result<()> {
     {
         return Err(io::Error::other("Expected a private supervisor socket."));
     }
-    let mut stream = UnixStream::connect(&socket)?;
+    let mut stream = match UnixStream::connect(&socket) {
+        // It was killed, or the power went, and only its socket is left.
+        Err(e) if e.kind() == ErrorKind::ConnectionRefused => return Ok(()),
+        stream => stream?,
+    };
     if peer_uid(&stream)? != unsafe { libc::geteuid() } {
         return Err(io::Error::other(
             "The supervisor is running as an unexpected user.",
@@ -361,6 +369,39 @@ fn stop(paths: &Paths) -> io::Result<()> {
     if &answer != b"done\n" {
         return Err(io::Error::other("Trine didn't confirm stopping."));
     }
+    Ok(())
+}
+
+/// Once the supervisor is gone. Removing a server needs it: what still runs has its files open.
+#[cfg(target_os = "linux")]
+fn end_apps(paths: &Paths) -> Result<(), String> {
+    use trine_host::image_runtime as images;
+    if images::is_idle(paths)? {
+        return trine_host::close_disks(&paths.state);
+    }
+    let _alone = lock(&paths.state.join(".serve.lock")).map_err(|e| e.to_string())?;
+    let runtime = trine_host::standalone_isolation()?;
+    let mut private = images::start(paths, runtime)?;
+    let program = std::env::current_exe().map_err(|e| format!("Trine's own program: {e}"))?;
+    let mut command = Command::new(program);
+    images::configure(paths, runtime, &mut command)?;
+    let ended = command
+        .arg("end-apps")
+        .stdin(Stdio::null())
+        .env("TRINE_DATA_DIR", &paths.state)
+        .env("TRINE_RUN_DIR", &paths.run)
+        .env("TRINE_STANDALONE", "1")
+        .env("TRINE_ISOLATION", runtime.program())
+        .status()
+        .map_err(|e| format!("Couldn't end the apps: {e}"))?;
+    if !ended.success() {
+        return Err("Some apps are still running.".into());
+    }
+    private.shutdown()?;
+    trine_host::close_disks(&paths.state)
+}
+#[cfg(not(target_os = "linux"))]
+fn end_apps(_: &Paths) -> Result<(), String> {
     Ok(())
 }
 
@@ -578,7 +619,7 @@ fn supervise(
             if poll.elapsed() >= Duration::from_secs(2) {
                 poll = Instant::now();
                 let error = if paths.state.join("image-request-mib").exists() {
-                    trine_host::storage::apply_pending(&paths.state).err()
+                    private.grow().err()
                 } else {
                     None
                 };
@@ -649,10 +690,19 @@ pub fn run(args: &[String]) -> Result<(), String> {
     }
     let paths = Paths::standalone(options.data.as_deref(), options.run.as_deref());
     validate(&paths)?;
+    if options.apps && !options.stop {
+        return Err(USAGE.into());
+    }
     if options.stop {
-        parents(&paths.run.join("serve.sock"), false)
-            .and_then(|()| stop(&paths))
-            .map_err(|e| format!("Couldn't stop Trine in {}: {e}", paths.run.display()))?;
+        match parents(&paths.run.join("serve.sock"), false).and_then(|()| stop(&paths)) {
+            // The supervisor may have ended before, and left the apps running.
+            Err(e) if options.apps && e.kind() == ErrorKind::NotFound => {}
+            stopped => stopped
+                .map_err(|e| format!("Couldn't stop Trine in {}: {e}", paths.run.display()))?,
+        }
+        if options.apps {
+            end_apps(&paths)?;
+        }
         println!("Trine has stopped.");
         return Ok(());
     }
@@ -707,10 +757,11 @@ mod tests {
             "--run-dir".into(),
             "/workspace/trine/run".into(),
             "--stop".into(),
+            "--apps".into(),
         ])
         .unwrap();
         assert_eq!(parsed.data.unwrap(), PathBuf::from("/workspace/trine"));
-        assert!(parsed.stop);
+        assert!(parsed.stop && parsed.apps);
         assert!(options(&["--wat".into()]).is_err());
         assert!(options(&["--run-dir".into(), "--stop".into()]).is_err());
         assert!(
@@ -834,6 +885,9 @@ mod tests {
         assert_eq!(fs::read_to_string(&path).unwrap(), "keep");
         fs::remove_file(&path).unwrap();
         stale(UnixListener::bind(&path).unwrap());
+        fs::set_permissions(&path, Permissions::from_mode(0o600)).unwrap();
+        // As after a power cut. So there is nothing left to stop, and the installer can go on.
+        stop(&paths).unwrap();
         Control::start(&paths).unwrap();
     }
 }

@@ -780,6 +780,7 @@ fn start_helper(paths: &Paths, plan: &Plan, pid: u32) -> Result<std::process::Ch
         &program.to_string_lossy(),
         "container-net",
         &plan.app,
+        &container_net::network()?,
     ])
     .env("TRINE_DATA_DIR", paths.state.as_os_str())
     .env("TRINE_RUN_DIR", paths.run.as_os_str())

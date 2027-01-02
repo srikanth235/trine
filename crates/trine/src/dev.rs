@@ -16,12 +16,14 @@ use trine_core::{
 };
 use trine_engine::simulated::{DRIVE, Simulated};
 
-const USAGE: &str = "Usage: trine dev [--port N] [--dir FOLDER] [--pages FOLDER] [--demo] [--wake]
+const USAGE: &str =
+    "Usage: trine dev [--port N] [--dir FOLDER] [--pages FOLDER] [--demo | --new] [--wake]
                  [--relay URL] [--phone-page URL] [--phone-window URL]
   --port   where the dashboard is, 7474 unless said
   --dir    keeps everything in this folder, instead of one that is deleted at the end
   --pages  the built dashboard, web/dist unless said
   --demo   begins with some apps, a change to decide on, a problem and a backup
+  --new    begins without a password, as after installing
   --wake   wakes a pretend agent when something stays broken, which proposes a memory increase
   --relay  the address of a relay for what is paired, instead of iroh's public ones
   --phone-page  where the page for connected devices is, instead of Trine's own
@@ -37,6 +39,7 @@ struct Options {
     dir: Option<PathBuf>,
     pages: PathBuf,
     demo: bool,
+    new: bool,
     wake: bool,
     relay: Option<String>,
     phone_page: String,
@@ -48,6 +51,7 @@ fn options(args: &[String]) -> Result<Options, String> {
         dir: None,
         pages: "web/dist".into(),
         demo: false,
+        new: false,
         wake: false,
         relay: None,
         phone_page: Config::default().phone_page,
@@ -57,6 +61,10 @@ fn options(args: &[String]) -> Result<Options, String> {
     while let Some(arg) = args.next() {
         if arg == "--demo" {
             options.demo = true;
+            continue;
+        }
+        if arg == "--new" {
+            options.new = true;
             continue;
         }
         if arg == "--wake" {
@@ -73,6 +81,9 @@ fn options(args: &[String]) -> Result<Options, String> {
             "--phone-window" => options.phone_window = Some(value.into()),
             _ => return Err(USAGE.into()),
         }
+    }
+    if options.demo && options.new {
+        return Err(USAGE.into());
     }
     Ok(options)
 }
@@ -131,7 +142,12 @@ fn serve(dir: &Path, options: Options) -> Result<(), String> {
         ..Config::default()
     };
     let pages = options.pages;
-    let access = trine_engine::prepare_dev(&paths)?;
+    let (password, token) = if options.new {
+        (None, trine_engine::dev_agent(&paths)?)
+    } else {
+        let access = trine_engine::prepare_dev(&paths)?;
+        (Some(access.password), access.agent_token)
+    };
 
     // Whatever comes first ends all of it: a signal, or a part that gives up.
     let (end, ended) = mpsc::channel();
@@ -160,20 +176,23 @@ fn serve(dir: &Path, options: Options) -> Result<(), String> {
     });
     thread::spawn(move || {
         let ready = wait_for(&paths, &config).and_then(|()| {
+            let socket = paths.engine();
+            let socket = socket.display();
+            let way_in = match &password {
+                Some(password) => format!("Password   {password}"),
+                None => format!("No password yet. To connect your own device:  TRINE_SOCKET={socket} trine set-up --try"),
+            };
             println!(
                 "Trine runs on a pretend machine. Ctrl+C ends it.\n\n  \
-                 Dashboard  {url}\n  Password   {password}\n\n\
+                 Dashboard  {url}\n  {way_in}\n\n\
                  To connect your own agents to it:\n\n  \
                  TRINE_SOCKET={socket} trine connect-agents\n\n\
                  For the `trine` command, as an agent with a token:\n\n  \
                  export TRINE_SOCKET={socket} TRINE_TOKEN={token}\n",
-                socket = paths.engine().display(),
                 url = config.url(),
-                password = access.password,
-                token = access.agent_token,
             );
-            if demo {
-                seed(&paths, &access.password).map_err(|e| e.message)?;
+            if let Some(password) = password.filter(|_| demo) {
+                seed(&paths, &password).map_err(|e| e.message)?;
                 host.set_pace(1.0);
                 println!("The demo is ready.");
             }

@@ -522,6 +522,14 @@ fn validate_growth(state: &Path, expected: u64, next: u64) -> Result {
 #[cfg(target_os = "linux")]
 pub fn apply_pending(state: &Path) -> Result {
     use crate::image_store;
+    grow_pending(state, |next| {
+        image_store::set_limit(state, next)?;
+        image_store::prepare(state, next)
+    })
+}
+#[cfg(target_os = "linux")]
+pub(crate) fn grow_pending(state: &Path, grow: impl FnOnce(u64) -> Result) -> Result {
+    use crate::image_store;
     let request = state.join("image-request-mib");
     let m = file(&request)?.ok_or("No image growth request.")?;
     if m.uid() != 0 || m.mode() & 0o077 != 0 || m.len() > 64 {
@@ -535,21 +543,34 @@ pub fn apply_pending(state: &Path) -> Result {
             return Ok(());
         }
         validate_growth(state, expected, next)?;
-        image_store::set_limit(state, next)?;
-        image_store::prepare(state, next)?;
+        grow(next)?;
         image_store::verify(state, next)
     })();
     fs::remove_file(&request).map_err(failed(&request))?;
     result
 }
 
+/// Where a mounted store can't grow, its runtime ends for a moment, which the apps in it would not survive.
 #[cfg(target_os = "linux")]
-pub fn grow_images(state: &Path, expected: u64, next: u64) -> Result {
+pub fn may_grow_images(paths: &Paths) -> Result {
+    if !trine_core::paths::systemd()
+        && !crate::quota::grows_mounted()?
+        && !crate::image_runtime::is_unused(paths)?
+    {
+        return Err("Here the space for app images can only grow while no app runs, as Trine is in a container that may not enlarge a disk in use. Stop the apps, raise the limit and start them again.".into());
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+pub fn grow_images(paths: &Paths, expected: u64, next: u64) -> Result {
     use std::{
         io::Write,
         time::{Duration, Instant},
     };
+    let state = &paths.state;
     let _permit = writer();
+    may_grow_images(paths)?;
     validate_growth(state, expected, next)?;
     let request = state.join("image-request-mib");
     let mut part = tempfile::NamedTempFile::new_in(state).map_err(failed(state))?;
