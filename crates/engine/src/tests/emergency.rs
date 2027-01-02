@@ -177,6 +177,7 @@ fn offline_recovery_freezes_writes_cancels_outstanding_work_and_allows_fresh_acc
             "tablet",
             PlaceKind::Device,
             &auth::hash("synthetic pair code"),
+            Some("synthetic room"),
             now() + 600,
         )
         .unwrap();

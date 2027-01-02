@@ -24,7 +24,7 @@ pub fn random<const N: usize>() -> Result<[u8; N], String> {
     getrandom::fill(&mut bytes).map_err(|e| format!("No random numbers: {e}"))?;
     Ok(bytes)
 }
-fn hex(bytes: &[u8]) -> String {
+pub fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 pub fn new_token() -> Result<String, String> {
@@ -32,15 +32,23 @@ pub fn new_token() -> Result<String, String> {
 }
 /// Letters and digits, each as likely as the others.
 pub fn random_text(length: usize) -> Result<String, String> {
-    const LETTERS: &[u8; 62] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+    random_of(
+        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789",
+        length,
+    )
+}
+/// Each of the `letters` is as likely.
+pub fn random_of(letters: &[u8], length: usize) -> Result<String, String> {
+    let even = 256 - 256 % letters.len();
     let mut text = String::new();
     while text.len() < length {
         text.extend(
             random::<64>()?
                 .into_iter()
-                .filter(|b| *b < 248)
+                .map(usize::from)
+                .filter(|b| *b < even)
                 .take(length - text.len())
-                .map(|b| char::from(LETTERS[usize::from(b % 62)])),
+                .map(|b| char::from(letters[b % letters.len()])),
         );
     }
     Ok(text)

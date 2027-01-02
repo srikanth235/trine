@@ -161,6 +161,12 @@ impl Config {
     pub fn phone_pair_url(&self, code: &str) -> String {
         format!("{}#pair={code}", self.phone_page)
     }
+    /// The page as someone types it.
+    pub fn phone_page_typed(&self) -> &str {
+        let page = &self.phone_page;
+        let page = page.strip_prefix("https://").unwrap_or(page);
+        page.strip_suffix('/').unwrap_or(page)
+    }
     /// Whether that page can call the relay that this box is found by.
     pub fn phone_page_reaches_box(&self) -> bool {
         self.relay.is_none() || self.phone_page != PHONE_PAGE

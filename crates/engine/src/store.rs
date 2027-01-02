@@ -58,6 +58,11 @@ end;
 -- Who may still come, by the hash of the code they bring.
 create table if not exists invite (
     name text primary key, kind text not null, code text not null, expires integer not null);
+-- Where someone who types a code hears where this box is, for as long as there is an invite: see the core's `code`.
+create table if not exists room (name text primary key, key text not null);
+create trigger if not exists close_room after delete on invite begin
+    delete from room where name = old.name;
+end;
 create table if not exists session (token text primary key, expires integer not null);
 create table if not exists app (name text primary key, record text not null);
 create table if not exists copy (
@@ -512,13 +517,29 @@ impl Store {
         }
         .map(drop)
     }
-    /// The code replaces an older one for that name.
-    pub fn invite(&self, name: &str, kind: PlaceKind, code: &str, expires: i64) -> Result {
-        self.run(
-            "insert or replace into invite values (?1, ?2, ?3, ?4)",
+    /// The code replaces an older one for that name. A code that can be typed has a `room`.
+    pub fn invite(
+        &self,
+        name: &str,
+        kind: PlaceKind,
+        code: &str,
+        room: Option<&str>,
+        expires: i64,
+    ) -> Result {
+        let mut db = self.db();
+        let tx = db.transaction().map_err(fail)?;
+        tx.execute("delete from invite where name = ?1", [name])
+            .map_err(fail)?;
+        tx.execute(
+            "insert into invite values (?1, ?2, ?3, ?4)",
             params![name, kind_word(kind), code, expires],
         )
-        .map(drop)
+        .map_err(fail)?;
+        if let Some(room) = room {
+            tx.execute("insert into room values (?1, ?2)", [name, room])
+                .map_err(fail)?;
+        }
+        tx.commit().map_err(fail)
     }
     /// Read both under the same lock. Otherwise a join between the reads can hide
     /// both the last code and the first device and close the door mid-handshake.
@@ -536,9 +557,17 @@ impl Store {
             .collect();
         let codes = "select exists (select 1 from invite where expires > ?1)";
         let expects = db.query_row(codes, [now], |r| r.get(0)).map_err(fail)?;
+        let rooms = db
+            .prepare_cached("select key from room join invite using (name) where expires > ?1")
+            .map_err(fail)?
+            .query_map([now], |r| r.get(0))
+            .map_err(fail)?
+            .collect::<rusqlite::Result<_>>()
+            .map_err(fail)?;
         Ok(Door {
             devices,
             expects,
+            rooms,
             since,
         })
     }

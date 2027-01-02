@@ -163,12 +163,21 @@ fn local_exception(relay: &RelayUrl, exceptions: &str) -> bool {
 /// relays, and the list of which one a box is at now. The other end can have so many `streams` open.
 fn builder(relay: Option<&RelayUrl>, streams: u32) -> Builder {
     let builder = match relay {
-        Some(url) => {
-            let relays = RelayMode::custom([url.clone()]);
-            Endpoint::builder(presets::Minimal).relay_mode(relays)
-        }
+        Some(_) => unlisted(relay),
         None => Endpoint::builder(presets::N0),
     };
+    suited(builder, relay, streams)
+}
+/// For where a typed code leads. Only the relay learns that somebody is there.
+fn room(relay: Option<&RelayUrl>) -> Builder {
+    suited(unlisted(relay), relay, 0).clear_ip_transports()
+}
+fn unlisted(relay: Option<&RelayUrl>) -> Builder {
+    let relays = relay.map_or(RelayMode::Default, |url| RelayMode::custom([url.clone()]));
+    Endpoint::builder(presets::Minimal).relay_mode(relays)
+}
+/// What the network here asks for.
+fn suited(builder: Builder, relay: Option<&RelayUrl>, streams: u32) -> Builder {
     let transport = QuicTransportConfig::builder()
         // It sends no faster than the way takes it. Else a page would fill a slow relay's queue, and
         // an agent's question behind it would wait for the better part of a minute.

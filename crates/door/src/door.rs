@@ -1,6 +1,6 @@
 //! `trine door`, on the box.
 use crate::{
-    ALPN, ASK, Ask, Greeting, Hello, PING, Place, SHUT_OUT, WEB, Welcome, builder, shut_out,
+    ALPN, ASK, Ask, Greeting, Hello, PING, Place, SHUT_OUT, WEB, Welcome, builder, room, shut_out,
 };
 use iroh::{
     Endpoint, SecretKey,
@@ -146,6 +146,7 @@ impl Door {
     /// Goes on for as long as the process does. As long as nobody is let in, it calls nobody.
     async fn stand(self: Arc<Self>, key: &SecretKey) -> Result<(), String> {
         let mut open: Option<Endpoint> = None;
+        let mut rooms = HashMap::new();
         let mut since = 0;
         let mut told = String::new();
         let mut misses = 0;
@@ -173,6 +174,9 @@ impl Door {
                     continue;
                 }
             };
+            if let Err(e) = self.keep_rooms(&mut rooms).await {
+                tell(&mut told, format!("Nobody can type a code now: {e}"));
+            }
             match (&open, needed) {
                 (None, true) => match self.bind(key).await {
                     Ok(endpoint) => {
@@ -202,6 +206,49 @@ impl Door {
             .bind()
             .await
             .map_err(|e| format!("{e:#}"))
+    }
+    /// Waits wherever a typed code leads to now, and nowhere else.
+    async fn keep_rooms(
+        self: &Arc<Self>,
+        rooms: &mut HashMap<String, Endpoint>,
+    ) -> Result<(), String> {
+        let wanted = self.known().door.as_ref().map(|door| door.rooms.clone());
+        let wanted = wanted.unwrap_or_default();
+        for (_, room) in rooms.extract_if(|key, _| !wanted.contains(key)) {
+            tokio::spawn(async move { room.close().await });
+        }
+        for key in wanted {
+            if rooms.contains_key(&key) {
+                continue;
+            }
+            let secret: SecretKey = key.parse().map_err(|_| "a key is damaged")?;
+            let builder = room(self.at.relay.as_ref()).secret_key(secret);
+            let endpoint = builder.alpns(vec![ALPN.to_vec()]).bind().await;
+            let endpoint = endpoint.map_err(|e| format!("{e:#}"))?;
+            tokio::spawn(self.clone().tell_where(endpoint.clone()));
+            rooms.insert(key, endpoint);
+        }
+        Ok(())
+    }
+    /// Where the box is gives nobody anything. That it is said under this key is what the phone goes by.
+    async fn tell_where(self: Arc<Self>, room: Endpoint) {
+        while let Some(incoming) = room.accept().await {
+            let door = self.clone();
+            tokio::spawn(async move {
+                let Ok(_stranger) = door.strangers.try_acquire() else {
+                    return incoming.refuse();
+                };
+                let told = async {
+                    let connection = incoming.await.ok()?;
+                    let mut send = connection.open_uni().await.ok()?;
+                    send.write_all(door.at.to_string().as_bytes()).await.ok()?;
+                    send.finish().ok()?;
+                    // Until it is there.
+                    send.stopped().await.ok()
+                };
+                let _ = timeout(HELLO, told).await;
+            });
+        }
     }
     /// Asks whom to let in, and shows out whoever isn't among them any more. The answer comes when
     /// something is different from when the number was `since`.

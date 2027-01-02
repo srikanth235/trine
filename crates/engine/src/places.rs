@@ -14,11 +14,11 @@ use std::{
 };
 use trine_core::{
     api::{Actor, Code, Failure, Joined, Place, PlaceKind, Reply, ToDo, Told},
+    code,
     manifest::is_name,
     paths::DOOR,
 };
 
-const CODE_SECONDS: i64 = 600;
 /// Nobody guesses either.
 const CODE_LETTERS: usize = 24;
 const TOKEN_LETTERS: usize = 48;
@@ -141,13 +141,33 @@ impl Engine {
             copy,
         };
         if kind != PlaceKind::Cloud {
-            let code = secret(CODE_LETTERS)?;
+            let made = now();
+            // The page for phones takes a code that is typed. The others are copied.
+            let typed = match kind {
+                PlaceKind::Phone => {
+                    Some(auth::random_of(code::LETTERS, code::LENGTH).map_err(internal)?)
+                }
+                _ => None,
+            };
+            let (secret, room) = match &typed {
+                Some(typed) => {
+                    let meeting = code::meeting(typed, made);
+                    (meeting.secret, Some(auth::hex(&meeting.room)))
+                }
+                None => (secret(CODE_LETTERS)?, None),
+            };
             let whose = person.as_ref().map(|person| person.name.as_str());
             self.store.belongs(name, whose).map_err(internal)?;
             self.store
-                .invite(name, kind, &auth::hash(&code), now() + CODE_SECONDS)
+                .invite(
+                    name,
+                    kind,
+                    &auth::hash(&secret),
+                    room.as_deref(),
+                    made + code::SECONDS,
+                )
                 .map_err(internal)?;
-            let text = code + &at;
+            let text = secret + &at;
             if kind == PlaceKind::Chat {
                 // The chat has to do it with what is in here: apps take what a web page tells them to
                 // do for somebody else's words.
@@ -161,14 +181,16 @@ impl Engine {
                     qr: vec![],
                 });
             }
-            if kind == PlaceKind::Phone {
-                let link = self.config().phone_pair_url(&text);
+            if let Some(typed) = typed {
+                let config = self.config();
+                let link = config.phone_pair_url(&text);
                 let qr = qr(&link)?;
                 let about = match person {
                     None => "Point your phone's camera at the picture, or open this link there. It works once, for ten minutes.".into(),
                     Some(person) => format!("Point the camera of {}'s phone at the picture, or send them this link. Give it to nobody else. It works once, for ten minutes.", person.title),
                 };
-                let steps = vec![step(&about, link)];
+                let typing = format!("Or open {} there and type this.", config.phone_page_typed());
+                let steps = vec![step(&about, link), step(&typing, code::shown(&typed))];
                 return Ok(Told { text, steps, qr });
             }
             let steps = vec![

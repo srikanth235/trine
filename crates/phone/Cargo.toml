@@ -11,6 +11,7 @@ crate-type = ["cdylib"]
 
 # Only a browser runs this. For anything else the crate is empty, so that it needs nothing.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+trine-core = { workspace = true, features = ["code"] }
 iroh = { version = "1.7", default-features = false, features = ["tls-ring"] }
 serde.workspace = true
 serde_json.workspace = true

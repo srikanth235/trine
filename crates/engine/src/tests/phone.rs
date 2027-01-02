@@ -1,7 +1,7 @@
 //! The owner on their phone: what makes it theirs, and what their finger has to be on. The passkey
 //! here is a real one in software, and signs what a browser would have it sign.
 use super::*;
-use crate::{now, passkey, places};
+use crate::{auth, now, passkey, places};
 use data_encoding::BASE64URL_NOPAD;
 use ring::{
     rand::SystemRandom,
@@ -11,6 +11,7 @@ use serde_json::json;
 use sha2::{Digest, Sha256};
 use trine_core::{
     api::{Actor, Joined, MyApp, Place, PlaceKind, RiskTier, Signed, Told, WebSample},
+    code,
     gateway::Dispatch,
     manifest::{PEOPLE, Role},
 };
@@ -188,7 +189,24 @@ fn a_phone_is_the_owners_once_they_sign_in_there() {
     );
     assert!(told.qr.len() > 20 && told.qr.iter().all(|row| row.len() == told.qr.len()));
 
+    // What is typed comes to the same, and leads here only until it is used.
+    assert!(
+        told.steps[1]
+            .about
+            .contains(" srikanth235.github.io/trine ")
+    );
+    let code = code::read(&told.steps[1].copy).unwrap();
+    let rooms = |at: i64| home.engine.store.door(at, 0).unwrap().rooms;
+    let meeting = [0, code::SECONDS]
+        .map(|ago| code::meeting(&code, now() - ago))
+        .into_iter()
+        .find(|meeting| told.text.starts_with(&meeting.secret))
+        .expect("the code and the picture come to the same");
+    assert_eq!(rooms(now()), [auth::hex(&meeting.room)]);
+    assert!(rooms(now() + code::SECONDS).is_empty());
+
     let token = home.joins(&told);
+    assert!(rooms(now()).is_empty());
     assert_eq!(home.place("pixel").unwrap().kind, PlaceKind::Phone);
     let key = Passkey::new().public();
     let status = |token: &str| home.ask(token, Request::Status);

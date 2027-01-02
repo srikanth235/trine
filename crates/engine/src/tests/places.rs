@@ -282,7 +282,7 @@ fn the_door_stays_open_while_the_last_code_becomes_a_device() {
     let store = &home.engine.store;
     let now = now();
     store
-        .invite("laptop", PlaceKind::Device, "code", now + 600)
+        .invite("laptop", PlaceKind::Device, "code", None, now + 600)
         .unwrap();
     std::thread::scope(|scope| {
         let writer = scope.spawn(|| {
@@ -292,7 +292,7 @@ fn the_door_stays_open_while_the_last_code_becomes_a_device() {
                     Some("laptop")
                 );
                 store
-                    .invite("laptop", PlaceKind::Device, "code", now + 600)
+                    .invite("laptop", PlaceKind::Device, "code", None, now + 600)
                     .unwrap();
                 assert!(store.remove_place("laptop").unwrap());
             }
@@ -421,9 +421,11 @@ fn a_code_ends_after_ten_minutes() {
     let store = &home.engine.store;
     assert!(store.door(now() + 590, 0).unwrap().expects);
     assert!(!store.door(now() + 610, 0).unwrap().expects);
+    // Only what is typed needs a place to be found at.
+    assert!(store.door(now(), 0).unwrap().rooms.is_empty());
     let code = auth::hash("late");
     store
-        .invite("phone", PlaceKind::Device, &code, now() - 1)
+        .invite("phone", PlaceKind::Device, &code, None, now() - 1)
         .unwrap();
     assert_eq!(error(home.join("late")).0, Code::SignIn);
 }

@@ -1184,6 +1184,8 @@ pub struct Door {
     pub devices: BTreeMap<String, Place>,
     /// Somebody may come with a code.
     pub expects: bool,
+    /// The keys under which someone who typed a code looks for this box.
+    pub rooms: Vec<String>,
     pub since: u64,
 }
 #[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq, Eq)]
@@ -1329,7 +1331,7 @@ pub struct Told {
     /// What to do with it, unless that goes without saying.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub steps: Vec<ToDo>,
-    /// The first step as a picture for a phone's camera: rows of `1` for dark and `0` for light.
+    /// Its link as a picture for a phone's camera: rows of `1` for dark and `0` for light.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub qr: Vec<String>,
 }
