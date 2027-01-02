@@ -24,6 +24,7 @@ impl Engine {
         let mut inventory = self.store.apps().map_err(internal)?;
         let versions = revisions(&inventory);
         let mut seen = BTreeSet::new();
+        let mut applied = Vec::new();
         let mut previews = Vec::new();
         let mut effects = Vec::new();
         let mut reasons = Vec::new();
@@ -95,6 +96,9 @@ impl Engine {
             if app.born == 0 {
                 app.born = u64::MAX - index as u64;
             }
+            if matches!(action, Action::Apply { .. }) {
+                applied.push(step.app.clone());
+            }
             inventory.insert(step.app.clone(), *app);
             let review = step.preview.review.as_ref().expect("classified");
             highest = highest.max(review.risk_tier);
@@ -110,6 +114,8 @@ impl Engine {
             }
             previews.push(step.preview);
         }
+        let applied: Vec<_> = applied.iter().map(|name| &inventory[name]).collect();
+        let warning = self.check_images(&applied)?;
         let requires_totp = highest == RiskTier::T3 && self.factor_enabled()?;
         let digest = auth::hash(
             &serde_json::to_string(&(by, actions, &previews, &versions))
@@ -126,6 +132,7 @@ impl Engine {
         );
         effects.push("Run in order. On failure, stop. Completed changes remain and can be reviewed for undo.".into());
         plan.preview.effects = effects;
+        plan.preview.warning = warning;
         let checked = self.own_check(by, highest)?.is_some();
         if highest != RiskTier::T0 && (!by.is_owner() || checked) {
             plan.preview.needs_approval = reasons.clone();
@@ -181,6 +188,7 @@ impl Engine {
                 // Compare every review field except the projected digest. The
                 // committed revisions are checked independently above.
                 let mut expected = shown.clone();
+                expected.warning.clone_from(&plan.preview.warning);
                 if let (Some(review), Some(actual)) = (&mut expected.review, &plan.preview.review) {
                     review.digest.clone_from(&actual.digest);
                 }

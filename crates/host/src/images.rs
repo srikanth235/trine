@@ -142,6 +142,21 @@ impl Images {
             Err(e) => Err(failed(&path)(e)),
         }
     }
+    /// Whether nothing has to be downloaded for it. Only known with a digest.
+    pub(crate) fn is_here(&self, image: &Image, runtime: Option<Runtime>) -> bool {
+        let Some(wanted) = image.digest.as_ref().map(|d| d.to_ascii_lowercase()) else {
+            return false;
+        };
+        let leads = self
+            .index(&wanted)
+            .and_then(|index| fs::read_to_string(&index).map_err(failed(&index)));
+        let digest = leads.unwrap_or(wanted);
+        let stored = match runtime {
+            Some(_) => self.metadata(&digest),
+            None => self.stored(&digest),
+        };
+        stored.is_ok_and(|stored| stored.is_some())
+    }
     pub fn fetch(&self, image: &Image, progress: &dyn Fn(&str)) -> Result<Fetched> {
         self.provision(image, None, &mut BTreeMap::new(), progress)
     }
@@ -1124,10 +1139,15 @@ mod tests {
             fs::write(images.index(index).unwrap(), digest).unwrap();
             let image = Image::parse(&format!("nowhere.invalid/x:1@{index}")).unwrap();
             assert_eq!(images.fetch(&image, &|_| {}).unwrap().digest, *digest);
+            assert!(images.is_here(&image, None));
+            let tag = Image::parse("nowhere.invalid/x:1").unwrap();
+            assert!(!images.is_here(&tag, None));
         }
         images.keep(&digests[..1]).unwrap();
         assert!(images.stored(&digests[0]).unwrap().is_some());
         assert!(images.stored(&digests[1]).unwrap().is_none());
+        let gone = format!("nowhere.invalid/x:1@{}", indexes[1]);
+        assert!(!images.is_here(&Image::parse(&gone).unwrap(), None));
         assert!(images.index(&indexes[0]).unwrap().exists());
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 3);
         fs::remove_file(images.file(&digests[0]).unwrap()).unwrap();

@@ -1266,6 +1266,10 @@ pub struct Preview {
     pub undoable: bool,
     /// Secrets the owner has to type in.
     pub asks: BTreeMap<String, String>,
+    /// What may make it fail, by what is known now. It isn't part of what the owner agrees to, as free
+    /// space changes all the time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub warning: Option<String>,
 }
 #[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq)]
 pub struct Change {

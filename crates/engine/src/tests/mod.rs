@@ -7,6 +7,7 @@ mod crash;
 mod emergency;
 mod folders;
 mod gateway;
+mod images;
 mod objectives;
 mod ops;
 mod people;

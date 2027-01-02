@@ -214,6 +214,7 @@ pub fn plan(
             needs_approval: needs,
             undoable: undoable(action),
             asks,
+            warning: None,
         },
         undoes: None,
         action: action.clone(),
@@ -286,6 +287,7 @@ pub fn plan_undo(world: &World, past: &Past, by: &Actor) -> Result<Plan> {
             needs_approval: needs,
             undoable: true,
             asks: asks(&target),
+            warning: None,
         },
         target: Target::App(Box::new(target)),
     })
@@ -372,7 +374,7 @@ fn read(file: &str) -> Result<Manifest> {
 /// An image whose address stays the same stays exactly the one that is installed, so that a change
 /// of memory never brings another version along. Applying the same file again is how to get what
 /// its tags mean now.
-fn pinned(current: Option<&App>, manifest: &Manifest) -> BTreeMap<String, Fetched> {
+pub fn pinned(current: Option<&App>, manifest: &Manifest) -> BTreeMap<String, Fetched> {
     let Some(current) = current.filter(|app| app.removed || app.manifest != *manifest) else {
         return BTreeMap::new();
     };
@@ -689,7 +691,7 @@ fn place(reach: &Reach) -> String {
         }
     }
 }
-fn images(manifest: &Manifest) -> impl Iterator<Item = (&String, Image)> {
+pub fn images(manifest: &Manifest) -> impl Iterator<Item = (&String, Image)> {
     manifest
         .services
         .iter()
@@ -866,6 +868,7 @@ fn erasing(
             effects: vec![forever],
             undoable: false,
             asks: BTreeMap::new(),
+            warning: None,
         },
         app,
     })
@@ -886,6 +889,7 @@ pub fn plain(action: &Action, target: Target, by: &Actor, effect: &str, needs: &
             needs_approval: needs.iter().map(|need| (*need).into()).collect(),
             undoable: false,
             asks: BTreeMap::new(),
+            warning: None,
         },
     }
 }

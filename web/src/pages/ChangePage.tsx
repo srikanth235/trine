@@ -69,7 +69,7 @@ type Deciding = { change: Change; approved: (now: Change) => void };
 function Decide({ change: c, approved }: Deciding) {
   const { status } = useTrine();
   const [firstDigest] = useState(c.preview.review?.digest);
-  const { needs_approval: why, effects, undoable } = c.preview;
+  const { needs_approval: why, effects, undoable, warning } = c.preview;
   return (
     <div className="two decide">
       <div className="stack">
@@ -84,6 +84,14 @@ function Decide({ change: c, approved }: Deciding) {
           )}
           <p className={undoable ? "mute" : "problem"}>{undoable ? "You can undo it afterwards." : "This can’t be undone."}</p>
         </section>
+        {warning && (
+          <section className="needs-you">
+            <h3>Before you approve</h3>
+            <p>
+              <Says>{warning}</Says>
+            </p>
+          </section>
+        )}
         {why.length > 0 && (
           <section className="needs-you">
             <h3>Why it’s up to you</h3>

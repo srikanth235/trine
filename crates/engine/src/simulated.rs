@@ -19,6 +19,8 @@ use std::{
     thread::sleep,
     time::Duration,
 };
+#[cfg(test)]
+use trine_core::host::ImageShortage;
 use trine_core::{
     api::{Fault, LogLine, Usage},
     home::{Place, shared},
@@ -50,6 +52,16 @@ struct Inner {
     pace: Mutex<f64>,
     world: Mutex<World>,
     pages: Mutex<BTreeMap<String, Arc<AtomicBool>>>,
+    #[cfg(test)]
+    store: Mutex<Option<ImageStore>>,
+}
+/// The space for images and how large they are in MiB, for tests. Elsewhere nothing is known about either.
+#[cfg(test)]
+pub struct ImageStore {
+    pub space: trine_host::Space,
+    pub sizes: BTreeMap<String, u64>,
+    /// Each time a registry was asked, and for what.
+    pub asked: Vec<String>,
 }
 #[derive(Serialize, Deserialize, Default)]
 struct World {
@@ -122,7 +134,14 @@ fn guard<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+fn address(image: &Image) -> String {
+    format!("{}:{}", image.source(), image.tag)
+}
 impl Simulated {
+    #[cfg(test)]
+    pub fn image_store(&self) -> MutexGuard<'_, Option<ImageStore>> {
+        guard(&self.inner.store)
+    }
     /// With a pace of 0 nothing takes any time.
     pub fn with_pace(paths: &Paths, pace: f64) -> Self {
         let file = paths.state.join("simulated.json");
@@ -139,6 +158,8 @@ impl Simulated {
             pace: Mutex::new(pace),
             world: Mutex::new(world),
             pages: Mutex::default(),
+            #[cfg(test)]
+            store: Mutex::default(),
         });
         let up: Vec<_> = guard(&inner.world)
             .apps
@@ -232,7 +253,7 @@ impl Host for Simulated {
     }
 
     fn fetch(&self, image: &Image, progress: &dyn Fn(&str)) -> Result<Fetched> {
-        let address = format!("{}:{}", image.source(), image.tag);
+        let address = address(image);
         if image.repository.rsplit('/').next() == Some("missing") {
             self.wait(300);
             return Err(format!(
@@ -267,6 +288,26 @@ impl Host for Simulated {
                 _ => vec![],
             },
         })
+    }
+    #[cfg(test)]
+    fn look_up(&self, images: &[Image]) {
+        if let Some(store) = &mut *self.image_store() {
+            store.asked.extend(images.iter().map(address));
+        }
+    }
+    #[cfg(test)]
+    fn image_shortage(&self, images: &[Image], _apps: &[&Manifest]) -> Option<ImageShortage> {
+        let store = self.image_store();
+        let store = store.as_ref()?;
+        let layers = images
+            .iter()
+            .map(address)
+            .filter(|name| store.asked.contains(name))
+            .filter_map(|name| {
+                let size = store.sizes.get(&name)? << 20;
+                Some([(name, size)].into())
+            });
+        trine_host::shortage(&layers.collect::<Vec<_>>(), &store.space)
     }
     fn keep_images(&self, keep: &[String]) -> Result {
         let mut world = guard(&self.inner.world);

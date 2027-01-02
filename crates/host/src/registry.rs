@@ -83,13 +83,14 @@ impl Resolver for PublicOnly {
         Ok(public_ones)
     }
 }
-fn agent() -> Agent {
+fn agent(patience: Option<Duration>) -> Agent {
     // The proxy settings in the environment apply by themselves.
     let config = Agent::config_builder()
         .tls_config(tls())
         .https_only(true)
         .http_status_as_error(false)
         .user_agent("trine")
+        .timeout_global(patience)
         .timeout_connect(Some(Duration::from_secs(20)))
         .timeout_recv_response(Some(Duration::from_secs(60)))
         .timeout_per_read(Some(Duration::from_secs(60)))
@@ -142,6 +143,13 @@ fn challenge(header: &str) -> Option<(String, Vec<(String, String)>)> {
     }
     Some((realm.filter(|r| r.starts_with("https://"))?, query))
 }
+/// The large registries that anyone can put an image on.
+pub(crate) fn is_known(registry: &str) -> bool {
+    matches!(
+        registry,
+        DOCKER | "ghcr.io" | "quay.io" | "registry.gitlab.com"
+    )
+}
 /// The agent can be on a different CPU from the server. Read only public
 /// metadata, without downloading layers, exposing image settings or writing to disk.
 pub fn check_image(text: &str, architecture: &str) -> Result<String> {
@@ -156,10 +164,7 @@ pub fn inspect_image(text: &str, architecture: &str) -> Result<(String, String)>
     let image = Image::parse(text).ok_or("Supply registry/repository:tag.")?;
     // This runs on the agent's computer. Never let a project pick an arbitrary
     // HTTPS endpoint there. The server's normal image pull policy is unchanged.
-    if !matches!(
-        image.registry.as_str(),
-        DOCKER | "ghcr.io" | "quay.io" | "registry.gitlab.com"
-    ) {
+    if !is_known(&image.registry) {
         return Err("Check this registry's official metadata separately. This lookup supports Docker Hub, GHCR, Quay and GitLab.com.".into());
     }
     if matches!(image.tag.as_str(), "." | "..") {
@@ -194,12 +199,19 @@ impl Source {
             other => (other, image.repository.clone()),
         };
         Self {
-            agent: agent(),
+            agent: agent(None),
             architecture: MACHINE,
             name: format!("{}:{}", image.source(), image.tag),
             registry: image.registry.clone(),
             base: format!("https://{host}/v2/{repository}"),
             token: None,
+        }
+    }
+    /// For a look at what it says. Each answer has to be complete by then.
+    pub fn within(image: &Image, patience: Duration) -> Self {
+        Self {
+            agent: agent(Some(patience)),
+            ..Self::new(image)
         }
     }
     fn unreachable(&self, error: impl std::fmt::Display) -> String {
