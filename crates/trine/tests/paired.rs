@@ -10,6 +10,7 @@ use std::{
     os::unix::fs::PermissionsExt,
     path::PathBuf,
     process::{Child, Command, Stdio},
+    sync::atomic::{AtomicU16, Ordering},
     time::{Duration, Instant},
 };
 use tokio::runtime::Runtime;
@@ -26,6 +27,16 @@ fn direct(command: &mut Command) -> &mut Command {
         command.env_remove(name);
     }
     command.env_remove("CLAUDECODE").env_remove("AI_AGENT")
+}
+/// The system hands out higher ports than these, so no test beside this one gets it in the meantime.
+fn free_port() -> u16 {
+    static NEXT: AtomicU16 = AtomicU16::new(23_000);
+    loop {
+        let port = NEXT.fetch_add(1, Ordering::Relaxed);
+        if TcpListener::bind((Ipv4Addr::LOCALHOST, port)).is_ok() {
+            return port;
+        }
+    }
 }
 struct Server {
     folder: Folder,
@@ -46,10 +57,7 @@ impl Server {
         config.relay = Some(RelayConfig::new((Ipv4Addr::LOCALHOST, 0)));
         let relay = runtime.block_on(Relay::spawn(config)).unwrap();
         let url = format!("http://{}", relay.http_addr().unwrap());
-        let free = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-        let port = free.local_addr().unwrap().port();
-        drop(free);
-
+        let port = free_port();
         let folder = Folder::new();
         let mut command = Command::new(env!("CARGO_BIN_EXE_trine"));
         let mut program = direct(&mut command)
