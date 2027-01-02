@@ -89,7 +89,8 @@ On that machine:
 curl -fsSL https://github.com/srikanth235/trine/releases/latest/download/install.sh | sudo sh
 ```
 
-The same line brings a newer version later, and keeps your apps and settings.
+The same line brings a newer version later. It keeps your apps and settings, unless the
+[release notes](https://github.com/srikanth235/trine/releases) say to start fresh, as those of 0.4.0 do.
 [CONTRIBUTING.md](CONTRIBUTING.md) says how to build the packages yourself.
 
 To remove Trine from a Mac: `sudo /usr/local/lib/trine/uninstall`, with `--all` for the apps' data too.
@@ -147,7 +148,6 @@ device to inspection or allow it to restart one app until a deadline.
 **In the Claude, ChatGPT or Grok app**, also on your phone. In the dashboard under Agents, copy the message and
 paste it in a new chat. Before the first one, [set up the app once](docs/access.md#from-the-claude-chatgpt-or-grok-app)
 on its website: a setting, and Trine's [plugin](plugin/README.md).
-This is newer than Trine 0.3.0 and comes with the next release.
 
 **An agent on the server itself**, such as the one that Trine [wakes](docs/design.md#when-restarting-doesnt-help) when an app
 stays down. As the user it runs as there:
@@ -179,8 +179,7 @@ decide, then ask the agent to check the result. See [what agents can do](docs/ag
 can't be, it gives you a link to decide in Trine. For related work, ask your agent for one [reviewable plan](docs/design.md#one-review-for-several-apps).
 
 For sensitive actions, sign in privately. To confirm them from anywhere with your fingerprint or face,
-[connect your phone](docs/access.md#from-your-phone) once: `trine pair phone --phone --owner`. This is
-newer than Trine 0.3.0 and comes with the next release.
+[connect your phone](docs/access.md#from-your-phone) once: `trine pair phone --phone --owner`.
 
 For an extra check in the dashboard, open **Agents → Also ask for an authenticator code**
 or run `trine owner totp setup` on the server. Use a desktop or mobile authenticator offline,
