@@ -2,11 +2,13 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Refused, ask } from "../api";
 import { refresh, type Gate } from "../state";
 import { Button, Field, Input, Problem, copyText } from "../ui";
-import { Step, finger, homeScreen, joined } from "./Step";
+import { Step } from "./Step";
 import { CantLock, canLock, forget, passkey, standing, startOver, unlock } from "./lock";
 import { Nobody, OwnRelay, connect, find, on, warmUp } from "./way";
 
 export const iPhone = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Mac/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+/** A computer rarely sees the screen of another. So there the code is typed, and the camera is the other way. */
+const atDesk = !matchMedia("(pointer: coarse)").matches;
 export const installed = matchMedia("(display-mode: standalone)").matches || (navigator as { standalone?: boolean }).standalone === true;
 
 // ---- What the address brings: `#pair=CODE` from the server's screen, or `#/changes/17` from a chat.
@@ -25,7 +27,7 @@ const newCode = () => {
 };
 const changeAsked = () => /^#\/changes\/\d+$/.test(location.hash);
 /**
- * Takes the code out of the address. If this phone was asked about a change before it was connected, that is
+ * Takes the code out of the address. If this device was asked about a change before it was connected, that is
  * where it goes: scanning the code opened another page.
  */
 function clean() {
@@ -45,7 +47,7 @@ if (given || standing() === "locked") warmUp(given);
 const missed = (e: Error) => ["NotAllowedError", "AbortError"].includes(e.name);
 const again = "That didn’t work. Try once more.";
 
-/** What comes before the dashboard on a phone: connecting it once, and the owner's finger each time. */
+/** What comes before the dashboard on a connected device: connecting it once, and the owner's finger each time. */
 export function Arrive({ children }: { children: ReactNode }) {
   const [, draw] = useState(0);
   const next = () => draw((n) => n + 1);
@@ -75,7 +77,7 @@ export function Arrive({ children }: { children: ReactNode }) {
     return (
       <Step
         title="Forget this server?"
-        art={joined}
+        scene="asleep"
         act="Forget it"
         run={async () => {
           forget();
@@ -83,30 +85,20 @@ export function Arrive({ children }: { children: ReactNode }) {
         }}
         other={["Keep it", () => setLeaving(false)]}
       >
-        This phone can’t open Trine any more then, until you connect it again with a new code.
+        This device can’t open Trine any more then, until you connect it again with a new code.
       </Step>
     );
   if (at === "locked")
     return (
       <Step
         title="Welcome back"
-        art={finger}
-        act="Open with fingerprint"
+        scene="home"
+        act="Open Trine"
         run={() => unlock().then(next)}
-        why={(e) => (missed(e) ? again : "This phone can’t open what it kept. Forget this server, then connect it again.")}
+        why={(e) => (missed(e) ? again : "This device can’t open what it kept. Forget this server, then connect it again.")}
         other={["Forget this server", () => setLeaving(true)]}
       >
-        Your fingerprint or face opens Trine.
-      </Step>
-    );
-  if (!navigator.maxTouchPoints)
-    return (
-      <Step title="This page is for your phone" art={joined}>
-        <p>
-          {changeAsked()
-            ? "Open this link on the phone that is connected to your server. On this computer, decide in your server’s dashboard instead."
-            : "Open it on the phone that you want to connect to your server. The dashboard shows a code for it under Agents."}
-        </p>
+        Your fingerprint, face or screen lock opens it.
       </Step>
     );
   if (code && !locks) return <NoLock code={code} />;
@@ -114,7 +106,7 @@ export function Arrive({ children }: { children: ReactNode }) {
     return (
       <Step
         title="Keep Trine on your home screen"
-        art={homeScreen}
+        scene="asleep"
         other={[
           "Go on in the browser instead",
           () => {
@@ -143,9 +135,9 @@ export function Arrive({ children }: { children: ReactNode }) {
   if (code)
     return (
       <Step
-        title="Connect this phone to your server"
-        art={joined}
-        act="Connect with fingerprint"
+        title="Connect this device to your server"
+        scene="asleep"
+        act="Connect"
         doing="Connecting…"
         run={async () => {
           await connect(code).catch((e) => {
@@ -162,7 +154,7 @@ export function Arrive({ children }: { children: ReactNode }) {
             return "Your server has a relay of its own, which this page doesn’t know. Make a copy of the page for your relay, put it on a website of yours and set `phone_page` to it.";
           if (e.name === "Stranger") return "That code was used already, or its ten minutes are over. Get a new one where you got this one.";
           if (e.name === "Refused") return e.message;
-          return "This phone couldn’t get to your server. See that both are online and that the code isn’t older than ten minutes, then try again.";
+          return "This device couldn’t get to your server. See that both are online and that the code isn’t older than ten minutes, then try again.";
         }}
         other={[
           "Use another code",
@@ -172,8 +164,8 @@ export function Arrive({ children }: { children: ReactNode }) {
           },
         ]}
       >
-        <p>You do this once. After that it works wherever you are, and only your phone and your server can read what they say.</p>
-        <p>Your fingerprint or face locks it.</p>
+        <p>You do this once. After that it works wherever you are, and only this device and your server can read what they say.</p>
+        <p>It asks for your fingerprint, face or screen lock now, and each time you open Trine here.</p>
       </Step>
     );
   return <Scan gone={gone} found={setCode} />;
@@ -184,16 +176,16 @@ function NoLock({ code }: { code: string }) {
   return (
     <Step
       title="This browser can’t lock Trine"
-      art={finger}
+      scene="asleep"
       act={copied ? "Copied" : "Copy the link"}
       run={async () => {
         await copyText(location.origin + location.pathname + "#pair=" + code);
         setCopied(true);
       }}
     >
-      <p>Trine opens with your fingerprint or face, and this browser can’t use them for that.</p>
+      <p>Trine opens with your fingerprint, face or screen lock, and this browser can’t use them for that.</p>
       <p>
-        Open the same link in {iPhone ? "Safari" : "Chrome"}. Your phone needs current software and a screen lock. The code hasn’t been used, so it still works.
+        Open the same link in {iPhone ? "Safari" : "Chrome"}. The device needs current software and a screen lock. The code hasn’t been used, so it still works.
       </p>
     </Step>
   );
@@ -244,12 +236,14 @@ function Scan({ gone, found }: { gone: boolean; found: (code: string) => void })
   const asked = changeAsked();
   return (
     <Step
-      title={gone ? "This phone was disconnected" : asked ? "This phone isn’t connected yet" : "Scan the code on your server"}
-      art={looking ? <video ref={video} className="scan" aria-label="What the camera sees" muted playsInline /> : joined}
-      act={typed ? "Find my server" : looking ? undefined : "Open the camera"}
+      title={gone ? "This device was disconnected" : asked ? "This device isn’t connected yet" : "Connect to your server"}
+      scene="asleep"
+      art={looking && <video ref={video} className="scan" aria-label="What the camera sees" muted playsInline />}
+      act={typed || atDesk ? "Find my server" : looking ? undefined : "Scan the picture"}
+      other={atDesk && !looking ? ["Scan the picture instead", () => setLooking(true)] : undefined}
       doing="Looking for your server…"
       run={async () => {
-        if (!typed) return setLooking(true);
+        if (!typed && !atDesk) return setLooking(true);
         if (!isTyped(typed)) throw new Mistyped();
         found(await find(typed));
       }}
@@ -262,7 +256,7 @@ function Scan({ gone, found }: { gone: boolean; found: (code: string) => void })
       fields={
         <>
           <Problem>{error}</Problem>
-          <Field label="Or type the code" hint="Nine letters, shown with the picture. The link works here too.">
+          <Field label={atDesk ? "Your server’s code" : "Or type the code"} hint="Nine letters, shown with the picture. The link works here too.">
             <Input
               className="code"
               placeholder="KWM-TRQ-XPD"
@@ -285,8 +279,8 @@ function Scan({ gone, found }: { gone: boolean; found: (code: string) => void })
         <p>Is Trine on your home screen? Then open it from there. The change waits for you on its first page.</p>
       )}
       <p>
-        {asked && !gone ? (iPhone && !installed ? "If not, connect this phone first. " : "Connect it, and you get to the change. ") : ""}
-        In your server’s dashboard, open Agents and choose “Connect your phone”. Then scan the code it shows.
+        {asked && !gone ? (iPhone && !installed ? "If not, connect this device first. " : "Connect it, and you get to the change. ") : ""}
+        Your server shows a picture with a code when you set it up. It makes new ones in its dashboard, under Agents.
       </p>
     </Step>
   );
@@ -299,19 +293,20 @@ export function AtTheGate({ gate }: { gate: Gate }) {
   const [asksCode, setAsksCode] = useState(false);
   if (gate.is === "connecting")
     return (
-      <Step title="One moment…" art={joined}>
+      <Step title="One moment…" scene="awake">
         <p role="status">Finding your server.</p>
       </Step>
     );
   if (gate.is === "unreachable")
     return (
-      <Step title="Your server isn’t answering" art={joined} act="Try again" run={refresh}>
-        It may be off, or your phone may be offline. This page keeps trying.
+      <Step title="Your server isn’t answering" scene="asleep" act="Try again" run={refresh}>
+        It may be off, or this device may be offline. This page keeps trying.
       </Step>
     );
   return (
     <Step
       title="Sign in"
+      scene={gate.expired ? "asleep" : "home"}
       act="Sign in"
       run={async () => {
         try {
@@ -339,13 +334,13 @@ export function AtTheGate({ gate }: { gate: Gate }) {
       }
     >
       <p>
-        {gate.expired ? "You were signed out. Sign in to carry on." : "Your phone is connected. Sign in once with your password. From then on your fingerprint is enough."}
+        {gate.expired ? "You were signed out. Sign in to carry on." : "This device is connected. Sign in once with your password. From then on your fingerprint, face or screen lock is enough."}
       </p>
     </Step>
   );
 }
 
-// ---- Once, on the first page: the home screen.
+// ---- Once, on the first page: an icon of its own.
 type Install = Event & { prompt: () => Promise<void> };
 let install: Install | null = null;
 let offered = () => {};
@@ -367,9 +362,9 @@ export function Offer() {
   }, []);
   if (!install || installed || localStorage.getItem(declined)) return null;
   return (
-    <section className="offer" aria-label="Home screen">
+    <section className="offer" aria-label="Trine as an app">
       <p>
-        <strong>Keep Trine on your home screen?</strong> It opens like an app, and there’s nothing else to install.
+        <strong>{atDesk ? "Keep Trine on this computer?" : "Keep Trine on your home screen?"}</strong> It opens like an app, and there’s nothing else to install.
       </p>
       <div className="actions">
         <Button kind="outline" onClick={() => void install?.prompt().finally(done)}>

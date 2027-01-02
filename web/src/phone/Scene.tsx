@@ -149,10 +149,6 @@ export function Scene({ state }: { state: State }) {
         {stars.map(([x, y], i) => (
           <circle key={i} cx={x} cy={y} r={1.6 + (i % 3)} opacity={0.45 + (i % 3) * 0.2} />
         ))}
-        <path d="M400 78L322 196H478Z" fill="none" stroke="var(--star)" strokeWidth="2" opacity=".5" />
-        <circle cx="400" cy="78" r="17" opacity=".8" />
-        <circle cx="322" cy="196" r="17" />
-        <circle cx="478" cy="196" r="17" />
       </g>
 
       <path d="M-500 500C-330 430 -80 620 0 560C120 470 250 520 380 540S640 440 800 530C900 586 1100 430 1300 520V900H-500Z" fill="var(--far)" />

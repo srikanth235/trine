@@ -172,20 +172,25 @@ const afresh = async (p, address) => {
 };
 const open = async (p) => {
   await heading("Welcome back", p);
-  await button("Open with fingerprint", p).click();
+  await button("Open Trine", p).click();
 };
 
 /** Fits, reads well and works with a screen reader: narrow or wide, light or dark, and with large text. */
-async function looks(p, name) {
+const wide = [
+  [1280, 800],
+  [820, 1180],
+  [844, 390],
+];
+async function looks(p, name, sizes = [[390, 844], [320, 844]]) {
   const before = p.viewportSize();
   const tooWide = (width) =>
     p.evaluate((width) => {
       const cut = [...document.querySelectorAll("button, h1, h2, label, p")].filter((e) => e.clientWidth && e.scrollWidth > e.clientWidth + 1);
       return [document.documentElement.scrollWidth > width && "the page", ...cut.map((e) => e.textContent.slice(0, 40))].filter(Boolean);
     }, width);
-  for (const width of [390, 320])
+  for (const [width, height] of sizes)
     for (const colorScheme of ["light", "dark"]) {
-      await p.setViewportSize({ width, height: 844 });
+      await p.setViewportSize({ width, height });
       await p.emulateMedia({ colorScheme });
       await p.evaluate(axe);
       const { violations } = await p.evaluate(() => axe.run(document, { runOnly: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "best-practice"] }));
@@ -398,19 +403,35 @@ async function flows() {
   const code = link.split("#pair=")[1];
   const server = code.split("@")[0].slice(-64);
 
-  await step("a computer is told that this page is for a phone", async () => {
-    const other = await (await browser.newContext()).newPage();
-    await other.goto(site + "#/changes/1");
-    await heading("This page is for your phone", other);
-    await other.getByText("Open this link on the phone that is connected to your server.").waitFor();
-    await looks(other, "computer");
-    await other.context().close();
+  await step("a computer connects with the code alone, and has the whole dashboard", async () => {
+    const other = await phone({ device: "Desktop Chrome" });
+    const p = other.first;
+    await p.goto(site + "#/changes/1");
+    await heading("This device isn’t connected yet", p);
+    await afresh(p, site);
+    await heading("Connect to your server", p);
+    await button("Scan the picture instead", p).waitFor();
+    await looks(p, "computer", wide);
+    await p.getByLabel("Your server’s code").fill((await pairs("laptop"))[0]);
+    await button("Find my server", p).click();
+    await heading("Connect this device to your server", p);
+    await looks(p, "computer-connect", wide);
+    await button("Connect", p).click();
+    await heading("Sign in", p);
+    await looks(p, "computer-sign-in", wide);
+    await signIn(p);
+    await p.getByRole("navigation").first().waitFor();
+    await p.getByRole("link", { name: "Agents" }).first().waitFor();
+    await looks(p, "computer-home", wide);
+    await does({ do: "shut_out", name: "laptop" });
+    await heading("This device was disconnected", p);
+    await other.context.close();
   });
   await step("a browser that can't lock it says so before the code is used", async () => {
     for (const sensor of [null, { hasPrf: false }]) {
       const other = await phone({ sensor });
       await other.first.goto(link);
-      if (sensor) await button("Connect with fingerprint", other.first).click();
+      if (sensor) await button("Connect", other.first).click();
       await heading("This browser can’t lock Trine", other.first);
       assert(!(await kept(other.first)).includes("credential"));
       if (sensor) await looks(other.first, "no-lock");
@@ -425,12 +446,12 @@ async function flows() {
     assert.equal(await other.first.locator("link[rel=manifest]").count(), 0);
     await looks(other.first, "home-screen");
     await button("Go on in the browser instead", other.first).click();
-    await heading("Connect this phone to your server", other.first);
+    await heading("Connect this device to your server", other.first);
     assert(!other.first.url().includes("pair"));
     // A link in a chat opens the browser, which doesn't know what the icon knows.
     const p = await other.page();
     await p.goto(site + "#/changes/17");
-    await heading("This phone isn’t connected yet", p);
+    await heading("This device isn’t connected yet", p);
     await p.getByText("Is Trine on your home screen? Then open it from there.").waitFor();
     await looks(p, "not-connected");
     await other.context.close();
@@ -451,7 +472,7 @@ async function flows() {
     await looks(other.first, "typed");
     const began = Date.now();
     await field.press("Enter");
-    await heading("Connect this phone to your server", other.first);
+    await heading("Connect this device to your server", other.first);
     console.log(`     found in ${((Date.now() - began) / 1000).toFixed(1)} s`);
     await other.context.close();
   });
@@ -463,17 +484,17 @@ async function flows() {
     for (const [, x, y] of cells[1].matchAll(/M(\d+) (\d+)h/g)) rows[y][x] = "1";
     writeFileSync(camera, film(rows));
     await pixel.goto(site);
-    await heading("Scan the code on your server", pixel);
+    await heading("Connect to your server", pixel);
     await looks(pixel, "scan");
-    await button("Open the camera", pixel).click();
-    await heading("Connect this phone to your server", pixel);
+    await button("Scan the picture", pixel).click();
+    await heading("Connect this device to your server", pixel);
     await looks(pixel, "connect");
     await pixel.stranger();
-    await button("Connect with fingerprint", pixel).click();
+    await button("Connect", pixel).click();
     await pixel.getByRole("alert").getByText("That didn’t work. Try once more.").waitFor();
     assert(!(await kept(pixel)).includes("sealed"));
     await pixel.newSensor();
-    await button("Connect with fingerprint", pixel).click();
+    await button("Connect", pixel).click();
     await heading("Sign in", pixel);
     await button("Disconnect your phone", desk).waitFor();
     await button("Done", desk).click();
@@ -482,12 +503,12 @@ async function flows() {
     const other = await phone();
     await other.first.goto(site);
     await other.first.getByLabel("Or type the code").fill(link);
-    await button("Connect with fingerprint", other.first).click();
+    await button("Connect", other.first).click();
     await other.first.getByRole("alert").getByText("That code was used already").waitFor();
     assert(!(await kept(other.first)).includes("sealed"));
     await looks(other.first, "used-code");
     await button("Use another code", other.first).click();
-    await heading("Scan the code on your server", other.first);
+    await heading("Connect to your server", other.first);
     await other.context.close();
   });
   await step("what the phone keeps can't be read, also before its owner signed in", async () => {
@@ -606,11 +627,11 @@ async function flows() {
     // Its page is newer than the server.
     edit = (text) => text.replaceAll(version, "99.0.0");
     await p.goto(change.phone_link);
-    await heading("This phone isn’t connected yet", p);
+    await heading("This device isn’t connected yet", p);
     // Its camera opens a page of its own. The passkey is made there.
     const tab = await second.page();
-    await tab.goto(await phoneCode("tablet", enabled.recovery[0]));
-    await button("Connect with fingerprint", tab).click();
+    await tab.goto((await pairs("tablet", enabled.recovery[0]))[1]);
+    await button("Connect", tab).click();
     await heading("Sign in", tab);
     await signIn(tab);
     const field = tab.getByLabel("Authenticator or recovery code");
@@ -638,7 +659,7 @@ async function flows() {
     await button("Disconnect your phone tablet", p).click();
     await button("Disconnect", p.getByRole("dialog")).click();
     await button("Approve with fingerprint", p).click();
-    await heading("This phone was disconnected", p);
+    await heading("This device was disconnected", p);
     assert(!(await kept(p)).includes("sealed"));
     await second.context.close();
   });
@@ -656,13 +677,13 @@ async function flows() {
     await desk.goto(box + "/agents");
     await button("Disconnect your phone", desk).click();
     await button("Disconnect", desk.getByRole("dialog")).click();
-    await heading("This phone was disconnected", pixel);
+    await heading("This device was disconnected", pixel);
     assert.deepEqual([await pixel.locator("iframe:not([hidden])").count(), live.size], [0, 0]);
     await looks(pixel, "shut-out");
     assert(!(await kept(pixel)).includes("sealed"));
     assert.deepEqual(await pixel.evaluate(async () => (await caches.keys()).filter((name) => !name.startsWith("trine-"))), []);
     await afresh(pixel, site);
-    await heading("Scan the code on your server", pixel);
+    await heading("Connect to your server", pixel);
   });
   await context.close();
 }
@@ -762,7 +783,7 @@ async function opens(p, desk) {
     const link = await desk.getByRole("region", { name: "Only shown now" }).locator(".command pre").nth(1).textContent();
     const { context, first: theirs } = await phone();
     await theirs.goto(link);
-    await button("Connect with fingerprint", theirs).click();
+    await button("Connect", theirs).click();
     // Nobody asks for the owner's password.
     await heading("Hello, Kim", theirs);
     assert.equal(await theirs.getByRole("link", { name: "Reader", exact: true }).count(), 1);
@@ -788,7 +809,7 @@ async function opens(p, desk) {
     assert.equal((await asOwner({ op: "approve", id: asked.id, digest: asked.preview.review.digest })).state, "done");
     assert.doesNotMatch(JSON.stringify(typed("change", asked.id)), /#pair=/);
     await does({ do: "remove_person", person: "kim" });
-    await heading("This phone was disconnected", theirs);
+    await heading("This device was disconnected", theirs);
     await context.close();
   });
   await step("whoever is taken out of the people here loses what is open", async () => {
@@ -806,10 +827,10 @@ async function opens(p, desk) {
   });
   return live;
 }
-/** With an authenticator, showing a code is a serious change that waits for one. */
-async function phoneCode(name, ownerCode) {
-  const waiting = await asOwner({ op: "propose", action: { do: "pair", name, phone: true }, reason: "A test." });
-  assert.equal(waiting.state, "waiting");
-  const { told } = await asOwner({ op: "approve", id: waiting.id, digest: waiting.preview.review.digest, owner_code: ownerCode });
-  return told.steps[0].copy;
+/** What connects a device: the letters to type and the link. With an authenticator, it waits for a code of that. */
+async function pairs(name, ownerCode) {
+  let change = await asOwner({ op: "propose", action: { do: "pair", name, phone: true }, reason: "A test." });
+  assert.equal(change.state, ownerCode ? "waiting" : "done");
+  if (ownerCode) change = await asOwner({ op: "approve", id: change.id, digest: change.preview.review.digest, owner_code: ownerCode });
+  return change.told.steps.map((step) => step.copy);
 }

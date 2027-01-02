@@ -1,44 +1,20 @@
-/* One thing at a time, before the dashboard */
-.step { min-height: 100dvh; max-width: 480px; margin: auto; padding: calc(20px + env(safe-area-inset-top)) 24px calc(24px + env(safe-area-inset-bottom)); display: flex; flex-direction: column; }
-.step form { flex: 1; display: flex; flex-direction: column; justify-content: flex-end; gap: 14px; }
-.step .art { flex: 1; min-height: 190px; display: grid; place-items: center; }
-.step h1 { line-height: 1.12; }
+/* One thing at a time, before the dashboard. Above is the picture of the home, and the step lies over its lower edge. */
+.step { min-height: 100dvh; display: flex; flex-direction: column; }
+.step form { flex: 1 0 auto; display: flex; flex-direction: column; gap: 14px; position: relative; margin-top: -26px; padding: 28px max(24px, 50% - 254px) calc(24px + env(safe-area-inset-bottom)); border-radius: 26px 26px 0 0; background: var(--bg); }
+.step h1 { font-size: clamp(30px, 9.2vw, 36px); line-height: 1.12; }
 .step h1:focus { outline: none; }
 .step .says { display: flex; flex-direction: column; gap: 14px; color: var(--mute); font-size: 17px; line-height: 1.45; }
 .step .field input { height: 50px; }
 .step .code { font: 600 20px ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .06em; text-transform: uppercase; }
 .step .code::placeholder { font-weight: 400; }
-.step .acts { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
+.step .acts { display: flex; flex-direction: column; gap: 6px; margin-top: auto; padding-top: 10px; }
 .step .acts .btn { min-height: 52px; padding: 10px 16px; font-size: 16.5px; white-space: normal; }
 /* The second button, while the first one works. It keeps its place, so that nothing jumps under the finger. */
 .step .acts .away { visibility: hidden; }
-.step .round { width: 148px; height: 148px; border-radius: 50%; display: grid; place-items: center; background: var(--goodbg); color: var(--acct); }
-.step .joined { display: flex; align-items: center; gap: 8px; }
-.step .joined svg { width: 84px; height: 84px; padding: 22px; border-radius: 26px; background: var(--soft); }
-.step .joined svg:last-child { background: var(--goodbg); color: var(--acct); }
-.step .joined i { width: 7px; height: 7px; border-radius: 50%; background: var(--acc); }
-.step .icons { display: grid; grid-template-columns: repeat(3, 46px); gap: 16px; padding: 28px; border-radius: 32px; background: var(--goodbg); }
-.step .icons i { width: 46px; height: 46px; border-radius: 12px; display: grid; place-items: center; background: var(--bg); }
-.step .icons i:has(.logo) { background: #0B6B49; }
-.step .icons .logo { fill: #fff; }
-.step .icons .logo circle:first-child { fill: #85B5A4; }
 .step .keep { counter-reset: step; display: flex; flex-direction: column; gap: 14px; color: var(--ink); }
 .step .keep li { counter-increment: step; display: flex; align-items: center; gap: 13px; }
 .step .keep li::before { content: counter(step); flex: none; width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; background: var(--soft); font-size: 14px; font-weight: 600; }
-.step .scan { width: 100%; max-height: 46dvh; border-radius: 22px; object-fit: cover; background: #000; }
-
-@media (min-width: 560px) {
-  .step form { justify-content: center; }
-  .step .art { flex: none; height: auto; min-height: 0; margin-bottom: 14px; }
-}
-
-/* With the picture of the home: that is above, and the step lies over its lower edge. */
-.scenic { max-width: none; padding: 0; }
-.scenic form { flex: 1 0 auto; justify-content: flex-start; position: relative; margin-top: -26px; padding: 28px max(24px, 50% - 254px) calc(24px + env(safe-area-inset-bottom)); border-radius: 26px 26px 0 0; background: var(--bg); }
-.scenic h1 { font-size: clamp(30px, 9.2vw, 36px); }
-.scenic .art { flex: none; height: auto; min-height: 0; margin: 0; }
-.scenic .scan { max-height: clamp(140px, 100dvh - 430px, 46dvh); }
-.scenic .acts { margin-top: auto; padding-top: 10px; }
+.step .scan { width: 100%; max-height: clamp(140px, 100dvh - 430px, 46dvh); border-radius: 22px; object-fit: cover; background: #000; }
 /* It gets the room that the step leaves, and never less than Trine's name needs. */
 .view {
   --sky: light-dark(#8FC6C4, #07191F); --dusk: light-dark(#FBDDB6, #1E5557); --star: light-dark(#FFFFFF, #D9F2E6);
@@ -46,7 +22,7 @@
   --wall: light-dark(#FFF8EA, #3A5C58); --shade: light-dark(#EFDFC4, #2F4D4A); --roof: light-dark(#0B6B49, #0E5A41); --roof2: light-dark(#08553A, #0A4733);
   --glass: light-dark(#33524C, #122B2C); --light: light-dark(#FFC663, #FFD27A);
   flex: 99 1 0; min-height: calc(90px + env(safe-area-inset-top)); max-height: min(60dvh, 112.5vw);
-  position: relative; container-type: size; overflow: hidden; background: var(--near);
+  position: relative; container-type: size; overflow: hidden; background: linear-gradient(var(--sky) 50%, var(--near) 50%);
 }
 /* Large text reaches the chimney, which is as dark. */
 .view .mark { position: absolute; z-index: 1; top: calc(clamp(20px, 3cqh, 28px) + env(safe-area-inset-top)); left: max(clamp(16px, 5.6cqw, 32px), env(safe-area-inset-left)); color: light-dark(#0B3D2B, #E6F5EE); font-size: clamp(16px, 4.9cqw, 19px); text-shadow: 0 0 3px var(--sky), 0 0 8px var(--sky); }
@@ -95,16 +71,16 @@
 
 /* Beside each other when there is the width, and when a phone on its side hasn't the height. */
 @media (min-width: 860px) and (min-aspect-ratio: 1/1), (min-width: 560px) and (max-height: 480px) {
-  .scenic { display: grid; grid-template-columns: minmax(0, 54fr) minmax(350px, 46fr); }
-  .scenic form { justify-content: center; margin: 0; padding: 32px max(32px, 50% - 244px, env(safe-area-inset-right)) calc(32px + env(safe-area-inset-bottom)) max(32px, 50% - 244px); border-radius: 0; }
-  .scenic .acts { margin-top: 10px; padding-top: 0; }
+  .step { display: grid; grid-template-columns: minmax(0, 54fr) minmax(350px, 46fr); }
+  .step form { justify-content: center; margin: 0; padding: 32px max(32px, 50% - 244px, env(safe-area-inset-right)) calc(32px + env(safe-area-inset-bottom)) max(32px, 50% - 244px); border-radius: 0; }
+  .step .acts { margin-top: 10px; padding-top: 0; }
   .view { position: sticky; top: 0; height: 100dvh; max-height: none; }
 }
-@media (min-width: 860px) and (min-height: 481px) { .scenic h1 { font-size: 42px; } }
+@media (min-width: 860px) and (min-height: 481px) { .step h1 { font-size: 42px; } }
 @media (min-width: 560px) and (max-height: 480px) {
-  .scenic form { gap: 10px; padding: 16px max(24px, env(safe-area-inset-right)) calc(16px + env(safe-area-inset-bottom)) 24px; }
-  .scenic h1 { font-size: 28px; }
-  .scenic .says { gap: 8px; font-size: 16px; line-height: 1.4; }
+  .step form { gap: 10px; padding: 16px max(24px, env(safe-area-inset-right)) calc(16px + env(safe-area-inset-bottom)) 24px; }
+  .step h1 { font-size: 28px; }
+  .step .says { gap: 8px; font-size: 16px; line-height: 1.4; }
 }
 
 :is(.shell, .family) .offer { display: flex; flex-flow: row wrap; align-items: center; gap: 12px 24px; padding: 16px 18px; border: 1px solid var(--field); border-radius: 16px; }
