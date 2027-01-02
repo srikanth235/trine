@@ -3,8 +3,9 @@
 //! long as the code works. The phone knocks there and hears where the server really is. From then on
 //! everything is as with the picture, which has all of it in it.
 //!
-//! - **A relay sees the public half of that key** and could try every code against it. Each try is slow on
-//!   purpose, and is of no use for a code that was made at another time, so nobody can have them ready.
+//! - **A relay sees the public half of that key** and could try every code against it. There are 512 billion,
+//!   each try is slow on purpose, and it counts for one ten minutes of the clock only. A right guess uses
+//!   the code up, which its owner then sees, and on the owner's own device it still takes the password.
 //! - **A wrong code leads to no server at all**, so no server has guesses to count.
 use argon2::{Algorithm, Argon2, Params, Version};
 
