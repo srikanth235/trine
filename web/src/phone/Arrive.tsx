@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Refused, ask } from "../api";
 import { refresh, type Gate } from "../state";
-import { Button, Field, Input, Problem, copyText } from "../ui";
+import { Button, Field, Input, Password, Problem, copyText } from "../ui";
 import { Step } from "./Step";
 import { CantLock, canLock, forget, passkey, standing, startOver, unlock } from "./lock";
 import { Nobody, OwnRelay, connect, find, on, warmUp } from "./way";
@@ -322,9 +322,7 @@ export function AtTheGate({ gate }: { gate: Gate }) {
       fields={
         <>
           <input hidden readOnly autoComplete="username" value="owner" />
-          <Field label="Your Trine password">
-            <Input required type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} />
-          </Field>
+          <Password label="Your Trine password" required autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} />
           {asksCode && (
             <Field label="Authenticator or recovery code" hint="You set up an authenticator for your server, so it asks for a code too.">
               <Input autoFocus required autoComplete="one-time-code" value={code} onChange={(e) => setCode(e.target.value)} />

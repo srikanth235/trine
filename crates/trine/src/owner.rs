@@ -216,7 +216,7 @@ pub fn set_up(json: bool) -> Result {
     // The installer ends here, so a slip doesn't.
     let token = loop {
         let password = terminal.ask_hidden("New password for the dashboard: ")?;
-        if terminal.ask_hidden("The same again: ")? != password {
+        if terminal.ask_hidden("The same again: ")?.trim() != password.trim() {
             terminal.say("Those two were different. Try again.\n");
             continue;
         }

@@ -264,6 +264,7 @@ impl Engine {
         // again below, in case access changed while the network was slow.
         let quota = self.probe_for(&envelope, from);
         self.meet_people(&envelope);
+        self.weigh_images(&envelope, from);
         let Envelope {
             token,
             agent,
@@ -529,7 +530,7 @@ impl Engine {
         Ok(Reply::Token { token })
     }
     fn set_up(&self, code: &str, password: &str, from: u32) -> Answer {
-        if !(10..=1024).contains(&password.chars().count()) {
+        if !auth::is_long_enough(password) {
             return fail(
                 Code::Invalid,
                 "Choose a password of at least 10 characters.",
@@ -849,6 +850,9 @@ impl Engine {
         self.enforce(&mut plan, by)?;
         self.check_staging(&plan)?;
         self.classify(&mut plan, by, &self.store.apps().map_err(internal)?)?;
+        if let (Action::Apply { .. }, Target::App(target)) = (action, &plan.target) {
+            plan.preview.warning = self.check_images(&[target])?;
+        }
         Ok(plan)
     }
     fn unchecked_plan(

@@ -40,6 +40,14 @@ pub trait Host: Send + Sync + 'static {
     fn admit(&self, _manifest: &Manifest) -> Result {
         Ok(())
     }
+    /// Asks registries how large these images are, for `image_shortage`. It waits a few seconds at most,
+    /// and one that doesn't answer is no error.
+    fn look_up(&self, _images: &[Image]) {}
+    /// What is missing to set up these images, which those apps need. It asks nobody. `None` also when
+    /// nothing is known about them.
+    fn image_shortage(&self, _images: &[Image], _apps: &[&Manifest]) -> Option<ImageShortage> {
+        None
+    }
     /// Deletes every image that isn't in `keep`, by digest.
     fn keep_images(&self, keep: &[String]) -> Result;
 
@@ -156,6 +164,17 @@ pub struct Facts {
     pub memory: Usage,
     /// Where apps are kept.
     pub disk: Usage,
+}
+/// The space for images is too small, surely or probably. All in MiB.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ImageShortage {
+    /// They can't do with less. More than is `left` means that they don't fit.
+    pub least: u64,
+    /// An estimate, as nobody knows yet how large they are unpacked.
+    pub likely: u64,
+    pub left: u64,
+    /// The limit now, and one to raise it to. `None` when this server has no room for one that helps.
+    pub grow: Option<(u64, u64)>,
 }
 /// What a shared folder has room for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

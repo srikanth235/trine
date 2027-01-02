@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { ask } from "./api";
-import { Button, Field, Input, Picture, Problem } from "./ui";
+import { Button, Field, Input, Password, Picture, Problem } from "./ui";
 
 type Enrollment = { key: string; qr: string[] };
 type Settings = { enabled: boolean; remaining: number };
@@ -67,9 +67,7 @@ export function OwnerFactor() {
           {settings && (
             <>
               <p>{settings.enabled ? `Enabled. ${settings.remaining} recovery codes left. Disabling removes this extra check.` : "Enter your Trine password to set up an authenticator."}</p>
-              <Field label="Owner password">
-                <Input type="password" required value={password} onChange={(e) => sign(e.target.value)} />
-              </Field>
+              <Password label="Owner password" required value={password} onChange={(e) => sign(e.target.value)} />
             </>
           )}
           {enrollment && (

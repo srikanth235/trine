@@ -557,7 +557,13 @@ pub fn preview(p: &Preview) -> String {
     if !p.undoable {
         out.push_str("It can't be undone.\n");
     }
+    warning(&mut out, p);
     out
+}
+fn warning(out: &mut String, p: &Preview) {
+    if let Some(warning) = &p.warning {
+        let _ = writeln!(out, "{} {}", paint("33", "Warning:".into()), clean(warning));
+    }
 }
 fn approval(out: &mut String, p: &Preview) {
     if let Some(review) = &p.review {
@@ -599,6 +605,9 @@ pub fn change(c: &Change) -> String {
     );
     list(&mut out, "Effects", c.preview.effects.iter().cloned());
     approval(&mut out, &c.preview);
+    if matches!(c.state, State::Waiting) {
+        warning(&mut out, &c.preview);
+    }
     if !c.steps.is_empty() {
         out.push_str("Steps\n");
         for s in &c.steps {

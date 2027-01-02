@@ -36,6 +36,8 @@ mod quota;
 pub use quota::ready as quota_ready;
 mod registry;
 mod run;
+mod sizes;
+pub use sizes::{Layers, Space, shortage};
 #[cfg(target_os = "linux")]
 #[path = "linux.rs"]
 mod system;
@@ -71,7 +73,10 @@ use std::{
 use trine_core::{
     api::{LogLine, Usage},
     home::shared,
-    host::{Drive, Facts, Fetched, Host, Launch, Repository, Result, Room, Running, Snapshot},
+    host::{
+        Drive, Facts, Fetched, Host, ImageShortage, Launch, Repository, Result, Room, Running,
+        Snapshot,
+    },
     manifest::{Image, Manifest, Size, is_name},
     paths::Paths,
     relay,
@@ -100,6 +105,7 @@ const PATIENCE: Duration = Duration::from_secs(5);
 pub struct Machines {
     paths: Paths,
     images: VmImages,
+    sizes: sizes::Sizes,
     disks: Disks,
     volumes: Volumes,
     isolation: Isolation,
@@ -278,6 +284,7 @@ impl Machines {
         private(&paths.run.join("machines"))?;
         Ok(Self {
             images: VmImages::installed(&paths.state, isolation == Isolation::Kvm)?,
+            sizes: sizes::Sizes::default(),
             disks: Disks::new(&paths.state)?,
             volumes: Volumes::new(&paths.state)?,
             isolation,
@@ -363,6 +370,22 @@ impl Host for Machines {
     }
     fn keep_images(&self, keep: &[String]) -> Result {
         self.images.retain(keep, self.runtime())
+    }
+    fn look_up(&self, images: &[Image]) {
+        let is_here = |image: &Image| self.images.is_here(image, self.runtime());
+        self.sizes.look_up(images, is_here);
+    }
+    fn image_shortage(&self, images: &[Image], apps: &[&Manifest]) -> Option<ImageShortage> {
+        let is_here = |image: &Image| self.images.is_here(image, self.runtime());
+        let coming = self.sizes.of(images, is_here);
+        if coming.is_empty() {
+            return None;
+        }
+        let containers = self.runtime().is_some();
+        shortage(
+            &coming,
+            &storage::for_images(&self.paths.state, apps, containers)?,
+        )
     }
 
     fn admit(&self, manifest: &Manifest) -> Result {

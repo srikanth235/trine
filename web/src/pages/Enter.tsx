@@ -3,7 +3,7 @@ import { ask } from "../api";
 import { wall } from "../art";
 import { go, useRoute } from "../route";
 import { refresh, type Gate } from "../state";
-import { Button, Field, Input, Mark, Problem, Shapes } from "../ui";
+import { Button, Field, Input, Mark, Password, Problem, Shapes } from "../ui";
 
 // The installer prints /set-up#CODE. What comes after # stays in the browser.
 const code = location.pathname === "/set-up" ? decodeURIComponent(location.hash.slice(1)) : "";
@@ -59,9 +59,7 @@ function SignIn({ gate }: { gate: Gate }) {
         })}
       >
         <input hidden readOnly autoComplete="username" value="owner" />
-        <Field label="Password">
-          <Input autoFocus required type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} />
-        </Field>
+        <Password label="Password" autoFocus required autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} />
         <Problem>{error}</Problem>
         <Button type="submit" kind="primary" disabled={sending}>
           Sign in
@@ -91,9 +89,15 @@ function SetUp({ enter }: { enter: (token: string) => void }) {
           <Input autoFocus={!code} required value={typed} onChange={(e) => setTyped(e.target.value)} />
         </Field>
         <input hidden readOnly autoComplete="username" value="owner" />
-        <Field label="New password" hint="At least 10 characters. Don’t give it to an agent.">
-          <Input autoFocus={!!code} required type="password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} />
-        </Field>
+        <Password
+          label="New password"
+          hint="At least 10 characters. Don’t give it to an agent."
+          autoFocus={!!code}
+          required
+          autoComplete="new-password"
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+        />
         <Problem>{error}</Problem>
         <Button type="submit" kind="primary" disabled={sending}>
           Set up

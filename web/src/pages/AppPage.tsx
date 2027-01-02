@@ -4,7 +4,7 @@ import { glyphs } from "../art";
 import { link, useRoute } from "../route";
 import { Secret } from "../secret";
 import { useAsk, useTrine } from "../state";
-import { AppIcon, Back, Button, Facts, Field, FileText, Glyph, HealthWord, Input, Meter, OpenApp, PageProblem, Question, Quote, Tell, Website, appLink, Says } from "../ui";
+import { AppIcon, Back, Button, Facts, Field, FileText, Glyph, HealthWord, Input, Meter, OpenApp, PageProblem, Password, Question, Quote, Tell, Website, appLink, Says } from "../ui";
 import { way } from "../way";
 import { capital, folderName, list, outside, plainly, when, written } from "../words";
 import { ChangeList } from "./Activity";
@@ -296,9 +296,7 @@ function SetSecret({ app, name, run }: { app: string; name: string; run: (value:
       ready={!!value}
       run={() => run(value)}
     >
-      <Field label="New value">
-        <Input type="password" autoComplete="new-password" autoFocus required value={value} onChange={(e) => setValue(e.target.value)} />
-      </Field>
+      <Password label="New value" autoComplete="new-password" autoFocus required value={value} onChange={(e) => setValue(e.target.value)} />
     </Question>
   );
 }

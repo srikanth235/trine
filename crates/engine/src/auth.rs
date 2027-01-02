@@ -139,10 +139,15 @@ fn stretch(password: &str, salt: &str) -> Result<String, String> {
         .map_err(|e| format!("The password can't be hashed: {e}"))?;
     Ok(hex(&out))
 }
+/// A phone's keyboard or autofill adds white space at the ends, and nobody sees it. So it is never part of
+/// the password.
+pub(crate) fn is_long_enough(password: &str) -> bool {
+    (10..=1024).contains(&password.trim().chars().count())
+}
 /// Build the same verifier for setup and for the atomic recovery transaction.
 pub(crate) fn password_record(password: &str) -> Result<String, String> {
     let salt = hex(&random::<16>()?);
-    let hash = stretch(password, &salt)?;
+    let hash = stretch(password.trim(), &salt)?;
     Ok(format!("{salt} {hash}"))
 }
 pub fn set_password(store: &Store, password: &str) -> Result<(), String> {
@@ -152,7 +157,10 @@ pub fn set_password(store: &Store, password: &str) -> Result<(), String> {
 pub fn is_password(store: &Store, password: &str) -> Result<bool, String> {
     let saved = store.get(PASSWORD)?.unwrap_or_default();
     let (salt, hash) = saved.split_once(' ').unwrap_or(("no password yet", "none"));
-    Ok(same(&stretch(password, salt)?, hash))
+    let bare = password.trim();
+    // Up to 0.4.1 the white space counted, so a password saved then can still need it.
+    Ok(same(&stretch(bare, salt)?, hash)
+        || bare != password && same(&stretch(password, salt)?, hash))
 }
 pub fn has_password(store: &Store) -> Result<bool, String> {
     Ok(store.get(PASSWORD)?.is_some())

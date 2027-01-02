@@ -346,10 +346,21 @@ fn a_link_says_where_it_opens() {
         let host = Simulated::with_pace(&Paths::inside(&dir), 0.0);
         let home = Home::configured(dir, Arc::new(host), config);
         install(&home, BUDGET);
-        let done = change(home.owner(propose(invite("alex", None))));
+        // What someone with just a phone needs first, before anyone is asked and with the link.
+        let first = "`trine address NAME.duckdns.org`";
+        let waiting = change(home.agent(propose(invite("alex", None))));
+        let effects = waiting.preview.effects.join(" ");
+        assert_eq!(effects.contains(first), !scans, "{effects}");
+        let done = home.approve(waiting.id, &[]);
         let told = done.told.expect("a link");
         assert!(told.steps[0].about.contains(here), "{told:?}");
+        assert_eq!(told.steps[0].about.contains(first), !scans, "{told:?}");
         // A camera would lead a phone to an address that only the server has.
         assert_eq!(!told.qr.is_empty(), scans);
+        // The agent that asked hears where it opens, and never gets the link.
+        let heard = change(home.agent(Request::Change { id: waiting.id }));
+        assert!(heard.told.is_none());
+        let heard = serde_json::to_string(&heard).unwrap();
+        assert!(!heard.contains("/lc/"), "{heard}");
     }
 }

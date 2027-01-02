@@ -4,7 +4,9 @@ import { glyphs } from "../art";
 import { Told, type ToldText } from "../secret";
 import { useAsk, useTrine } from "../state";
 import { Button, Field, Glyph, Input, Problem, Question, Says } from "../ui";
+import { way } from "../way";
 import { capital, list, nameFrom, titleOf } from "../words";
+import { ChooseAddress, opensAtHome } from "./Address";
 
 type Everyone = Extract<Reply, { reply: "people" }>;
 type Person = Everyone["people"][number];
@@ -19,8 +21,11 @@ const roles: Record<Role, { is: string; about: string }> = {
 export function People() {
   const { data, error } = useAsk("people", {});
   const places = useAsk("agents", {}).data?.places ?? [];
-  const { change } = useTrine();
+  const { status, change } = useTrine();
   const [made, setMade] = useState<Made | null>(null);
+  const home = opensAtHome(status.address);
+  // On a connected device, a link that opens only on the server leads nowhere. Someone can still be added to connect theirs.
+  const links = home || !way.onPhone;
   const make = async (action: Action) => {
     const { told } = await change(action);
     if (told) setMade({ action, told });
@@ -62,17 +67,37 @@ export function People() {
           <h2>They can sign in</h2>
           <div>
             {data.people.map((person) => (
-              <Line key={person.name} person={person} opens={data.opens} invite={invite} connect={data.phones ? connect : undefined} />
+              <Line key={person.name} person={person} opens={data.opens} invite={links ? invite : undefined} connect={data.phones ? connect : undefined} />
             ))}
           </div>
         </section>
       )}
-      {data?.there && !made && <Invite first={!data.people.length} opens={data.opens} invite={invite} />}
+      {data?.there && !home && <AddressFirst phones={data.phones} />}
+      {data?.there && !made && (links || data.phones) && <Invite first={!data.people.length} opens={data.opens} invite={invite} links={links} />}
     </>
   );
 }
+/** Without an address, a link is no use on anyone's own device. */
+function AddressFirst({ phones }: { phones: boolean }) {
+  return (
+    <section className="needs-you narrow">
+      <h2>Links don’t open on other devices yet</h2>
+      <p>
+        <Says>
+          Without an address for your home, a link opens only on the server itself, and on a computer that runs `trine connect`. Get the address first: a passkey
+          works only at the address it was made for.
+        </Says>
+        {phones && " Or connect their device. That needs no address."}
+      </p>
+      <div>
+        <ChooseAddress>Open it to everyone at home</ChooseAddress>
+      </div>
+    </section>
+  );
+}
 type Inviting = { opens: Everyone["opens"]; invite: (guest: Guest) => Promise<void> };
-function Line({ person, opens, invite, connect }: Inviting & { person: Person; connect?: (person: string) => Promise<void> }) {
+type Ways = { invite?: Inviting["invite"]; connect?: (person: string) => Promise<void> };
+function Line({ person, opens, invite, connect }: Ways & { person: Person; opens: Everyone["opens"] }) {
   const { show, change, setNotice } = useTrine();
   const { name, title, role, ready } = person;
   const says = (e: Error) => setNotice({ text: e.message });
@@ -88,13 +113,15 @@ function Line({ person, opens, invite, connect }: Inviting & { person: Person; c
         </small>
       </span>
       <span className="actions">
-        <Button
-          aria-label={"New link for " + title}
-          title="For a first passkey, or one for another device"
-          onClick={() => void invite({ person: name, title }).catch(says)}
-        >
-          New link
-        </Button>
+        {invite && (
+          <Button
+            aria-label={"New link for " + title}
+            title="For a first passkey, or one for another device"
+            onClick={() => void invite({ person: name, title }).catch(says)}
+          >
+            New link
+          </Button>
+        )}
         {connect && (
           <Button
             aria-label={"Connect a device for " + title}
@@ -166,7 +193,8 @@ function Roles({ role, pick, opens }: { role: Role; pick: (role: Role) => void; 
     </fieldset>
   );
 }
-function Invite({ first, opens, invite }: Inviting & { first: boolean }) {
+function Invite({ first, opens, invite, links }: Inviting & { first: boolean; links: boolean }) {
+  const { status } = useTrine();
   const [title, setTitle] = useState("");
   const [role, setRole] = useState<Role>("member");
   const [error, setError] = useState("");
@@ -175,9 +203,15 @@ function Invite({ first, opens, invite }: Inviting & { first: boolean }) {
     <section className="connect" aria-label={first ? "Make your own sign-in" : "Invite someone"}>
       <h2>{first ? "Make your own sign-in first" : "Invite someone"}</h2>
       <p className="mute">
-        {first
-          ? "You get a link that works once. Open it on your phone or computer and make a passkey there. After that you can invite others."
-          : "You get a link that works once. They open it on their own phone or computer and make a passkey there."}
+        {!links
+          ? first
+            ? "Your apps then know you on this device. After that you can add others."
+            : "You get no link here. Connect their device afterwards, at their name."
+          : !opensAtHome(status.address)
+            ? "You get a link that works once, to make a passkey with."
+            : first
+              ? "You get a link that works once. Open it on your phone or computer and make a passkey there. After that you can invite others."
+              : "You get a link that works once. They open it on their own phone or computer and make a passkey there."}
       </p>
       <form
         className="stack tight slender"
@@ -198,7 +232,7 @@ function Invite({ first, opens, invite }: Inviting & { first: boolean }) {
         <Problem>{error}</Problem>
         <div>
           <Button type="submit" kind="primary" disabled={!person}>
-            Get the link
+            {links ? "Get the link" : "Add"}
           </Button>
         </div>
       </form>

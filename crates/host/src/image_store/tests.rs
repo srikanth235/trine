@@ -55,3 +55,27 @@ fn a_regular_directory_never_verifies_as_an_image_quota() {
     );
     assert!(!dir.join(DISK).exists());
 }
+#[test]
+#[ignore = "needs root and a loop device"]
+fn a_limit_that_a_shortage_names_makes_the_images_fit() {
+    use crate::{Layers, shortage, storage::for_images};
+    let root = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();
+    let state = root.path().canonicalize().unwrap();
+    set_limit(&state, 1024).unwrap();
+    prepare(&state, 1024).unwrap();
+    fs::create_dir(storage::image_dir(&state)).unwrap();
+    let image = [Layers::from([("sha256:a".into(), 130 << 20)])];
+    let missing = || shortage(&image, &for_images(&state, &[], true).unwrap());
+    let before = missing();
+    // Some containers may not grow one that is in use.
+    release(&state).unwrap();
+    let before = before.unwrap();
+    assert!(before.least > before.left, "{before:?}");
+    let (now, next) = before.grow.unwrap();
+    assert_eq!(now, 1024);
+    set_limit(&state, next).unwrap();
+    prepare(&state, next).unwrap();
+    let after = missing();
+    release(&state).unwrap();
+    assert_eq!(after, None, "{before:?}");
+}

@@ -1,4 +1,4 @@
-import { useId, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode } from "react";
 import { Dialog } from "@base-ui/react/dialog";
 import { SignedOut, type Actor, type App, type Usage } from "./api";
 import { glyphs, lookOf, type Look } from "./art";
@@ -70,6 +70,36 @@ export const Field = ({ label, children, hint }: { label: ReactNode; children: R
   </label>
 );
 export const Input = (p: InputHTMLAttributes<HTMLInputElement>) => <input autoComplete="off" autoCapitalize="none" spellCheck={false} {...p} />;
+/** A field for a password or another secret, with a button that shows what was typed. It is its own `Field`:
+    inside one, the button's name would be part of the field's. */
+export function Password({ label, hint, ...rest }: InputHTMLAttributes<HTMLInputElement> & { label: ReactNode; hint?: ReactNode }) {
+  const id = useId();
+  const input = useRef<HTMLInputElement>(null);
+  const [shown, setShown] = useState(false);
+  // A browser only offers to keep a password that is hidden when it is sent.
+  useEffect(() => {
+    const form = input.current?.form;
+    const hide = () => setShown(false);
+    form?.addEventListener("submit", hide);
+    return () => form?.removeEventListener("submit", hide);
+  }, []);
+  return (
+    <div className="field">
+      <label htmlFor={id}>
+        <span>{label}</span>
+        {hint && <small>{hint}</small>}
+      </label>
+      <div className="password">
+        <input ref={input} autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false} {...rest} id={id} type={shown ? "text" : "password"} />
+        {/* The keyboard of a phone stays open as long as the field has the focus. */}
+        <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => setShown(!shown)}>
+          {shown ? "Hide" : "Show"}
+          <span className="sr"> {label}</span>
+        </button>
+      </div>
+    </div>
+  );
+}
 export const Facts = ({ rows }: { rows: [string, ReactNode][] }) => (
   <dl className="facts">
     {rows.map(([k, v]) => (

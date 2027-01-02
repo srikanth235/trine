@@ -132,6 +132,7 @@ const linkFor = async (person) => {
   const shown = page.getByRole("region", { name: "Only shown now" });
   const link = await shown.locator(".command pre").textContent();
   assert.match(link, new RegExp(`^http://pocket-id\\.localhost:${PORT}/lc/\\S+$`));
+  await shown.getByText("trine address NAME.duckdns.org").waitFor();
   if (pictures) await page.screenshot({ path: join(pictures, `invited-${person}.png`), fullPage: true });
   await button("Done").click();
   assert(!(await page.content()).includes(link));
@@ -238,10 +239,24 @@ async function woken() {
 async function flows() {
   await step("signing in refuses a wrong password and lasts", async () => {
     await page.goto(box);
-    await page.getByLabel("Password").fill("wrong");
+    const field = page.getByLabel("Password");
+    await field.fill("wrong");
+    // With the keyboard, what was typed can be seen. That sends nothing, and sending hides it again.
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Enter");
+    await button("Hide Password").waitFor();
+    assert.equal(await field.getAttribute("type"), "text");
+    const size = await button("Hide Password").boundingBox();
+    assert(size.width >= 44 && size.height >= 44, JSON.stringify(size));
+    assert.equal(await page.getByRole("alert").count(), 0);
+    if (pictures) await page.screenshot({ path: join(pictures, "password-shown.png") });
     await button("Sign in").click();
     await page.getByRole("alert").getByText("That isn't the password").waitFor();
-    await signIn();
+    await button("Show Password").waitFor();
+    assert.equal(await field.getAttribute("type"), "password");
+    // A phone's keyboard adds a space after a word.
+    await field.fill(password + " ");
+    await button("Sign in").click();
     await heading(/One thing needs a look\. One change is waiting/);
     await page.reload();
     await heading(/One thing needs a look/);
@@ -610,6 +625,9 @@ folders = { "/films" = "films" }
     await open("/");
     await page.getByRole("link", { name: "Make it" }).click();
     await page.getByRole("heading", { name: "Make your own sign-in first" }).waitFor();
+    // Without an address, no other device opens the link.
+    await page.getByRole("heading", { name: "Links don’t open on other devices yet" }).waitFor();
+    if (pictures) await page.screenshot({ path: join(pictures, "invite-here.png"), fullPage: true });
     await page.getByLabel("Your name").fill("Zoë Lee");
     const link = await linkFor("zoe-lee");
     await open("/people");

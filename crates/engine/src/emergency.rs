@@ -174,9 +174,7 @@ impl Engine {
                 "Use sudo trine recover-owner at a private server terminal.",
             );
         }
-        if drill && !password.is_empty()
-            || !drill && (password.trim().chars().count() < 10 || password.chars().count() > 1024)
-        {
+        if drill && !password.is_empty() || !drill && !auth::is_long_enough(&password) {
             return fail(
                 Code::Invalid,
                 "For recovery, choose a new password of 10 to 1024 characters. A drill takes no password.",

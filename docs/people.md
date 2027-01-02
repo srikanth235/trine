@@ -17,8 +17,9 @@ someone loses their phone, use **New link**. Their old passkeys keep working unt
 
 Browsers keep passkeys only for `https://` addresses and for `localhost`. Until your server has
 [an address for your home](access.md#an-address-for-your-home), a link opens only on the server itself or on a
-computer that runs `trine connect`. For people with their own phones and computers, give it one before you invite them, or
-connect their devices.
+computer that runs `trine connect`. Trine says so when a link is asked for and with the link. Your own connected
+device shows no link then, because it couldn't open there. For people with their own phones and computers, give your
+server an address before you invite them, or connect their devices.
 
 ## On their own devices
 

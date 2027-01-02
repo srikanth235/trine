@@ -74,8 +74,13 @@ input, select { height: 44px; padding: 0 14px; }
 ::placeholder { color: var(--mute); }
 textarea { padding: 12px 14px; resize: vertical; }
 .pick { flex: 0 1 220px; }
-.field { display: flex; flex-direction: column; gap: 6px; font-weight: 600; }
+.field, .field label { display: flex; flex-direction: column; gap: 6px; font-weight: 600; }
 .field small { margin-top: -4px; font-weight: 400; }
+.password { position: relative; }
+.password input { padding-right: 72px; }
+.password input::-ms-reveal { display: none; }
+.password button { position: absolute; inset: 0 0 0 auto; min-width: 64px; border: 0; border-radius: 10px; background: none; color: var(--acct); font-size: 14.5px; font-weight: 580; cursor: pointer; }
+.password button:focus-visible { outline-offset: -3px; }
 .problem { color: var(--bad); font-weight: 600; }
 summary { width: fit-content; min-height: 32px; font-weight: 600; cursor: pointer; }
 details { min-width: 0; }
