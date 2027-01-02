@@ -157,7 +157,8 @@ PATH=$PWD/build/zig/bin:$PATH cargo-zigbuild check --target aarch64-apple-darwin
 ```
 
 The packages need the glibc of the system they were built on, or newer. Releases are built on
-Ubuntu 22.04 by `.github/workflows/release.yml`, for a tag like `v0.1.0`.
+Ubuntu 22.04 by `.github/workflows/release.yml`, for a tag like `v0.1.0`. It also puts that version's
+page for phones on the branch `gh-pages`, which is the website that phones open.
 
 Tests with virtual machines run on an emulated host, which works without KVM but is slow. It needs
 root and:

@@ -90,7 +90,7 @@ curl -fsSL https://github.com/srikanth235/trine/releases/latest/download/install
 ```
 
 The same line brings a newer version later. It keeps your apps and settings, unless the
-[release notes](https://github.com/srikanth235/trine/releases) say to start fresh, as those of 0.4.0 do.
+[release notes](https://github.com/srikanth235/trine/releases) say to start fresh, as those of 0.4.1 do.
 [CONTRIBUTING.md](CONTRIBUTING.md) says how to build the packages yourself.
 
 To remove Trine from a Mac: `sudo /usr/local/lib/trine/uninstall`, with `--all` for the apps' data too.
