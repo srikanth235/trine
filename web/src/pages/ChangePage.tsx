@@ -4,7 +4,7 @@ import { glyphs } from "../art";
 import { link } from "../route";
 import { Told, type ToldText } from "../secret";
 import { refresh, useAsk, useTrine } from "../state";
-import { AppIcon, Back, Button, By, Field, FileText, Glyph, Input, Logo, Problem, Question, Quote, appLink, Says } from "../ui";
+import { AppIcon, Back, Button, By, Field, FileText, Glyph, Input, Logo, Password, Problem, Question, Quote, appLink, Says } from "../ui";
 import { way } from "../way";
 import { capital, folderName, stateWord, titleOf, when, who } from "../words";
 import { stateGlyph } from "./Activity";
@@ -195,15 +195,14 @@ function Decision({ change: c, approved }: Deciding) {
       {asks.map(([name, about]) => (
         <div key={name} className="asked">
           {c.app && <Quote from="The app’s file asks for">{about || name}</Quote>}
-          <Field label={c.app ? <code>{name}</code> : capital(name.replaceAll("_", " "))} hint={!c.app && <Says>{about}</Says>}>
-            <Input
-              type="password"
-              autoComplete="new-password"
-              required
-              value={values[name] ?? ""}
-              onChange={(e) => setValues({ ...values, [name]: e.target.value })}
-            />
-          </Field>
+          <Password
+            label={c.app ? <code>{name}</code> : capital(name.replaceAll("_", " "))}
+            hint={!c.app && <Says>{about}</Says>}
+            autoComplete="new-password"
+            required
+            value={values[name] ?? ""}
+            onChange={(e) => setValues({ ...values, [name]: e.target.value })}
+          />
         </div>
       ))}
       <Problem>{error}</Problem>

@@ -529,7 +529,7 @@ impl Engine {
         Ok(Reply::Token { token })
     }
     fn set_up(&self, code: &str, password: &str, from: u32) -> Answer {
-        if !(10..=1024).contains(&password.chars().count()) {
+        if !auth::is_long_enough(password) {
             return fail(
                 Code::Invalid,
                 "Choose a password of at least 10 characters.",

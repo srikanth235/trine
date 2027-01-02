@@ -382,26 +382,23 @@ fn a_box_that_starts_again_starts_its_apps() {
     assert_eq!(home.visit("notes"), 2);
     assert_eq!(home.status().problems, []);
 }
+fn sign_in(home: &Home, password: &str, from: u32) -> Reply {
+    let envelope = Envelope {
+        token: String::new(),
+        agent: None,
+        request: Request::SignIn {
+            password: password.into(),
+        },
+    };
+    home.engine.handle(envelope, from)
+}
 #[test]
 fn guessing_the_password_gets_slow() {
     let home = Home::new();
     crate::auth::set_password(&home.engine.store, "a long password").unwrap();
-    let sign_in = |password: &str, from| {
-        let request = Request::SignIn {
-            password: password.into(),
-        };
-        let token = String::new();
-        home.engine.handle(
-            Envelope {
-                token,
-                agent: None,
-                request,
-            },
-            from,
-        )
-    };
-    for _ in 0..5 {
-        assert_eq!(error(sign_in("wrong", 7)).1, "That isn't the password.");
+    let sign_in = |password, from| sign_in(&home, password, from);
+    for guess in ["wrong", "wrong ", " wrong", "wrong", "wrong "] {
+        assert_eq!(error(sign_in(guess, 7)).1, "That isn't the password.");
     }
     let (_, message) = error(sign_in("a long password", 7));
     assert!(message.contains("Try again in 1 seconds"), "{message}");
@@ -409,6 +406,44 @@ fn guessing_the_password_gets_slow() {
     assert!(matches!(sign_in("a long password", 8), Reply::Token { .. }));
     std::thread::sleep(Duration::from_millis(1010));
     assert!(matches!(sign_in("a long password", 7), Reply::Token { .. }));
+}
+#[test]
+fn white_space_around_a_password_does_not_count() {
+    let home = Home::new();
+    let set_up = |password: &str| {
+        let code = crate::setup_code(&Paths::inside(&home.dir)).unwrap();
+        let password = password.into();
+        home.ask("", Request::SetUp { code, password })
+    };
+    let (_, message) = error(set_up("  nine char  "));
+    assert!(message.contains("at least 10 characters"), "{message}");
+    assert!(matches!(set_up("a long password "), Reply::Token { .. }));
+    for typed in ["a long password", " a long password", "a long password \n"] {
+        assert!(matches!(sign_in(&home, typed, 7), Reply::Token { .. }));
+    }
+    for typed in ["a long  password", "along password", " "] {
+        assert_eq!(error(sign_in(&home, typed, 7)).0, Code::SignIn);
+    }
+}
+#[test]
+fn a_password_that_was_saved_with_a_space_still_works() {
+    let home = Home::new();
+    let save = |password: &str| {
+        let (salt, mut hash) = ("a-salt-from-before", [0; 32]);
+        argon2::Argon2::default()
+            .hash_password_into(password.as_bytes(), salt.as_bytes(), &mut hash)
+            .unwrap();
+        let saved = format!("{salt} {}", auth::hex(&hash));
+        home.engine.store.set("password", Some(&saved)).unwrap();
+    };
+    save("a long password ");
+    assert!(matches!(
+        sign_in(&home, "a long password ", 7),
+        Reply::Token { .. }
+    ));
+    for typed in ["a long password", "a long password  "] {
+        assert_eq!(error(sign_in(&home, typed, 7)).0, Code::SignIn);
+    }
 }
 #[test]
 fn the_setup_code_works_once() {

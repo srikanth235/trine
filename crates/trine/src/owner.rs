@@ -208,7 +208,7 @@ pub fn set_up(json: bool) -> Result {
     let mut terminal = Terminal::open()?;
     let code = terminal.ask("Code from the installer: ")?;
     let password = terminal.ask_hidden("New password for the dashboard: ")?;
-    if terminal.ask_hidden("The same again: ")? != password {
+    if terminal.ask_hidden("The same again: ")?.trim() != password.trim() {
         return Err(internal("Those two were different. Nothing was set.".into()).into());
     }
     let reply = nobody.send(Request::SetUp { code, password })?;

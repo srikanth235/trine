@@ -32,7 +32,7 @@ pub fn recover(drill: bool) -> Result {
         String::new()
     } else {
         let password = terminal.ask_hidden("New dashboard password (at least 10 characters): ")?;
-        if password != terminal.ask_hidden("The same again: ")? {
+        if password.trim() != terminal.ask_hidden("The same again: ")?.trim() {
             return Err(internal("Passwords differ. No recovery was attempted.".into()).into());
         }
         password

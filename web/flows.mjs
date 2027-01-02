@@ -238,10 +238,24 @@ async function woken() {
 async function flows() {
   await step("signing in refuses a wrong password and lasts", async () => {
     await page.goto(box);
-    await page.getByLabel("Password").fill("wrong");
+    const field = page.getByLabel("Password");
+    await field.fill("wrong");
+    // With the keyboard, what was typed can be seen. That sends nothing, and sending hides it again.
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Enter");
+    await button("Hide Password").waitFor();
+    assert.equal(await field.getAttribute("type"), "text");
+    const size = await button("Hide Password").boundingBox();
+    assert(size.width >= 44 && size.height >= 44, JSON.stringify(size));
+    assert.equal(await page.getByRole("alert").count(), 0);
+    if (pictures) await page.screenshot({ path: join(pictures, "password-shown.png") });
     await button("Sign in").click();
     await page.getByRole("alert").getByText("That isn't the password").waitFor();
-    await signIn();
+    await button("Show Password").waitFor();
+    assert.equal(await field.getAttribute("type"), "password");
+    // A phone's keyboard adds a space after a word.
+    await field.fill(password + " ");
+    await button("Sign in").click();
     await heading(/One thing needs a look\. One change is waiting/);
     await page.reload();
     await heading(/One thing needs a look/);
