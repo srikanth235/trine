@@ -10,6 +10,8 @@
 .step .code::placeholder { font-weight: 400; }
 .step .acts { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
 .step .acts .btn { min-height: 52px; padding: 10px 16px; font-size: 16.5px; white-space: normal; }
+/* The second button, while the first one works. It keeps its place, so that nothing jumps under the finger. */
+.step .acts .away { visibility: hidden; }
 .step .round { width: 148px; height: 148px; border-radius: 50%; display: grid; place-items: center; background: var(--goodbg); color: var(--acct); }
 .step .joined { display: flex; align-items: center; gap: 8px; }
 .step .joined svg { width: 84px; height: 84px; padding: 22px; border-radius: 26px; background: var(--soft); }
@@ -24,6 +26,86 @@
 .step .keep li { counter-increment: step; display: flex; align-items: center; gap: 13px; }
 .step .keep li::before { content: counter(step); flex: none; width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; background: var(--soft); font-size: 14px; font-weight: 600; }
 .step .scan { width: 100%; max-height: 46dvh; border-radius: 22px; object-fit: cover; background: #000; }
+
+@media (min-width: 560px) {
+  .step form { justify-content: center; }
+  .step .art { flex: none; height: auto; min-height: 0; margin-bottom: 14px; }
+}
+
+/* With the picture of the home: that is above, and the step lies over its lower edge. */
+.scenic { max-width: none; padding: 0; }
+.scenic form { flex: 1 0 auto; justify-content: flex-start; position: relative; margin-top: -26px; padding: 28px max(24px, 50% - 254px) calc(24px + env(safe-area-inset-bottom)); border-radius: 26px 26px 0 0; background: var(--bg); }
+.scenic h1 { font-size: clamp(30px, 9.2vw, 36px); }
+.scenic .art { flex: none; height: auto; min-height: 0; margin: 0; }
+.scenic .scan { max-height: clamp(140px, 100dvh - 430px, 46dvh); }
+.scenic .acts { margin-top: auto; padding-top: 10px; }
+/* It gets the room that the step leaves, and never less than Trine's name needs. */
+.view {
+  --sky: light-dark(#8FC6C4, #07191F); --dusk: light-dark(#FBDDB6, #1E5557); --star: light-dark(#FFFFFF, #D9F2E6);
+  --far: light-dark(#9CC7AE, #1A4A45); --mid: light-dark(#5E9E7E, #123A33); --near: light-dark(#2C7553, #0B2820); --path: light-dark(#F6E3BE, #CDE9DA);
+  --wall: light-dark(#FFF8EA, #3A5C58); --shade: light-dark(#EFDFC4, #2F4D4A); --roof: light-dark(#0B6B49, #0E5A41); --roof2: light-dark(#08553A, #0A4733);
+  --glass: light-dark(#33524C, #122B2C); --light: light-dark(#FFC663, #FFD27A);
+  flex: 99 1 0; min-height: calc(90px + env(safe-area-inset-top)); max-height: min(60dvh, 112.5vw);
+  position: relative; container-type: size; overflow: hidden; background: var(--near);
+}
+/* Large text reaches the chimney, which is as dark. */
+.view .mark { position: absolute; z-index: 1; top: calc(clamp(20px, 3cqh, 28px) + env(safe-area-inset-top)); left: max(clamp(16px, 5.6cqw, 32px), env(safe-area-inset-left)); color: light-dark(#0B3D2B, #E6F5EE); font-size: clamp(16px, 4.9cqw, 19px); text-shadow: 0 0 3px var(--sky), 0 0 8px var(--sky); }
+.view .logo { width: clamp(24px, 7.7cqw, 30px); height: auto; fill: var(--star); }
+.view .logo circle:first-child { fill: var(--star); opacity: .75; }
+/* As high as its room, but not so low that nobody sees the kittens. Then it loses the sky above them first, and the garden after that. */
+.scene { --tall: max(100cqh, 300px, 50cqw); position: absolute; left: calc(50cqw - var(--tall) * 4 / 9); top: max(100cqh - var(--tall), var(--tall) * -.24); height: var(--tall); overflow: visible; }
+
+.scene .glow { opacity: 0; transition: opacity .5s calc(var(--nth, 0) * .09s); }
+.scene:is(.is-awake, .is-home) .glow, .scene .lamp { opacity: 1; }
+.is-awake .glow { animation: light 3.6s calc(.25s + var(--nth, 0) * .22s) infinite both; }
+.scene .lamp { --nth: -1; }
+.scene :is(.windows, .hearts) > :nth-child(2) { --nth: 1; }
+.scene :is(.windows, .hearts) > :nth-child(3) { --nth: 2; }
+.scene .windows > :nth-child(4) { --nth: 3; }
+.scene .windows > :nth-child(5) { --nth: 4; }
+.scene .windows > :nth-child(6) { --nth: 5; }
+.scene .tail { transform-origin: 22px -9px; animation: tail 2.6s ease-in-out infinite alternate; }
+.scene .puppy .tail { transform-origin: 24px -12px; }
+/* Each new round of an animation costs a browser some work, so the quick ones do several things in a round. */
+.scene:is(.is-awake, .is-home) .puppy .tail { animation: wag 2.8s ease-in-out infinite; }
+.scene .head { transform-origin: 0 -50px; }
+.is-asleep .head { animation: nap 4s ease-in-out infinite alternate; }
+.is-asleep .snore path { animation: glimmer 2s ease-in-out infinite alternate; }
+.is-awake .head { animation: look 2.4s ease-in-out infinite alternate; }
+.is-awake .eyes { transform-origin: 0 -82px; animation: blink 3.4s infinite; }
+.is-awake .ball { animation: bounce 3.3s infinite; }
+.is-awake .stone { animation: walk 1s linear infinite; }
+.is-home .pet { animation: hop 1.3s ease-in-out infinite; }
+.is-home .attic { animation-delay: .12s; }
+.is-home .door { animation-delay: .25s; }
+.is-home .hearts path { animation: glimmer 2.4s calc(var(--nth, 0) * .35s) ease-in-out infinite alternate; }
+@keyframes light { 0%, 8%, 100% { opacity: 0; } 22%, 88% { opacity: 1; } }
+@keyframes tail { from { transform: rotate(-7deg); } to { transform: rotate(11deg); } }
+@keyframes nap { from { transform: rotate(3deg); } to { transform: rotate(7deg) translateY(2px); } }
+@keyframes look { from { transform: rotate(-7deg); } to { transform: rotate(7deg); } }
+@keyframes blink { 0%, 92%, 100% { transform: none; } 96% { transform: scaleY(.1); } }
+@keyframes bounce {
+  0%, 33.3%, 66.7%, 100% { transform: none; animation-timing-function: ease-out; }
+  16.7%, 50%, 83.3% { transform: translateY(-26px); animation-timing-function: ease-in; }
+}
+@keyframes wag { 0%, 20%, 40%, 60%, 80%, 100% { transform: rotate(-7deg); } 10%, 30%, 50%, 70%, 90% { transform: rotate(11deg); } }
+@keyframes walk { to { transform: translateY(-30px); } }
+@keyframes hop { 0%, 55%, 100% { transform: none; } 25% { transform: translateY(-9px); } }
+@keyframes glimmer { from { opacity: .55; } to { opacity: 1; } }
+
+/* Beside each other when there is the width, and when a phone on its side hasn't the height. */
+@media (min-width: 860px) and (min-aspect-ratio: 1/1), (min-width: 560px) and (max-height: 480px) {
+  .scenic { display: grid; grid-template-columns: minmax(0, 54fr) minmax(350px, 46fr); }
+  .scenic form { justify-content: center; margin: 0; padding: 32px max(32px, 50% - 244px, env(safe-area-inset-right)) calc(32px + env(safe-area-inset-bottom)) max(32px, 50% - 244px); border-radius: 0; }
+  .scenic .acts { margin-top: 10px; padding-top: 0; }
+  .view { position: sticky; top: 0; height: 100dvh; max-height: none; }
+}
+@media (min-width: 860px) and (min-height: 481px) { .scenic h1 { font-size: 42px; } }
+@media (min-width: 560px) and (max-height: 480px) {
+  .scenic form { gap: 10px; padding: 16px max(24px, env(safe-area-inset-right)) calc(16px + env(safe-area-inset-bottom)) 24px; }
+  .scenic h1 { font-size: 28px; }
+  .scenic .says { gap: 8px; font-size: 16px; line-height: 1.4; }
+}
 
 :is(.shell, .family) .offer { display: flex; flex-flow: row wrap; align-items: center; gap: 12px 24px; padding: 16px 18px; border: 1px solid var(--field); border-radius: 16px; }
 .offer p { flex: 1 1 220px; }

@@ -1,8 +1,11 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Button, Logo, Mark, Problem } from "../ui";
+import { Scene, type State } from "./Scene";
 
 type Step = {
   title: string;
+  /** With the picture of the home the step fills the window. What is asleep there wakes up while `run` runs. */
+  scene?: State;
   art?: ReactNode;
   children?: ReactNode;
   /** What the owner types, and what is said below it. */
@@ -18,7 +21,7 @@ type Step = {
 export const Step = (step: Step) => <Screen key={step.title} {...step} />;
 
 let first = true;
-function Screen({ title, art, children, fields, act, doing = "One moment…", run, why, other }: Step) {
+function Screen({ title, scene, art, children, fields, act, doing = "One moment…", run, why, other }: Step) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const heading = useRef<HTMLHeadingElement>(null);
@@ -29,8 +32,15 @@ function Screen({ title, art, children, fields, act, doing = "One moment…", ru
     first = false;
   }, []);
   return (
-    <main className="step">
-      <Mark />
+    <main className={scene ? "step scenic" : "step"}>
+      {scene ? (
+        <div className="view">
+          <Mark />
+          <Scene state={busy && scene === "asleep" ? "awake" : scene} />
+        </div>
+      ) : (
+        <Mark />
+      )}
       <form
         onSubmit={(e) => {
           e.preventDefault();
@@ -56,8 +66,8 @@ function Screen({ title, art, children, fields, act, doing = "One moment…", ru
               {busy ? doing : act}
             </Button>
           )}
-          {other && !busy && (
-            <Button kind="link" onClick={other[1]}>
+          {other && (
+            <Button kind="link" className={busy ? "away" : ""} onClick={other[1]}>
               {other[0]}
             </Button>
           )}
