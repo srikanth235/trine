@@ -1,16 +1,16 @@
-// What this phone keeps, and the lock on it. The lock is a passkey. The phone makes it, never shows it and
+// What this device keeps, and the lock on it. The lock is a passkey. The device makes it, never shows it and
 // only uses it when it has just seen its owner. It gives a secret that it alone can give again (PRF),
 // which opens what is kept here. It also signs what the owner approves.
 import { forgetApps } from "./kept";
 import type { Signed } from "../api";
 
 export type Kept = {
-  /** This phone's token, and which server it is for. */
+  /** This device's token, and which server it is for. */
   key: string;
   /** The relay that the server was last at. */
   relay: string | null;
   signedIn: boolean;
-  /** This is the phone of someone in the household. It has their apps, and no password opens more. */
+  /** This is the device of someone in the household. It has their apps, and no password opens more. */
   family?: boolean;
 };
 /** As it is stored. Only what is sealed would be of use to anyone else. */
@@ -68,7 +68,7 @@ export async function canLock() {
   }
 }
 
-// A phone shows its sheet only straight from the owner's tap. So nothing here waits before it asks.
+// A browser shows its sheet only straight from the owner's tap. So nothing here waits before it asks.
 async function finger({ credential, salt }: Lock, challenge: BufferSource) {
   const got = await navigator.credentials.get({
     publicKey: {
@@ -102,8 +102,8 @@ export async function makeLock() {
       challenge: random(32),
       rp: { name: "Trine" },
       user: { id: random(16), name: "Trine", displayName: "Your Trine server" },
-      // The one kind that both phones and Trine know.
-      pubKeyCredParams: [{ type: "public-key", alg: -7 }],
+      // The two kinds that Trine knows, ES256 and RS256. Many computers with Windows only make the second.
+      pubKeyCredParams: [-7, -257].map((alg) => ({ type: "public-key", alg })),
       authenticatorSelection: { authenticatorAttachment: "platform", residentKey: "required", userVerification: "required" },
       extensions: { prf: { eval: { first: salt } } },
     },
@@ -112,7 +112,7 @@ export async function makeLock() {
   const { prf } = made.getClientExtensionResults();
   if (!passkey || !(prf?.enabled || prf?.results)) throw new CantLock();
   const fresh = { credential: letters(made.rawId), salt: letters(salt.buffer), passkey: letters(passkey) };
-  // From here on a second try uses this one. Not every phone gives the secret at once.
+  // From here on a second try uses this one. Not every device gives the secret at once.
   store(fresh);
   lock = { ...fresh, key: await keyFrom(secretOf(made) ?? secretOf(await finger(fresh, random(32)))) };
 }

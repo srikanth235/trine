@@ -631,7 +631,7 @@ pub fn told(told: &Told, terminal: bool) -> String {
     }
     out
 }
-/// For a phone's camera, from rows of `1` for dark and `0` for light. Two rows are one line of text, so
+/// For a camera, from rows of `1` for dark and `0` for light. Two rows are one line of text, so
 /// that it fits in a window of 80 columns. A camera needs dark on light, whatever the window looks like,
 /// so a `terminal` is told both colours, by numbers that no theme changes. Elsewhere it is drawn for
 /// light text on a dark page.
@@ -690,11 +690,11 @@ fn places(places: &[Place]) -> String {
     let row = |place: &Place| {
         let kind = match (place.kind, &place.person) {
             (PlaceKind::User, _) => "a user of this server".into(),
-            (PlaceKind::Device, _) => "a paired device".into(),
+            (PlaceKind::Device, _) => "a paired computer, for its agents".into(),
             (PlaceKind::Cloud, _) => "cloud sessions".into(),
             (PlaceKind::Chat, _) => "chats in the owner's app".into(),
-            (PlaceKind::Phone, None) => "the owner's phone".into(),
-            (PlaceKind::Phone, Some(person)) => format!("{person}'s phone, for their apps"),
+            (PlaceKind::Phone, None) => "a device of the owner".into(),
+            (PlaceKind::Phone, Some(person)) => format!("a device of {person}, for their apps"),
         };
         vec![
             place.name.clone(),

@@ -151,7 +151,7 @@ sh ./first
 step install
 python3 terminal.py "$password" sh install.sh "$older" | tee install.out
 # It ends with what the owner's phone scans, or has typed.
-grep -q "there and type this" install.out
+grep -q "and type this" install.out
 step doctor
 trine doctor
 step "what systemd thinks of the units"

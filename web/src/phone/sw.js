@@ -1,4 +1,4 @@
-// Keeps the page on the phone, so that it opens at once and also when its website is away. The website's
+// Keeps the page on the device, so that it opens at once and also when its website is away. The website's
 // own page goes first, so an old one is never opened when a new one can be had.
 const NOW = "trine-HASH";
 const FILES = ["LIST"];

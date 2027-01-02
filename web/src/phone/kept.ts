@@ -56,5 +56,5 @@ export async function sweep() {
     if (Number(kept?.headers.get("trine-since")) < Date.now() - MONTH) await cache.delete(name);
   }
 }
-/** The phone isn't this server's any more. */
+/** The device isn't this server's any more. */
 export const forgetApps = () => Promise.all([PROGRAMS, OPEN].map((name) => caches.delete(name)));

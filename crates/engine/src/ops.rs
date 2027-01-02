@@ -197,7 +197,7 @@ impl Engine {
                 if place.is_some_and(|place| place.kind == PlaceKind::Phone) {
                     return fail(
                         Code::Invalid,
-                        format!("`{name}` is the owner's own phone. No agent uses it."),
+                        format!("`{name}` is a person's own device. No agent uses it."),
                     );
                 }
                 let what = match (mode.as_str(), app, expires) {

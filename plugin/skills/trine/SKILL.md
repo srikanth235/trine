@@ -140,8 +140,8 @@ The end of the answer says how. Do only that, and don't look for a way around it
   said yes to this change, here, pass it on with the `trine approve ID --digest DIGEST` that the answer gave you.
   If it asks for a phrase, they type it and you pass on their own words with `--words "…"`. Their first request isn't an
   answer to a question that you hadn't asked yet. Respect a no: `trine reject ID`.
-- **They decide in Trine.** Give them the link, "Decide in Trine", as it is in the answer. It opens that change, on
-  their phone from anywhere if they [connected it](references/connectivity.md#connect-the-owners-phone). Never open it yourself.
+- **They decide in Trine.** Give them the link, "Decide in Trine", as it is in the answer. It opens that change, from
+  anywhere on a phone, tablet or computer that they [connected](references/connectivity.md#connect-a-device-for-the-owner). Never open it yourself.
   Then `trine wait ID` tells how it went.
 
 Always:
@@ -166,7 +166,7 @@ You have the commands as tools there, with `_` for `-`, and no shell. `preview` 
 1. The message names the app and what is wrong. Look first: `status`, `app`, `logs`, `changes`.
 2. Make the smallest repair that can work. Don't update, tidy or improve anything else.
 3. If it needs the owner, propose it once, with a reason that stands on its own, and stop. They see it in the dashboard
-   and on their phone.
+   and on the devices they connected.
 4. Stop after two attempts that didn't work.
 5. End with one or two sentences for the owner: what was wrong, what you did, whether it works now.
    The owner reads them on the dashboard.

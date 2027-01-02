@@ -1,4 +1,4 @@
-//! `trine join CODE`, and the tool `join`: makes this computer one of the owner's devices, or lets in
+//! `trine join CODE`, and the tool `join`: pairs this computer with the server, or lets in
 //! the chat that this runs in.
 use crate::client::{Home, Result, internal, key_file, link};
 use std::{

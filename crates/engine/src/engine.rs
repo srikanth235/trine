@@ -285,7 +285,7 @@ impl Engine {
                 | Request::SignOut
         )
         .then(|| lock(&self.access_changes));
-        // Whoever has a token is known. So nothing here can come from a paired device.
+        // Whoever has a token is known. So nothing here can come through the door.
         if token.is_empty() {
             match request {
                 Request::RecoverOwner {
@@ -1675,11 +1675,11 @@ impl Engine {
         }
         let step = match (agent, you.phone()) {
             (Some(agent), _) => format!("{agent} confirmed the reviewed change in the client."),
-            // Their finger is on this change, so it says more than a code from the same phone.
+            // Their finger is on this change, so it says more than a code from the same device.
             (None, Some(phone)) if review.risk_tier >= api::RiskTier::T3 => {
                 self.verify_signed(phone, id, &review.digest, proof.signed.as_ref())?;
                 format!(
-                    "The owner approved the reviewed change on {}, with their fingerprint or face.",
+                    "The owner approved the reviewed change on {}, with their fingerprint, face or screen lock.",
                     api::their_phone(phone)
                 )
             }

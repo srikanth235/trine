@@ -67,7 +67,12 @@ pub(super) fn registration(db: &Connection, name: &str) -> Result<Option<String>
         "select kind, token from place where name=?1 and kind in ('chat','cloud','device','phone')",
         [name],
         |row| {
-            let kind: String = row.get(0)?;
+            let kind = match row.get::<_, String>(0)?.as_str() {
+                "phone" => "the connected device",
+                "device" => "the paired computer",
+                "chat" => "the chat app",
+                _ => "the cloud key",
+            };
             let saved: String = row.get(1)?;
             let label = auth::hash(&format!("Trine registration {saved}"));
             Ok(format!("{kind} {name} (registration {})", &label[..16]))

@@ -122,7 +122,7 @@ function Decision({ change: c, approved }: Deciding) {
   const phrase = review?.confirm_text;
   const [confirmation, type] = useState("");
   const [code, enter] = useState("");
-  // On a phone the owner's finger says it, on this very description. Elsewhere it takes their authenticator.
+  // On a connected device the owner's finger says it, on this very description. Elsewhere it takes their authenticator.
   const byFinger = !!way.signer && review?.risk_tier === "t3";
   const byCode = !byFinger && !!review?.requires_totp;
   const [sign, setSign] = useState<(() => Promise<Signed>) | null>(null);
@@ -145,7 +145,7 @@ function Decision({ change: c, approved }: Deciding) {
         setKept(false);
         try {
           enter("");
-          // First, because a phone only asks for the finger straight from the owner's tap.
+          // First, because a browser only asks for the finger straight from the owner's tap.
           const signed = byFinger ? await sign!() : undefined;
           const now = await ask("change", {
             op: "approve",
@@ -206,11 +206,12 @@ function Decision({ change: c, approved }: Deciding) {
           </Field>
         </div>
       ))}
+      {byFinger && <p className="mute">This device then asks for your fingerprint, face or screen lock.</p>}
       <Problem>{error}</Problem>
       <div role="status">{kept && <p>Nothing was approved. The change still waits for you.</p>}</div>
       <div className="actions">
         <Button type="submit" kind="primary" className={c.preview.undoable ? "" : "destructive"} disabled={sending || !ready}>
-          {sending ? "Approving…" : byFinger ? "Approve with fingerprint" : "Approve"}
+          {sending ? "Approving…" : "Approve"}
         </Button>
         <Button kind="outline" disabled={sending} onClick={() => show(<Reject change={c} said={() => say("Rejected. Nothing was changed.")} />)}>
           Reject

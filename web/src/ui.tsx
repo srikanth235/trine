@@ -12,8 +12,8 @@ export const Glyph = ({ d, size = 18 }: { d: string; size?: number }) => (
     <path d={d} />
   </svg>
 );
-/** Three points in easy harmony: the server on top, the owner's phone and their chat app.
-    The same dots are in `public/icon.svg` and the phone's icons. */
+/** Three points in easy harmony: the server on top, a device of the owner's and their chat app.
+    The same dots are in `public/icon.svg` and the icons of the page for connected devices. */
 export const Logo = ({ size = 26 }: { size?: number }) => {
   // Small, the dots need more of the room, and whole pixels.
   const [r, top, base, side] = size < 24 ? [12, 14, 50, 20] : [9.21, 14.24, 44.68, 17.57];
@@ -129,7 +129,7 @@ export const HealthWord = ({ app }: { app: App }) => {
     </span>
   );
 };
-/** An app has an address on the owner's network only, which a phone may not be on. So there it opens inside
+/** An app has an address on the owner's network only, which a connected device may not be on. So there it opens inside
     Trine, where nobody needs Pocket ID's own page. */
 export function OpenApp({ app, kind = "outline" }: { app: App; kind?: Kind }) {
   if (!way.opens || !app.url || app.health !== "healthy") return null;

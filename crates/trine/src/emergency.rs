@@ -22,7 +22,7 @@ pub fn recover(drill: bool) -> Result {
     if drill {
         terminal.say("This checks the offline key and records the time. It keeps your access and key unchanged.\n");
     } else {
-        terminal.say("Recovery replaces your dashboard password and signs out all sessions. It disconnects every device, phone and agent, freezes agent writes and cancels pending requests and maintenance. Running work may finish. Apps stay online. The key can be used once.\n");
+        terminal.say("Recovery replaces your dashboard password and signs out all sessions. It disconnects every connected device, paired computer and agent, freezes agent writes and cancels pending requests and maintenance. Running work may finish. Apps stay online. The key can be used once.\n");
         if terminal.ask("Type recover to continue: ")? != "recover" {
             return Err(internal("Stopped before recovery.".into()).into());
         }

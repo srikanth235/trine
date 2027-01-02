@@ -201,7 +201,9 @@ impl Engine {
     ) -> Result<Option<&'static str>, Failure> {
         Ok(match by {
             Actor::Owner { .. } if tier < T3 => None,
-            Actor::Owner { phone: Some(_) } => Some("Confirm with your fingerprint or face."),
+            Actor::Owner { phone: Some(_) } => {
+                Some("Confirm with your fingerprint, face or screen lock.")
+            }
             Actor::Owner { phone: None } if self.factor_enabled()? => {
                 Some("Confirm with your owner authenticator.")
             }

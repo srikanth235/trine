@@ -18,7 +18,7 @@ check both languages. Trine's contracts and supported versions take precedence o
 | --- | --- |
 | Rust, concurrency, native calls and cross-platform services | [Rust](rust.md) |
 | SQLite schema, queries, transactions and recovery | [SQLite](sqlite.md) |
-| TypeScript, React, the page for phones and browser tests | [Web and JavaScript](web.md) |
+| TypeScript, React, the page for connected devices and browser tests | [Web and JavaScript](web.md) |
 | Python tests, shell, Git hooks and Actions | [Scripts and automation](scripts.md) |
 | Security, privilege boundaries, dependencies and CI | [Security references](security/general/INDEX.md) |
 

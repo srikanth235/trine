@@ -3,7 +3,7 @@ import type { Signed } from "./types";
 const key = "trine-session";
 /**
  * How this page gets to Trine, and what the browser it is in can do. This is the dashboard that Trine
- * serves itself. The page on the owner's phone is on a website and brings a way of its own: see phone/way.ts.
+ * serves itself. The page on a connected device is on a website and brings a way of its own: see phone/way.ts.
  */
 export const way: Way = {
   onPhone: false,
@@ -29,7 +29,7 @@ export const way: Way = {
 };
 export type Way = {
   onPhone: boolean;
-  /** Whether apps can be opened from here: at their own address, or on a phone inside this page. */
+  /** Whether apps can be opened from here: at their own address, or inside this page on a connected device. */
   opens: boolean;
   /** Whether the owner is signed in: with a token of its own, or with a word that says so. */
   session: { get: () => string | null; set: (token: string) => void; clear: () => void };
@@ -39,6 +39,6 @@ export type Way = {
   /** Where in the dashboard this page is, as a path, and a path as its address. */
   here: () => string;
   address: (path: string) => string;
-  /** Gets ready to have the owner agree to one change with their finger. Only a phone has that. */
+  /** Gets ready to have the owner agree to one change with their finger. Only a connected device has that. */
   signer?: (id: number, digest: string) => Promise<() => Promise<Signed>>;
 };

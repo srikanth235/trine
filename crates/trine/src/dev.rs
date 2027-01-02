@@ -23,8 +23,8 @@ const USAGE: &str = "Usage: trine dev [--port N] [--dir FOLDER] [--pages FOLDER]
   --pages  the built dashboard, web/dist unless said
   --demo   begins with some apps, a change to decide on, a problem and a backup
   --wake   wakes a pretend agent when something stays broken, which proposes a memory increase
-  --relay  the address of a relay for paired devices, instead of iroh's public ones
-  --phone-page  where the page for the owner's phone is, instead of Trine's own
+  --relay  the address of a relay for what is paired, instead of iroh's public ones
+  --phone-page  where the page for connected devices is, instead of Trine's own
   --phone-window  the website at which that page shows apps
 
 Backups go to a folder inside, with the real restic.";

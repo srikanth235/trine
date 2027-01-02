@@ -185,7 +185,7 @@ function NoLock({ code }: { code: string }) {
     >
       <p>Trine opens with your fingerprint, face or screen lock, and this browser can’t use them for that.</p>
       <p>
-        Open the same link in {iPhone ? "Safari" : "Chrome"}. The device needs current software and a screen lock. The code hasn’t been used, so it still works.
+        {atDesk ? "Open the same link in another current browser. Most computers with Linux can’t do it in any: connect your phone instead." : `Open the same link in ${iPhone ? "Safari" : "Chrome"}.`} The device needs current software and a screen lock. The code hasn’t been used, so it still works.
       </p>
     </Step>
   );
@@ -280,7 +280,7 @@ function Scan({ gone, found }: { gone: boolean; found: (code: string) => void })
       )}
       <p>
         {asked && !gone ? (iPhone && !installed ? "If not, connect this device first. " : "Connect it, and you get to the change. ") : ""}
-        Your server shows a picture with a code when you set it up. It makes new ones in its dashboard, under Agents.
+        Your server shows a picture with a code when you set it up. For a new one, choose “Connect a device” in its dashboard, under Agents.
       </p>
     </Step>
   );

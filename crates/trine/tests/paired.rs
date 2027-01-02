@@ -187,7 +187,10 @@ fn a_computer_joins_with_a_code_and_its_agents_reach_the_server() {
     let (exit, _, err) = laptop.run(&["join", &other]);
     assert!(exit == 1 && err.contains("already, as `laptop`"), "{err}");
     let out = server.owner(&["agents"]);
-    assert!(out.contains("laptop  a paired device"), "{out}");
+    assert!(
+        out.contains("laptop  a paired computer, for its agents"),
+        "{out}"
+    );
     server.owner(&["shut-out", "laptop"]);
     let (exit, _, err) = laptop.run(&["status"]);
     assert!(exit == 1 && err.contains("trine join CODE"), "{err}");
@@ -227,14 +230,14 @@ fn setting_a_server_up_in_its_terminal_ends_with_what_connects_a_phone() {
     // The picture, the code to type and the link, as from `trine pair`.
     assert!(screen.contains('▀') || screen.contains('█'), "{screen}");
     assert!(
-        screen.contains("Or open phone.example there and type this."),
+        screen.contains("Or open phone.example on the device, such as a computer, and type this."),
         "{screen}"
     );
     let (_, code) = screen.split_once(&format!("{PHONE_PAGE}#pair=")).unwrap();
     let phone = Laptop::new();
     phone.run(&["join", code.split_whitespace().next().unwrap()]);
     let who = server.answers(&["agents"], &[("password: ", "lamp 697848")]);
-    assert!(who.contains("the owner's phone"), "{who}");
+    assert!(who.contains("a device of the owner"), "{who}");
 }
 #[test]
 fn only_the_owner_lets_a_computer_in_or_out() {
@@ -312,7 +315,10 @@ fn an_agent_hands_the_owner_their_phones_link_once_they_are_signed_in_there() {
     // Without a phone both tell how to get one.
     for (exit, out, err) in [laptop.run(&restrict), in_cloud(&restrict)] {
         assert_eq!(exit, 3, "{err}");
-        assert!(out.contains("they connect their phone once"), "{out}");
+        assert!(
+            out.contains("they connect a phone, tablet or computer once"),
+            "{out}"
+        );
     }
     // Only the owner sees what lets the phone in.
     let link = format!("{PHONE_PAGE}#pair=");
@@ -348,7 +354,7 @@ fn an_agent_hands_the_owner_their_phones_link_once_they_are_signed_in_there() {
     let token = token.split('@').next().unwrap();
     let token = &token[..token.len() - 64];
     let who = server.owner(&["agents"]);
-    assert!(who.contains("phone   the owner's phone"), "{who}");
+    assert!(who.contains("phone   a device of the owner"), "{who}");
     let sign_in = json!({"op": "sign_in_phone", "password": "trine", "passkey": PASSKEY});
     assert_eq!(
         server.phone_asks(token, &json!({"op": "status"}))["code"],
@@ -367,7 +373,7 @@ fn an_agent_hands_the_owner_their_phones_link_once_they_are_signed_in_there() {
         next.contains(&format!("[Decide in Trine]({link})")),
         "{next}"
     );
-    assert!(!next.contains("trine connect") && !next.contains("phone once"));
+    assert!(!next.contains("trine connect") && !next.contains("computer once"));
     let id = asked["id"].to_string();
     for (exit, out, _) in [laptop.run(&["wait", &id]), in_cloud(&["wait", &id])] {
         assert!(exit == 3 && out.contains(&link), "{out}");

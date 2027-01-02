@@ -1,4 +1,4 @@
-// The page for the owner's phone, as files for any website: see phone.sh.
+// The page for connected devices, as files for any website: see phone.sh.
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";

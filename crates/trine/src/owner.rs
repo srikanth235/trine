@@ -236,10 +236,10 @@ pub fn set_up(json: bool) -> Result {
         print_json(&Reply::Done);
         return Ok(ExitCode::SUCCESS);
     }
-    // A server often has no screen of its own, so this is where the owner's phone gets in.
+    // A server often has no screen of its own, so this is where the owner's first device gets in.
     let pair = Request::Propose {
         action: Action::Pair {
-            name: Some("phone".into()),
+            name: Some("device".into()),
             cloud: false,
             phone: true,
             person: None,

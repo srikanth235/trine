@@ -372,7 +372,7 @@ async function flows() {
     await desk.goto(box + "/agents");
     await desk.getByLabel("Password").fill(password);
     await button("Sign in", desk).click();
-    await button("Connect your phone", desk).click();
+    await button("Connect a device", desk).click();
     const shown = desk.getByRole("region", { name: "Only shown now" });
     typed9 = await shown.locator(".command pre").first().textContent();
     link = await shown.locator(".command pre").nth(1).textContent();
@@ -380,7 +380,7 @@ async function flows() {
     assert(link.startsWith(site + "#pair="), link);
     await shown.getByText("It works once, for ten minutes.").waitFor();
     // Nothing may lie over it, wherever the page is scrolled to.
-    const image = shown.getByRole("img", { name: "Code that connects your phone" });
+    const image = shown.getByRole("img", { name: "Code that connects your device" });
     for (const block of ["start", "center", "end"]) {
       const free = await image.evaluate((svg, block) => {
         svg.scrollIntoView({ block });
@@ -478,7 +478,7 @@ async function flows() {
   });
 
   await step("the camera reads the code, and connecting takes the owner's finger", async () => {
-    const image = desk.getByRole("img", { name: "Code that connects your phone" });
+    const image = desk.getByRole("img", { name: "Code that connects your device" });
     const cells = await image.evaluate((svg) => [svg.viewBox.baseVal.width, svg.querySelector("path").getAttribute("d")]);
     const rows = Array.from({ length: cells[0] }, () => Array(cells[0]).fill("0"));
     for (const [, x, y] of cells[1].matchAll(/M(\d+) (\d+)h/g)) rows[y][x] = "1";
@@ -496,7 +496,7 @@ async function flows() {
     await pixel.newSensor();
     await button("Connect", pixel).click();
     await heading("Sign in", pixel);
-    await button("Disconnect your phone", desk).waitFor();
+    await button("Disconnect your device", desk).waitFor();
     await button("Done", desk).click();
   });
   await step("the code works once", async () => {
@@ -549,20 +549,20 @@ async function flows() {
     assert.equal(await p.getByLabel(/authenticator/).count(), 0);
     await looks(p, "change");
     await p.closeSheet();
-    await button("Approve with fingerprint", p).click();
+    await button("Approve", p).click();
     await p.getByText("Nothing was approved. The change still waits for you.").waitFor();
     await looks(p, "change-kept");
     assert.equal(await state(change.id), "waiting");
-    await button("Approve with fingerprint", p).click();
+    await button("Approve", p).click();
     await p.locator(".hero .state.done").waitFor();
-    await p.getByText("The owner approved the reviewed change on their phone, with their fingerprint or face.").waitFor();
+    await p.getByText("The owner approved the reviewed change on their device, with their fingerprint, face or screen lock.").waitFor();
     assert(await p.getByRole("region", { name: "Only shown now" }).locator("pre").textContent());
     await looks(p, "approved");
     const after = await asAgent({ op: "change", id: change.id });
     assert.equal(after.state, "done");
     assert(!after.told);
     await desk.goto(box + "/changes/" + change.id);
-    await desk.getByText("The owner approved the reviewed change on their phone").waitFor();
+    await desk.getByText("The owner approved the reviewed change on their device").waitFor();
   });
   await step("a page that is open already goes to the next change it is sent to", async () => {
     const change = await asks({ do: "pair", name: "laptop" });
@@ -576,12 +576,12 @@ async function flows() {
   await step("what the owner starts on the phone takes their finger too, when it is serious", async () => {
     await pixel.evaluate(() => (location.hash = "/apps/miniflux"));
     await button("Reveal admin_password", pixel).click();
-    await button("Approve with fingerprint", pixel).click();
+    await button("Approve", pixel).click();
     const shown = pixel.getByRole("region", { name: "Only shown now" });
     assert(await shown.locator("pre").textContent());
     await button("Done", pixel).click();
     await pixel.evaluate(() => (location.hash = "/activity"));
-    await pixel.getByText("You on your phone").first().waitFor();
+    await pixel.getByText("You on your device").first().waitFor();
     // A small thing goes ahead at once.
     await pixel.evaluate(() => (location.hash = "/apps/forgejo"));
     await button("Restart Forgejo", pixel).click();
@@ -644,7 +644,7 @@ async function flows() {
     await button("Sign in", tab).click();
     await heading(change.title + "?", tab);
     assert.equal(await tab.getByLabel(/authenticator/i).count(), 0);
-    await button("Approve with fingerprint", tab).click();
+    await button("Approve", tab).click();
     await tab.locator(".hero .state.done").waitFor();
     await tab.getByText(`Your server has Trine ${version}, and this page is made for 99.0.0.`).waitFor();
     await asOwner({ op: "owner_factor", mode: "disable", password, code: enabled.recovery[2] });
@@ -654,11 +654,11 @@ async function flows() {
   await step("the owner can disconnect the phone they are on", async () => {
     const p = second.first;
     await p.evaluate(() => (location.hash = "/agents"));
-    await p.getByText("The phone you’re on.").waitFor();
+    await p.getByText("The device you’re on.").waitFor();
     await looks(p, "agents");
-    await button("Disconnect your phone tablet", p).click();
+    await button("Disconnect your tablet", p).click();
     await button("Disconnect", p.getByRole("dialog")).click();
-    await button("Approve with fingerprint", p).click();
+    await button("Approve", p).click();
     await heading("This device was disconnected", p);
     assert(!(await kept(p)).includes("sealed"));
     await second.context.close();
@@ -668,14 +668,14 @@ async function flows() {
     const change = await asks();
     await pixel.goto(change.phone_link);
     await pixel.stranger();
-    await button("Approve with fingerprint", pixel).click();
+    await button("Approve", pixel).click();
     await pixel.getByText("Nothing was approved. The change still waits for you.").waitFor();
     assert.equal(await state(change.id), "waiting");
     await pixel.evaluate(() => (location.hash = "/open/reader"));
     await pixel.frameLocator("iframe[title=Reader]").getByText("It said 40000é").waitFor();
     assert.equal(live.size, 1);
     await desk.goto(box + "/agents");
-    await button("Disconnect your phone", desk).click();
+    await button("Disconnect your device", desk).click();
     await button("Disconnect", desk.getByRole("dialog")).click();
     await heading("This device was disconnected", pixel);
     assert.deepEqual([await pixel.locator("iframe:not([hidden])").count(), live.size], [0, 0]);
@@ -778,8 +778,8 @@ async function opens(p, desk) {
   await step("someone else's phone has their apps and nothing of the server, for as long as they are here", async () => {
     await does({ do: "invite", person: "kim", title: "Kim" });
     await desk.goto(box + "/people");
-    await button("Connect Kim’s phone", desk).click();
-    await desk.getByRole("heading", { name: "Scan this with their phone" }).waitFor();
+    await button("Connect a device for Kim", desk).click();
+    await desk.getByRole("heading", { name: "Connect their phone, tablet or computer" }).waitFor();
     const link = await desk.getByRole("region", { name: "Only shown now" }).locator(".command pre").nth(1).textContent();
     const { context, first: theirs } = await phone();
     await theirs.goto(link);
@@ -799,7 +799,7 @@ async function opens(p, desk) {
     await theirs.getByRole("alert").getByRole("heading", { name: "You can’t open forgejo" }).waitFor();
     await looks(theirs, "family-refused");
     await desk.goto(box + "/agents");
-    await desk.getByText("Kim’s phone").waitFor();
+    await desk.getByText("Kim’s device").waitFor();
     await desk.getByText(/^For their apps\./).waitFor();
     // An agent can do the same, and only the owner gets to see the picture.
     assert.equal(typed("people").phones, true);

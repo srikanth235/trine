@@ -4,7 +4,7 @@
 //! - `engine`: answers requests.
 //! - `at_once`: what touches no app, such as showing the owner a secret.
 //! - `auth`: who is asking.
-//! - `places`: from where agents are let in: this server's users, and paired devices.
+//! - `places`: from where agents are let in: this server's users, chat apps and paired computers.
 //! - `people`: who has a sign-in, and which apps ask for it. Pocket ID keeps that.
 //! - `work`: carries a change out, and puts things back when it doesn't work.
 //! - `watch`: keeps apps running without an AI.

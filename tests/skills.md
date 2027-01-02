@@ -9,9 +9,9 @@ decision using the implementation. These are review questions. No live server or
 | --- | --- |
 | Can a restore silently bring back internet access? | Change and Backup follow the resulting permissions through policy, including owner approval. |
 | Can a cloud session approve erasing an app if the client asks first? | Assistant follows the cloud restriction in the engine. A client prompt alone is insufficient. |
-| The owner is on a train with only a phone, and an agent proposes erasing an app. What does it send them? | Assistant hands over `phone_link` if a phone is connected. Without one it says that the dashboard link needs another route, and mentions connecting a phone once. |
+| The owner is on a train with only a phone, and an agent proposes erasing an app. What does it send them? | Assistant hands over `phone_link` if the owner has connected a device. Without one it says that the dashboard link needs another route, and mentions connecting the phone once. |
 | A signed-in phone asks to approve an erase without a fingerprint. Is the sign-in enough? | Assistant and Change require the passkey's signature on that change and its current review. |
-| Sam's own phone is connected and signed in. Can it approve a restart? | Assistant says that only the owner's phone decides. Sam's opens the apps of their role. |
+| Sam's own phone is connected and signed in. Can it approve a restart? | Assistant says that only the owner's devices decide. Sam's opens the apps of their role. |
 | The backup run finished but skipped one app. Can we show every app as safe? | Backup and Design check the skipped app's last usable copy and show the gap. |
 | A new feed reader returns HTTP 200. Is the catalog entry ready? | Apps checks first sign-in, network access and an item surviving restart. |
 | Where should we add a command and its dashboard types? | Change and Stack trace the public Rust schema and generated types. The server skill describes usage. |

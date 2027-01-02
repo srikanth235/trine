@@ -1,6 +1,6 @@
-//! The short code that someone types on a phone to connect it. Nine letters can't say where a server is.
+//! The short code that someone types on a device to connect it. Nine letters can't say where a server is.
 //! So both ends work out the same key from them, and the server waits at its relay under that key for as
-//! long as the code works. The phone knocks there and hears where the server really is. From then on
+//! long as the code works. The device knocks there and hears where the server really is. From then on
 //! everything is as with the picture, which has all of it in it.
 //!
 //! - **A relay sees the public half of that key** and could try every code against it. There are 512 billion,

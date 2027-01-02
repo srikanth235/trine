@@ -63,7 +63,7 @@ pub fn same(a: &str, b: &str) -> bool {
 }
 
 /// `agent` is what the caller calls itself, if it is on the engine's socket itself, as the box's
-/// user `uid`, or comes from a paired device.
+/// user `uid`, or comes through the door.
 pub fn who(
     store: &Store,
     token: &str,
