@@ -272,6 +272,10 @@ owner relies on. It was made for phones, so the code and the settings call each 
 It isn't a paired computer, though it can be the same machine. That one is for agents, and its key never counts as the
 owner's. This one is for a person, and no agent can ask from it.
 
+- **The code stands for the whole link.** The picture's link says which server it is and carries a secret, too long to type. Nine
+  letters can't say where a server is, and nobody in between should keep a list of codes. So the device and the box
+  [work out the same key](../crates/core/src/code.rs) from the letters and the clock. The box waits at the relay under that
+  key while the code works. A wrong code leads to no box at all.
 - **The page is a file on a website**, `phone_page`. The box has no address that the device could open, and a
   browser keeps a passkey only for an https page. The page reaches `trine door` over a relay. The engine
   believes nothing because it came from that website.

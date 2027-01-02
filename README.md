@@ -96,6 +96,12 @@ The same line brings a newer version later. It keeps your apps and settings, unl
 
 To remove Trine from a Mac: `sudo /usr/local/lib/trine/uninstall`, with `--all` for the apps' data too.
 
+**On a rented server,** let your agent do it: install the [skills](#connect-an-agent) and say "Set up Trine on my AWS", or on any
+other provider. It says what it would make and what that costs, and waits for your yes. Nothing can connect to the
+server from outside. You choose the password in the terminal on the provider's website. "I don't need that server any
+more" takes it all away again. The [guide](plugin/skills/trine-setup/references/cloud.md) has the steps. No provider has been
+tried from start to end yet.
+
 The installer checks the box, installs, has you choose a password and shows what connects your phone.
 The [few settings that no agent may ask for](docs/access.md#the-settings-file) are in `/etc/trine/config.toml`. The
 standalone container install has them in its data folder instead, by default `/var/lib/trine/config.toml`. See the

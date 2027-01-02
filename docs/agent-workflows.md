@@ -74,6 +74,7 @@ the installed file before using the advice.
 | What the owner wants | Guide topic | What a useful answer establishes |
 | --- | --- | --- |
 | “Will my old laptop work for this?” | `readiness` | Platform, virtualization, RAM, disk headroom, and whether sleep or power loss will interrupt service. |
+| “Just set up Trine on my AWS.” “I don't need that server any more.” | `cloud` | At any provider: what the server needs, its monthly cost, the owner's yes, and later that nothing is left that costs money. |
 | “Connect my new computer.” | `connectivity` | The authenticated server and agent identity, a working call through the intended connection, and how to revoke it. |
 | “Let someone check on things while I'm away.” | `delegation` | What the device can read, the app it may restart, and when that permission ends. |
 | “Install an app and keep it private.” | `deployment` | Storage, network access, the private address, first sign-in and a way back. |

@@ -170,7 +170,8 @@ and a short code there.
    server, with any name for the device: `--phone` is for a tablet or computer too. Or ask your agent to connect it
    and approve that in the dashboard.
 2. On a phone or tablet, point the camera at the picture and open the link. On a computer, open the page that Trine
-   names beside the code and type the code there. It works once, for ten minutes.
+   names beside the code and type the code there. It works once, for ten minutes. If the code finds nobody, check that
+   the clocks of both are right, or use the picture: it doesn't need them.
 3. On an iPhone or iPad, add the page to the home screen first, then open it from there. On a Mac with Safari, choose
    File, Add to Dock, open it from the Dock and type the code there. Safari and such an icon don't share what
    they keep, and Safari forgets it after a while.
@@ -207,6 +208,10 @@ What follows the `#` in a link stays on the device. What the page and your serve
 through [relays](#from-a-paired-computer), like a paired computer's, but always, because a browser has no
 direct way. They see who is connected and how much is sent, but can't read it. Your server takes nothing
 from that website. It believes only the keys of your own devices.
+
+Whoever runs the relay could also try to guess a code that waits there. There are 512 billion, each try is slow on
+purpose, and after ten minutes it starts from nothing. A right guess uses the code up, so yours stops working. They still
+need your password. If a code that you typed correctly doesn't work, look under Agents for a device you don't know and disconnect it.
 
 **Dangers.**
 

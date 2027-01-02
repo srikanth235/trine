@@ -1,4 +1,4 @@
-"""Check contributor skill discovery and local Markdown links without a model or a server."""
+"""Check contributor skill discovery and the local links of all skills without a model or a server."""
 
 import re
 from pathlib import Path
@@ -32,7 +32,7 @@ for guide in sorted((root / "plugin/skills").glob("*/SKILL.md")):
     if "internal:" in guide.read_text().split("---\n", 2)[1]:
         raise SystemExit(f"{guide.relative_to(root)} is for users, so it can't be internal")
 
-for page in [root / "AGENTS.md", root / "tests/skills.md", *skills.rglob("*.md")]:
+for page in [root / "AGENTS.md", root / "tests/skills.md", *skills.rglob("*.md"), *(root / "plugin").rglob("*.md")]:
     for url in re.findall(r"\]\(([^)]+)\)", page.read_text()):
         path = url.partition("#")[0]
         if path and "://" not in path and not (page.parent / path).exists():
