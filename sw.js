@@ -1,8 +1,17 @@
 // Keeps the page on the phone, so that it opens at once and also when its website is away. The website's
 // own page goes first, so an old one is never opened when a new one can be had.
-const NOW = "trine-568b003b40c5";
-const FILES = ["assets/index-D-g-z695.css","assets/index-yf9gDjpe.js","assets/jsQR-DEYXuxYl.js","assets/link_bg-B1nCbUo1.wasm","icon-192.png","icon-512.png","icon.svg","./","manifest.webmanifest","sans.woff2"];
+const NOW = "trine-a9bdbf33ab83";
+const FILES = ["assets/index-BcKWtbmj.js","assets/jsQR-C0HDDQKF.js","assets/link_bg-DuLwWUNV.wasm","assets/main-B1IMeELA.js","assets/main-oL7n_RiO.css","icon-192.png","icon-512.png","icon.svg","./","manifest.webmanifest","sans.woff2"];
 const PATIENCE = 2500;
+// Some apps only run where the page around them is closed off from all others: see window.ts.
+const SHOWS_APPS = false;
+const alone = /Chrome|Firefox/.test(navigator.userAgent) ? "credentialless" : "require-corp";
+function closedOff({ body, headers }) {
+  const more = new Headers(headers);
+  more.set("cross-origin-opener-policy", "same-origin");
+  more.set("cross-origin-embedder-policy", alone);
+  return new Response(body, { headers: more });
+}
 
 oninstall = (e) => {
   skipWaiting();
@@ -16,10 +25,13 @@ onactivate = (e) => {
 const newest = async (url) => {
   const fresh = fetch(url, { cache: "no-cache" }).then((answer) => (answer.ok ? answer : Promise.reject(Error("no page"))));
   const late = new Promise((_, no) => setTimeout(no, PATIENCE));
-  return Promise.race([fresh, late]).catch(async () => (await caches.match("./")) ?? fresh);
+  return Promise.race([fresh, late]).catch(async () => (await caches.match("./", { cacheName: NOW })) ?? fresh);
 };
 onfetch = (e) => {
   const { method, mode, url } = e.request;
-  if (method !== "GET" || new URL(url).origin !== location.origin) return;
-  e.respondWith(mode === "navigate" ? newest(url) : caches.match(e.request).then((kept) => kept ?? fetch(e.request)));
+  const { origin, search } = new URL(url);
+  if (method !== "GET" || origin !== location.origin) return;
+  if (mode !== "navigate") return e.respondWith(caches.match(e.request, { cacheName: NOW }).then((kept) => kept ?? fetch(e.request)));
+  const page = newest(url);
+  e.respondWith(SHOWS_APPS && search !== "?plain" ? page.then(closedOff) : page);
 };
