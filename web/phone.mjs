@@ -781,7 +781,7 @@ async function opens(p, desk) {
     await p.getByText("trine address NAME.duckdns.org").waitFor();
     await button("Open it to everyone at home", p).waitFor();
     await looks(p, "invite");
-    await button("Approve with fingerprint", p).click();
+    await button("Approve", p).click();
     await p.getByRole("heading", { name: "Ada is in, but the link doesn’t open on other devices yet" }).waitFor();
     await looks(p, "invited");
     assert(!(await p.content()).includes("/lc/"));
@@ -791,7 +791,7 @@ async function opens(p, desk) {
     // Their device can still be connected.
     await p.getByLabel("Their name").fill("Bo");
     await button("Add", p).click();
-    await button("Approve with fingerprint", p).click();
+    await button("Approve", p).click();
     await p.getByRole("link", { name: "People" }).first().click();
     await button("Connect a device for Bo", p).waitFor();
     await looks(p, "people");
