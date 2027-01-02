@@ -19,8 +19,9 @@ pub struct Folder(pub PathBuf);
 impl Folder {
     pub fn new() -> Self {
         static NEXT: AtomicU32 = AtomicU32::new(0);
+        // Short, as sockets go below it: on a Mac, the folder for these is a long one already.
         let name = format!(
-            "trine-{}-{}",
+            "t{}-{}",
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         );

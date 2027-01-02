@@ -89,7 +89,8 @@ pub fn run(args: &[String]) -> Result<(), String> {
     let dir = options
         .dir
         .clone()
-        .unwrap_or_else(|| std::env::temp_dir().join(format!("trine-dev-{}", process::id())));
+        // A Mac's folder for these is long already, and see [`SOCKET_PATH`].
+        .unwrap_or_else(|| std::env::temp_dir().join(format!("trine-{}", process::id())));
     let result = serve(&dir, options);
     if throwaway {
         let _ = fs::remove_dir_all(&dir);
