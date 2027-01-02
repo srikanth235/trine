@@ -156,12 +156,12 @@ export function Told({ action, told, done }: { action: Action; told: ToldText; d
       </p>
       {!!told.qr?.length && <Picture rows={told.qr} label={phone ? `Code that connects ${whose} phone` : guest ? "Code with the link" : "QR code"} />}
       {told.steps?.length ? (
-        told.steps.map((step) => (
+        told.steps.map((step, i) => (
           <div className="stack tight" key={step.copy}>
             <p>
               <Says>{step.about}</Says>
             </p>
-            <Command>{step.copy}</Command>
+            <Command read={phone && i === 0}>{step.copy}</Command>
           </div>
         ))
       ) : (

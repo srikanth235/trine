@@ -182,7 +182,7 @@ fn a_phone_is_the_owners_once_they_sign_in_there() {
     let told = change(home.owner(propose(pair_phone("pixel"))))
         .told
         .unwrap();
-    let link = &told.steps[0].copy;
+    let link = &told.steps[1].copy;
     assert_eq!(
         *link,
         format!("https://srikanth235.github.io/trine/#pair={}", told.text)
@@ -191,11 +191,11 @@ fn a_phone_is_the_owners_once_they_sign_in_there() {
 
     // What is typed comes to the same, and leads here only until it is used.
     assert!(
-        told.steps[1]
+        told.steps[0]
             .about
             .contains(" srikanth235.github.io/trine ")
     );
-    let code = code::read(&told.steps[1].copy).unwrap();
+    let code = code::read(&told.steps[0].copy).unwrap();
     let rooms = |at: i64| home.engine.store.door(at, 0).unwrap().rooms;
     let meeting = [0, code::SECONDS]
         .map(|ago| code::meeting(&code, now() - ago))
@@ -299,7 +299,7 @@ fn a_phone_is_only_paired_where_its_page_can_reach_the_box() {
         .told
         .unwrap();
     assert!(
-        told.steps[0]
+        told.steps[1]
             .copy
             .starts_with("https://phone.example.org/#pair=")
     );

@@ -249,8 +249,9 @@ export const Tell = ({ children, label = "Ask your agent" }: { children: string;
   </div>
 );
 /** Commands to paste into a terminal. */
-export const Command = ({ children }: { children: string }) => (
-  <div className="command">
+/** `read` is for what someone reads off one screen and types on another. */
+export const Command = ({ children, read = false }: { children: string; read?: boolean }) => (
+  <div className={read ? "command read" : "command"}>
     <pre tabIndex={0}>{children}</pre>
     <CopyButton text={children} label="Copy the command" />
   </div>

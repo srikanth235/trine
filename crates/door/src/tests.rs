@@ -364,7 +364,7 @@ fn a_typed_code_leads_to_the_box_until_it_is_used() {
         .unwrap()
         .as_secs() as i64;
     let told = told.unwrap();
-    let code = trine_core::code::read(&told.steps[1].copy).unwrap();
+    let code = trine_core::code::read(&told.steps[0].copy).unwrap();
     let runtime = Runtime::new().unwrap();
     let find = |code: &str| {
         // The ten minutes may have turned in between.

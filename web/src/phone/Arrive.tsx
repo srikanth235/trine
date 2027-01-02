@@ -4,7 +4,7 @@ import { refresh, type Gate } from "../state";
 import { Button, Field, Input, Problem, copyText } from "../ui";
 import { Step, finger, homeScreen, joined } from "./Step";
 import { CantLock, canLock, forget, passkey, standing, startOver, unlock } from "./lock";
-import { OwnRelay, connect, on, warmUp } from "./way";
+import { Nobody, OwnRelay, connect, find, on, warmUp } from "./way";
 
 export const iPhone = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Mac/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
 export const installed = matchMedia("(display-mode: standalone)").matches || (navigator as { standalone?: boolean }).standalone === true;
@@ -13,6 +13,9 @@ export const installed = matchMedia("(display-mode: standalone)").matches || (na
 const [usedCode, wanted] = ["trine-used", "trine-wanted"];
 const HOUR = 3600000;
 const codeIn = (text: string) => /(?:^|#pair=)([A-Za-z0-9]{65,}(?:@\S+)?)$/.exec(text.trim())?.[1] ?? "";
+/** The letters that the server shows beside the picture, however they are typed. The core's `code` says which. */
+const isTyped = (text: string) => /^[BCDFGHJKLMNPQRSTVWXZ]{9}$/i.test(text.replace(/[\s-]/g, ""));
+class Mistyped extends Error {}
 /** What tells one code from another, without which server it is for. */
 const start = (code: string) => code.slice(0, 16);
 /** A code that worked is of no more use. An icon on an iPhone still brings it each time. */
@@ -198,6 +201,7 @@ function NoLock({ code }: { code: string }) {
 
 function Scan({ gone, found }: { gone: boolean; found: (code: string) => void }) {
   const [looking, setLooking] = useState(false);
+  const [typed, setTyped] = useState("");
   const [error, setError] = useState("");
   const video = useRef<HTMLVideoElement>(null);
   useEffect(() => {
@@ -229,7 +233,7 @@ function Scan({ gone, found }: { gone: boolean; found: (code: string) => void })
     look().catch(() => {
       if (over) return;
       setLooking(false);
-      setError("The camera can’t be used here. Paste the link instead.");
+      setError("The camera can’t be used here. Type the code instead.");
     });
     return () => {
       over = true;
@@ -242,13 +246,36 @@ function Scan({ gone, found }: { gone: boolean; found: (code: string) => void })
     <Step
       title={gone ? "This phone was disconnected" : asked ? "This phone isn’t connected yet" : "Scan the code on your server"}
       art={looking ? <video ref={video} className="scan" aria-label="What the camera sees" muted playsInline /> : joined}
-      act={looking ? undefined : "Open the camera"}
-      run={async () => setLooking(true)}
+      act={typed ? "Find my server" : looking ? undefined : "Open the camera"}
+      doing="Looking for your server…"
+      run={async () => {
+        if (!typed) return setLooking(true);
+        if (!isTyped(typed)) throw new Mistyped();
+        found(await find(typed));
+      }}
+      why={(e) => {
+        if (e instanceof Mistyped) return "A code has nine letters and no digits, such as KWM-TRQ-XPD. Look at it again on your server.";
+        if (e instanceof Nobody)
+          return "No server has this code. Look at its letters again. If they are right, it was used or its ten minutes are over: get a new one where you got this one.";
+        return "This device couldn’t get online to look for your server. Try again in a moment.";
+      }}
       fields={
         <>
           <Problem>{error}</Problem>
-          <Field label="Or paste the link">
-            <Input onChange={(e) => codeIn(e.target.value) && found(codeIn(e.target.value))} />
+          <Field label="Or type the code" hint="Nine letters, shown with the picture. The link works here too.">
+            <Input
+              className="code"
+              placeholder="KWM-TRQ-XPD"
+              autoCapitalize="characters"
+              autoCorrect="off"
+              enterKeyHint="go"
+              value={typed}
+              onChange={(e) => {
+                const link = codeIn(e.target.value);
+                if (link) found(link);
+                else setTyped(e.target.value);
+              }}
+            />
           </Field>
         </>
       }

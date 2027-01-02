@@ -14,6 +14,10 @@ const PONG = 2500;
 /** How long to look for the server where it was last, and how long everywhere. */
 const HINT = 6000;
 const DIAL = 20000;
+/** How long someone who mistyped a code waits to hear it. */
+const FIND = 10000;
+/** How long a code works, in seconds. It comes to something else in each ten minutes of the clock. */
+const CODE = 600;
 export const later = (ms: number) => new Promise<void>((go) => setTimeout(go, ms));
 export const within = <T>(ms: number, what: Promise<T>) => Promise.race([what, later(ms).then(() => Promise.reject(Error("no answer in time")))]);
 const named = (e: unknown, name: string) => e instanceof Error && e.name === name;
@@ -92,6 +96,26 @@ async function there<T>(at: Home, answer: Promise<T>): Promise<T> {
     }
   };
   return Promise.race([answer, gone()]).finally(() => (done = true));
+}
+
+/** No server has this code. */
+export class Nobody extends Error {}
+/** What the picture beside this code has in it. */
+export async function find(typed: string): Promise<string> {
+  const end = await start(RELAY || null);
+  await within(DIAL, end.online());
+  const now = Date.now() / 1000;
+  // The server made it in these ten minutes or the ones before, or in the next if a clock is off. Working each
+  // one out stops a slow phone for a second. So the likely one gets its answer before the next begins.
+  let over = false;
+  const looks = [0, -CODE, CODE].map(async (off, i) => {
+    await later(50 + i * 1500);
+    if (over) throw Error("found already");
+    return end.find(typed, now + off);
+  });
+  return within(FIND, Promise.any(looks))
+    .catch(() => Promise.reject(new Nobody()))
+    .finally(() => (over = true));
 }
 
 /** This page may only call the relays that it was built for. */

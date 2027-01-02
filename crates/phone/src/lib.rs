@@ -100,6 +100,10 @@ impl Phone {
         let end = end.bind().await.map_err(failed)?;
         Ok(Self { end, relays })
     }
+    /// Once it has its relay.
+    pub async fn online(&self) {
+        self.end.online().await;
+    }
     /// Where a typed code leads, if the server made it in the same ten minutes as `made`: what the
     /// picture there has. Working that out takes a moment in which the page stands still.
     pub async fn find(&self, typed: String, made: f64) -> Result<String, JsValue> {

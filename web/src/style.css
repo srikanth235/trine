@@ -197,6 +197,7 @@ main .needs-you { gap: 8px; }
 .tell small { display: block; }
 .command { display: flex; align-items: flex-start; gap: 10px; padding: 8px 8px 8px 16px; border-radius: 12px; background: #121516; color: #CFD6D3; }
 .command pre { flex: 1; min-width: 0; padding: 8px 0; overflow-x: auto; line-height: 1.6; }
+.command.read pre { padding: 2px 0; color: #fff; font-size: 28px; font-weight: 600; letter-spacing: .06em; }
 .command .btn { background: #262C2F; color: #fff; }
 
 /* One change */

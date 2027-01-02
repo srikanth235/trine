@@ -185,12 +185,23 @@ impl Engine {
                 let config = self.config();
                 let link = config.phone_pair_url(&text);
                 let qr = qr(&link)?;
-                let about = match person {
-                    None => "Point your phone's camera at the picture, or open this link there. It works once, for ten minutes.".into(),
-                    Some(person) => format!("Point the camera of {}'s phone at the picture, or send them this link. Give it to nobody else. It works once, for ten minutes.", person.title),
+                let page = config.phone_page_typed();
+                let (about, other) = match person {
+                    None => (
+                        format!(
+                            "Point your phone's camera at the picture. Or open {page} there and type this. It works once, for ten minutes."
+                        ),
+                        "Or open this link there.",
+                    ),
+                    Some(person) => (
+                        format!(
+                            "Point the camera of {}'s phone at the picture. Or open {page} there and type this. It works once, for ten minutes.",
+                            person.title
+                        ),
+                        "Or send them this link. Give it to nobody else.",
+                    ),
                 };
-                let typing = format!("Or open {} there and type this.", config.phone_page_typed());
-                let steps = vec![step(&about, link), step(&typing, code::shown(&typed))];
+                let steps = vec![step(&about, code::shown(&typed)), step(other, link)];
                 return Ok(Told { text, steps, qr });
             }
             let steps = vec![

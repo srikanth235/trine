@@ -362,14 +362,16 @@ async function flows() {
   const desk = await (await browser.newContext({ viewport: { width: 1280, height: 860 }, deviceScaleFactor: 2 })).newPage();
   watch(desk, [new URL(box).host]);
   const { context, first: pixel } = await phone();
-  let link;
+  let link, typed9;
   await step("the dashboard shows a picture for the owner's phone, and the same as a link", async () => {
     await desk.goto(box + "/agents");
     await desk.getByLabel("Password").fill(password);
     await button("Sign in", desk).click();
     await button("Connect your phone", desk).click();
     const shown = desk.getByRole("region", { name: "Only shown now" });
-    link = await shown.locator(".command pre").textContent();
+    typed9 = await shown.locator(".command pre").first().textContent();
+    link = await shown.locator(".command pre").nth(1).textContent();
+    assert.match(typed9, /^[B-Z]{3}-[B-Z]{3}-[B-Z]{3}$/);
     assert(link.startsWith(site + "#pair="), link);
     await shown.getByText("It works once, for ten minutes.").waitFor();
     // Nothing may lie over it, wherever the page is scrolled to.
@@ -434,6 +436,26 @@ async function flows() {
     await other.context.close();
   });
 
+  await step("a code that is typed leads to the same as the picture, and a wrong one to nobody", async () => {
+    const other = await phone();
+    await other.first.goto(site);
+    const field = other.first.getByLabel("Or type the code");
+    await field.fill("KWM-TRQ-XP7");
+    await button("Find my server", other.first).click();
+    await other.first.getByRole("alert").getByText("A code has nine letters and no digits").waitFor();
+    await field.fill((typed9[0] === "B" ? "C" : "B") + typed9.slice(1));
+    await button("Find my server", other.first).click();
+    await button("Looking for your server…", other.first).waitFor();
+    await other.first.getByRole("alert").getByText("No server has this code.").waitFor();
+    await field.fill(typed9.toLowerCase().replaceAll("-", " "));
+    await looks(other.first, "typed");
+    const began = Date.now();
+    await field.press("Enter");
+    await heading("Connect this phone to your server", other.first);
+    console.log(`     found in ${((Date.now() - began) / 1000).toFixed(1)} s`);
+    await other.context.close();
+  });
+
   await step("the camera reads the code, and connecting takes the owner's finger", async () => {
     const image = desk.getByRole("img", { name: "Code that connects your phone" });
     const cells = await image.evaluate((svg) => [svg.viewBox.baseVal.width, svg.querySelector("path").getAttribute("d")]);
@@ -459,7 +481,7 @@ async function flows() {
   await step("the code works once", async () => {
     const other = await phone();
     await other.first.goto(site);
-    await other.first.getByLabel("Or paste the link").fill(link);
+    await other.first.getByLabel("Or type the code").fill(link);
     await button("Connect with fingerprint", other.first).click();
     await other.first.getByRole("alert").getByText("That code was used already").waitFor();
     assert(!(await kept(other.first)).includes("sealed"));
@@ -737,7 +759,7 @@ async function opens(p, desk) {
     await desk.goto(box + "/people");
     await button("Connect Kim’s phone", desk).click();
     await desk.getByRole("heading", { name: "Scan this with their phone" }).waitFor();
-    const link = await desk.getByRole("region", { name: "Only shown now" }).locator(".command pre").textContent();
+    const link = await desk.getByRole("region", { name: "Only shown now" }).locator(".command pre").nth(1).textContent();
     const { context, first: theirs } = await phone();
     await theirs.goto(link);
     await button("Connect with fingerprint", theirs).click();
