@@ -1,6 +1,8 @@
 ---
 name: stack
 description: Use before writing or reviewing Trine's Rust, SQLite, React, TypeScript, JavaScript, shell, Python, Git hooks, dependencies, security boundaries or CI workflows.
+metadata:
+  internal: true
 ---
 
 # Stack

@@ -1,6 +1,8 @@
 ---
 name: land
 description: Use to choose verification, interpret CI, check a release, commit changes or update a Trine pull request.
+metadata:
+  internal: true
 ---
 
 # Land

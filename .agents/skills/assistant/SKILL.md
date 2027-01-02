@@ -1,6 +1,8 @@
 ---
 name: assistant
 description: Use when changing agent onboarding, commands that agents run, the shipped server skill or its plugin, pairing, chat approvals, secrets or wake runs.
+metadata:
+  internal: true
 ---
 
 # Assistant

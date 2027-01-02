@@ -1,6 +1,8 @@
 ---
 name: orchestrate
 description: Use only when the user explicitly requests work across multiple agents or sessions on Trine.
+metadata:
+  internal: true
 ---
 
 # Coordinate sessions

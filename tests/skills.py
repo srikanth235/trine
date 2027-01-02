@@ -3,6 +3,7 @@
 import re
 from pathlib import Path
 
+INTERNAL = "metadata:\n  internal: true\n"
 root = Path(__file__).resolve().parents[1]
 skills = root / ".agents/skills"
 index = (root / "AGENTS.md").read_text()
@@ -24,6 +25,12 @@ for guide in guides:
         raise SystemExit(f"{path} needs frontmatter with name: {name}")
     if not re.search(r"^description: \S", header[1], re.MULTILINE):
         raise SystemExit(f"Missing description in {path}")
+    if INTERNAL not in header[1]:
+        raise SystemExit(f"{path} is for developers. Put this in its frontmatter, or skills.sh offers it to users:\n{INTERNAL}")
+
+for guide in sorted((root / "plugin/skills").glob("*/SKILL.md")):
+    if "internal:" in guide.read_text().split("---\n", 2)[1]:
+        raise SystemExit(f"{guide.relative_to(root)} is for users, so it can't be internal")
 
 for page in [root / "AGENTS.md", root / "tests/skills.md", *skills.rglob("*.md")]:
     for url in re.findall(r"\]\(([^)]+)\)", page.read_text()):

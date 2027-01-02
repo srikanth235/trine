@@ -1,6 +1,8 @@
 ---
 name: apps
 description: Use when adding or updating a shipped Trine catalog manifest, its images, startup order, persistent data or app checks.
+metadata:
+  internal: true
 ---
 
 # Catalog apps

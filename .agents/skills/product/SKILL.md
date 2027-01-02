@@ -1,6 +1,8 @@
 ---
 name: product
 description: Use when deciding Trine's scope, what an owner can delegate, what needs consent or what protection an app can promise.
+metadata:
+  internal: true
 ---
 
 # Product

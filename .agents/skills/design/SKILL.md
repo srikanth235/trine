@@ -1,6 +1,8 @@
 ---
 name: design
 description: Use for dashboard pages, interaction, accessibility, approval wording, CLI output and messages an owner sees.
+metadata:
+  internal: true
 ---
 
 # Design

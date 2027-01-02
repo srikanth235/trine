@@ -158,7 +158,9 @@ trine connect-agents
 
 This asks your Trine password once and lets that user in. It also teaches Trine to Claude Code, Codex, Grok Build,
 OpenCode and Pi, whichever it finds. They all use the `trine` command, and so can any other agent with a shell.
-There is no token to keep: Trine knows who asks by the user they run as.
+There is no token to keep: Trine knows who asks by the user they run as. To teach Trine to another coding agent,
+such as Cursor, use [skills.sh](https://www.skills.sh): `npx skills add srikanth235/trine --global`. That only
+adds instructions, the newest ones. `trine connect-agents` is still what lets the user in.
 
 **On another computer**, wherever it is. Run `trine pair laptop --owner` on the server. It says what to run on the
 other computer, which does the same there. Afterwards `trine connect` opens the dashboard and your apps on it.

@@ -18,9 +18,14 @@ needs an agent path through the same engine. Keep owner authentication, consent 
 
 ## Skills
 
-Edit contributor guidance in [.agents/skills](.agents/skills). Claude Code reads the same files through
-`CLAUDE.md` and `.claude/skills`. The [skill shipped with Trine](plugin/skills/trine/SKILL.md) teaches an agent
-to operate a server. Keep development instructions out of that skill.
+There are two sets, for two readers. Keep them apart.
+
+- **For people who run a server:** [plugin/skills](plugin/skills). `trine` teaches an agent to operate a server and
+  `trine-setup` helps before there is one. These go out with Trine, its [plugin](plugin/README.md) and
+  [skills.sh](https://www.skills.sh). Keep development instructions out of them.
+- **For people who develop Trine:** [.agents/skills](.agents/skills), listed below. Claude Code reads the same files
+  through `CLAUDE.md` and `.claude/skills`. Each says `internal: true` under `metadata`, which keeps it out of
+  what skills.sh offers to users.
 
 Read [Stack](.agents/skills/stack/SKILL.md) before writing or reviewing code. Follow the relevant links
 for the task.
