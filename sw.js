@@ -1,7 +1,7 @@
-// Keeps the page on the phone, so that it opens at once and also when its website is away. The website's
+// Keeps the page on the device, so that it opens at once and also when its website is away. The website's
 // own page goes first, so an old one is never opened when a new one can be had.
-const NOW = "trine-a9bdbf33ab83";
-const FILES = ["assets/index-BcKWtbmj.js","assets/jsQR-C0HDDQKF.js","assets/link_bg-DuLwWUNV.wasm","assets/main-B1IMeELA.js","assets/main-oL7n_RiO.css","icon-192.png","icon-512.png","icon.svg","./","manifest.webmanifest","sans.woff2"];
+const NOW = "trine-2dd769c5f574";
+const FILES = ["assets/index-RrMAJwr0.js","assets/jsQR-DM8Up4lv.js","assets/link_bg-PldS87Jk.wasm","assets/main-C2mQ5hZE.css","assets/main-JjdytEmg.js","icon-192.png","icon-512.png","icon.svg","./","manifest.webmanifest","sans.woff2"];
 const PATIENCE = 2500;
 // Some apps only run where the page around them is closed off from all others: see window.ts.
 const SHOWS_APPS = false;
