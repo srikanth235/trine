@@ -132,6 +132,7 @@ const linkFor = async (person) => {
   const shown = page.getByRole("region", { name: "Only shown now" });
   const link = await shown.locator(".command pre").textContent();
   assert.match(link, new RegExp(`^http://pocket-id\\.localhost:${PORT}/lc/\\S+$`));
+  await shown.getByText("trine address NAME.duckdns.org").waitFor();
   if (pictures) await page.screenshot({ path: join(pictures, `invited-${person}.png`), fullPage: true });
   await button("Done").click();
   assert(!(await page.content()).includes(link));
@@ -624,6 +625,9 @@ folders = { "/films" = "films" }
     await open("/");
     await page.getByRole("link", { name: "Make it" }).click();
     await page.getByRole("heading", { name: "Make your own sign-in first" }).waitFor();
+    // Without an address, no phone opens the link.
+    await page.getByRole("heading", { name: "Links don’t open on phones yet" }).waitFor();
+    if (pictures) await page.screenshot({ path: join(pictures, "invite-here.png"), fullPage: true });
     await page.getByLabel("Your name").fill("Zoë Lee");
     const link = await linkFor("zoe-lee");
     await open("/people");

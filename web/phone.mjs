@@ -732,10 +732,34 @@ async function opens(p, desk) {
     await button("Try again", p).click();
     await frame("Reader").getByRole("heading", { name: "Hello, Maya" }).waitFor();
   });
+  await step("a link that opens only on the server isn't shown on a phone, which says what comes first", async () => {
+    const asked = await asAgent({ op: "propose", action: { do: "invite", person: "ada", title: "Ada" }, reason: "You asked for it." });
+    await go("/changes/" + asked.id);
+    await p.getByText("trine address NAME.duckdns.org").waitFor();
+    await button("Open it to everyone at home", p).waitFor();
+    await looks(p, "invite");
+    await button("Approve with fingerprint", p).click();
+    await p.getByRole("heading", { name: "Ada is in, but the link doesn’t open on phones yet" }).waitFor();
+    await looks(p, "invited");
+    assert(!(await p.content()).includes("/lc/"));
+    await go("/people");
+    await p.getByRole("heading", { name: "Links don’t open on phones yet" }).waitFor();
+    assert.equal(await p.getByRole("button", { name: /link/ }).count(), 0);
+    // Their phone can still be connected.
+    await p.getByLabel("Their name").fill("Bo");
+    await button("Add", p).click();
+    await button("Approve with fingerprint", p).click();
+    await p.getByRole("link", { name: "People" }).first().click();
+    await button("Connect phone of Bo", p).waitFor();
+    await looks(p, "people");
+    assert(!(await p.content()).includes("/lc/"));
+    for (const person of ["ada", "bo"]) await does({ do: "remove_person", person });
+    await go("/");
+  });
   await step("someone else's phone has their apps and nothing of the server, for as long as they are here", async () => {
     await does({ do: "invite", person: "kim", title: "Kim" });
     await desk.goto(box + "/people");
-    await button("Connect Kim’s phone", desk).click();
+    await button("Connect phone of Kim", desk).click();
     await desk.getByRole("heading", { name: "Scan this with their phone" }).waitFor();
     const link = await desk.getByRole("region", { name: "Only shown now" }).locator(".command pre").textContent();
     const { context, first: theirs } = await phone();

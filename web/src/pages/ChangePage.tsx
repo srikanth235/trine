@@ -8,6 +8,7 @@ import { AppIcon, Back, Button, By, Field, FileText, Glyph, Input, Logo, Passwor
 import { way } from "../way";
 import { capital, folderName, stateWord, titleOf, when, who } from "../words";
 import { stateGlyph } from "./Activity";
+import { ChooseAddress, opensAtHome } from "./Address";
 
 export function ChangePage({ id }: { id: number }) {
   const { status } = useTrine();
@@ -23,6 +24,10 @@ export function ChangePage({ id }: { id: number }) {
     );
   const waiting = c.state === "waiting";
   const app = status.apps.find((a) => a.name === c.app);
+  const approved = ({ told }: Change) => {
+    setTold(told ?? null);
+    if (told) scrollTo(0, 0);
+  };
   return (
     <>
       <Back to={waiting ? "/" : "/activity"}>{waiting ? "Home" : "Activity"}</Back>
@@ -53,7 +58,7 @@ export function ChangePage({ id }: { id: number }) {
         )}
       </section>
       {told && <Told action={c.action} told={told} done={() => setTold(null)} />}
-      {waiting ? <Decide key={c.id} change={c} approved={(now) => setTold(now.told ?? null)} /> : <Record change={c} />}
+      {waiting ? <Decide key={c.id} change={c} approved={approved} /> : <Record change={c} />}
       <TheFile change={c} />
     </>
   );
@@ -62,6 +67,7 @@ export function ChangePage({ id }: { id: number }) {
 /** What Trine worked out comes first. What the agent says comes after it and looks different. */
 type Deciding = { change: Change; approved: (now: Change) => void };
 function Decide({ change: c, approved }: Deciding) {
+  const { status } = useTrine();
   const [firstDigest] = useState(c.preview.review?.digest);
   const { needs_approval: why, effects, undoable } = c.preview;
   return (
@@ -71,6 +77,11 @@ function Decide({ change: c, approved }: Deciding) {
           <h2>If you approve</h2>
           {firstDigest !== c.preview.review?.digest && <Problem>The app changed in the meantime, so this does something else now. Look at it again.</Problem>}
           <Effects effects={effects} />
+          {c.action.do === "invite" && !opensAtHome(status.address) && (
+            <div>
+              <ChooseAddress>Open it to everyone at home</ChooseAddress>
+            </div>
+          )}
           <p className={undoable ? "mute" : "problem"}>{undoable ? "You can undo it afterwards." : "This can’t be undone."}</p>
         </section>
         {why.length > 0 && (

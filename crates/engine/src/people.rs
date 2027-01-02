@@ -26,6 +26,8 @@ const CLIENTS: &str = "sign_in_clients";
 const KNOWN: &str = "people";
 /// How long a link for making a passkey works. Someone may get it in the evening.
 const LINK_HOURS: u32 = 24;
+/// Without one, Pocket ID is at an address that only browsers on this server can open.
+const ADDRESS_FIRST: &str = "For somebody's phone, get an address for your home first: `trine address NAME.duckdns.org`, or \"Open it to everyone at home\" under The server in the dashboard. A passkey made before that won't work afterwards.";
 /// Apps give these names to accounts that they come with.
 const TAKEN: [&str; 6] = ["trine", "admin", "administrator", "owner", "root", "system"];
 const NOT_YET: &str = "Nobody has a sign-in on this server yet. Install `pocket-id` from the catalog first: every person's sign-in is kept there.";
@@ -464,7 +466,8 @@ impl Engine {
                     ));
                 }
                 if self.only_here() {
-                    effects.push("It opens on this server itself, and on a computer that runs `trine connect`.".into());
+                    effects.push("The link opens only on this server itself, and on a computer that runs `trine connect`. It doesn't open on a phone.".into());
+                    effects.push(ADDRESS_FIRST.into());
                 }
                 plain(
                     effects,
@@ -615,22 +618,20 @@ impl Engine {
                 self.look_up_people().map_err(internal)?;
                 let link = format!("{}/lc/{token}", self.config().app_url(PEOPLE));
                 // A phone's camera would lead it to an address that only this server has.
-                let (where_to, qr) = if self.only_here() {
-                    (
-                        "on this server, or on a computer that runs `trine connect`".into(),
-                        vec![],
-                    )
+                let (where_to, qr, later) = if self.only_here() {
+                    let here = "on this server, or on a computer that runs `trine connect`";
+                    (here.into(), vec![], format!(" {ADDRESS_FIRST}"))
                 } else {
                     let own = format!(
                         "on {title}'s own phone or computer, or point their camera at the picture"
                     );
-                    (own, qr(&link)?)
+                    (own, qr(&link)?, String::new())
                 };
                 Ok(Some(Told {
                     qr,
                     steps: vec![ToDo {
                         about: format!(
-                            "Open this {where_to}. Send it to nobody else. It works once, within {LINK_HOURS} hours."
+                            "Open this {where_to}. Send it to nobody else. It works once, within {LINK_HOURS} hours.{later}"
                         ),
                         copy: link.clone(),
                     }],

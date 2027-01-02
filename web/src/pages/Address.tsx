@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
+import type { Status } from "../api";
 import { glyphs } from "../art";
 import { useTrine } from "../state";
 import { Button, Field, Glyph, Input, Question, Says } from "../ui";
@@ -6,11 +7,14 @@ import { Button, Field, Glyph, Input, Question, Says } from "../ui";
 const FREE = ".duckdns.org";
 const HERE = "localhost";
 
+/** Whether the server has an address that other computers and phones at home can open. */
+export const opensAtHome = ({ proxy, served }: Status["address"]) => proxy || !!served;
+
 /** Where people open this dashboard and the apps. */
 export function Address() {
   const { status, show, lost } = useTrine();
   const { url, proxy, served } = status.address;
-  const home = proxy || !!served;
+  const home = opensAtHome(status.address);
   const wrong = served?.problem ?? (served && served.found === false ? "Your router hides it." : null);
   return (
     <div className="between">
@@ -38,11 +42,17 @@ export function Address() {
             Take it back
           </Button>
         )}
-        <Button kind="outline" disabled={lost !== null} onClick={() => show(<Choose />)}>
-          {home ? "Change the address" : "Open it to everyone at home"}
-        </Button>
+        <ChooseAddress>{home ? "Change the address" : "Open it to everyone at home"}</ChooseAddress>
       </span>
     </div>
+  );
+}
+export function ChooseAddress({ children }: { children: ReactNode }) {
+  const { show, lost } = useTrine();
+  return (
+    <Button kind="outline" disabled={lost !== null} onClick={() => show(<Choose />)}>
+      {children}
+    </Button>
   );
 }
 /** The token is typed on the page of the change, together with what the change does. */
