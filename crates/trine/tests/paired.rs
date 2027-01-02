@@ -195,6 +195,48 @@ fn a_computer_joins_with_a_code_and_its_agents_reach_the_server() {
     assert!(exit == 0 && out.contains("as other."), "{out}{err}");
 }
 #[test]
+fn setting_a_server_up_in_its_terminal_ends_with_what_connects_a_phone() {
+    let server = Server::start();
+    let mut command = Command::new(env!("CARGO_BIN_EXE_trine"));
+    command.env("TRINE_DATA_DIR", server.folder.0.join("state"));
+    let (exit, out, err) = said(command.arg("setup-code").output().unwrap());
+    assert_eq!(exit, 0, "{err}");
+    let code = out.split_whitespace().next().unwrap();
+    let mut command = trine(&server.socket(), "");
+    command.arg("set-up");
+    let (exit, screen) = in_terminal(
+        command,
+        &[
+            ("installer: ", code),
+            ("dashboard: ", "lamp 697848"),
+            ("again: ", "lamp 697484"),
+            (
+                "different. Try again.\r\nNew password for the dashboard: ",
+                "lamp",
+            ),
+            ("again: ", "lamp"),
+            (
+                "10 characters.\r\nNew password for the dashboard: ",
+                "lamp 697848",
+            ),
+            ("again: ", "lamp 697848"),
+        ],
+    );
+    assert_eq!(exit, 0, "{screen}");
+    assert!(!screen.contains("lamp"), "{screen}");
+    // The picture, the code to type and the link, as from `trine pair`.
+    assert!(screen.contains('▀') || screen.contains('█'), "{screen}");
+    assert!(
+        screen.contains("Or open phone.example there and type this."),
+        "{screen}"
+    );
+    let (_, code) = screen.split_once(&format!("{PHONE_PAGE}#pair=")).unwrap();
+    let phone = Laptop::new();
+    phone.run(&["join", code.split_whitespace().next().unwrap()]);
+    let who = server.answers(&["agents"], &[("password: ", "lamp 697848")]);
+    assert!(who.contains("the owner's phone"), "{who}");
+}
+#[test]
 fn only_the_owner_lets_a_computer_in_or_out() {
     let (server, laptop) = (Server::start(), Laptop::new());
     let token = fs::read_to_string(server.folder.0.join("state/dev-agent-token")).unwrap();

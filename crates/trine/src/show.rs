@@ -10,7 +10,7 @@ use std::{
 use trine_core::{
     api::{
         self, Actor, AddressState, AppDetail, BackupState, CatalogEntry, Change, Health, Kept,
-        LogLine, Person, Place, PlaceKind, Preview, Reply, SharedFolder, State, Status, Step,
+        LogLine, Person, Place, PlaceKind, Preview, Reply, SharedFolder, State, Status, Step, Told,
         Usage, their_phone,
     },
     host::Drive,
@@ -614,6 +614,20 @@ pub fn change(c: &Change) -> String {
             "It can be undone. Preview first with trine undo {} --preview.",
             c.id
         );
+    }
+    out
+}
+/// What only the owner gets to see, and only once.
+pub fn told(told: &Told, terminal: bool) -> String {
+    let mut out = String::new();
+    if !told.qr.is_empty() {
+        out.push_str(&picture(&told.qr, terminal));
+    }
+    if told.steps.is_empty() {
+        let _ = writeln!(out, "\n{}", told.text);
+    }
+    for step in &told.steps {
+        let _ = writeln!(out, "\n{}\n\n  {}", step.about, step.copy);
     }
     out
 }

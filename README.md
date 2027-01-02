@@ -95,15 +95,16 @@ The same line brings a newer version later. It keeps your apps and settings, unl
 
 To remove Trine from a Mac: `sudo /usr/local/lib/trine/uninstall`, with `--all` for the apps' data too.
 
-The installer checks the box, installs, and prints a link to set your password.
+The installer checks the box, installs, has you choose a password and shows what connects your phone.
 The [few settings that no agent may ask for](docs/access.md#the-settings-file) are in `/etc/trine/config.toml`. The
 standalone container install has them in its data folder instead, by default `/var/lib/trine/config.toml`. See the
 [container guide](docs/containers.md) for setup, storage requirements and recovery.
 
 ## The first five minutes
 
-1. Open the link from the installer and choose a password. On a box without a screen, run `trine set-up`
-   there instead. Lost the code? `sudo trine setup-code`.
+1. Choose a password where the installer asks for it. Then scan the picture it shows with your phone, or open
+   [Trine's page](https://srikanth235.github.io/trine/) on any device and type the code beneath it. So the server
+   needs no screen of its own, and can be a rented one. Later: `sudo trine set-up`.
 2. Connect your agents, as below.
 3. Ask one: "How is my Trine server doing?" Then: "Install Miniflux."
 4. Apps are at `http://NAME.localhost:7474`, on the box and on every computer that runs `trine connect`.

@@ -74,7 +74,7 @@ T
 # keeps 512 MiB free. It takes no room here.
 truncate -s 1G "$dir/room"
 cat >"$dir/terminal.py" <<'P'
-# Runs an owner's command on a terminal of its own and types the password when asked.
+# Runs an owner's command on a terminal of its own and types the password when asked, or chooses it.
 import os, pty, sys
 pid, terminal = pty.fork()
 if pid == 0:
@@ -87,7 +87,7 @@ while True:
         break
     seen += some
     sys.stdout.write(some.decode(errors="replace"))
-    if seen.endswith(b"password: "):
+    if seen.endswith((b"password: ", b"dashboard: ", b"again: ")):
         os.write(terminal, (sys.argv[1] + "\n").encode())
         seen = b""
 sys.exit(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]))
@@ -149,8 +149,9 @@ if [ -d /etc/apt ]; then echo 'APT::Install-Recommends "false";' >/etc/apt/apt.c
 sh ./first
 
 step install
-sh install.sh "$older" | tee install.out
-grep -q "/set-up#" install.out
+python3 terminal.py "$password" sh install.sh "$older" | tee install.out
+# It ends with what the owner's phone scans, or has typed.
+grep -q "there and type this" install.out
 step doctor
 trine doctor
 step "what systemd thinks of the units"
@@ -159,8 +160,9 @@ for unit in engine web proxy door; do
     systemd-analyze security --no-pager trine-$unit | tail -1
 done
 
-step "set up with the code, and sign in"
-code=$(sed -n 's|.*/set-up#\([0-9a-f-]*\).*|\1|p' install.out)
+step "set up again with a code, and sign in"
+trine setup-code >code.out
+code=$(sed -n 's|.*/set-up#\([0-9a-f-]*\).*|\1|p' code.out)
 curl -fsS http://localhost:7474/set-up | grep -q "<div"
 token=$(ask "{\"op\":\"set_up\",\"code\":\"$code\",\"password\":\"$password\"}" | field token)
 token=

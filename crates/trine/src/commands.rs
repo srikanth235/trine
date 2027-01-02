@@ -266,16 +266,7 @@ fn done(client: &Client, change: &Change) -> String {
         if client.is_agent {
             return out;
         }
-        out.clear();
-        if !told.qr.is_empty() {
-            out.push_str(&show::picture(&told.qr, std::io::stdout().is_terminal()));
-        }
-        if told.steps.is_empty() {
-            out.push_str(&format!("\n{}\n", told.text));
-        }
-        for step in &told.steps {
-            out.push_str(&format!("\n{}\n\n  {}\n", step.about, step.copy));
-        }
+        out = show::told(told, std::io::stdout().is_terminal());
     }
     if matches!(change.action, Action::Plan { .. }) {
         for id in &change.children {
