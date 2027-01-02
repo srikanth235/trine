@@ -28,8 +28,8 @@ const page: Look = {
   b: box(34, 29, 32, 9, 2) + box(34, 45, 32, 4, 2) + box(34, 54, 32, 4, 2) + box(34, 63, 20, 4, 2),
   bFill: "#2D3D59",
 };
-const photos: Look = { tile: "#2C6E8F", a: "M16 74L41 38L56 59L64 49L84 74Z", aFill: "#FFFFFF", b: dot(67, 31, 8), bFill: "#FFD27A" };
-const vault: Look = {
+export const photos: Look = { tile: "#2C6E8F", a: "M16 74L41 38L56 59L64 49L84 74Z", aFill: "#FFFFFF", b: dot(67, 31, 8), bFill: "#FFD27A" };
+export const vault: Look = {
   tile: "#1F4FA3",
   a: "M50 17L78 27V49C78 66 66 78 50 84C34 78 22 66 22 49V27Z",
   aFill: "#FFFFFF",
@@ -44,8 +44,8 @@ const bookmark: Look = {
   bFill: "#6A4BA6",
   stroke: 6,
 };
-const film: Look = { tile: "#3A2A5E", a: box(18, 26, 64, 48, 9), aFill: "#FFFFFF", b: "M43 38L62 50L43 62Z", bFill: "#7A4FC9" };
-const music: Look = {
+export const film: Look = { tile: "#3A2A5E", a: box(18, 26, 64, 48, 9), aFill: "#FFFFFF", b: "M43 38L62 50L43 62Z", bFill: "#7A4FC9" };
+export const music: Look = {
   tile: "#B8336A",
   a: "M40 27L74 20V31L49 36V69H40Z",
   aFill: "#FFFFFF",
@@ -61,8 +61,8 @@ const bell: Look = {
   bFill: "#BFE8E2",
 };
 const home: Look = { tile: "#2A83B8", a: "M50 19L83 48H74V79H26V48H17Z", aFill: "#FFFFFF", b: "M43 79V60A7 7 0 0 1 57 60V79Z", bFill: "#2A83B8" };
-const cloud: Look = { tile: "#2461A8", a: "M33 70A15 15 0 0 1 32 40A20 20 0 0 1 70 43A14 14 0 0 1 69 70Z", aFill: "#FFFFFF", b: "", bFill: "none" };
-const pot: Look = {
+export const cloud: Look = { tile: "#2461A8", a: "M33 70A15 15 0 0 1 32 40A20 20 0 0 1 70 43A14 14 0 0 1 69 70Z", aFill: "#FFFFFF", b: "", bFill: "none" };
+export const pot: Look = {
   tile: "#C4562B",
   a: "M24 46H76V66A12 12 0 0 1 64 78H36A12 12 0 0 1 24 66Z",
   aFill: "#FFFFFF",
