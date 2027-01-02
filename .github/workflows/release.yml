@@ -1,5 +1,6 @@
 # Builds the packages for a tag like v0.1.0 and attaches them to its GitHub release, which it makes if
-# nobody has. Pull requests can build and check packages without publishing a release.
+# nobody has. Then it puts the page for phones online. Pull requests can build and check packages without
+# publishing a release.
 name: Release
 on:
   push:
@@ -37,7 +38,7 @@ jobs:
       - run: packaging/macos/build.sh
       - name: Pack the plugin for chat apps
         run: packaging/plugin.sh
-      - name: Build the page for the owner's phone, for whoever puts it on a website
+      - name: Build the page for the owner's phone
         run: |
           rustup target add wasm32-unknown-unknown
           version=$(sed -n '/^name = "wasm-bindgen"$/{n;s/^version = "\(.*\)"$/\1/p;}' Cargo.lock)
@@ -88,3 +89,43 @@ jobs:
           gh release view "$GITHUB_REF_NAME" >/dev/null ||
             gh release create "$GITHUB_REF_NAME" --verify-tag "${args[@]}"
           gh release upload "$GITHUB_REF_NAME" --clobber install.sh build/packages/*
+
+  # The page that owners open on their phone goes with the release. It takes the finished file from there, so
+  # nothing that gets built here runs with the right to change the website.
+  page:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: packages
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pages: write
+    steps:
+      - name: Put the page for phones online
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release download "$GITHUB_REF_NAME" --pattern trine-phone-page.zip --pattern SHA256SUMS
+          sha256sum --check --ignore-missing SHA256SUMS
+          gh auth setup-git
+          git clone --quiet --depth 1 --branch gh-pages "https://github.com/$GITHUB_REPOSITORY.git" site
+          cd site
+          git rm -rq .
+          unzip -q ../trine-phone-page.zip
+          touch .nojekyll
+          git add --all
+          if ! git diff --cached --quiet; then
+            git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+              commit --quiet --message "Trine's page for phones, $GITHUB_REF_NAME"
+            git push --quiet origin gh-pages
+          fi
+          # GitHub doesn't build the site for a push with this token.
+          gh api --method POST "repos/$GITHUB_REPOSITORY/pages/builds" --silent
+          site="https://$GITHUB_REPOSITORY_OWNER.github.io/${GITHUB_REPOSITORY#*/}"
+          for try in $(seq 60); do
+            # Its name for what it keeps on the phone comes from every file of the page.
+            if curl -fsS "$site/sw.js?$GITHUB_RUN_ID-$try" | cmp -s - sw.js; then echo "$site/ is the page of $GITHUB_REF_NAME."; exit 0; fi
+            sleep 10
+          done
+          echo "$site/ still has an older page." >&2
+          exit 1
