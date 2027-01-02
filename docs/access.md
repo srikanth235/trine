@@ -60,8 +60,6 @@ Trine says so before it installs such an app, and beside its address afterwards.
 You look after the server by chatting, in the app on your phone, on your computer or on its website.
 You paste one message for each chat.
 
-**This is newer than Trine 0.3.0.** It comes with the next release.
-
 1. The first time, set up the app on its website. The setting lets the app's own computer reach the internet.
    The [plugin](../plugin/README.md) tells every chat what Trine can do.
 
@@ -157,8 +155,6 @@ Your agent asks you before it does something serious, such as erasing an app or 
 Connect your phone once, and the agent's link opens that change on it wherever you are. You read what would
 happen and confirm with your fingerprint, your face or the phone's screen lock. Then the agent carries on.
 It takes no open port, no domain, no VPN and no app to install.
-
-**This is newer than Trine 0.3.0.** It comes with the next release.
 
 **To connect it**, you need a screen besides the phone, because the phone scans a picture there.
 
