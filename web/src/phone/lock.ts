@@ -102,8 +102,8 @@ export async function makeLock() {
       challenge: random(32),
       rp: { name: "Trine" },
       user: { id: random(16), name: "Trine", displayName: "Your Trine server" },
-      // The one kind that both phones and Trine know.
-      pubKeyCredParams: [{ type: "public-key", alg: -7 }],
+      // The two kinds that Trine knows, ES256 and RS256. Many computers with Windows only make the second.
+      pubKeyCredParams: [-7, -257].map((alg) => ({ type: "public-key", alg })),
       authenticatorSelection: { authenticatorAttachment: "platform", residentKey: "required", userVerification: "required" },
       extensions: { prf: { eval: { first: salt } } },
     },

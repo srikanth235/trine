@@ -1,11 +1,14 @@
-//! The owner on their phone: what makes it theirs, and what their finger has to be on. The passkey
-//! here is a real one in software, and signs what a browser would have it sign.
+//! The owner on a device of theirs: what makes it theirs, and what their finger has to be on. The
+//! passkeys here are real ones in software, and sign what a browser would have them sign.
 use super::*;
 use crate::{auth, now, passkey, places};
 use data_encoding::BASE64URL_NOPAD;
 use ring::{
     rand::SystemRandom,
-    signature::{ECDSA_P256_SHA256_ASN1_SIGNING, EcdsaKeyPair, KeyPair},
+    signature::{
+        ECDSA_P256_SHA256_ASN1_SIGNING, EcdsaKeyPair, KeyPair, RSA_PKCS1_SHA256, RSA_PKCS1_SHA512,
+        RSA_PSS_SHA256, RsaEncoding, RsaKeyPair,
+    },
 };
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -19,7 +22,38 @@ use trine_core::{
 const PASSWORD: &str = "synthetic owner password";
 const RECOVERY: [&str; 3] = ["recovery-one", "recovery-two", "recovery-three"];
 
-struct Passkey(EcdsaKeyPair);
+/// A secret key made with `openssl` for these tests, which opens nothing.
+const RSA: &str = "\
+    MIIEvgIBADANBgkqhkiG9w0BAQEFAASCBKgwggSkAgEAAoIBAQC61uTcVOHfpNqGSW0Mv_DV6gzyvheruF7lVWK-c108\
+    qJHZVZYpeKa4C9fVt4mk7XyFGT2fPQZHbBkHdz9FB3-QDAWnJzsvmBpC3zJaleuMCDvsUCjAA-S33YxCp_UaP9GCcPl7\
+    Ovg6tGn3nP1L9015M6OArKJ5cHZ6GZP61mBjXyXcFMRQ0ugsPPAbgrX6NKnflW6NtTqmLM0vmQLuiDQuBjElnFs9_GHX\
+    jT4GkePuNxUl4kEEvL5deAcsYSAEevqJjiTivX-9UkmzzxkL4JiXNoJPXtaGLiaBDoSV4nHeaxnjFUfixYa6_9eRfBqr\
+    32YR5Ba-xITcqYZYtvam4LNnAgMBAAECggEARcjJxjm1-7A5Jnr6Tg7KxzsaBvhVIwBEAWg472VrZ6KWhxRed7Lmokta\
+    HCrnMEC7h4L77yP92mNXneA-M2wviv_ShLI0evxWoq92wTrJtY3Fw-fUsJNDtCD9qE_PTjST7iKALDTETjjgc2mheeQu\
+    fZx57y-Lp8wHlGdFTCUR70sQAuXXefk7QWjU0W9xslyr1m87t6BFk_hF07O-ukoQBuAhpCx22EdLV5q5ru5Njo8jAwr8\
+    D0Rwc6B2cZwyk0IImc9lttWHc6NzXw7z1b5QD_aHQPhtVdvjpkQwijFvjYJoKL_CEqDa8zm9yt40Lvq480hNkwOqoh2K\
+    A6iun1tfMQKBgQD1i81l0RFkKU0Ly3xSdIyz5WNk_B04qNGg8NoYmXbuz15X72PBFqx256DFqt4mEimgESh9hqzSf814\
+    ne2GkvLuGOyLND2L52ZNiUvtpw-FNrPGI43reP_d9dMckpfHY9hJWPSwK6F8v_qPQEdLU-4oA7iRwBQ5TA8Whep3xSXI\
+    hQKBgQDCyz_18C0Og_NclMEvMMBOTBLD6DBvt2Ql8w10Bt9W417oCeBit2f512iY-JPsE5mlVYE8LezIvvjI5Hm0g_Pl\
+    lAsWosX_6c3gEc5rKWQEkKej7xPDzwY7ovln0hMn0qzcAsFJkP_2RrCvPfvdEs2UgRLO0TPi1kZvDtKUV4iF-wKBgQDA\
+    ubVCmCEtW5lki5eN5HrXbFFiXtvUr_SxfLnCGxoVgN_M51GFqXU-crlmzKFGgnT3dOAx_jXBlpxAcryPJuHT7e4jqKIy\
+    IDLU4tGcu8Zbyb664wcubi9uGNdVkt3cm0qU72RGrkg28TwJmesbfcns0Fba10dIXaFuDTgmP7BTPQKBgQCSN9MZH2IS\
+    5UVGF3szmxqfK0diuuWw1i5ctidBEu-O3zmcX92I_DcWOXWQbfdLXCMXEiniLG7y-TbyRV59_BaWHBx-r0yFHtGlAni5\
+    w-YJ7zOHQKzLbJk3Jsyj-_LZD7ElrQO93xPjn4h84sAuYDDk6kZd7HdQLJvOPYggRdx7BQKBgA9tHgpWgOSClqnE8wtD\
+    uAbNWa927LuAizfzmIedh31lKWAGLDFKX3t5thDMeVvv8clvCAlq3XgRgUG9fw4FPBjCgSmWCiiHnVrRHZqRPGvvMzp6\
+    ocfsAL4e-f1_nljFp8p8h4YOjxwnQRPE5LV5O7ewsyTu6GI_SAnqBpawCGHU";
+/// The public half of another.
+const ANOTHER_RSA: &str = "\
+    MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEApw2MaBBixD8GBp6VcKxoG8wujH0X-BVNW9Sl6pYiQ-8olcHn\
+    EqlX0bOZWCvfkfNaShWBGPgtMNnmjXOD2XpnpsCq2QIPEpYL1w-Y7jyTRxOnGjVcIpV4MxsiOFrGsAhSstb3jNBv0s4W\
+    1D1ly8yUKi0-_ApB4xQVXABhhp0dqe53PpSMOnU31jyRAN7TLcIw3HMv4rzpBF8zx00gPOTKMatWnQ67qbfEGdP9oO-O\
+    EoBUklU5ocvCAPuZs43U8FBreJySgVHVTuG7j1biHiyD3PyQahqTHyDMfQQ_AqvUHbO5J9JODd5D8TxIwktUxU59zOjq\
+    E_ceCblp3Yo82WjadwIDAQAB";
+
+enum Passkey {
+    P256(EcdsaKeyPair),
+    Rsa(RsaKeyPair, &'static dyn RsaEncoding),
+}
 /// What a browser says it signed, each part as it may also be wrong.
 struct Said {
     kind: &'static str,
@@ -40,12 +74,25 @@ impl Passkey {
         let how = &ECDSA_P256_SHA256_ASN1_SIGNING;
         let random = SystemRandom::new();
         let key = EcdsaKeyPair::generate_pkcs8(how, &random).unwrap();
-        Self(EcdsaKeyPair::from_pkcs8(how, key.as_ref(), &random).unwrap())
+        Self::P256(EcdsaKeyPair::from_pkcs8(how, key.as_ref(), &random).unwrap())
+    }
+    /// What Windows makes, when it signs in this way.
+    fn rsa(how: &'static dyn RsaEncoding) -> Self {
+        let key = BASE64URL_NOPAD.decode(RSA.as_bytes()).unwrap();
+        Self::Rsa(RsaKeyPair::from_pkcs8(&key).unwrap(), how)
     }
     fn public(&self) -> String {
-        let start = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE";
-        let point = self.0.public_key().as_ref();
-        format!("{start}{}", BASE64URL_NOPAD.encode(&point[1..]))
+        match self {
+            Self::P256(key) => {
+                let start = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE";
+                let point = key.public_key().as_ref();
+                format!("{start}{}", BASE64URL_NOPAD.encode(&point[1..]))
+            }
+            Self::Rsa(key, _) => {
+                let numbers = key.public_key().as_ref();
+                BASE64URL_NOPAD.encode(&rsa_public(&RSA_KIND, numbers))
+            }
+        }
     }
     fn signs(&self, challenge: &str, said: &Said) -> Signed {
         let client = json!({
@@ -56,17 +103,47 @@ impl Passkey {
         let mut authenticator = Sha256::digest(said.host).to_vec();
         authenticator.extend([said.flags, 0, 0, 0, 0]);
         let message = [&authenticator, Sha256::digest(&client).as_slice()].concat();
-        let signature = self.0.sign(&SystemRandom::new(), &message).unwrap();
+        let random = SystemRandom::new();
+        let signature = match self {
+            Self::P256(key) => key.sign(&random, &message).unwrap().as_ref().to_vec(),
+            Self::Rsa(key, how) => {
+                let mut signature = vec![0; key.public().modulus_len()];
+                key.sign(*how, &random, &message, &mut signature).unwrap();
+                signature
+            }
+        };
         Signed {
             client: BASE64URL_NOPAD.encode(client.as_bytes()),
             authenticator: BASE64URL_NOPAD.encode(&authenticator),
-            signature: BASE64URL_NOPAD.encode(signature.as_ref()),
+            signature: BASE64URL_NOPAD.encode(&signature),
         }
     }
     fn agrees(&self, change: &Change) -> Signed {
         let digest = &change.preview.review.as_ref().unwrap().digest;
         self.signs(&passkey::challenge(change.id, digest), &RIGHT)
     }
+}
+/// An RSA key's kind, as its public half begins with it.
+const RSA_KIND: [u8; 15] = [
+    0x30, 0x0d, 0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01, 0x05, 0x00,
+];
+/// One part of a key, in as few bytes as it takes.
+fn part(kind: u8, holds: &[&[u8]]) -> Vec<u8> {
+    let holds = holds.concat();
+    let length = holds.len().to_be_bytes();
+    let length = &length[length.iter().take_while(|byte| **byte == 0).count()..];
+    let many = 0x80 | u8::try_from(length.len()).unwrap();
+    let start = match holds.len() {
+        ..0x80 => vec![kind, length.first().copied().unwrap_or(0)],
+        _ => [&[kind, many], length].concat(),
+    };
+    [start, holds].concat()
+}
+fn rsa_public(kind: &[u8], numbers: &[u8]) -> Vec<u8> {
+    part(0x30, &[kind, &part(0x03, &[&[0], numbers])])
+}
+fn rsa_numbers(modulus: &[u8], exponent: &[u8]) -> Vec<u8> {
+    part(0x30, &[&part(0x02, &[modulus]), &part(0x02, &[exponent])])
 }
 fn pair_phone(name: &str) -> Action {
     Action::Pair {
@@ -153,12 +230,16 @@ impl Home {
     }
     /// A phone that is the owner's, and its token.
     fn phone(&self, name: &str) -> (Passkey, String) {
+        let key = Passkey::new();
+        let token = self.phone_with(name, &key.public());
+        (key, token)
+    }
+    fn phone_with(&self, name: &str, key: &str) -> String {
         let told = change(self.owner(propose(pair_phone(name)))).told;
         let token = self.joins(&told.unwrap());
-        let key = Passkey::new();
-        let done = self.sign_in_phone(&token, PASSWORD, "", &key.public());
+        let done = self.sign_in_phone(&token, PASSWORD, "", key);
         assert_eq!(done, Reply::Done);
-        (key, token)
+        token
     }
     fn place(&self, name: &str) -> Option<Place> {
         self.engine.store.place(name).unwrap()
@@ -427,6 +508,135 @@ fn a_serious_change_takes_the_owners_finger_on_that_change() {
     // It counted once.
     let again = home.ask(&token, approving(&waiting, Some(key.agrees(&waiting))));
     assert!(matches!(again, Reply::Error(_)));
+}
+#[test]
+fn a_computer_with_windows_signs_with_its_own_kind_of_passkey() {
+    let home = Home::with_password();
+    let key = Passkey::rsa(&RSA_PKCS1_SHA256);
+    let token = home.phone_with("desktop", &key.public());
+    let other = home.phone_with("laptop", ANOTHER_RSA);
+    let (phones, phone) = home.phone("pixel");
+    let waiting = home.agent_does(guarded());
+    let digest = &waiting.preview.review.as_ref().unwrap().digest;
+    let right = passkey::challenge(waiting.id, digest);
+    let touched = Said {
+        flags: 0b0001,
+        ..RIGHT
+    };
+    let mut cut = key.agrees(&waiting);
+    cut.signature.truncate(340);
+    for (what, token, signed) in [
+        ("another key", &other, key.agrees(&waiting)),
+        ("a phone's kind of key", &token, phones.agrees(&waiting)),
+        ("this kind on a phone", &phone, key.agrees(&waiting)),
+        (
+            "other padding",
+            &token,
+            Passkey::rsa(&RSA_PSS_SHA256).agrees(&waiting),
+        ),
+        (
+            "another hash",
+            &token,
+            Passkey::rsa(&RSA_PKCS1_SHA512).agrees(&waiting),
+        ),
+        ("only a touch", &token, key.signs(&right, &touched)),
+        ("part of a signature", &token, cut),
+    ] {
+        let refused = error(home.ask(token, approving(&waiting, Some(signed))));
+        assert_eq!(refused.0, Code::Invalid, "{what}: {}", refused.1);
+        assert_eq!(home.change(waiting.id).state, State::Waiting, "{what}");
+    }
+    let done = home.ask(&token, approving(&waiting, Some(key.agrees(&waiting))));
+    assert_eq!(change(done).state, State::Done);
+}
+#[test]
+fn a_passkey_has_to_be_of_a_kind_that_trine_knows_to_the_last_byte() {
+    let modulus = |bytes: usize| [&[0][..], &vec![0xff; bytes]].concat();
+    let usual: &[u8] = &[1, 0, 1];
+    let rsa = |modulus: &[u8], exponent| rsa_public(&RSA_KIND, &rsa_numbers(modulus, exponent));
+    let known = |key: &[u8]| passkey::key(&BASE64URL_NOPAD.encode(key)).is_some();
+    for bytes in [256, 384, 512] {
+        assert!(known(&rsa(&modulus(bytes), usual)), "{bytes}");
+    }
+    let good = rsa_numbers(&modulus(256), usual);
+    let kind = |change: fn(&mut Vec<u8>)| {
+        let mut kind = RSA_KIND.to_vec();
+        change(&mut kind);
+        rsa_public(&kind, &good)
+    };
+    // A length in more bytes than it takes.
+    let mut long = rsa_public(&RSA_KIND, &good);
+    long.splice(1..2, [0x83, 0]);
+    let mut even = modulus(256);
+    even[256] = 0xfe;
+    let mut low = modulus(256);
+    low[1] = 0x7f;
+    for (what, key) in [
+        ("nothing", vec![]),
+        ("1024 bits", rsa(&modulus(128), usual)),
+        ("2040 bits", rsa(&modulus(255), usual)),
+        ("2047 bits", rsa(&low[1..], usual)),
+        ("2047 bits with a 0 before", rsa(&low, usual)),
+        ("more than 4096 bits", rsa(&modulus(513), usual)),
+        ("a negative modulus", rsa(&modulus(256)[1..], usual)),
+        (
+            "two zeros before the modulus",
+            rsa(&[&[0], &modulus(256)[..]].concat(), usual),
+        ),
+        ("an even modulus", rsa(&even, usual)),
+        ("exponent 1", rsa(&modulus(256), &[1])),
+        ("exponent 3", rsa(&modulus(256), &[3])),
+        (
+            "an exponent with a 0 before",
+            rsa(&modulus(256), &[0, 1, 0, 1]),
+        ),
+        (
+            "no exponent",
+            rsa_public(&RSA_KIND, &part(0x30, &[&part(2, &[&modulus(256)])])),
+        ),
+        (
+            "something after the key",
+            [&rsa(&modulus(256), usual)[..], &[0]].concat(),
+        ),
+        ("less than the key", {
+            let whole = rsa(&modulus(256), usual);
+            whole[..whole.len() - 1].to_vec()
+        }),
+        (
+            "something after the numbers",
+            rsa_public(&RSA_KIND, &[&good[..], &[0]].concat()),
+        ),
+        ("a third number", {
+            let three = [modulus(256), usual.to_vec(), usual.to_vec()].map(|n| part(2, &[&n]));
+            rsa_public(&RSA_KIND, &part(0x30, &[&three.concat()]))
+        }),
+        (
+            "unused bits",
+            part(0x30, &[&RSA_KIND, &part(3, &[&[1], &good])]),
+        ),
+        ("a long length", long),
+        ("only for PSS", kind(|kind| kind[12] = 10)),
+        ("with SHA-256 in its name", kind(|kind| kind[12] = 11)),
+        (
+            "no parameters",
+            kind(|kind| {
+                kind.truncate(13);
+                kind[1] = 11;
+            }),
+        ),
+        (
+            "an edwards key",
+            part(
+                0x30,
+                &[&[0x30, 5, 6, 3, 0x2b, 0x65, 0x70], &part(3, &[&[0; 33]])],
+            ),
+        ),
+    ] {
+        assert!(!known(&key), "{what}");
+    }
+    let phones = Passkey::new().public();
+    assert!(passkey::key(&phones).is_some());
+    assert!(passkey::key(&(phones + "AAAA")).is_none());
 }
 #[test]
 fn what_the_owner_starts_on_the_phone_waits_for_their_finger_only_when_it_is_serious() {

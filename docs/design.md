@@ -278,6 +278,9 @@ the phone scans. The [guide](access.md#from-your-phone) has the steps and what t
   and only when the phone has just recognised its owner. The number names the change. The digest covers
   what Trine said about it, so a yes to an earlier review doesn't count for a later one. A change begins
   once, so a signature works once.
+- **The kept key says how it signs.** Most passkeys are ES256. Many computers with Windows only make RS256 ones, so
+  Trine checks both. At sign-in it refuses a key of any other kind. Later it checks a signature in the one way
+  that fits the key, whatever the page says about it.
 - **That stands in for the authenticator code.** Both prove that the owner has the thing in hand. The
   signature also proves which change it was for, which a code can't. T1 and T2 take no signature, just as
   they take no code in the dashboard.

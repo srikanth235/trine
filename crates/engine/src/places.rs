@@ -281,7 +281,7 @@ impl Engine {
         let Some((phone, _)) = places.into_iter().find(shown) else {
             return fail(Code::SignIn, "Your server doesn't know this phone.");
         };
-        if passkey::point(passkey).is_none() {
+        if passkey::key(passkey).is_none() {
             return fail(
                 Code::Invalid,
                 "This phone's passkey is of a kind that Trine doesn't know.",
