@@ -174,7 +174,9 @@ tests/apps.sh           # apps and Trine without the package, and Trine killed i
 apps/check.sh miniflux  # one app of the catalog, for real
 ```
 
-Each takes 5 to 20 minutes. `tests/install.sh IMAGE` runs on another distribution's cloud image, with
+Each takes 5 to 20 minutes. Before a release, set `UPGRADE_FROM` for `tests/install.sh` to a folder with the
+packages and the `install.sh` of the last one. It starts with those and installs the new ones over them.
+`tests/install.sh IMAGE` runs on another distribution's cloud image, with
 that distribution's own kernel; `tests/cloud.sh` says how. `PI=4 tests/install.sh IMAGE` runs on an
 emulated Raspberry Pi 4 with the real Raspberry Pi OS, and `PI=5` on something close to a Pi 5;
 `tests/pi.sh` says how. Those take half an hour.

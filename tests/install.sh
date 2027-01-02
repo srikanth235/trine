@@ -7,8 +7,8 @@
 #                                    PI=5 it is a Raspberry Pi's, as tests/pi.sh takes it
 #
 # `INSTALL_FIRST=FILE` is a script that runs first, such as one that sets a proxy. `PACKAGES` is where
-# the packages are, such as some that were built on an older system. `UPGRADE_FROM` is where older ones
-# are, to install those first.
+# the packages are, such as some that were built on an older system. `UPGRADE_FROM` is where those of an
+# older release are, with its install.sh, to start with those.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 image=mirror.gcr.io/library/nginx:1.28-alpine
@@ -53,6 +53,7 @@ cp "${INSTALL_FIRST:-/dev/null}" "$dir/first"
 older=${UPGRADE_FROM:-$packages}
 cp "$older/trine-$arch.deb" "$dir/older.deb"
 cp "$older/trine-$machine.rpm" "$dir/older.rpm"
+cp "${UPGRADE_FROM:-.}/install.sh" "$dir/older.sh"
 # By its digest, the image is found on the box without asking the registry.
 digest=$(sed 's/.*"\(sha256:[0-9a-f]*\)".*/\1/' "$dir/pulled/refs.json")
 cat >"$dir/web.toml" <<T
@@ -149,9 +150,9 @@ if [ -d /etc/apt ]; then echo 'APT::Install-Recommends "false";' >/etc/apt/apt.c
 sh ./first
 
 step install
-python3 terminal.py "$password" sh install.sh "$older" | tee install.out
+python3 terminal.py "$password" sh older.sh "$older" | tee install.out
 # It ends with what the owner's phone scans, or has typed.
-grep -q "and type this" install.out
+if cmp -s older.sh install.sh; then grep -q "and type this" install.out; fi
 step doctor
 trine doctor
 step "what systemd thinks of the units"
@@ -307,7 +308,9 @@ pid=$(process)
 
 step "install the package again, while the app runs"
 cd "$OLDPWD"
-again >package.out 2>&1 || { cat package.out; false; }
+upgrade=again
+if ! cmp -s "$older" "$package"; then upgrade="sh install.sh $package"; fi
+$upgrade >package.out 2>&1 || { cat package.out; false; }
 sleep 3
 healthy
 test "$(process)" = "$pid"

@@ -333,7 +333,8 @@ UNIT
     fi
 elif command -v apt-get >/dev/null; then
     apt-get update -q || echo "Couldn't refresh the package lists. Trying with the ones there are." >&2
-    apt-get install -y "$package"
+    # Their own settings file stays. Else dpkg asks about it, and the script itself may be on the input.
+    DEBIAN_FRONTEND=noninteractive apt-get install -y -o Dpkg::Options::=--force-confold "$package" </dev/null
 else
     dnf install -y "$package"
 fi
